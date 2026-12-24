@@ -3,12 +3,12 @@ namespace bbun
 extern service Registry {
     fn begin() -> u8 = "bb_begin"
     fn cleanup() = "bb_cleanup"
-    fn metadata(url: std.ffi.CStr) -> u8 = "bb_metadata"
+    fn metadata(url: std.ffi.CStr) -> std.ffi.CStr = "bb_metadata"
     fn unpack(url: std.ffi.CStr, dest: std.ffi.CStr, digest: [u8]) -> u8 = "bb_unpack"
-    fn commit(manifest: u8) -> u8 = "bb_commit"
+    fn commit(manifest: u8, lock_changed: u8) -> u8 = "bb_commit"
 }
 
-@derive(std.Json)
+@derive(std.Json, Eq)
 struct Pin {
     spec: str
     version: str
@@ -75,15 +75,14 @@ fn choose(info: str, spec: str) -> Pin fails { std.json.Bad } {
         integrity: dist.field("integrity")?.as_str()?, deps: move deps }
 }
 
-fn registry_pin(registry: str, name: str, spec: str) -> Option<Pin> needs { Registry, std.sys.Fs } {
+fn registry_pin(registry: str, name: str, spec: str) -> Option<Pin> needs { Registry } {
     let escaped = name.replace("/","%2f")
     provide { std.mem.Arena } {
         let url = std.ffi.CStr.from_str("$registry/$escaped") ?? c""
-        if Registry.metadata(url) == 0 { return .None }
+        let info = Registry.metadata(url).to_str() ?? ""
+        let pin = choose(info,spec) catch { std.json.Bad { .. } => { return .None } }
+        .Some(move pin)
     }
-    let info = std.sys.Fs.read_text(".bbun-stage/info") ?? ""
-    let pin = choose(info,spec) catch { std.json.Bad { .. } => { return .None } }
-    .Some(move pin)
 }
 
 fn materialize(p: Pin, path: str, registry: str) -> bool needs { Registry, std.sys.Fs } {

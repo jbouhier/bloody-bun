@@ -1,5 +1,5 @@
 import {test,expect} from "bun:test";
-import {mkdtempSync,rmSync,readFileSync,existsSync,writeFileSync,mkdirSync} from "node:fs";
+import {mkdtempSync,rmSync,readFileSync,statSync,existsSync,writeFileSync,mkdirSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 import {registry,invoke} from "./registry";
@@ -25,9 +25,11 @@ test("locked installs, update, scoped dev deps, conflict nesting and rollback",a
     expect(read("package.json").devDependencies["@test/tool"]).toBe("^2.0.0");
     expect(read("node_modules/parent/node_modules/leaf/package.json").version).toBe("1.0.0");
     const count=r.requests();
+    const lockInode=statSync(join(cwd,"bbun.lock")).ino;
     r.publish("parent","1.1.0",{leaf:"^1.0.0"});
     await ok("install");
     expect(r.requests()).toBe(count);
+    expect(statSync(join(cwd,"bbun.lock")).ino).toBe(lockInode);
     expect(read("bbun.lock").parent.version).toBe("1.0.0");
     await ok("update","parent");
     expect(read("bbun.lock").parent.version).toBe("1.1.0");

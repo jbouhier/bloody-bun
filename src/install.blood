@@ -18,7 +18,11 @@ fn stage(path: str, data: str, sync: std.os.SyncMode) needs { std.sys.Fs } fails
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 384)?
     try {
         std.sys.Fs.write_all(fd,data)?
-        std.sys.Fs.sync(fd,sync)?
+        // The tree marker and lock are reconstructible. Flush the editable
+        // manifest in ordered mode, or every file when stable sync is requested.
+        if sync is .Stable || path.ends_with("/package.json") {
+            std.sys.Fs.sync(fd,sync)?
+        }
     } catch {
         e => {
             std.sys.Fs.close_quiet(move fd)
@@ -133,10 +137,13 @@ fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Ma
         let content = std.json.format_pretty(std.json.encode(doc))?
         stage(".bbun-stage/package.json","$content\n",sync)?
     }
-    let lock = std.json.format_pretty(std.json.encode(pins))?
-    stage(".bbun-stage/bbun.lock","$lock\n",sync)?
+    let changed = pins != old || !std.sys.Fs.exists("bbun.lock")?
+    if changed {
+        let lock = std.json.format_pretty(std.json.encode(pins))?
+        stage(".bbun-stage/bbun.lock","$lock\n",sync)?
+    }
     stage(".bbun-stage/node_modules/.bbun-managed","bbun\n",sync)?
-    if Registry.commit(if edit { 1 } else { 0 }) == 0 {
+    if Registry.commit(if edit { 1 } else { 0 }, if changed { 1 } else { 0 }) == 0 {
         std.sys.Stdio.eprintln("Cannot publish installed dependencies")
         return 1
     }

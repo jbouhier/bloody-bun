@@ -41,7 +41,7 @@ static size_t receive(char *bytes, size_t width, size_t n, void *unused) {
 
 static int fetch(const char *url, int metadata) {
     if (!client) client=curl_easy_init();
-    if (!data) data=malloc(LIMIT);
+    if (!data) data=malloc(LIMIT+1);
     if (!client || !data) return 0;
     size=0;
     struct curl_slist *headers=NULL;
@@ -64,12 +64,11 @@ static int fetch(const char *url, int metadata) {
     return 1;
 }
 
-uint8_t bb_metadata(const char *url) {
-    if(!fetch(url,1))return 0;
-    FILE *f=fopen(STAGE "info","wb");
-    if(!f)return 0;
-    int ok=fwrite(data,1,size,f)==size;
-    return !fclose(f) && ok;
+// The Blood caller takes an owned UTF-8 copy before requesting another URL.
+const char *bb_metadata(const char *url) {
+    if(!fetch(url,1) || memchr(data,0,size))return "";
+    data[size]=0;
+    return (const char *)data;
 }
 
 static int dirs(char *path) {
@@ -135,11 +134,16 @@ static int verified(const uint8_t *digest) {
 
 uint8_t bb_unpack(const char *url,const char *dest,const uint8_t *digest,size_t len) {
     if(len!=64)return 0;
-    if(!data)data=malloc(LIMIT);
+    if(!data)data=malloc(LIMIT+1);
     if(!data)return 0;
     const char *home=getenv("HOME");
     char cache[PATH_MAX]={0}, hex[129];
-    for(int i=0;i<64;i++)sprintf(hex+i*2,"%02x",digest[i]);
+    static const char digits[]="0123456789abcdef";
+    for(int i=0;i<64;i++){
+        hex[2*i]=digits[digest[i]>>4];
+        hex[2*i+1]=digits[digest[i]&15];
+    }
+    hex[128]=0;
     if(home && *home=='/' && snprintf(cache,sizeof cache,"%s/Library/Caches/bbun/%s",home,hex)<sizeof cache){
         FILE *f=fopen(cache,"rb");
         if(f){
@@ -176,9 +180,11 @@ void bb_cleanup(void) {
 }
 
 // Publish only after every tarball has been checked and staged.
-uint8_t bb_commit(uint8_t manifest) {
-    const char *paths[]={"node_modules","bbun.lock","package.json"};
-    int exists[3]={0}, n=manifest?3:2, i=0;
+uint8_t bb_commit(uint8_t manifest,uint8_t lock_changed) {
+    const char *paths[3]={"node_modules"};
+    int exists[3]={0}, n=1, i=0;
+    if(lock_changed)paths[n++]="bbun.lock";
+    if(manifest)paths[n++]="package.json";
     struct stat st;
     for(;i<n;i++){
         char src[128];
