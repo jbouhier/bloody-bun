@@ -40,7 +40,7 @@ jobs:
           blood test
           blood check
           blood lint
-          blood build -o bbun
+          bash tools/build.sh
           bun test bench/cli.test.ts bench/packages.test.ts
           ./bbun test bench/fixtures/check.cjs
           bash -n site/public/install
@@ -83,4 +83,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "bun-blood $GITHUB_REF_NAME" --notes "bbun is an experimental JavaScript and TypeScript CLI for macOS on Apple Silicon. Unsigned build. See the compatibility table in docs/runtime.md." bbun-macos-arm64.tar.gz SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "bun-blood $GITHUB_REF_NAME" --notes "bbun is an experimental JavaScript and TypeScript CLI for macOS on Apple Silicon. Ad hoc signed build. See the compatibility table in docs/runtime.md." bbun-macos-arm64.tar.gz SHA256SUMS.txt

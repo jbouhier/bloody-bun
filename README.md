@@ -10,7 +10,7 @@
 
 ## Install bbun
 
-Use macOS 15+ and an authenticated GitHub CLI with access to this repository. The [installer](site/public/install) checks the release archive against its SHA-256 checksum and installs the unsigned binary in `~/.local/bin`.
+Use macOS 15+ and an authenticated GitHub CLI with access to this repository. The [installer](site/public/install) checks the release archive against its SHA-256 checksum and installs the ad hoc signed binary in `~/.local/bin`.
 
 ```sh
 gh api repos/jbouhier/bun-blood/contents/site/public/install -H 'Accept: application/vnd.github.raw+json' | bash
@@ -79,7 +79,7 @@ blood pkg fetch
 blood test
 blood check
 blood lint
-blood build -o bbun
+bash tools/build.sh
 bun test bench/cli.test.ts bench/packages.test.ts
 cd site
 bun install --frozen-lockfile

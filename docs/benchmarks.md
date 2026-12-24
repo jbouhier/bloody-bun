@@ -5,7 +5,7 @@ From the repository root with Blood 0.0.22 and Bun installed, run
 ```sh
 (cd native && bun install --ignore-scripts --frozen-lockfile)
 blood pkg fetch
-blood build -o bbun
+bash tools/build.sh
 bun bench/run.ts
 bun bench/packages.ts
 cd site

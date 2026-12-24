@@ -25,7 +25,7 @@ bbun --version
 bbun -p '6 * 7'
 ```
 
-Expect `42`. The installer verifies the SHA-256 checksum and places the unsigned executable in `~/.local/bin`. Use an absolute `BBUN_BIN_DIR` for an alternate destination. If access fails, identify the missing repository permission or authentication. Keep tokens out of command arguments and logs.
+Expect `42`. The installer verifies the SHA-256 checksum and places the ad hoc signed executable in `~/.local/bin`. Use an absolute `BBUN_BIN_DIR` for an alternate destination. If access fails, identify the missing repository permission or authentication. Keep tokens out of command arguments and logs.
 
 ## Run a project
 
@@ -41,4 +41,4 @@ Run trusted code only. The runtime has filesystem access. TypeScript uses type e
 
 ## Change the runtime
 
-In the bun-blood checkout, read [runtime coverage](https://github.com/jbouhier/bun-blood/blob/main/docs/runtime.md) and the Blood skill from anomalyco/blood. Run `(cd native && bun install --ignore-scripts --frozen-lockfile)` and `blood pkg fetch`. Use Blood 0.0.22. Run `blood test` during development, then `blood check`, `blood lint` and `blood build -o bbun`. Run `bun test bench/cli.test.ts bench/packages.test.ts` against the build. The package tests use an ephemeral loopback registry.
+In the bun-blood checkout, read [runtime coverage](https://github.com/jbouhier/bun-blood/blob/main/docs/runtime.md) and the Blood skill from anomalyco/blood. Run `(cd native && bun install --ignore-scripts --frozen-lockfile)` and `blood pkg fetch`. Use Blood 0.0.22. Run `blood test` during development, then `blood check`, `blood lint` and `bash tools/build.sh`. Run `bun test bench/cli.test.ts bench/packages.test.ts` against the build. The package tests use an ephemeral loopback registry.

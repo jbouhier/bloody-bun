@@ -111,6 +111,8 @@ static JSValueRef eval(JSContextRef ctx, const char *code, const char *name, JSV
 
 uint8_t bb_run(const char *init, const char *src, const char *name, uint8_t print) {
     start = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    // Favor the smaller VM profile for short-lived CLI jobs. Preserve explicit overrides.
+    setenv("JSC_forceMiniVMMode", "true", 0);
     JSGlobalContextRef ctx = JSGlobalContextCreate(NULL);
     bind_fn(ctx, "__out", log_line);
     err_fn = bind_fn(ctx, "__err", log_line);

@@ -44,7 +44,7 @@ fn bootstrap(args: Vec<str>) -> str {
     };
     globalThis.process = {argv: $argv, exitCode: 0};
     globalThis.Bun = {
-      argv: process.argv, version: '0.3.1',
+      argv: process.argv, version: '0.3.2',
       escapeHTML: value => __escape(String(value)),
       nanoseconds: __now,
       sleepSync(ms) {
@@ -168,7 +168,7 @@ fn cli(args: Vec<str>) -> u8 needs { http.Client, Registry, Syntax, Engine, std.
     let cmd = args.get_cloned(0) ?? "--help"
     if cmd == "install" || cmd == "add" || cmd == "remove" || cmd == "update" { return manage(args)? }
     if cmd == "--version" || cmd == "-v" {
-        std.sys.Stdio.write_out("0.3.1\n")?
+        std.sys.Stdio.write_out("0.3.2\n")?
         return 0
     }
     if cmd == "--help" || cmd == "-h" {
