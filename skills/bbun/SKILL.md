@@ -35,7 +35,7 @@ Use the directory containing package.json. Check its scripts and lockfiles befor
 - `bbun add is-odd` saves a caret range. `bbun add is-odd@3.0.1` pins the version. `bbun add -D @types/estree` adds a dev dependency.
 - `bbun update is-odd` resolves the named direct dependency within its range. `bbun update` refreshes the graph. Exact pins stay pinned.
 - `bbun remove is-odd` prunes unused packages. Review package.json and bbun.lock together.
-- `bbun run src/main.ts` executes a file. `bbun test test/example.ts` runs one file using the supported bun:test subset.
+- `bbun run src/main.ts` executes a file. `bbun test test/example.ts` runs one file using the supported bun:test subset. On v0.5.0 and newer, use `bbun test` for discovery or pass directories. Import test helpers from `bun:test`. JSX and TSX use the classic factory and require React in scope.
 
 With v0.4.0 or newer, use `Bun.serve({port: 0, fetch})` for local HTTP tests. Read `server.url` as a string and call `server.stop()` in cleanup. Use text or JSON bodies.
 

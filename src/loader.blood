@@ -30,6 +30,7 @@ fn read_module(base: str) -> Vec<str> needs { std.sys.Fs, Syntax } {
 
 fn read_request(request: str, parent: str, mode: u8) -> str needs { std.sys.Fs, Syntax } {
     if request.contains("\0") { return "null" }
+    if mode == 9 { return std.json.encode(test_api()) }
     if mode == 1 { return std.json.encode(std.sys.Fs.exists(request) ?? false) }
     if mode == 4 { return std.json.encode(std.path.normalize(std.path.join(std.sys.Fs.resolve(".") ?? ".",request))) }
     if mode == 5 { return std.json.encode(path_normalize(request)) }

@@ -49,7 +49,7 @@ fn bootstrap(args: Vec<str>) -> str {
     };
     globalThis.process = {argv: $argv, exitCode: 0};
     globalThis.Bun = {
-      argv: process.argv, version: '0.4.0',
+      argv: process.argv, version: '0.5.0',
       escapeHTML: value => __escape(String(value)),
       nanoseconds: __now,
       sleepSync(ms) {
@@ -75,34 +75,9 @@ fn bootstrap(args: Vec<str>) -> str {
     };
     {
     ${builtins()}
-    const cases = [];
-    const suite = {
-      test(name, fn) { cases.push([name,fn]); },
-      expect(actual) {
-        return {
-          toBe(value) {
-            if (!Object.is(actual,value)) throw Error('Expected '+value+', got '+actual);
-          },
-          toContain(value) {
-            if (!actual.includes(value)) throw Error('Missing '+value);
-          },
-          toThrow() {
-            try { actual(); } catch { return; }
-            throw Error('Expected an exception');
-          }
-        };
-      }
-    };
-    globalThis.__runTests = async () => {
-      process.exitCode=1;
-      let failed=false;
-      if (!cases.length) { console.error('No tests'); return; }
-      for (const [name,fn] of cases) {
-        try { await fn(); console.log('pass',name); }
-        catch (e) { console.error('fail',name,e); failed=true; }
-      }
-      process.exitCode=failed?1:0;
-    };
+    let suite;
+    const tests=()=>suite??=Function(__load('','',9))();
+    globalThis.__runTests=()=>tests().run();
     const cache = new Map();
     function executeModule(path,code,main=false) {
       if (cache.has(path)) return cache.get(path).exports;
@@ -110,7 +85,7 @@ fn bootstrap(args: Vec<str>) -> str {
       cache.set(path, mod);
       const scope = Object.create(null);
       function load(request,mode=2) {
-        if (request === 'bun:test') return suite;
+        if (request === 'bun:test') return tests();
         if (core.has(request)) return core.get(request);
         const [file, source] = __load(String(request),path,mode);
         if (!file) throw Error('Cannot resolve '+request+' from '+path);
@@ -160,7 +135,7 @@ fn bootstrap(args: Vec<str>) -> str {
     }
     globalThis.__entry=code=>executeModule(paths.resolve(process.argv[1]),code,true);
     globalThis.require=request=>{
-      if(request==='bun:test') return suite;
+      if(request==='bun:test') return tests();
       if(core.has(request))return core.get(request);
       const [path,code]=__load(String(request),process.argv[1],2);
       if(!path) throw Error('Cannot resolve '+request);
@@ -180,16 +155,17 @@ fn cli(args: Vec<str>) -> u8 needs { http.Client, Registry, Syntax, Engine, std.
     let cmd = args.get_cloned(0) ?? "--help"
     if cmd == "install" || cmd == "add" || cmd == "remove" || cmd == "update" { return manage(args)? }
     if cmd == "--version" || cmd == "-v" {
-        std.sys.Stdio.write_out("0.4.0\n")?
+        std.sys.Stdio.write_out("0.5.0\n")?
         return 0
     }
     if cmd == "--help" || cmd == "-h" {
-        std.sys.Stdio.write_out("bbun [run|test] file.js|file.ts [args...] | -e code | -p code\nbbun install | add [-D] name[@range] | remove name | update [name]\n")?
+        std.sys.Stdio.write_out("bbun [run] file.js|file.ts [args...] | -e code | -p code\nbbun test [file or directory ...]\nbbun install | add [-D] name[@range] | remove name | update [name]\n")?
         return 0
     }
+    if cmd == "test" { return run_tests(args)? }
     let print = cmd == "-p" || cmd == "--print"
     let inline_code = print || cmd == "-e" || cmd == "--eval"
-    let index: u64 = if inline_code || cmd == "run" || cmd == "test" { 1 } else { 0 }
+    let index: u64 = if inline_code || cmd == "run" { 1 } else { 0 }
     if args.len() <= index {
         std.sys.Stdio.eprintln("Missing script or expression")
         return 2
@@ -200,7 +176,6 @@ fn cli(args: Vec<str>) -> u8 needs { http.Client, Registry, Syntax, Engine, std.
         let compiled = transform(code, name)
         code = "__entry(${std.json.encode(compiled)});"
     }
-    if cmd == "test" { code.push("\n;Promise.resolve(globalThis.__pending).then(__runTests,()=>{process.exitCode=1});") }
     let argv: Vec<str> = ["bbun", name.clone()]
     for i in (index + 1)..args.len() { argv.push(args[i].clone()) }
     execute(code, name, argv, if print { 1 } else { 0 })?

@@ -47,7 +47,7 @@ CALLBACK(load) {
     }
     double mode = JSValueToNumber(ctx, args[2], error);
     JSStringRef json = (JSStringRef)bb_load(words[0], lengths[0], words[1], lengths[1],
-                                           mode >= 0 && mode <= 8 ? (uint8_t)mode : 0);
+                                           mode >= 0 && mode <= 9 ? (uint8_t)mode : 0);
     free(words[0]);
     free(words[1]);
     if (!json) return JSValueMakeNull(ctx);

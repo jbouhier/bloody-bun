@@ -1,0 +1,170 @@
+namespace bbun
+
+fn is_test_file(name: str) -> bool {
+    let ext = std.path.extension(name) ?? ""
+    let extensions: Vec<str> = ["js","jsx","mjs","cjs","ts","tsx","mts","cts"]
+    if !extensions.contains(ext) { return false }
+    let stem = name[0..name.len()-ext.len()-1]
+    stem.ends_with(".test") || stem.ends_with(".spec") || stem.ends_with("_test") || stem.ends_with("_spec")
+}
+
+fn collect_tests(root: str, mut files: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dirs: Vec<str> = [root.clone()]
+    while !dirs.is_empty() {
+        let dir = dirs.pop() ?? "."
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.starts_with(".") || entry.name=="node_modules" { continue }
+            let path = std.path.join(dir,entry.name)
+            if entry.kind is .Dir { dirs.push(move path) }
+            else if entry.kind is .File && is_test_file(entry.name) { files.push(move path) }
+        }
+    }
+}
+
+// A fresh JS global and module cache per file prevents test registrations,
+// environment overrides and timers from leaking into the next file.
+fn run_tests(args: Vec<str>) -> u8 needs { Engine, Syntax, std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed } {
+    let files: Vec<str> = []
+    if args.len()==1 { collect_tests(".",mut files)? }
+    for i in 1..args.len() {
+        let path = std.path.normalize(args[i])
+        if (std.sys.Fs.stat(path)?).kind is .Dir { collect_tests(path,mut files)? }
+        else { files.push(path.clone()) }
+    }
+    if files.is_empty() {
+        std.sys.Stdio.eprintln("No test files found")
+        return 1
+    }
+    files.sort()
+    let status = 0u8
+    let previous = ""
+    for file in files {
+        let path = std.path.normalize(file)
+        if path==previous { continue }
+        previous = path.clone()
+        let source = std.sys.Fs.read_text(path)?
+        let code = std.json.encode(transform(source,path))
+        let script = "__entry($code);\nPromise.resolve(globalThis.__pending).then(__runTests,()=>{process.exitCode=1});"
+        if files.len()>1 { std.sys.Stdio.eprintln(path) }
+        if execute(script,path,["bbun",path.clone()],0)? != 0 { status=1 }
+    }
+    status
+}
+
+test "test discovery filters helpers and dependency trees" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("src/node_modules/foo")?
+        std.sys.write_text("src/node_modules/foo/x.test.js","")?
+        std.sys.write_text("src/x.spec.tsx","")?
+        std.sys.write_text("src/helper.ts","")?
+        let files: Vec<str> = []
+        collect_tests("src",mut files)?
+        assert files == ["src/x.spec.tsx"]
+    }
+}
+
+// Return the runner only when a module imports bun:test.
+fn test_api() -> str {
+    """
+    const group=(label,skip=false)=>({label,skip,entries:[],beforeEach:[],afterEach:[],beforeAll:[],afterAll:[]});
+    const root=group('');
+    let current=root, focused=false, count=0, failed=0;
+    function describe(name,fn,skip=false){
+      const parent=current;
+      current=group(String(name),skip||parent.skip);
+      parent.entries.push(current);
+      try {fn()}finally{current=parent}
+    }
+    describe.skip=(name,fn)=>describe(name,fn,true);
+    function register(name,fn,skip,only){
+      if(!skip && typeof fn!=='function')throw TypeError('Expected test callback');
+      if(only&&!current.skip)focused=true;
+      current.entries.push({name:String(name),fn,skip,only});
+      count++;
+    }
+    function test(name,fn){register(name,fn,false,false)}
+    test.skip=(name,fn)=>register(name,fn,true,false);
+    test.todo=name=>register(name,null,true,false);
+    test.only=(name,fn)=>register(name,fn,false,true);
+    function equal(a,b,seen=new Map()){
+      if(Object.is(a,b))return true;
+      if(!a||!b||typeof a!=='object'||typeof b!=='object')return false;
+      if(seen.has(a))return seen.get(a)===b;
+      seen.set(a,b);
+      if(a instanceof Date || b instanceof Date)return a instanceof Date && b instanceof Date && +a===+b;
+      if(a instanceof RegExp || b instanceof RegExp)return a instanceof RegExp && b instanceof RegExp && String(a)===String(b);
+      if(Array.isArray(a)!==Array.isArray(b)||Array.isArray(a)&&a.length!==b.length)return false;
+      if(!Array.isArray(a)&&(Object.prototype.toString.call(a)!=='[object Object]'||Object.prototype.toString.call(b)!=='[object Object]'))return false;
+      const keys=Object.keys(a);
+      return keys.length===Object.keys(b).length && keys.every(k=>Object.hasOwn(b,k)&&equal(a[k],b[k],seen));
+    }
+    function expect(actual,neg=false) {
+      function check(pass,name,value){
+        if(!!pass===neg)throw Error('Expected '+String(actual)+(neg?' not ':' ')+name+' '+String(value));
+      }
+      return {
+        get not(){return expect(actual,!neg)},
+        toBe:v=>check(Object.is(actual,v),'toBe',v),
+        toEqual:v=>check(equal(actual,v),'toEqual',v),
+        toContain:v=>check(actual.includes(v),'toContain',v),
+        toHaveLength:v=>check(actual.length===v,'toHaveLength',v),
+        toBeDefined:()=>check(actual!==undefined,'toBeDefined',''),
+        toBeUndefined:()=>check(actual===undefined,'toBeUndefined',''),
+        toBeNull:()=>check(actual===null,'toBeNull',''),
+        toBeTruthy:()=>check(actual,'toBeTruthy',''),
+        toBeFalsy:()=>check(!actual,'toBeFalsy',''),
+        toBeGreaterThan:v=>check(actual>v,'toBeGreaterThan',v),
+        toBeLessThan:v=>check(actual<v,'toBeLessThan',v),
+        toBeInstanceOf:v=>check(actual instanceof v,'toBeInstanceOf',v),
+        toMatch:v=>check(typeof v==='string'?actual.includes(v):v.test(actual),'toMatch',v),
+        toThrow(v){
+          if(typeof actual!=='function')throw TypeError('Expected a function');
+          let ok=false;
+          try{actual()}catch(e){
+            const msg=String(e?.message??e);
+            ok=v===undefined || (typeof v==='function'?e instanceof v:v instanceof RegExp?v.test(msg):msg.includes(String(v)));
+          }
+          check(ok,'toThrow',v);
+        }
+      };
+    }
+    const selected=e=>!e.skip && (e.entries?e.entries.some(selected):!focused||e.only);
+    async function hooks(list){for(const fn of list)await fn()}
+    async function run(g,parents){
+      if(!selected(g))return;
+      const stack=[...parents,g];
+      const label=stack.map(s=>s.label).filter(Boolean).join(' > ');
+      try{
+        await hooks(g.beforeAll);
+        for(const entry of g.entries){
+          if(!selected(entry))continue;
+          if(entry.entries){await run(entry,stack);continue}
+          const name=label?label+' > '+entry.name:entry.name;
+          const errors=[];
+          try{
+            for(const s of stack)await hooks(s.beforeEach);
+            await entry.fn();
+          }catch(e){errors.push(e)}
+          for(const s of [...stack].reverse()){
+            for(const fn of s.afterEach)try{await fn()}catch(e){errors.push(e)}
+          }
+          if(errors.length){failed++;console.error('fail',name,...errors)}
+          else console.log('pass',name);
+        }
+      }catch(e){failed++;console.error('fail beforeAll',label,e)}
+      finally{
+        for(const fn of g.afterAll)try{await fn()}catch(e){failed++;console.error('fail afterAll',label,e)}
+      }
+    }
+    const api={test,it:test,describe,expect};
+    for(const key of ['beforeEach','afterEach','beforeAll','afterAll'])api[key]=fn=>{current[key].push(fn)};
+    api.run=async ()=>{
+      process.exitCode=1;
+      if(!count){console.error('No tests');return}
+      await run(root,[]);
+      process.exitCode=failed?1:0;
+    };
+    return api;
+    """
+}

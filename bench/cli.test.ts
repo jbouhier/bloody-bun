@@ -45,7 +45,7 @@ test("unsettled entry fails",()=>expect(run("-e","await new Promise(()=>{})").ex
 
 import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
-import {join} from "node:path";
+import {join,resolve} from "node:path";
 
 test("resolve scoped installed packages through exports",()=>{
   const root=mkdtempSync(join(tmpdir(),"bb-modules-"));
@@ -168,4 +168,50 @@ test("TSX and JSX compose local components, fragments, spreads and nested expres
       ]
     }]
   });
+});
+
+test("test discovery isolates suites and continues after a failure",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"bbun-tests-"));
+  try{
+    mkdirSync(join(dir,"nested"));
+    mkdirSync(join(dir,"node_modules"));
+    writeFileSync(join(dir,"node_modules","ignored.test.js"),"throw Error('unexpected')");
+    writeFileSync(join(dir,"helper.js"),"throw Error('unexpected')");
+    writeFileSync(join(dir,"a.test.ts"),`
+      import {describe,it,test,expect,beforeAll,afterAll,beforeEach,afterEach} from "bun:test";
+      globalThis.suiteMarker=true;
+      const calls: string[]=[];
+      beforeAll(()=>calls.push("start"));
+      beforeEach(()=>calls.push("before"));
+      afterEach(()=>calls.push("after"));
+      afterAll(()=>console.log(calls.join(",")));
+      describe("group",()=>{
+        beforeEach(async()=>{await Bun.sleep(1);calls.push("inner")});
+        afterEach(()=>calls.push("done"));
+        test.skip("unused",()=>{throw Error("unexpected")});
+        it("first",()=>{
+          expect({value:[1,2]}).toEqual({value:[1,2]});
+          expect("text").not.toMatch(/absent/);
+          expect(()=>{throw TypeError("oops")}).toThrow(TypeError);
+          calls.push("one");
+        });
+        test("second",()=>expect(1).toBe(2));
+      });
+    `);
+    writeFileSync(join(dir,"nested","b_spec.cjs"),`
+      const {test,expect}=require("bun:test");
+      test("ignored",()=>{throw Error("unexpected")});
+      test.only("independent",()=>expect(globalThis.suiteMarker).toBeUndefined());
+    `);
+    const p=Bun.spawnSync([resolve("bbun"),"test"],{cwd:dir});
+    expect(p.exitCode).toBe(1);
+    expect(p.stdout.toString()).toContain("pass group > first");
+    expect(p.stdout.toString()).toContain("start,before,inner,one,done,after,before,inner,done,after");
+    expect(p.stdout.toString()).toContain("pass independent");
+    expect(p.stderr.toString()).toContain("fail group > second");
+    expect(p.stderr.toString()).not.toContain("unexpected");
+    const q=run("test",join(dir,"nested"),join(dir,"nested","b_spec.cjs"));
+    expect(q.exitCode).toBe(0);
+    expect(q.stdout.toString()).toBe("pass independent\n");
+  }finally{rmSync(dir,{recursive:true,force:true})}
 });

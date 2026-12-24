@@ -27,6 +27,13 @@ bbun -p '6 * 7'
 
 Try the [TypeScript example](bench/fixtures/typescript.ts) and [test suite](bench/fixtures/suite.ts) included in the repository and release archive.
 
+With v0.5.0 or newer, `bbun test` discovers suites recursively. Pass a directory or a list of files to narrow the run. The [TSX example](bench/fixtures/view-test.tsx) uses a local JSX factory and runs without installing dependencies.
+
+```sh
+bbun bench/fixtures/view-test.tsx
+bbun test bench/fixtures/check.cjs bench/fixtures/suite.ts
+```
+
 ![bbun running a TypeScript module, passing a test and evaluating an expression](docs/assets/terminal.png)
 
 ## Serve HTTP locally

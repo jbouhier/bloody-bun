@@ -1,6 +1,6 @@
 # Runtime coverage
 
-bun-blood 0.4.0 targets macOS 15+ on Apple Silicon. Run trusted scripts only. Scripts can read files accessible to the current user. The runtime has no sandbox.
+bun-blood 0.5.0 targets macOS 15+ on Apple Silicon. Run trusted scripts only. Scripts can read files accessible to the current user. The runtime has no sandbox.
 
 Build with `bash tools/build.sh` to match the release. The script builds the Blood executable and applies an ad hoc macOS signature with the JIT entitlement. Apple has not notarized this build. JavaScriptCore uses its small VM profile by default to reduce startup overhead. For long-running scripts, compare with `JSC_forceMiniVMMode=false bbun app.js`. The option is specific to the system JavaScriptCore version. macOS policies may restrict JIT execution.
 
@@ -9,12 +9,12 @@ Build with `bash tools/build.sh` to match the release. The script builds the Blo
 | `bbun run file.js arg` | Execute a module or script. The `run` keyword is optional. |
 | `-e`, `--eval` | Evaluate JavaScript |
 | `-p`, `--print` | Print the completion value using JavaScript string conversion |
-| `test file.cjs` | One JS or TS file. Use `require("bun:test")`, `test`, `expect`, `toBe`, `toContain`, `toThrow`. Runs sequentially. |
+| `bbun test [paths...]` | Discover and run JS, TS, JSX and TSX suites. Each file uses a fresh JavaScript context. |
 | `import` and `export` | Local default, named, namespace and side-effect imports, re-exports, dynamic import, entry-level await and import.meta.main/path/dir/file/dirname/filename/url |
-| JSX and TSX on main | Classic React.createElement and React.Fragment lowering, component members, spread props, text, nested expressions and comments. Bring a React binding in every JSX module. |
+| JSX and TSX | Classic React.createElement and React.Fragment lowering, component members, spread props, text, nested expressions and comments. Bring a React binding in every JSX module. |
 | TypeScript | .ts, .mts and .cts files with erasable syntax, including interfaces, generic arguments, annotations, type-only imports, as and satisfies |
 | `require` | Local relative or absolute paths with JS, TS and JSON extension lookup. Per-process exports cache. |
-| Node built-ins on main | POSIX path and path/posix, process.cwd(), process.env property reads and local overrides, fs.existsSync, UTF-8 fs.readFileSync and fs/promises.readFile, timers and timers/promises.setTimeout. Both bare and node: names work. |
+| Node built-ins | POSIX path and path/posix, process.cwd(), process.env property reads and local overrides, fs.existsSync, UTF-8 fs.readFileSync and fs/promises.readFile, timers and timers/promises.setTimeout. Both bare and node: names work. |
 | Installed dependencies | Scoped and plain packages, main/module fields, exact exports and import/require/default targets |
 | `Bun.file(path)` | Promise-based text(), json() and exists() with synchronous underlying I/O |
 | `Bun.escapeHTML` | Escape five HTML characters and preserve UTF-16 code units |
@@ -25,6 +25,12 @@ Build with `bash tools/build.sh` to match the release. The script builds the Blo
 | `Bun.argv`, `process.argv` | Synthetic binary name, input path or [eval], then user arguments |
 | `console.log`, `console.error` | Space-separated string conversion |
 | `process.exitCode` | Integer exit codes from 0 to 255 |
+
+## Tests
+
+Run `bbun test` in the project root for recursive discovery. Pass directories or explicit filenames to narrow the run. Discovered names end in `.test`, `.spec`, `_test` or `_spec` before a supported extension. The runner skips hidden entries, symlinks and node_modules during discovery. It processes files in sorted order, runs cases sequentially and returns failure if a suite fails.
+
+Import `test`, `it`, `describe`, `expect`, `beforeAll`, `beforeEach`, `afterEach` and `afterAll` from `bun:test`. Async hooks and tests can await timers and fetch. Selection supports `test.only` per file, `test.skip`, `test.todo` and `describe.skip`. Matchers include `.not`, `toBe`, `toEqual` for arrays and plain objects, `toContain`, `toHaveLength`, `toMatch`, `toThrow`, truthiness, null, undefined, instance and numeric comparisons. Snapshots, mocks, test timeouts and concurrent tests remain open.
 
 ## HTTP
 
