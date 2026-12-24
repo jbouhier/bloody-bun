@@ -72,6 +72,7 @@ CALLBACK(escape) {
     if (!s) return JSValueMakeUndefined(ctx);
     JSStringRef result = (JSStringRef)bb_escape(JSStringGetCharactersPtr(s), JSStringGetLength(s));
     JSStringRelease(s);
+    if (!result) return args[0];
     JSValueRef value = JSValueMakeString(ctx, result);
     JSStringRelease(result);
     return value;

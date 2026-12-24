@@ -73,3 +73,14 @@ test("bbun executable name",()=>{
   expect(run("--help").stdout.toString()).toStartWith("bbun ");
   expect(run("-p","Bun.argv[0]").stdout.toString()).toBe("bbun\n");
 });
+
+test("escapeHTML preserves UTF-16 and coerces values before the unchanged-string path",()=>{
+  const p=run("-e",String.raw`
+    const text = "a\0\ud800🙂".repeat(1024);
+    if (Bun.escapeHTML(text) !== text) throw Error("text changed");
+    if (Bun.escapeHTML(42) !== "42") throw Error("coercion");
+    if (Bun.escapeHTML(text+"<&") !== text+"&lt;&amp;") throw Error("suffix");
+  `);
+  expect(p.stderr.toString()).toBe("");
+  expect(p.exitCode).toBe(0);
+});
