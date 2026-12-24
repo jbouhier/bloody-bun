@@ -1,6 +1,6 @@
 # Runtime coverage
 
-bun-blood 0.2.1 targets macOS 15+ on Apple Silicon. Run trusted scripts only. Scripts can read files accessible to the current user. The runtime has no sandbox.
+bun-blood 0.3.0 targets macOS 15+ on Apple Silicon. Run trusted scripts only. Scripts can read files accessible to the current user. The runtime has no sandbox.
 
 | Entry point | Supported behavior |
 | --- | --- |
@@ -27,12 +27,33 @@ TypeScript support is transpile-only. Type checking, enums, parameter properties
 
 JavaScriptCore drains microtasks. There is no server event loop, network stack, timer queue or general unhandled rejection reporter. The test command accepts immediately settling promises. File errors are generic and script sources must be UTF-8 without embedded NUL bytes.
 
-The package manager, bundler, JSX transpiler, watcher, full test runner and most Bun APIs remain open.
+The bundler, JSX transpiler, watcher, full test runner and most Bun APIs remain open.
+
+## Package manager
+
+Run commands in the folder containing package.json. Use the v0.3.0 release or newer. The project uses the public npm registry by default.
+
+| Command | Behavior |
+| --- | --- |
+| `bbun install` | Restore dependencies and devDependencies. Reuse locked versions whose requested ranges match. |
+| `bbun add foo bar@1.2.3` | Resolve foo using the latest tag, save a caret range and pin bar. Creates a manifest when missing. |
+| `bbun add -D @scope/tool` | Add a development dependency. |
+| `bbun update [name ...]` | Refresh all versions or named direct dependencies within the declared ranges. Exact versions stay pinned. |
+| `bbun remove foo bar` | Edit the manifest and prune unreachable packages. |
+
+Commit package.json and bbun.lock. The lock records requested ranges, resolved versions, dependencies, URLs and SHA-512 integrity. Changing the registry requires resolving fresh pins. Set BBUN_REGISTRY to an HTTPS origin without a trailing slash. The integration suite uses an HTTP loopback registry.
+
+Each command builds a new tree in .bbun-stage. Verified archives are cached under ~/Library/Caches/bbun. On success the CLI replaces the managed node_modules tree, including any manual changes inside it. It moves an existing unmanaged tree into .bbun-backup-* and prints the backup location. On an interrupted install inspect .bbun-stage before recovery. An active project lock prevents simultaneous installs.
+
+The resolver supports registry tags, exact versions, common caret, tilde and wildcard ranges, comparator lists and unions. It hoists packages and nests conflicting versions. Its semantics differ from npm on some ranges and cycles. Lifecycle scripts stay disabled. Peer and optional dependency resolution, git and local dependencies, workspaces, package binary links, private registry credentials and npm aliases are outside this release.
+
+Archives must use SHA-512, originate from the configured registry and contain ordinary files under one root. Downloads are capped at 64 MiB and unpacked contents at 256 MiB per archive.
 
 ## Implementation
 
 - [Blood CLI and injected JavaScript globals](../src/main.blood) parse arguments, serialize argv as JSON, register tests, handle errors and escape HTML.
 - [Module transforms](../src/modules.blood) and [type erasure](../src/typescript.blood) consume a preorder syntax tree from the [parser adapter](../src/parser.c). Install grammar sources with `cd native && bun install --ignore-scripts --frozen-lockfile` before building.
+- [Install graph](../src/install.blood), [version selection](../src/npm.blood) and [native archive handling](../src/registry.c) use the Blood semver library, macOS libcurl, CommonCrypto and libarchive.
 - [Package resolver](../src/packages.blood) reads package.json through Blood’s JSON cursor. It loads dependencies already present on disk.
 - [Blood loader](../src/loader.blood) resolves local paths and reads files through std.sys.Fs. Tests use an in-memory file system.
 - [Native bridge](../src/jsc.c) calls Apple's JavaScriptCore C API and connects callbacks, output and clocks. One global context runs per invocation. The bridge assumes one invocation per process.
@@ -44,4 +65,4 @@ The package manager, bundler, JSX transpiler, watcher, full test runner and most
 
 ## Releases
 
-GitHub Actions checks pull requests and pushes to main. To cut a release, align the package and CLI versions, commit and push, then push a matching tag such as `v0.2.1`. The workflow tests the tagged source on macOS, packages the unsigned arm64 executable and publishes a [GitHub release](https://github.com/jbouhier/bun-blood/releases/latest). Verify the downloaded archive with `shasum -a 256 -c SHA256SUMS.txt`.
+GitHub Actions checks pull requests and pushes to main. To cut a release, align the package and CLI versions, commit and push, then push a matching tag such as `v0.3.0`. The workflow tests the tagged source on macOS, packages the unsigned arm64 executable and publishes a [GitHub release](https://github.com/jbouhier/bun-blood/releases/latest). Verify the downloaded archive with `shasum -a 256 -c SHA256SUMS.txt`.

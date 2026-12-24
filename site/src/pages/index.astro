@@ -2,15 +2,31 @@
 import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
 import data from '../../public/results.json'
+import packages from '../../public/packages.json'
 const repo='https://github.com/jbouhier/bun-blood'
-const rows=data.results.map(({name,code,samples,expected,file})=>({
+const packageCases: Record<string,[string,string,string]> = {
+ install:['Fresh install','bbun install','Start with an empty cache and a manifest that requests one package with one dependency.'],
+ locked:['Cached restore','bbun install','Restore a missing node_modules tree with a populated cache and lockfile.'],
+ add:['Add','bbun add bbun-example-pkg','Add a package to an empty project and verify both installed versions.'],
+ remove:['Remove','bbun remove bbun-example-pkg','Remove the direct package and verify that its dependency was pruned.'],
+ update:['Update','bbun update bbun-example-pkg','Upgrade the installed version from 1.0.0 to 1.1.0 within a caret range.']
+}
+const workflows=[
+ ['INSTALL','bbun install','Restore dependencies from package.json and bbun.lock.'],
+ ['ADD','bbun add is-odd@3.0.1','Pin a version from npm and install its dependencies.'],
+ ['UPDATE','bbun update','Refresh packages within their declared version ranges.'],
+ ['REMOVE','bbun remove is-odd','Remove a direct dependency and prune unused packages.']
+]
+const groups=[data.results,packages.results.map(({cmd,samples})=>({
+ name:packageCases[cmd][0],code:packageCases[cmd][1],expected:packageCases[cmd][2],samples,file:undefined
+}))].map(entries=>entries.map(({name,code,samples,expected,file})=>({
   samples,file,peak:Math.max(...samples.flat()),
   name,code,expected,values:samples.map(s=>{
     const a=s.toSorted((x,y)=>x-y)
     return [(a[49]+a[50])/2,a[94],a.reduce((p,q)=>p+q)/a.length]
   })
-}))
-const max=Math.max(...rows.flatMap(r=>r.values.map(v=>v[0])))
+})))
+const maxima=groups.map(rows=>Math.max(...rows.flatMap(r=>r.values.map(v=>v[0]))))
 ---
 <!doctype html>
 <html lang="en">
@@ -43,21 +59,39 @@ const max=Math.max(...rows.flatMap(r=>r.values.map(v=>v[0])))
 <section id="install" class="guide">
 <aside><h2>Install bbun</h2><p>macOS 15+ · Apple Silicon</p></aside>
 <div>
+<div class="choices"><button aria-pressed="true" data-mode="agent">AGENT</button><button aria-pressed="false" data-mode="terminal">TERMINAL</button></div>
+<div id="agent">
+<div class="snippet"><code id="prompt">Set up bbun from https://github.com/jbouhier/bun-blood and read skills/bbun/SKILL.md. Verify the installed version and run a TypeScript smoke test.</code><button data-copy="prompt">copy</button></div>
+<a href={repo+'/blob/main/skills/bbun/SKILL.md'}>Read the agent skill ↗</a>
+</div>
+<div id="terminal" hidden>
 <p>Install the latest release into <code>~/.local/bin</code>. Private releases require GitHub CLI access to the repository.</p>
 <div class="snippet"><code id="installer">gh api repos/jbouhier/bun-blood/contents/site/public/install -H 'Accept: application/vnd.github.raw+json' | bash</code><button data-copy="installer">copy</button></div>
-<a href="/install" download>Read the installer ↓</a>
+<a href="/install" download>Read the installer ↓</a></div>
 </div>
 </section>
-<section id="bench">
+<section id="npm" class="guide">
+<aside><h2>npm packages</h2><p>One lockfile. Verified downloads.</p></aside>
+<div>
+<div class="choices">{workflows.map(([label],i)=><button data-operation={i} data-cmd={workflows[i][1]} data-detail={workflows[i][2]} aria-pressed={i===0}>{label}</button>)}</div>
+<div class="snippet"><code id="operation">{workflows[0][1]}</code><button data-copy="operation">copy</button></div>
+<p id="explain" aria-live="polite">{workflows[0][2]}</p>
+<a href={repo+'/blob/main/docs/runtime.md#package-manager'}>Package manager docs ↗</a>
+</div>
+</section>
+{groups.map((rows,g)=><section class="compare" id={g?'package-bench':'bench'}>
+{g?<aside><h2>Package timings</h2>
+<p><mark>{packages.runs} runs</mark> per command on the same {packages.cpu}. Lower is faster.</p>
+<a href="/packages.json" download>raw data ↓</a></aside>:
 <aside><h2>Benchmarks</h2>
 <p><mark>{data.runs} runs</mark> per runtime on an {data.cpu}. Lower is faster.</p>
-<a href="/results.json" download>raw data ↓</a></aside>
+<a href="/results.json" download>raw data ↓</a></aside>}
 <div class="results"><div class="head"><div class="tabs">{['MEDIAN','P95','MEAN'].map((label,i)=><button aria-pressed={i===0}>{label}</button>)}</div></div>
 
 <div class="legend"><span>bun-blood {data.versions[1]}</span><span>Bun {data.versions[0]}</span></div>
 {rows.map(row=><details>
 <summary><strong>{row.name}</strong><div class="bars">
-{[1,0].map(index=><div class="track"><div class="bar" style={'width:'+100*row.values[index][0]/max+'%'}></div>
+{[1,0].map(index=><div class="track"><div class="bar" style={'width:'+100*row.values[index][0]/maxima[g]+'%'}></div>
 <output data-values={JSON.stringify(row.values[index])} aria-label={index?'bun-blood':'Bun'}>{row.values[index][0].toFixed(2)} ms</output></div>)}
 </div></summary>
 <div class="run" data-samples={JSON.stringify(row.samples)}>
@@ -68,14 +102,25 @@ const max=Math.max(...rows.flatMap(r=>r.values.map(v=>v[0])))
 <div class="trace-label"><output></output><input aria-label="Run number" type="range" min="1" max="100" value="1"/></div>
 </div>
 {row.file && <a href={repo+'/blob/main/'+row.file}>{row.file} ↗</a>}
-<pre><code>{row.code}</code></pre><p>Both printed {row.expected.trim()}</p>
+<pre><code>{row.code}</code></pre><p>{g?'':'Both printed '}{row.expected.trim()}</p>
 </details>)}
-<p class="note">Each run starts a new process. ESM and TypeScript load files. Six scripts use <code>-e</code>. Times include startup, execution and exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every time. Expand any row to inspect all 100 pairs and the source.</p>
-<footer><a href={repo+'/blob/main/bench/run.ts'}>Runner ↗</a><time>{data.date.slice(0,10)}</time></footer></div>
-</section>
+{g?<p class="note">Both CLIs use an isolated local registry and fresh project directories. Setup runs outside the timer. Each run checks package versions or removal. These timings exclude internet latency.</p>:<p class="note">Each run starts a new process. ESM and TypeScript load files. Six scripts use <code>-e</code>. Times include startup, execution and exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every time. Expand any row to inspect all 100 pairs and the source.</p>}
+<footer><a href={repo+'/blob/main/bench/'+(g?'packages':'run')+'.ts'}>Runner ↗</a><time>{(g?packages:data).date.slice(0,10)}</time></footer></div>
+</section>)}
 </main>
 <script>
 import '../orbit'
+const modes=document.querySelectorAll<HTMLButtonElement>('[data-mode]')
+modes.forEach(b=>b.onclick=()=>modes.forEach(other=>{
+  other.setAttribute('aria-pressed',String(b===other))
+  document.getElementById(other.dataset.mode!)!.hidden=other!==b
+}))
+const tasks=document.querySelectorAll<HTMLButtonElement>('[data-operation]')
+tasks.forEach(b=>b.onclick=()=>{
+ tasks.forEach(other=>other.setAttribute('aria-pressed',String(b===other)))
+ document.getElementById('operation')!.innerText=b.dataset.cmd!
+ document.getElementById('explain')!.innerText=b.dataset.detail!
+})
 const installer=document.querySelector<HTMLElement>('#installer')!
 if(location.protocol==='https:' || ['127.0.0.1','localhost'].includes(location.hostname)){
   installer.innerText='curl -fsSL '+location.origin+'/install | bash'
@@ -108,7 +153,7 @@ document.addEventListener('click',e=>{
  audio.playbackRate=target.id==='mascot'?.78:target.id==='copy'?1.4:1.12
  audio.play().catch(()=>{})
 })
-const commands = [document.querySelector('#command')!.textContent!, 'bbun run bench/fixtures/typescript.ts', 'bbun bench/fixtures/esm.mjs','bbun test bench/fixtures/suite.ts']
+const commands = [document.querySelector('#command')!.textContent!, 'bbun run app.ts', 'bbun app.mjs','bbun test app.test.ts']
 const controls=document.querySelectorAll<HTMLButtonElement>('.commands button')
 const satellites=document.querySelectorAll<HTMLButtonElement>('.satellite')
 const copy=document.querySelector<HTMLButtonElement>('#copy')!
@@ -133,8 +178,9 @@ copy.onclick=async()=>{
   catch { window.getSelection()?.selectAllChildren(command); copy.innerText='selected' }
   setTimeout(()=>copy.innerText='copy',1800)
 }
-const outputs=[...document.querySelectorAll('output[data-values]')]
-const tabs=document.querySelectorAll<HTMLButtonElement>('.tabs button')
+document.querySelectorAll<HTMLElement>('.compare').forEach(section=>{
+const outputs=[...section.querySelectorAll('output[data-values]')]
+const tabs=section.querySelectorAll<HTMLButtonElement>('.tabs button')
 tabs.forEach((button,i)=>button.onclick=()=>{
   tabs.forEach(b=>b.setAttribute('aria-pressed',String(button===b)))
   const values=outputs.map(el=>JSON.parse(el.dataset.values!)[i])
@@ -143,15 +189,16 @@ tabs.forEach((button,i)=>button.onclick=()=>{
     ;(el.previousElementSibling as HTMLElement).style.width=values[j]*100/Math.max(...values)+'%'
   })
 })
+})
 const dialog=document.querySelector('dialog')!
 const video=document.querySelector('video')!
 document.querySelector('#watch')!.addEventListener('click',()=>{dialog.showModal();video.play()})
 dialog.onclose=()=>video.pause()
-const bench=document.querySelector('#bench')!
+
 const reveal=new IntersectionObserver(entries=>{
-  if(entries[0].isIntersecting){bench.classList.add('seen');reveal.disconnect()}
+  for(const e of entries)if(e.isIntersecting){e.target.classList.add('seen');reveal.unobserve(e.target)}
 })
-reveal.observe(bench)
+document.querySelectorAll('.compare').forEach(el=>reveal.observe(el))
 document.querySelectorAll<HTMLElement>('.run').forEach(el=>{
  const slider=el.querySelector('input')!
  const out=el.querySelector('output')!
@@ -189,14 +236,14 @@ h1 img{width:1.28em;margin-left:-.12em;mix-blend-mode:lighten}
 .hero p{margin:0 0 1.45em}.hero p a{color:inherit;text-decoration:underline;text-underline-offset:4px}
 mark{display:inline-block;position:relative;color:#100709;padding:0 .32em;font-weight:bold;line-height:1.37;background:#e92943;transform:rotate(-.55deg);clip-path:polygon(0 3%,22% 0,25% 3%,82% 0,100% 4%,99.5% 98%,60% 97%,58% 100%,3% 97%,0 100%)}
 mark:nth-of-type(2){transform:rotate(.55deg)}
-.warning,#bench p,time{color:var(--muted)}em{color:var(--red);font-style:normal}
+.warning,.compare p,time{color:var(--muted)}em{color:var(--red);font-style:normal}
 .commands,.tabs{gap:1.4em}
 [aria-pressed]{letter-spacing:.045em;color:var(--muted);border-bottom:1px solid #60585a;padding-bottom:.25em}
 [aria-pressed=true]{color:white;border-bottom:3px solid var(--red);transform:rotate(-.8deg)}
 .snippet{margin:1em 0;max-width:52em;background:#181516;padding:1.15em 1.45em;justify-content:space-between}
 code{font:inherit;overflow-wrap:anywhere}.snippet button{color:var(--muted)}
 dialog{border:none;background:none;width:min(920px,96vw);padding:0;text-align:right}dialog::backdrop{background:#000d}video{width:100%;display:block;margin-top:10px}
-#bench{display:grid;grid-template-columns:26% 1fr;gap:4%;padding:0 0 6em}
+.compare{display:grid;grid-template-columns:26% 1fr;gap:4%;padding:0 0 6em}
 h2{font:inherit;letter-spacing:.14em;margin:0}
 aside p{max-width:17em;margin:1em 0 2em}.results{min-width:0}
 .legend{margin:1.7em 0 1em;font-size:.9em;justify-content:flex-end}
@@ -211,7 +258,7 @@ strong{font-weight:400;font-size:.94em}strong:before{content:'+';color:var(--red
 output{position:absolute;right:-8em;font-size:.87em}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#201b1c;padding:1em;font-size:.9em}.note{margin-top:2em;font-size:.9em}
 footer{font-size:.9em;justify-content:space-between}
-@media(max-width:800px){header{padding:1.4em 5%}main{width:90%}.hero{padding:9vw 0 18vw}#bench{display:block}aside{margin-bottom:2em}aside p{max-width:none;margin:.6em 0}summary{grid-template-columns:auto;gap:.55em}.legend{justify-content:flex-start}.snippet{padding:1em;gap:.8em;font-size:.88em}nav{gap:1.2em}h1{font-size:11vw}.hero p{line-height:1.9}}
+@media(max-width:800px){header{padding:1.4em 5%}main{width:90%}.hero{padding:9vw 0 18vw}.compare{display:block}aside{margin-bottom:2em}aside p{max-width:none;margin:.6em 0}summary{grid-template-columns:auto;gap:.55em}.legend{justify-content:flex-start}.snippet{padding:1em;gap:.8em;font-size:.88em}nav{gap:1.2em}h1{font-size:11vw}.hero p{line-height:1.9}}
 header{margin:auto;max-width:1560px;width:92%;padding:24px 0;justify-content:space-between}
 .logo{display:flex;align-items:center;gap:.22em;font:28px/1 Anton;color:var(--red)}.logo img{width:1.28em;mix-blend-mode:lighten}
 #sound{display:flex;align-items:center;gap:7px;min-width:58px;border:0;transform:none;padding:0}
@@ -230,7 +277,7 @@ h1 mark{font-weight:400;line-height:1.07;padding:0 .09em .04em;transform:rotate(
 #mascot img{transform:translateY(var(--float,0px)) rotate(var(--tilt,0deg));width:100%;display:block;clip-path:polygon(0% 44%,13% 16%,66% 0%,65% 13%,89% 39%,100% 54%,100% 100%,0 100%)}
 .satellite{background:var(--ink);color:#e9e1db;border:1px solid #783440;padding:.18em .7em;min-width:3em;box-shadow:3px 3px 0 #51141e;transition:color .18s,background .18s}
 .satellite.active,.satellite:hover{color:var(--ink);background:var(--red);border-color:var(--red)}
-#bench{scroll-margin:3em}h2{font:400 clamp(29px,3vw,52px)/1.2 Anton;letter-spacing:0}
+.compare{scroll-margin:3em}h2{font:400 clamp(29px,3vw,52px)/1.2 Anton;letter-spacing:0}
 .traces{display:block;width:100%;height:100px;background:repeating-linear-gradient(#1f1b1c 0 1px,transparent 1px 25px)}
 .trace-label{display:flex;justify-content:space-between;align-items:center;gap:.5em;flex-wrap:wrap;color:var(--muted);font-size:.9em}
 .trace-label input{accent-color:var(--red);max-width:45%;flex:1}
@@ -256,5 +303,10 @@ h1 mark{font-weight:400;line-height:1.07;padding:0 .09em .04em;transform:rotate(
 .guide .snippet{max-width:100%}.guide code{min-width:0}
 @media(max-width:800px){.guide{display:block}.guide aside{margin-bottom:1em}}
 @media(max-width:440px){nav{gap:.7em;font-size:11px}.logo{font-size:18px}}
+.choices{display:flex;align-items:center;gap:1.35em;font-size:.95em;margin-bottom:1em}
+.guide .snippet{border-left:2px solid var(--red)}
+.guide .snippet button:hover{color:var(--red)}
+#prompt{color:#ffede9}
+@media(max-width:580px){.choices{font-size:.83em;gap:1em}.guide{padding-bottom:4em}}
 </style>
 </body></html>

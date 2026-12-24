@@ -6,6 +6,7 @@ From the repository root with Blood 0.0.22 and Bun installed, run
 (cd native && bun install --ignore-scripts --frozen-lockfile)
 blood build -o bbun
 bun bench/run.ts
+bun bench/packages.ts
 cd site
 bun install --frozen-lockfile
 bun run build
@@ -21,6 +22,20 @@ The harness spawns a fresh process per sample. Six cases pass JavaScript through
 Wall time covers process launch through exit and output capture. Median averages sorted samples 50 and 51. P95 uses sample 95. Mean includes every observation. The chart rescales to the largest value for each statistic.
 
 These results describe one machine under normal desktop load. OS caches can be warm. Bun ships a larger runtime and its own JavaScriptCore build. The experiment measures short CLI jobs. It cannot isolate language performance or predict server throughput.
+
+## Package operations
+
+[Runner](../bench/packages.ts) · [Local registry](../bench/registry.ts) · [Raw samples](../site/public/packages.json)
+
+Each sample creates a fresh project, home and cache. A loopback npm registry serves two generated tarballs, one direct dependency and one leaf. Both CLIs use the same registry and fixtures. There are 100 retained pairs per operation, five discarded warmup pairs and alternating execution order. Only the command is timed. Each sample checks the exit status, installed versions or removal before deleting the temporary project.
+
+- Fresh install starts with a manifest and empty cache.
+- Cached restore starts after an untimed install and removal of node_modules. The cache and lockfile remain.
+- Add starts with an empty project manifest.
+- Remove starts with an untimed install. Both packages must disappear.
+- Update starts with 1.0.0 installed. The fixture changes the range to ^1.0.0 and checks for 1.1.0.
+
+Results include process overhead and filesystem work. They exclude internet latency. Larger graphs and lifecycle scripts need separate measurements.
 
 ## Media and browser checks
 

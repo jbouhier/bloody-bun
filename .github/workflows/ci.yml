@@ -43,6 +43,7 @@ jobs:
           blood build -o bbun
           bun test bench/cli.test.ts bench/packages.test.ts
           ./bbun test bench/fixtures/check.cjs
+          bash -n site/public/install
       - name: Build benchmark site
         working-directory: site
         run: |
@@ -57,7 +58,7 @@ jobs:
           cp "$HOME/.blood/default/UNICODE-LICENSE.txt" .
           cp native/node_modules/tree-sitter/LICENSE TREE-SITTER-LICENSE
           cp native/node_modules/tree-sitter-typescript/LICENSE TYPESCRIPT-GRAMMAR-LICENSE
-          COPYFILE_DISABLE=1 tar -czf bbun-macos-arm64.tar.gz bbun README.md docs bench/fixtures TREE-SITTER-LICENSE TYPESCRIPT-GRAMMAR-LICENSE BLOOD-LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt
+          COPYFILE_DISABLE=1 tar -czf bbun-macos-arm64.tar.gz bbun README.md docs bench/fixtures skills/bbun TREE-SITTER-LICENSE TYPESCRIPT-GRAMMAR-LICENSE BLOOD-LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt
           shasum -a 256 bbun-macos-arm64.tar.gz > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v')
