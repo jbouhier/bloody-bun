@@ -22,6 +22,22 @@ for(const width of [1300,375]){
  await page.locator('[data-orbit="2"]').click()
  assert.match(await page.locator('#command').innerText(),/app.mjs/)
  await page.locator('#sound').click()
+ for (const [id,source] of [['bench','results'],['package-bench','packages']]) {
+   const data=await (await page.request.get('http://127.0.0.1:4321/'+source+'.json')).json()
+   const rows=page.locator('#'+id+' summary')
+   assert.equal(await rows.count(),data.results.length)
+   let wins=0
+   for (const [i,row] of data.results.entries()) {
+     const times=row.samples.map(samples=>{
+       assert.equal(samples.length,100)
+       const sorted=samples.toSorted((a,b)=>a-b)
+       return (sorted[49]+sorted[50])/2
+     })
+     if(times[1]<times[0]) wins++
+     assert.deepEqual(await rows.nth(i).locator('output').allTextContents(),times.reverse().map(n=>n.toFixed(2)+' ms'))
+   }
+   assert.equal(await page.locator('#'+id+' aside mark').innerText(),wins+' of '+data.results.length)
+ }
  const out=page.locator('output').first()
  const initial=await out.textContent()
  await page.locator('#bench').getByText('P95').click()

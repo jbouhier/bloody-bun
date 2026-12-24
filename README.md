@@ -46,19 +46,32 @@ Commit `package.json` and `bbun.lock`. bbun checks SHA-512 integrity before extr
 
 ## Benchmarks
 
-bbun 0.3.1 took **18% to 41% less time** than Bun 1.5.0 across five local package benchmarks. Each value is the median of 100 runs per CLI on an Apple M3 Pro.
+bbun 0.3.2 recorded lower median times than Bun 1.5.0 in **8 of 8 runtime tests** and **5 of 5 package tests** on an Apple M3 Pro. Each row covers 100 runs per CLI with alternating execution order.
 
-| Package operation | bbun 0.3.1 | Bun 1.5.0 | Time saved |
+| Runtime | bbun 0.3.2 | Bun 1.5.0 | Time saved |
 | --- | ---: | ---: | ---: |
-| Install, empty cache | **5.67 ms** | 8.57 ms | 34% |
-| Restore from lock and cache | **4.05 ms** | 6.81 ms | 41% |
-| Add | **7.24 ms** | 8.84 ms | 18% |
-| Remove | **5.91 ms** | 7.29 ms | 19% |
-| Update | **5.48 ms** | 8.82 ms | 38% |
+| Startup | **5.71 ms** | 7.13 ms | 19.9% |
+| HTML escaping | **7.16 ms** | 7.90 ms | 9.3% |
+| JSON round trip | **9.29 ms** | 9.81 ms | 5.3% |
+| Numeric sort | **10.22 ms** | 12.10 ms | 15.5% |
+| Regular expressions | **7.97 ms** | 8.96 ms | 11.1% |
+| Map lookups | **10.98 ms** | 11.38 ms | 3.5% |
+| ES modules | **6.39 ms** | 8.31 ms | 23.1% |
+| TypeScript | **6.06 ms** | 8.12 ms | 25.5% |
+
+Each runtime sample starts a fresh process and checks stdout. Times include startup, execution and exit. bbun uses the system JavaScriptCore with JIT and its small VM profile. These short scripts measure CLI latency. Long-running applications may behave differently.
+
+| Package operation | bbun 0.3.2 | Bun 1.5.0 | Time saved |
+| --- | ---: | ---: | ---: |
+| Install, empty cache | **5.88 ms** | 8.67 ms | 32.1% |
+| Restore from lock and cache | **4.09 ms** | 6.82 ms | 40.0% |
+| Add | **7.37 ms** | 8.72 ms | 15.4% |
+| Remove | **5.82 ms** | 6.80 ms | 14.3% |
+| Update | **5.49 ms** | 8.68 ms | 36.8% |
 
 Both CLIs used a local HTTP registry with one direct package and one transitive dependency. The harness verified versions or removal after each command. Public npm uses HTTPS and has different network costs. These runs used [default write settings](docs/runtime.md).
 
-[Package data](site/public/packages.json) · [Package runner](bench/packages.ts) · [Runtime data](site/public/results.json) · [Methodology](docs/benchmarks.md)
+[Package data](site/public/packages.json) · [Package runner](bench/packages.ts) · [Runtime data](site/public/results.json) · [Runtime runner](bench/run.ts) · [Methodology](docs/benchmarks.md)
 
 ## Inside the runtime
 

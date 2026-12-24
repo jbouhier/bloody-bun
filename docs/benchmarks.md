@@ -20,6 +20,8 @@ Open the URL printed by Astro. Use Node 22.23.4 or newer for the site. Run `bun 
 
 The harness spawns a fresh process per sample. Six cases pass JavaScript through `-e`. The ESM and TypeScript cases pass the same entry file to each CLI, including dependency resolution, disk reads and transpilation. Each pair alternates which runtime starts first. We discard five warmups per runtime per case and retain all 100 measured pairs. A nonzero exit, empty result or stdout mismatch stops the run.
 
+The build script uses the same macOS JIT entitlement as the release. Run with the default environment. To check the active engine options separately, run `JSC_dumpOptions=2 bbun -e '1' 2>&1 | grep -E 'useJIT=|forceMiniVMMode='`. Both reported true on the benchmark machine. The runner passes the same environment to both CLIs.
+
 Wall time covers process launch through exit and output capture. Median averages sorted samples 50 and 51. P95 uses sample 95. Mean includes every observation. The chart rescales to the largest value for each statistic.
 
 These results describe one machine under normal desktop load. OS caches can be warm. Bun ships a larger runtime and its own JavaScriptCore build. The experiment measures short CLI jobs. It cannot isolate language performance or predict server throughput.
