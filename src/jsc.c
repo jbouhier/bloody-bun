@@ -47,7 +47,7 @@ CALLBACK(load) {
     }
     double mode = JSValueToNumber(ctx, args[2], error);
     JSStringRef json = (JSStringRef)bb_load(words[0], lengths[0], words[1], lengths[1],
-                                           mode >= 0 && mode <= 9 ? (uint8_t)mode : 0);
+                                           mode >= 0 && mode <= 12 ? (uint8_t)mode : 0);
     free(words[0]);
     free(words[1]);
     if (!json) return JSValueMakeNull(ctx);
@@ -143,6 +143,8 @@ uint8_t bb_run(const char *init, const char *src, const char *name, uint8_t prin
     start = clock_gettime_nsec_np(CLOCK_MONOTONIC);
     // Favor the smaller VM profile for short-lived CLI jobs. Preserve explicit overrides.
     setenv("JSC_forceMiniVMMode", "true", 0);
+    // Short CLI loops benefit from earlier optimizing compilation.
+    setenv("JSC_thresholdForOptimizeAfterWarmUp", "100", 0);
     JSGlobalContextRef ctx = JSGlobalContextCreate(NULL);
     bind_fn(ctx, "__out", log_line);
     err_fn = bind_fn(ctx, "__err", log_line);

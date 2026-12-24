@@ -58,8 +58,47 @@ fn bootstrap(args: Vec<str>) -> str {
         __sleep(Math.min(ms || 0, 2147483647));
       }
     };
-    ${timer_bootstrap()}
-    ${web_bootstrap()}
+    process.cwd=()=>__load('.','',4);
+    process.platform='darwin';
+    process.arch='arm64';
+    process.env=Bun.env=new Proxy(Object.create(null),{
+      get(target,key){
+        if(typeof key!=='string')return undefined;
+        if(key in target)return target[key];
+        return __load(key,'',8)??undefined;
+      },
+      set(target,key,value){target[key]=String(value);return true},
+      deleteProperty(target,key){target[key]=undefined;return true}
+    });
+    {
+      // Load related globals together on first use. Setters let callers
+      // override one API without replacing the other members of its group.
+      const lazy=(mode,globals,bun)=>{
+        const bindings=[...globals.map(k=>[globalThis,k]),...bun.map(k=>[Bun,k])];
+        let loaded=false;
+        function init(){
+          if(loaded)return;
+          loaded=true;
+          // The HTTP poller shares the timer tick even when a script never sets a timer.
+          if(mode===10) void Bun.sleep;
+          const saved=[];
+          for(const [obj,key] of bindings){
+            const d=Object.getOwnPropertyDescriptor(obj,key);
+            if(d?.get)delete obj[key];else if(d)saved.push([obj,key,d]);
+          }
+          Function(__load('','',mode))();
+          for(const [obj,key,d] of saved)Object.defineProperty(obj,key,d);
+        }
+        for(const [obj,key] of bindings)Object.defineProperty(obj,key,{
+          configurable:true,enumerable:true,
+          get(){init();return obj[key]},
+          set(value){Object.defineProperty(obj,key,{value,configurable:true,writable:true,enumerable:true})}
+        });
+      };
+      lazy(10,['Headers','Request','Response','fetch'],['serve']);
+      lazy(11,['setTimeout','setInterval','clearTimeout','clearInterval','queueMicrotask'],['sleep']);
+      lazy(12,['__entry','require'],[]);
+    }
     Bun.file = path => {
       const name = String(path);
       function read() {
@@ -73,6 +112,71 @@ fn bootstrap(args: Vec<str>) -> str {
         exists: async () => __load(name, '', 1)
       };
     };
+    """
+}
+
+fn execute(code: str, name: str, args: Vec<str>, print: u8) -> u8 needs { Engine } fails { std.Malformed } {
+    provide { std.mem.Arena } {
+        Engine.run(std.ffi.CStr.from_str(bootstrap(args))?, std.ffi.CStr.from_str(code)?, std.ffi.CStr.from_str(name)?, print)
+    }
+}
+
+fn cli(args: Vec<str>) -> u8 needs { http.Client, Registry, Syntax, Engine, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let cmd = args.get_cloned(0) ?? "--help"
+    if cmd == "install" || cmd == "add" || cmd == "remove" || cmd == "update" { return manage(args)? }
+    if cmd == "--version" || cmd == "-v" {
+        std.sys.Stdio.write_out("0.5.0\n")?
+        return 0
+    }
+    if cmd == "--help" || cmd == "-h" {
+        std.sys.Stdio.write_out("bbun [run] file.js|file.ts [args...] | -e code | -p code\nbbun test [file or directory ...]\nbbun install | add [-D] name[@range] | remove name | update [name]\n")?
+        return 0
+    }
+    if cmd == "test" { return run_tests(args)? }
+    let print = cmd == "-p" || cmd == "--print"
+    let inline_code = print || cmd == "-e" || cmd == "--eval"
+    let index: u64 = if inline_code || cmd == "run" { 1 } else { 0 }
+    if args.len() <= index {
+        std.sys.Stdio.eprintln("Missing script or expression")
+        return 2
+    }
+    let name = if inline_code { "[eval]" } else { args[index].clone() }
+    let code = if inline_code { args[index].clone() } else { std.sys.Fs.read_text(name)? }
+    if !inline_code || !print && (code.contains("import") || code.contains("export") || code.contains("await")) {
+        let compiled = transform(code, name)
+        code = "__entry(${std.json.encode(compiled)});"
+    }
+    let argv: Vec<str> = ["bbun", name.clone()]
+    for i in (index + 1)..args.len() { argv.push(args[i].clone()) }
+    execute(code, name, argv, if print { 1 } else { 0 })?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Engine, Syntax, Registry, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        cli(std.os.args()) catch {
+            std.json.Bad { .. } => {
+                std.sys.Stdio.eprintln("Invalid package.json or bbun.lock")
+                1
+            }
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("Cannot read input or write output")
+                1
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("Expected UTF-8 without NUL bytes")
+                1
+            }
+        }
+    }
+}
+
+test "HTML entities and surrogate pair" {
+    assert escape_html([38, 60, 62, 34, 39]) == [38,97,109,112,59,38,108,116,59,38,103,116,59,38,113,117,111,116,59,38,35,120,50,55,59]
+    assert escape_html([55357, 56832]) == [55357, 56832]
+}
+
+fn module_bootstrap() -> str {
+    """
     {
     ${builtins()}
     let suite;
@@ -143,64 +247,4 @@ fn bootstrap(args: Vec<str>) -> str {
     };
     }
     """
-}
-
-fn execute(code: str, name: str, args: Vec<str>, print: u8) -> u8 needs { Engine } fails { std.Malformed } {
-    provide { std.mem.Arena } {
-        Engine.run(std.ffi.CStr.from_str(bootstrap(args))?, std.ffi.CStr.from_str(code)?, std.ffi.CStr.from_str(name)?, print)
-    }
-}
-
-fn cli(args: Vec<str>) -> u8 needs { http.Client, Registry, Syntax, Engine, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let cmd = args.get_cloned(0) ?? "--help"
-    if cmd == "install" || cmd == "add" || cmd == "remove" || cmd == "update" { return manage(args)? }
-    if cmd == "--version" || cmd == "-v" {
-        std.sys.Stdio.write_out("0.5.0\n")?
-        return 0
-    }
-    if cmd == "--help" || cmd == "-h" {
-        std.sys.Stdio.write_out("bbun [run] file.js|file.ts [args...] | -e code | -p code\nbbun test [file or directory ...]\nbbun install | add [-D] name[@range] | remove name | update [name]\n")?
-        return 0
-    }
-    if cmd == "test" { return run_tests(args)? }
-    let print = cmd == "-p" || cmd == "--print"
-    let inline_code = print || cmd == "-e" || cmd == "--eval"
-    let index: u64 = if inline_code || cmd == "run" { 1 } else { 0 }
-    if args.len() <= index {
-        std.sys.Stdio.eprintln("Missing script or expression")
-        return 2
-    }
-    let name = if inline_code { "[eval]" } else { args[index].clone() }
-    let code = if inline_code { args[index].clone() } else { std.sys.Fs.read_text(name)? }
-    if !inline_code || !print && (code.contains("import") || code.contains("export") || code.contains("await")) {
-        let compiled = transform(code, name)
-        code = "__entry(${std.json.encode(compiled)});"
-    }
-    let argv: Vec<str> = ["bbun", name.clone()]
-    for i in (index + 1)..args.len() { argv.push(args[i].clone()) }
-    execute(code, name, argv, if print { 1 } else { 0 })?
-}
-
-pub fn main() -> u8 {
-    provide { std.sys.Host, Engine, Syntax, Registry, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
-        cli(std.os.args()) catch {
-            std.json.Bad { .. } => {
-                std.sys.Stdio.eprintln("Invalid package.json or bbun.lock")
-                1
-            }
-            std.sys.IoError { .. } => {
-                std.sys.Stdio.eprintln("Cannot read input or write output")
-                1
-            }
-            std.Malformed { .. } => {
-                std.sys.Stdio.eprintln("Expected UTF-8 without NUL bytes")
-                1
-            }
-        }
-    }
-}
-
-test "HTML entities and surrogate pair" {
-    assert escape_html([38, 60, 62, 34, 39]) == [38,97,109,112,59,38,108,116,59,38,103,116,59,38,113,117,111,116,59,38,35,120,50,55,59]
-    assert escape_html([55357, 56832]) == [55357, 56832]
 }

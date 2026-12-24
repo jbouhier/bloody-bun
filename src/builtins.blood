@@ -35,18 +35,6 @@ fn builtins() -> str {
       const [root,dir,base,ext,name]=__load(stringPath(p),'',7);
       return {root,dir,base,ext,name};
     }
-    process.cwd=()=>__load('.','',4);
-    process.platform='darwin';
-    process.arch='arm64';
-    process.env=Bun.env=new Proxy(Object.create(null),{
-      get(target,key){
-        if(typeof key!=='string')return undefined;
-        if(key in target)return target[key];
-        return __load(key,'',8)??undefined;
-      },
-      set(target,key,value){target[key]=String(value);return true},
-      deleteProperty(target,key){target[key]=undefined;return true}
-    });
     const paths={
       sep:'/',delimiter:':',parse:parsePath,
       normalize:p=>__load(stringPath(p),'',5),
@@ -80,7 +68,7 @@ fn builtins() -> str {
     register('path',paths);
     register('path/posix',paths);
     register('process',process);
-    register('timers',{setTimeout,setInterval,clearTimeout,clearInterval});
+    register('timers',{get setTimeout(){return globalThis.setTimeout},get setInterval(){return globalThis.setInterval},get clearTimeout(){return globalThis.clearTimeout},get clearInterval(){return globalThis.clearInterval}});
     register('timers/promises',{setTimeout:(ms,value)=>Bun.sleep(ms).then(()=>value)});
     function readFileSync(file,options) {
       const encoding=typeof options==='string'?options:options?.encoding;

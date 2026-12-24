@@ -215,3 +215,16 @@ test("test discovery isolates suites and continues after a failure",()=>{
     expect(q.stdout.toString()).toBe("pass independent\n");
   }finally{rmSync(dir,{recursive:true,force:true})}
 });
+
+test("lazy API groups preserve user overrides and initialize once",()=>{
+  const p=run("-e",`
+    const stub=()=>42;
+    globalThis.fetch=stub;
+    const original=Response;
+    console.log(fetch===stub,Response===original,new Headers().has("a"));
+    console.log(require("node:timers").setTimeout===setTimeout);
+    Bun.sleep(1).then(()=>console.log("done"));
+  `);
+  expect(p.stderr.toString()).toBe("");
+  expect(p.stdout.toString()).toBe("true true false\ntrue\ndone\n");
+});
