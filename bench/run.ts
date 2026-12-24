@@ -1,7 +1,7 @@
 import os from "node:os";
 import assert from "node:assert/strict";
 
-const binaries = [Bun.which("bun")!, "./bun-blood"];
+const binaries = [Bun.which("bun")!, "./bbun"];
 const cases: string[][] = [
   ["Startup", "console.log(42)"],
   ["HTML escaping", 'console.log(Bun.escapeHTML("<a href=\'x\'>&🙂</a>".repeat(25000)).length)'],

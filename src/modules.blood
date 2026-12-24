@@ -1,4 +1,4 @@
-namespace bunblood
+namespace bbun
 
 // Nodes are preorder indices into a single parse. next skips the entire subtree.
 extern service Syntax {

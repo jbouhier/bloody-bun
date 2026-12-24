@@ -1,5 +1,5 @@
 .blood/
-bun-blood
+/bbun
 node_modules/
 dist/
 .astro/

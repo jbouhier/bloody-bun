@@ -1,4 +1,4 @@
-namespace bunblood
+namespace bbun
 
 fn resolve(request: str, parent: str, importing: bool) -> Vec<str> needs { std.sys.Fs, Syntax } {
     if !(request.starts_with("./") || request.starts_with("../") || request.starts_with("/")) {

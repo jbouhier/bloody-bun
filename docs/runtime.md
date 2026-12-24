@@ -1,10 +1,10 @@
 # Runtime coverage
 
-bun-blood 0.2.0 targets macOS 15+ on Apple Silicon. Run trusted scripts only. Scripts can read files accessible to the current user. The runtime has no sandbox.
+bun-blood 0.2.1 targets macOS 15+ on Apple Silicon. Run trusted scripts only. Scripts can read files accessible to the current user. The runtime has no sandbox.
 
 | Entry point | Supported behavior |
 | --- | --- |
-| `bun-blood run file.js arg` | Execute a module or script. The `run` keyword is optional. |
+| `bbun run file.js arg` | Execute a module or script. The `run` keyword is optional. |
 | `-e`, `--eval` | Evaluate JavaScript |
 | `-p`, `--print` | Print the completion value using JavaScript string conversion |
 | `test file.cjs` | One JS or TS file. Use `require("bun:test")`, `test`, `expect`, `toBe`, `toContain`, `toThrow`. Runs sequentially. |
@@ -36,7 +36,7 @@ The package manager, bundler, JSX transpiler, watcher, full test runner and most
 - [Package resolver](../src/packages.blood) reads package.json through Blood’s JSON cursor. It loads dependencies already present on disk.
 - [Blood loader](../src/loader.blood) resolves local paths and reads files through std.sys.Fs. Tests use an in-memory file system.
 - [Native bridge](../src/jsc.c) calls Apple's JavaScriptCore C API and connects callbacks, output and clocks. One global context runs per invocation. The bridge assumes one invocation per process.
-- [Integration tests](../bench/cli.test.ts) execute the compiled binary. [Example tests](../bench/fixtures/check.cjs) run inside bun-blood.
+- [Integration tests](../bench/cli.test.ts) execute the compiled binary. [Example tests](../bench/fixtures/check.cjs) run inside bbun.
 
 ## References
 
@@ -44,4 +44,4 @@ The package manager, bundler, JSX transpiler, watcher, full test runner and most
 
 ## Releases
 
-GitHub Actions checks pull requests and pushes to main. To cut a release, align the package and CLI versions, commit and push, then push a matching tag such as `v0.2.0`. The workflow tests the tagged source on macOS, packages the unsigned arm64 executable and publishes a [GitHub release](https://github.com/jbouhier/bun-blood/releases/latest). Verify the downloaded archive with `shasum -a 256 -c SHA256SUMS.txt`.
+GitHub Actions checks pull requests and pushes to main. To cut a release, align the package and CLI versions, commit and push, then push a matching tag such as `v0.2.1`. The workflow tests the tagged source on macOS, packages the unsigned arm64 executable and publishes a [GitHub release](https://github.com/jbouhier/bun-blood/releases/latest). Verify the downloaded archive with `shasum -a 256 -c SHA256SUMS.txt`.

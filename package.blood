@@ -1,8 +1,8 @@
 Package {
-    name: "bunblood"
-    version: "0.2.0"
+    name: "bbun"
+    version: "0.2.1"
     src: "src"
-    entry: "bunblood.main"
+    entry: "bbun.main"
     ffi: Ffi {
         symbols: ["bb_*"]
         macos: Link {

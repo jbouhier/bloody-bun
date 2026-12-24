@@ -20,28 +20,28 @@ git clone https://github.com/jbouhier/bun-blood.git
 cd bun-blood
 export PATH="$HOME/.blood/bin:$PATH"
 (cd native && bun install --ignore-scripts --frozen-lockfile)
-blood build -o bun-blood
-./bun-blood -p 'Bun.escapeHTML("<hello>")'
-./bun-blood run bench/fixtures/typescript.ts
-./bun-blood test bench/fixtures/suite.ts
+blood build -o bbun
+./bbun -p 'Bun.escapeHTML("<hello>")'
+./bbun run bench/fixtures/typescript.ts
+./bbun test bench/fixtures/suite.ts
 ```
 
-The compiled executable runs independently of Bun. Install Bun to reproduce the comparison and build the Astro site.
+The compiled `bbun` executable runs independently of Bun. Install Bun to reproduce the comparison and build the Astro site.
 
 ## Benchmarks
 
 Median milliseconds from launch to exit on an Apple M3 Pro. Each cell covers 100 fresh processes. All 1,600 timed runs matched the expected stdout for their script.
 
-| Script | bun-blood 0.2.0 | Bun 1.5.0 |
+| Script | bun-blood 0.2.1 | Bun 1.5.0 |
 | --- | ---: | ---: |
-| Startup | **5.47** | 8.24 |
-| HTML escaping | **7.64** | 8.94 |
-| JSON round trip | **8.64** | 9.96 |
-| Numeric sort | 15.37 | **12.27** |
-| Regular expressions | 11.14 | **9.57** |
-| Map lookups | 15.60 | **11.93** |
-| ES modules | **5.28** | 8.10 |
-| TypeScript | **5.28** | 8.30 |
+| Startup | **4.88** | 7.48 |
+| HTML escaping | **6.75** | 8.24 |
+| JSON round trip | **8.80** | 10.20 |
+| Numeric sort | 15.61 | **12.50** |
+| Regular expressions | 10.86 | **9.29** |
+| Map lookups | 15.43 | **11.79** |
+| ES modules | **5.60** | 8.64 |
+| TypeScript | **5.37** | 8.45 |
 
 These short scripts include startup cost. The two runtimes differ in features and JavaScriptCore versions.
 
@@ -53,7 +53,7 @@ These short scripts include startup cost. The two runtimes differ in features an
 blood test
 blood check
 blood lint
-blood build -o bun-blood
+blood build -o bbun
 bun test bench/cli.test.ts
 cd site
 bun install --frozen-lockfile

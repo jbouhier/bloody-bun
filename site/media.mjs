@@ -48,7 +48,7 @@ try {
    }else if(scene===1){
     text('JAVASCRIPTCORE',0,-108,122,red,'Anton')
     text('+ A BLOOD CLI',0,35,122,white,'Anton')
-    text('$ bun-blood -p "6 * 7"'.slice(0,Math.floor(24*p))+(p>1.3?'   42':'_'),0,175,33)
+    text('$ bbun -p "6 * 7"'.slice(0,Math.floor(24*p))+(p>1.3?'   42':'_'),0,175,33)
    }else if(scene===2){
     text(String(Math.floor(100*Math.min(p,1)))+' RUNS',0,-48,200,red,'Anton')
     text('8 scripts  ×  2 runtimes  ·  stdout checked',0,130,29)

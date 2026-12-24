@@ -1,4 +1,4 @@
-namespace bunblood
+namespace bbun
 
 // Exact export keys and string targets. Unknown conditions stay private.
 fn target(value: std.json.Cursor, importing: bool) -> str {

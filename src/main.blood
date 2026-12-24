@@ -1,4 +1,4 @@
-namespace bunblood
+namespace bbun
 
 extern service Engine {
     fn run(init: std.ffi.CStr, source: std.ffi.CStr, name: std.ffi.CStr, print: u8) -> u8 = "bb_run"
@@ -44,7 +44,7 @@ fn bootstrap(args: Vec<str>) -> str {
     };
     globalThis.process = {argv: $argv, exitCode: 0};
     globalThis.Bun = {
-      argv: process.argv, version: '0.2.0',
+      argv: process.argv, version: '0.2.1',
       escapeHTML: value => __escape(String(value)),
       nanoseconds: __now,
       sleepSync(ms) {
@@ -167,11 +167,11 @@ fn execute(code: str, name: str, args: Vec<str>, print: u8) -> u8 needs { Engine
 fn cli(args: Vec<str>) -> u8 needs { Syntax, Engine, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let cmd = args.get_cloned(0) ?? "--help"
     if cmd == "--version" || cmd == "-v" {
-        std.sys.Stdio.write_out("0.2.0\n")?
+        std.sys.Stdio.write_out("0.2.1\n")?
         return 0
     }
     if cmd == "--help" || cmd == "-h" {
-        std.sys.Stdio.write_out("bun-blood [run|test] file.js|file.ts [args...] | -e code | -p code\n")?
+        std.sys.Stdio.write_out("bbun [run|test] file.js|file.ts [args...] | -e code | -p code\n")?
         return 0
     }
     let print = cmd == "-p" || cmd == "--print"
@@ -188,7 +188,7 @@ fn cli(args: Vec<str>) -> u8 needs { Syntax, Engine, std.sys.Fs, std.sys.Stdio }
         code = "__entry(${std.json.encode(compiled)});"
     }
     if cmd == "test" { code.push("\n;Promise.resolve(globalThis.__pending).then(__runTests,()=>{process.exitCode=1});") }
-    let argv: Vec<str> = ["bun-blood", name.clone()]
+    let argv: Vec<str> = ["bbun", name.clone()]
     for i in (index + 1)..args.len() { argv.push(args[i].clone()) }
     execute(code, name, argv, if print { 1 } else { 0 })?
 }

@@ -1,5 +1,5 @@
 import {test, expect} from "bun:test";
-const run = (...args:string[]) => Bun.spawnSync(["./bun-blood", ...args]);
+const run = (...args:string[]) => Bun.spawnSync(["./bbun", ...args]);
 for(const code of ["1+2", "Bun.escapeHTML(\"😅<>&'\\\"\")", "Bun.escapeHTML('')", "Bun.nanoseconds() >= 0", "Bun.sleepSync(1)", "JSON.stringify([1,2])"]){
   test(code,()=>{
     const p=run("-p",code);
@@ -67,4 +67,9 @@ test("resolve scoped installed packages through exports",()=>{
   } finally {
     rmSync(root,{recursive:true,force:true});
   }
+});
+
+test("bbun executable name",()=>{
+  expect(run("--help").stdout.toString()).toStartWith("bbun ");
+  expect(run("-p","Bun.argv[0]").stdout.toString()).toBe("bbun\n");
 });

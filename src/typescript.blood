@@ -1,4 +1,4 @@
-namespace bunblood
+namespace bbun
 
 fn typed(path: str) -> bool {
     path.ends_with(".ts") || path.ends_with(".mts") || path.ends_with(".cts")

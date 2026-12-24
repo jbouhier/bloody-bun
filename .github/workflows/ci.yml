@@ -39,9 +39,9 @@ jobs:
           blood test
           blood check
           blood lint
-          blood build -o bun-blood
+          blood build -o bbun
           bun test bench/cli.test.ts
-          ./bun-blood test bench/fixtures/check.cjs
+          ./bbun test bench/fixtures/check.cjs
       - name: Build benchmark site
         working-directory: site
         run: |
@@ -50,20 +50,20 @@ jobs:
       - name: Package macOS arm64
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          test "v$(./bun-blood --version)" = "$GITHUB_REF_NAME"
+          test "v$(./bbun --version)" = "$GITHUB_REF_NAME"
           cp "$HOME/.blood/default/LICENSE" BLOOD-LICENSE
           cp "$HOME/.blood/default/THIRD-PARTY-NOTICES.md" .
           cp "$HOME/.blood/default/UNICODE-LICENSE.txt" .
           cp native/node_modules/tree-sitter/LICENSE TREE-SITTER-LICENSE
           cp native/node_modules/tree-sitter-typescript/LICENSE TYPESCRIPT-GRAMMAR-LICENSE
-          COPYFILE_DISABLE=1 tar -czf bun-blood-macos-arm64.tar.gz bun-blood README.md docs bench/fixtures TREE-SITTER-LICENSE TYPESCRIPT-GRAMMAR-LICENSE BLOOD-LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt
-          shasum -a 256 bun-blood-macos-arm64.tar.gz > SHA256SUMS.txt
+          COPYFILE_DISABLE=1 tar -czf bbun-macos-arm64.tar.gz bbun README.md docs bench/fixtures TREE-SITTER-LICENSE TYPESCRIPT-GRAMMAR-LICENSE BLOOD-LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt
+          shasum -a 256 bbun-macos-arm64.tar.gz > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           name: release
           path: |
-            bun-blood-macos-arm64.tar.gz
+            bbun-macos-arm64.tar.gz
             SHA256SUMS.txt
           if-no-files-found: error
   release:
@@ -81,4 +81,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "bun-blood $GITHUB_REF_NAME" --notes "Experimental JavaScript and TypeScript CLI for macOS on Apple Silicon. Unsigned build. See the compatibility table in docs/runtime.md." bun-blood-macos-arm64.tar.gz SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "bun-blood $GITHUB_REF_NAME" --notes "bbun is an experimental JavaScript and TypeScript CLI for macOS on Apple Silicon. Unsigned build. See the compatibility table in docs/runtime.md." bbun-macos-arm64.tar.gz SHA256SUMS.txt

@@ -30,7 +30,7 @@ const max=Math.max(...rows.flatMap(r=>r.values.map(v=>v[0])))
 <h1>Bun in Blood.<br/>A <mark>fast</mark> JavaScript<br/>runtime &amp; toolkit.</h1>
 <p>Run JavaScript and TypeScript, load ES modules and test your code in one binary. Built with <a href="https://blood-lang.org/">Blood</a> and JavaScriptCore for Apple Silicon.</p>
 <div class="commands">{['JAVASCRIPT','TYPESCRIPT','ESM','TEST'].map((label,i)=><button aria-pressed={i===0}>{label}</button>)}</div>
-<div class="snippet"><code id="command">./bun-blood -p '6 * 7'</code><button id="copy">copy</button></div>
+<div class="snippet"><code id="command">./bbun -p '6 * 7'</code><button id="copy">copy</button></div>
 <div class="links"><a href={repo+'/releases/latest'}>Latest release ↗</a><a href={repo}>GitHub ↗</a><a href={repo+'/blob/main/docs/runtime.md'}>Alpha limits ↗</a></div>
 </div>
 <div class="orbit">
@@ -88,7 +88,7 @@ document.addEventListener('click',e=>{
  audio.playbackRate=target.id==='mascot'?.78:target.id==='copy'?1.4:1.12
  audio.play().catch(()=>{})
 })
-const commands = [document.querySelector('#command')!.textContent!, './bun-blood run bench/fixtures/typescript.ts', './bun-blood bench/fixtures/esm.mjs','./bun-blood test bench/fixtures/suite.ts']
+const commands = [document.querySelector('#command')!.textContent!, './bbun run bench/fixtures/typescript.ts', './bbun bench/fixtures/esm.mjs','./bbun test bench/fixtures/suite.ts']
 const controls=document.querySelectorAll<HTMLButtonElement>('.commands button')
 const satellites=document.querySelectorAll<HTMLButtonElement>('.satellite')
 const copy=document.querySelector<HTMLButtonElement>('#copy')!

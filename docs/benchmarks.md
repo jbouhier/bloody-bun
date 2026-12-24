@@ -4,7 +4,7 @@ From the repository root with Blood 0.0.22 and Bun installed, run
 
 ```sh
 (cd native && bun install --ignore-scripts --frozen-lockfile)
-blood build -o bun-blood
+blood build -o bbun
 bun bench/run.ts
 cd site
 bun install --frozen-lockfile
