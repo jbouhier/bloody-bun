@@ -66,3 +66,7 @@ Archives must use SHA-512, originate from the configured registry and contain or
 ## Releases
 
 GitHub Actions checks pull requests and pushes to main. To cut a release, align the package and CLI versions, commit and push, then push a matching tag such as `v0.3.0`. The workflow tests the tagged source on macOS, packages the unsigned arm64 executable and publishes a [GitHub release](https://github.com/jbouhier/bun-blood/releases/latest). Verify the downloaded archive with `shasum -a 256 -c SHA256SUMS.txt`.
+
+### Staging and durability
+
+Package commands create private staging files exclusively and check writes and closes before publishing. The default uses macOS ordered flushes. Set `BBUN_SYNC=stable` to request full device flushes for each staged manifest, lockfile and ownership marker. This costs more and does not guarantee atomic recovery of the whole project after power loss.
