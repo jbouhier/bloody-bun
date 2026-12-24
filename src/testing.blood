@@ -128,6 +128,75 @@ fn test_api() -> str {
     test.skip=(name,fn)=>register(name,fn,true,false);
     test.todo=name=>register(name,null,true,false);
     test.only=(name,fn)=>register(name,fn,false,true);
+    function caseName(label,row,args,index){
+      let cursor=0;
+      return String(label).replace(/%[%#sdifjo]|\\$$[A-Za-z_]\\w*(?:\\.\\w+)*/g,token=>{
+        if(token==='%%')return '%';
+        if(token==='%#')return String(index);
+        if(token[0]==='$$'){
+          if(!row||Array.isArray(row)||typeof row!=='object')return token;
+          const prop=lookup(row,token.slice(1));
+          return prop.found?String(prop.value):token;
+        }
+        if(cursor===args.length)return token;
+        const v=args[cursor++];
+        switch(token){
+          case '%i':return String(parseInt(v,10));
+          case '%f':return String(parseFloat(v));
+          case '%d':return String(Number(v));
+          case '%j':case '%o':return JSON.stringify(v);
+          default:return String(v);
+        }
+      });
+    }
+    function each(add){
+      return rows=>(label,fn)=>{
+        if(!Array.isArray(rows)||typeof fn!=='function')throw TypeError('Expected an array and a case function');
+        rows.forEach((row,i)=>{
+          const args=Array.isArray(row)?row:[row];
+          add(caseName(label,row,args,i),()=>fn(...args));
+        });
+      };
+    }
+    for(const add of [test,test.only,test.skip,describe,describe.skip])add.each=each(add);
+    for(const add of [test,describe]){
+      add.if=enabled=>enabled?add:add.skip;
+      add.skipIf=skip=>skip?add.skip:add;
+    }
+    function lookup(value,path){
+      const parts=Array.isArray(path)?path:String(path).replace(/\\[(\\d+)\\]/g,'.$$1').replace(/^\\./,'').split('.');
+      if(!parts.length)throw TypeError('Expected a nonempty property path');
+      for(const part of parts){
+        if(value==null||!(part in Object(value)))return {found:false};
+        value=value[part];
+      }
+      return {found:true,value};
+    }
+    function subset(value,pattern,seen=new Map()){
+      if(Object.is(value,pattern))return true;
+      if(!pattern||typeof pattern!=='object'||!value||typeof value!=='object')return false;
+      if(pattern instanceof Date||pattern instanceof RegExp)return equal(value,pattern);
+      if(Array.isArray(pattern)&&(!Array.isArray(value)||value.length!==pattern.length))return false;
+      if(seen.has(pattern))return seen.get(pattern)===value;
+      seen.set(pattern,value);
+      return Object.keys(pattern).every(k=>k in value&&subset(value[k],pattern[k],seen));
+    }
+    function asyncExpect(actual,neg,rejects){
+      if(!actual||typeof actual.then!=='function')throw TypeError('Expected a promise');
+      return new Proxy({},{
+        get(_,key){
+          if(key==='not')return asyncExpect(actual,!neg,rejects);
+          if(key==='then')return undefined;
+          return async (...args)=>{
+            let result,rejected=false;
+            try{result=await actual}catch(e){result=e;rejected=true}
+            if(rejects!==rejected)throw Error(rejected?'Expected resolution but received rejection: '+result:'Expected rejection but received resolution');
+            const target=rejects&&key==='toThrow'?()=>{throw result}:result;
+            return expect(target,neg)[key](...args);
+          };
+        }
+      });
+    }
     function equal(a,b,seen=new Map()){
       if(Object.is(a,b))return true;
       if(!a||!b||typeof a!=='object'||typeof b!=='object')return false;
@@ -146,6 +215,18 @@ fn test_api() -> str {
       }
       return {
         get not(){return expect(actual,!neg)},
+        get resolves(){return asyncExpect(actual,neg,false)},
+        get rejects(){return asyncExpect(actual,neg,true)},
+        toMatchObject:v=>check(subset(actual,v),'toMatchObject',v),
+        toHaveProperty(path,...rest){
+          const {found,value}=lookup(actual,path);
+          check(found&&(!rest.length||equal(value,rest[0])),'toHaveProperty',path);
+        },
+        toContainEqual:v=>check(Array.from(actual).some(item=>equal(item,v)),'toContainEqual',v),
+        toBeGreaterThanOrEqual:v=>check(actual>=v,'toBeGreaterThanOrEqual',v),
+        toBeLessThanOrEqual:v=>check(actual<=v,'toBeLessThanOrEqual',v),
+        toBeNaN:()=>check(Number.isNaN(actual),'toBeNaN',''),
+        toBeCloseTo:(v,digits=2)=>check(actual===v||Math.abs(actual-v)<0.5*10**-digits,'toBeCloseTo',v),
         toBe:v=>check(Object.is(actual,v),'toBe',v),
         toEqual:v=>check(equal(actual,v),'toEqual',v),
         toContain:v=>check(actual.includes(v),'toContain',v),

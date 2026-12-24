@@ -36,6 +36,8 @@ bbun test bench/fixtures/check.cjs bench/fixtures/suite.ts
 
 ![bbun running a TypeScript module, passing a test and evaluating an expression](docs/assets/terminal.png)
 
+On the main branch, [parameterized tests](bench/fixtures/parameterized.ts) support name filters and async assertions. Try `bbun test ./bench/fixtures/parameterized.ts -t "^lookup"` from a source build.
+
 ## Serve HTTP locally
 
 Save this as `server.ts` and run `bbun server.ts` with v0.4.0 or newer. Open [localhost](http://127.0.0.1:3000/) to see the JSON response.

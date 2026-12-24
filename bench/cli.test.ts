@@ -260,3 +260,37 @@ test("test name selection matches nested suite names across files and skips unre
     expect(run("test",dir,"-t").exitCode).toBe(2);
   }finally{rmSync(dir,{recursive:true,force:true})}
 });
+
+test("table cases, async assertions and property paths match Bun",()=>{
+  const fixture="./bench/fixtures/parameterized.ts";
+  for(const [pattern,count] of [[".",9],["^multiply by 5 row 2",1],["^lookup Ada$",1]] as const){
+    const args=["test",fixture,"-t",pattern];
+    const bun=Bun.spawnSync(["bun",...args]);
+    const p=run(...args);
+    expect(bun.exitCode).toBe(0);
+    expect(bun.stderr.toString()).toContain(count+" pass");
+    expect(p.stderr.toString()).toBe("");
+    expect(p.exitCode).toBe(0);
+    expect(p.stdout.toString().match(/^pass /gm)?.length).toBe(count);
+  }
+});
+
+test("negation and wrong promise outcomes fail cases and allow the suite to continue",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"bbun-match-"));
+  try{
+    const file=join(dir,"errors.test.js");
+    writeFileSync(file,`
+      const {test,expect}=require('bun:test');
+      test('resolved',()=>expect(Promise.resolve(1)).rejects.not.toBe(2));
+      test('rejected',()=>expect(Promise.reject(1)).resolves.not.toBe(2));
+      test('missing',()=>expect({}).toHaveProperty('missing',undefined));
+      test('subset',()=>expect({x:{a:1}}).toMatchObject({x:{a:2}}));
+      test('negated',()=>expect([{a:1}]).not.toContainEqual({a:1}));
+      test('last',()=>expect(3).toBeLessThanOrEqual(3));
+    `);
+    const p=run("test",file);
+    expect(p.exitCode).toBe(1);
+    expect(p.stderr.toString().match(/^fail /gm)?.length).toBe(5);
+    expect(p.stdout.toString()).toBe("pass last\n");
+  }finally{rmSync(dir,{recursive:true,force:true})}
+});
