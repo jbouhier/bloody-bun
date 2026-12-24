@@ -60,3 +60,21 @@ test("unmanaged dependencies survive the first install",async()=>{
     expect(readFileSync(join(cwd,backup,"user-file"),"utf8")).toBe("kept");
   }finally{rmSync(cwd,{recursive:true,force:true})}
 });
+
+test("a corrupt cache entry is fetched again from the registry and verified",async()=>{
+  const r=registry(),cwd=mkdtempSync(join(tmpdir(),"bbun-ci-"));
+  try{
+    r.publish("leaf","1.0.0");
+    const run=(...args:string[])=>invoke(resolve("bbun"),args,cwd,r.url);
+    expect((await run("add","leaf")).status).toBe(0);
+    const pin=JSON.parse(readFileSync(join(cwd,"bbun.lock"),"utf8")).leaf;
+    const key=Buffer.from(pin.integrity.slice(7),"base64").toString("hex");
+    const cache=join(cwd,"Library/Caches/bbun",key);
+    const original=readFileSync(cache);
+    writeFileSync(cache,"corrupt");
+    const count=r.requests();
+    expect((await run("install")).status).toBe(0);
+    expect(r.requests()).toBe(count+1);
+    expect(readFileSync(cache)).toEqual(original);
+  }finally{r.close();rmSync(cwd,{recursive:true,force:true})}
+});

@@ -4,7 +4,7 @@ extern service Registry {
     fn begin() -> u8 = "bb_begin"
     fn cleanup() = "bb_cleanup"
     fn metadata(url: std.ffi.CStr) -> std.ffi.CStr = "bb_metadata"
-    fn unpack(url: std.ffi.CStr, dest: std.ffi.CStr, digest: [u8]) -> u8 = "bb_unpack"
+    fn unpack(url: std.ffi.CStr, dest: std.ffi.CStr, digest: [u8], body: [u8]) -> u8 = "bb_unpack"
     fn commit(manifest: u8, lock_changed: u8) -> u8 = "bb_commit"
 }
 
@@ -75,24 +75,38 @@ fn choose(info: str, spec: str) -> Pin fails { std.json.Bad } {
         integrity: dist.field("integrity")?.as_str()?, deps: move deps }
 }
 
-fn registry_pin(registry: str, name: str, spec: str) -> Option<Pin> needs { Registry } {
+// Only loopback registries permit cleartext. Keep HTTPS on the system TLS stack.
+fn local_get(url: str, accept: str) -> http.ClientResponse needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let req = http.ClientRequest.get(url).with_max_response_bytes(64 * 1024 * 1024).with_header("Accept",accept)?
+    http.Client.execute(req)?.filter_status_ok()?
+}
+
+fn registry_pin(registry: str, name: str, spec: str) -> Option<Pin> needs { http.Client, Registry } {
     let escaped = name.replace("/","%2f")
     provide { std.mem.Arena } {
         let url = std.ffi.CStr.from_str("$registry/$escaped") ?? c""
-        let info = Registry.metadata(url).to_str() ?? ""
+        let info = if registry.starts_with("http://") {
+            let resp = local_get("$registry/$escaped","application/vnd.npm.install-v1+json") ?? { return .None }
+            resp.text() ?? ""
+        } else { Registry.metadata(url).to_str() ?? "" }
         let pin = choose(info,spec) catch { std.json.Bad { .. } => { return .None } }
         .Some(move pin)
     }
 }
 
-fn materialize(p: Pin, path: str, registry: str) -> bool needs { Registry, std.sys.Fs } {
+fn materialize(p: Pin, path: str, registry: str) -> bool needs { http.Client, Registry, std.sys.Fs } {
     if !p.url.starts_with("$registry/") || p.url.contains("\0") || !p.integrity.starts_with("sha512-") { return false }
     let digest = std.enc.base64_decode_vec(p.integrity[7..p.integrity.len()],.Standard) ?? []
     if digest.len() != 64 { return false }
     provide { std.mem.Arena } {
         let url = std.ffi.CStr.from_str(p.url) ?? c""
         let dest = std.ffi.CStr.from_str(path) ?? c""
-        if Registry.unpack(url,dest,digest) == 0 { return false }
+        let empty: Vec<u8> = []
+        let status = Registry.unpack(url,dest,digest,empty)
+        if status == 2 && registry.starts_with("http://") {
+            let resp = local_get(p.url,"*/*") ?? { return false }
+            if Registry.unpack(url,dest,digest,resp.body) != 1 { return false }
+        } else if status != 1 { return false }
     }
     let text = std.sys.Fs.read_text(".bbun-stage/node_modules/$path/package.json") ?? ""
     let manifest = std.json.Cursor.new(text)

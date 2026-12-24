@@ -1,6 +1,6 @@
 # Runtime coverage
 
-bun-blood 0.3.0 targets macOS 15+ on Apple Silicon. Run trusted scripts only. Scripts can read files accessible to the current user. The runtime has no sandbox.
+bun-blood 0.3.1 targets macOS 15+ on Apple Silicon. Run trusted scripts only. Scripts can read files accessible to the current user. The runtime has no sandbox.
 
 | Entry point | Supported behavior |
 | --- | --- |
@@ -41,7 +41,7 @@ Run commands in the folder containing package.json. Use the v0.3.0 release or ne
 | `bbun update [name ...]` | Refresh all versions or named direct dependencies within the declared ranges. Exact versions stay pinned. |
 | `bbun remove foo bar` | Edit the manifest and prune unreachable packages. |
 
-Commit package.json and bbun.lock. The lock records requested ranges, resolved versions, dependencies, URLs and SHA-512 integrity. Changing the registry requires resolving fresh pins. Set BBUN_REGISTRY to an HTTPS origin without a trailing slash. The integration suite uses an HTTP loopback registry.
+Commit package.json and bbun.lock. The lock records requested ranges, resolved versions, dependencies, URLs and SHA-512 integrity. Changing the registry requires resolving fresh pins. Set BBUN_REGISTRY to an HTTPS origin without a trailing slash. Blood handles HTTP for loopback registries. HTTPS registries, including public npm, use the system libcurl. Both paths check the same SHA-512 digest before unpacking.
 
 Each command builds a new tree in .bbun-stage. Verified archives are cached under ~/Library/Caches/bbun. On success the CLI replaces the managed node_modules tree, including any manual changes inside it. It moves an existing unmanaged tree into .bbun-backup-* and prints the backup location. On an interrupted install inspect .bbun-stage before recovery. An active project lock prevents simultaneous installs.
 
@@ -53,7 +53,7 @@ Archives must use SHA-512, originate from the configured registry and contain or
 
 - [Blood CLI and injected JavaScript globals](../src/main.blood) parse arguments, serialize argv as JSON, register tests, handle errors and escape HTML.
 - [Module transforms](../src/modules.blood) and [type erasure](../src/typescript.blood) consume a preorder syntax tree from the [parser adapter](../src/parser.c). Install grammar sources with `cd native && bun install --ignore-scripts --frozen-lockfile` before building.
-- [Install graph](../src/install.blood), [version selection](../src/npm.blood) and [native archive handling](../src/registry.c) use the Blood semver library, macOS libcurl, CommonCrypto and libarchive.
+- [Install graph](../src/install.blood), [version selection](../src/npm.blood) and [native archive handling](../src/registry.c) use the Blood semver and HTTP libraries, macOS libcurl, CommonCrypto and libarchive.
 - [Package resolver](../src/packages.blood) reads package.json through Blood’s JSON cursor. It loads dependencies already present on disk.
 - [Blood loader](../src/loader.blood) resolves local paths and reads files through std.sys.Fs. Tests use an in-memory file system.
 - [Native bridge](../src/jsc.c) calls Apple's JavaScriptCore C API and connects callbacks, output and clocks. One global context runs per invocation. The bridge assumes one invocation per process.

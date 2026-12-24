@@ -44,7 +44,7 @@ fn bootstrap(args: Vec<str>) -> str {
     };
     globalThis.process = {argv: $argv, exitCode: 0};
     globalThis.Bun = {
-      argv: process.argv, version: '0.3.0',
+      argv: process.argv, version: '0.3.1',
       escapeHTML: value => __escape(String(value)),
       nanoseconds: __now,
       sleepSync(ms) {
@@ -164,11 +164,11 @@ fn execute(code: str, name: str, args: Vec<str>, print: u8) -> u8 needs { Engine
     }
 }
 
-fn cli(args: Vec<str>) -> u8 needs { Registry, Syntax, Engine, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+fn cli(args: Vec<str>) -> u8 needs { http.Client, Registry, Syntax, Engine, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let cmd = args.get_cloned(0) ?? "--help"
     if cmd == "install" || cmd == "add" || cmd == "remove" || cmd == "update" { return manage(args)? }
     if cmd == "--version" || cmd == "-v" {
-        std.sys.Stdio.write_out("0.3.0\n")?
+        std.sys.Stdio.write_out("0.3.1\n")?
         return 0
     }
     if cmd == "--help" || cmd == "-h" {
@@ -195,7 +195,7 @@ fn cli(args: Vec<str>) -> u8 needs { Registry, Syntax, Engine, std.sys.Fs, std.s
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, Engine, Syntax, Registry } {
+    provide { std.sys.Host, Engine, Syntax, Registry, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         cli(std.os.args()) catch {
             std.json.Bad { .. } => {
                 std.sys.Stdio.eprintln("Invalid package.json or bbun.lock")

@@ -1,6 +1,6 @@
 Package {
     name: "bbun"
-    version: "0.3.0"
+    version: "0.3.1"
     src: "src"
     entry: "bbun.main"
     ffi: Ffi {
@@ -20,5 +20,13 @@ Package {
             frameworks: ["JavaScriptCore"]
         }
     }
-    deps: [Dep { name: "semver", source: .Blood }]
+    deps: [
+        Dep { name: "semver", source: .Blood },
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] },
+        Grant { via: ["http", "tls"], caps: [.Fs] },
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
 }

@@ -132,7 +132,7 @@ static int verified(const uint8_t *digest) {
     return !memcmp(actual,digest,sizeof actual);
 }
 
-uint8_t bb_unpack(const char *url,const char *dest,const uint8_t *digest,size_t len) {
+uint8_t bb_unpack(const char *url,const char *dest,const uint8_t *digest,size_t len,const uint8_t *body,size_t bytes) {
     if(len!=64)return 0;
     if(!data)data=malloc(LIMIT+1);
     if(!data)return 0;
@@ -145,7 +145,7 @@ uint8_t bb_unpack(const char *url,const char *dest,const uint8_t *digest,size_t 
     }
     hex[128]=0;
     if(home && *home=='/' && snprintf(cache,sizeof cache,"%s/Library/Caches/bbun/%s",home,hex)<sizeof cache){
-        FILE *f=fopen(cache,"rb");
+        FILE *f=bytes ? NULL : fopen(cache,"rb");
         if(f){
             size=fread(data,1,LIMIT,f);
             int ok=fgetc(f)==EOF && !ferror(f) && verified(digest);
@@ -153,7 +153,14 @@ uint8_t bb_unpack(const char *url,const char *dest,const uint8_t *digest,size_t 
             if(ok)return unpack(dest);
         }
     }else cache[0]=0;
-    if(!fetch(url,0) || !verified(digest))return 0;
+    // Ask Blood for HTTP bytes only after a cache miss.
+    if(bytes){
+        if(bytes>LIMIT)return 0;
+        memcpy(data,body,bytes);
+        size=bytes;
+    }else if(!strncmp(url,"http://",7))return 2;
+    else if(!fetch(url,0))return 0;
+    if(!verified(digest))return 0;
     if(*cache && dirs(cache)){
         char temp[PATH_MAX];
         if(snprintf(temp,sizeof temp,"%s.XXXXXXXX",cache)<sizeof temp){
@@ -175,7 +182,7 @@ uint8_t bb_begin(void) {
 }
 
 void bb_cleanup(void) {
-    removefile(".bbun-stage",NULL,REMOVEFILE_RECURSIVE);
+    if(rmdir(".bbun-stage"))removefile(".bbun-stage",NULL,REMOVEFILE_RECURSIVE);
     close(lockfd);
 }
 

@@ -33,7 +33,7 @@ fn stage(path: str, data: str, sync: std.os.SyncMode) needs { std.sys.Fs } fails
 }
 
 fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Map<str,Pin>, sync: std.os.SyncMode) -> u8
-    needs { Registry, std.sys.Fs, std.sys.Stdio } fails { std.json.Bad, std.sys.IoError } {
+    needs { http.Client, Registry, std.sys.Fs, std.sys.Stdio } fails { std.json.Bad, std.sys.IoError } {
     let cmd = args[0].clone()
     let prod = dependencies(project,"dependencies")?
     let dev = dependencies(project,"devDependencies")?
@@ -151,7 +151,7 @@ fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Ma
     0
 }
 
-fn manage(args: Vec<str>) -> u8 needs { Registry, std.sys.Fs, std.sys.Env, std.sys.Stdio }
+fn manage(args: Vec<str>) -> u8 needs { http.Client, Registry, std.sys.Fs, std.sys.Env, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let registry = std.sys.Env.var("BBUN_REGISTRY") ?? "https://registry.npmjs.org"
     if !(registry.starts_with("https://") || registry.starts_with("http://127.0.0.1:")) ||
