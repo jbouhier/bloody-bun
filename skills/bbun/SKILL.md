@@ -37,6 +37,8 @@ Use the directory containing package.json. Check its scripts and lockfiles befor
 - `bbun remove is-odd` prunes unused packages. Review package.json and bbun.lock together.
 - `bbun run src/main.ts` executes a file. `bbun test test/example.ts` runs one file using the supported bun:test subset.
 
+With v0.4.0 or newer, use `Bun.serve({port: 0, fetch})` for local HTTP tests. Read `server.url` as a string and call `server.stop()` in cleanup. Use text or JSON bodies.
+
 Run trusted code only. The runtime has filesystem access. TypeScript uses type erasure. Run the project's separate type checker when required. Package installation supports public registry tarballs with SHA-512 integrity. Peer and optional dependency resolution, lifecycle scripts, workspaces and full Node APIs remain incomplete. On failure check stderr, the requested range, registry availability and whether the package relies on an unsupported feature.
 
 ## Change the runtime

@@ -1,13 +1,13 @@
 Package {
     name: "bbun"
-    version: "0.3.2"
+    version: "0.4.0"
     src: "src"
     entry: "bbun.main"
     ffi: Ffi {
         symbols: ["bb_*"]
         macos: Link {
             c_sources: [
-                "src/jsc.c", "src/parser.c", "src/registry.c", "src/fetch.c",
+                "src/jsc.c", "src/parser.c", "src/registry.c", "src/fetch.c", "src/server.c",
                 "native/node_modules/tree-sitter/vendor/tree-sitter/lib/src/lib.c",
                 "native/node_modules/tree-sitter-typescript/typescript/src/parser.c",
                 "native/node_modules/tree-sitter-typescript/typescript/src/scanner.c"

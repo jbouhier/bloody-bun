@@ -1,6 +1,6 @@
 # Runtime coverage
 
-bun-blood 0.3.2 targets macOS 15+ on Apple Silicon. Run trusted scripts only. Scripts can read files accessible to the current user. The runtime has no sandbox.
+bun-blood 0.4.0 targets macOS 15+ on Apple Silicon. Run trusted scripts only. Scripts can read files accessible to the current user. The runtime has no sandbox.
 
 Build with `bash tools/build.sh` to match the release. The script builds the Blood executable and applies an ad hoc macOS signature with the JIT entitlement. Apple has not notarized this build. JavaScriptCore uses its small VM profile by default to reduce startup overhead. For long-running scripts, compare with `JSC_forceMiniVMMode=false bbun app.js`. The option is specific to the system JavaScriptCore version. macOS policies may restrict JIT execution.
 
@@ -17,11 +17,18 @@ Build with `bash tools/build.sh` to match the release. The script builds the Blo
 | `Bun.file(path)` | Promise-based text(), json() and exists() with synchronous underlying I/O |
 | `Bun.escapeHTML` | Escape five HTML characters and preserve UTF-16 code units |
 | `Bun.sleepSync`, `Bun.nanoseconds` | Millisecond sleep and elapsed monotonic time from engine setup |
-| HTTP client (main branch) | Concurrent HTTP and HTTPS fetch, Request, Response, Headers, UTF-8 text and JSON |
-| Timers (main branch) | `Bun.sleep`, `queueMicrotask`, timeouts and intervals with cancellation, callback arguments and ref/unref |
+| HTTP server | Bun.serve with port, hostname, asynchronous fetch handlers and stop() |
+| HTTP client | Concurrent HTTP and HTTPS fetch, Request, Response, Headers, UTF-8 text and JSON |
+| Timers | `Bun.sleep`, `queueMicrotask`, timeouts and intervals with cancellation, callback arguments and ref/unref |
 | `Bun.argv`, `process.argv` | Synthetic binary name, input path or [eval], then user arguments |
 | `console.log`, `console.error` | Space-separated string conversion |
 | `process.exitCode` | Integer exit codes from 0 to 255 |
+
+## HTTP
+
+Run `bbun bench/fixtures/server.ts` and request the printed URL from another process. The fixture serves one JSON response and stops. Use `port: 0` for a free port or omit the port for 3000. Only IPv4 loopback is available. `server.url` is a string. `server.stop()` closes the listener and lets active handlers reply. `server.stop(true)` closes active sockets immediately.
+
+The [Blood parser and serializer](../src/server.blood) handle one HTTP/1.x request per connection. The [socket adapter](../src/server.c) shares the timer and fetch loop. The server allows 64 simultaneous clients, a 30-second connection lifetime, 1 MiB UTF-8 request bodies and 16 MiB serialized responses. Chunked requests, TLS listeners, WebSockets, streaming and keep-alive remain open. Use it for local development.
 
 ## Boundaries
 

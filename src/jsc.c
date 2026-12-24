@@ -113,6 +113,10 @@ static JSValueRef eval(JSContextRef ctx, const char *code, const char *name, JSV
     return result;
 }
 
+extern JSValueRef bb_listen(JSContextRef,JSObjectRef,JSObjectRef,size_t,const JSValueRef[],JSValueRef *);
+extern JSValueRef bb_reply(JSContextRef,JSObjectRef,JSObjectRef,size_t,const JSValueRef[],JSValueRef *);
+extern JSValueRef bb_stop(JSContextRef,JSObjectRef,JSObjectRef,size_t,const JSValueRef[],JSValueRef *);
+extern void bb_close_server(JSContextRef);
 extern JSValueRef bb_fetch(JSContextRef,JSObjectRef,JSObjectRef,size_t,const JSValueRef[],JSValueRef *);
 extern int bb_poll_fetch(JSContextRef,int,JSValueRef *);
 extern void bb_close_fetch(JSContextRef);
@@ -147,6 +151,9 @@ uint8_t bb_run(const char *init, const char *src, const char *name, uint8_t prin
     bind_fn(ctx, "__now", now);
     bind_fn(ctx, "__sleep", delay);
     bind_fn(ctx, "__fetch", bb_fetch);
+    bind_fn(ctx, "__listen", bb_listen);
+    bind_fn(ctx, "__reply", bb_reply);
+    bind_fn(ctx, "__stop", bb_stop);
     JSValueRef error = NULL;
     eval(ctx, init, "bootstrap", &error);
     JSValueRef result = error ? NULL : eval(ctx, src, name, &error);
@@ -154,6 +161,7 @@ uint8_t bb_run(const char *init, const char *src, const char *name, uint8_t prin
         JSStringRef value = JSValueToStringCopy(ctx, result, &error);
         if (value) { output(stdout, value); JSStringRelease(value); }
     }
+    fflush(stdout);
     if (!error) drain(ctx,&error);
     int status = 0;
     if (!error) {
@@ -170,6 +178,7 @@ uint8_t bb_run(const char *init, const char *src, const char *name, uint8_t prin
         else fputs("uncaught exception\n", stderr);
         status = 1;
     }
+    bb_close_server(ctx);
     bb_close_fetch(ctx);
     JSGlobalContextRelease(ctx);
     return status;

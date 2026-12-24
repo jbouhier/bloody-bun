@@ -81,6 +81,37 @@ fn web_bootstrap() -> str {
         }
       }
       Object.assign(globalThis,{Headers,Request,Response});
+      Bun.serve=options=>{
+        if(typeof options?.fetch!=='function')throw TypeError('Expected a fetch handler');
+        const requested=Number(options.port??3000);
+        if(!Number.isInteger(requested)||requested<0||requested>65535)throw RangeError('Invalid port');
+        if(!['localhost','127.0.0.1'].includes(options.hostname??'localhost')||options.tls)
+          throw TypeError('Only loopback HTTP is supported');
+        let stopped=false;
+        const port=__listen(requested,async (id,[method,path,raw,body])=>{
+          try{
+            const headers=new Headers();
+            for(const line of raw.split('\\r\\n').slice(1)){
+              const i=line.indexOf(':');
+              if(i>0)headers.append(line.slice(0,i),line.slice(i+1));
+            }
+            const req=new Request(server.url.slice(0,-1)+path,{method,headers,body:body||null});
+            req.headers=headers;
+            const response=await options.fetch(req,server);
+            if(!(response instanceof Response))throw TypeError('Expected a Response');
+            __reply(id,JSON.stringify({status:response.status,headers:[...response.headers],body:await response.text()}));
+          }catch(e){
+            console.error(e);
+            __reply(id,'{"status":500,"headers":[],"body":"Internal Server Error"}');
+          }
+        });
+        if(!port)throw Error('Cannot bind HTTP server');
+        const server={
+          port,hostname:'127.0.0.1',url:'http://127.0.0.1:'+port+'/',
+          stop(force=false){if(!stopped){stopped=true;__stop(!!force)}}
+        };
+        return server;
+      };
       globalThis.fetch=async (input,init)=>{
         const req=new Request(input,init);
         if(input instanceof Request && input.bodyUsed)throw TypeError('Body already consumed');

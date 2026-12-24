@@ -29,6 +29,23 @@ Try the [TypeScript example](bench/fixtures/typescript.ts) and [test suite](benc
 
 ![bbun running a TypeScript module, passing a test and evaluating an expression](docs/assets/terminal.png)
 
+## Serve HTTP locally
+
+Save this as `server.ts` and run `bbun server.ts` with v0.4.0 or newer. Open [localhost](http://127.0.0.1:3000/) to see the JSON response.
+
+```ts
+const server = Bun.serve({
+  port: 3000,
+  async fetch(request: Request) {
+    await Bun.sleep(1);
+    return Response.json({ method: request.method, url: request.url });
+  },
+});
+console.log(server.url);
+```
+
+The [HTTP implementation](src/server.blood) supports one loopback listener and buffered text bodies. See the [server limits](docs/runtime.md#http).
+
 ## Manage npm packages
 
 Package commands require v0.3.0 or newer. Try them in a fresh directory.
@@ -77,7 +94,7 @@ Both CLIs used a local HTTP registry with one direct package and one transitive 
 
 Blood handles [module transforms](src/modules.blood), [type erasure](src/typescript.blood), [package resolution](src/packages.blood) and the [install graph](src/install.blood). Native adapters connect Tree-sitter, JavaScriptCore and macOS libraries.
 
-The port is partial. Type checking, JSX, full Node compatibility, bundling, workspaces and HTTP serving remain open. [Compatibility table](docs/runtime.md)
+The port is partial. Type checking, JSX, full Node compatibility, bundling and workspaces remain open. [Compatibility table](docs/runtime.md)
 
 <details>
 <summary><strong>Build, test and preview the site</strong></summary>

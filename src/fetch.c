@@ -118,8 +118,13 @@ static JSValueRef string(JSContextRef ctx,const char *s) {
 }
 
 // Return 1 after a callback so newly scheduled timers are checked before polling.
+extern int bb_poll_server(JSContextRef,CURLM *,int,JSValueRef *);
 int bb_poll_fetch(JSContextRef ctx,int timeout,JSValueRef *error) {
-    if(!pending)return 0;
+    if(!pending){
+        int rc=bb_poll_server(ctx,NULL,timeout,error);
+        if(rc<0)goto failed;
+        return rc;
+    }
     int running,left,completed=0;
     if(curl_multi_perform(multi,&running)!=CURLM_OK)goto failed;
     CURLMsg *msg;
@@ -141,7 +146,7 @@ int bb_poll_fetch(JSContextRef ctx,int timeout,JSValueRef *error) {
         completed++;
         if(*error)return 1;
     }
-    if(!completed && pending && timeout && curl_multi_poll(multi,NULL,0,timeout<0?1000:timeout,NULL)!=CURLM_OK)goto failed;
+    if(!completed && pending && bb_poll_server(ctx,multi,timeout,error)<0)goto failed;
     return 1;
 failed:
     *error=string(ctx,"HTTP event loop failed");

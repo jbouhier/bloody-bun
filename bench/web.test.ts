@@ -53,3 +53,48 @@ test("fetch rejects unsupported protocols and closed ports",async()=>{
     }
   `)).toBe("TypeError\nTypeError\n");
 });
+
+test("Bun.serve dispatches concurrent requests with async handlers and graceful stop",async()=>{
+  expect(await run(`
+    const server=Bun.serve({port:0,async fetch(req,s){
+      if(req.url.endsWith('/echo')){
+        await Bun.sleep(10);
+        return Response.json({method:req.method,body:await req.text(),tag:req.headers.get('x-tag')},{status:201});
+      }
+      return new Response("hello",{headers:{"X-Reply":"ok"}});
+    }});
+    try{
+      const [a,b]=await Promise.all([
+        fetch(server.url+'echo',{method:"POST",body:"🙂",headers:{"X-Tag":"test"}}),
+        fetch(server.url)
+      ]);
+      console.log(a.status,await a.text(),b.headers.get('x-reply'),await b.text());
+      const head=await fetch(server.url,{method:"HEAD"});
+      console.log(head.status,head.headers.get("content-length"),(await head.text()).length);
+    }finally{server.stop()}
+  `)).toBe('201 {"method":"POST","body":"🙂","tag":"test"} ok hello\n200 5 0\n');
+});
+test("server.stop called in the handler finishes the response",async()=>{
+  expect(await run(`
+    const s=Bun.serve({port:0,fetch(req,server){
+      server.stop();
+      return new Response("bye");
+    }});
+    console.log(await (await fetch(s.url)).text());
+  `)).toBe("bye\n");
+});
+
+test("external client reaches a standalone TypeScript HTTP server",async()=>{
+  const p=Bun.spawn(["./bbun","bench/fixtures/server.ts"],{stdout:"pipe",stderr:"pipe"});
+  const timeout=setTimeout(()=>p.kill(),4000);
+  try{
+    const reader=p.stdout.getReader();
+    const line=new TextDecoder().decode((await reader.read()).value).trim();
+    expect(line).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
+    const res=await fetch(line+"health?ready=yes");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({path:"/health?ready=yes",ready:true});
+    expect(await p.exited).toBe(0);
+    expect(await p.stderr.text()).toBe("");
+  }finally{clearTimeout(timeout);p.kill()}
+});

@@ -1,0 +1,74 @@
+namespace bbun
+
+// One HTTP/1.x request per connection. Blood's parser checks framing before
+// any user JavaScript runs. An empty string asks the reactor for more bytes.
+fn parse_http(input: [u8]) -> str {
+    let scanned = 0u64
+    match http.next_request(input,mut scanned,1024 * 1024) {
+        .More => ""
+        .Refused { status, .. } => "$status"
+        .Whole { req } => {
+            let start = req.body.off.to_u64()
+            let end = start + req.body.len.to_u64()
+            let body = std.text.from_utf8_slice(input[start..end]) ?? { return "400" }
+            let lines = std.text.from_utf8_slice(input[0..start]) ?? { return "400" }
+            let method = http.method_name(req.head.method)
+            let target = http.target(input,req.head)
+            if !target.starts_with("/") { return "400" }
+            let values: Vec<str> = [method.clone(),target.clone(),lines.clone(),body.clone()]
+            std.json.encode(values)
+        }
+    }
+}
+
+@export("bb_http_request") pub fn http_request(input: [u8]) -> u64 {
+    provide { Engine, std.mem.Arena } {
+        let result = parse_http(input)
+        if result.is_empty() { return 0 }
+        Engine.utf8(std.ffi.CStr.from_str(result) ?? c"400")
+    }
+}
+
+@derive(std.Json)
+struct Reply {
+    status: u16
+    headers: Vec<Vec<str>>
+    body: str
+}
+
+fn serialize_http(reply: Reply, head: bool) -> str {
+    let status = reply.status
+    if status < 200 || status > 599 || reply.body.contains("\0") { return "" }
+    let result = "HTTP/1.1 $status ${http.reason(status)}\r\nConnection: close\r\n"
+    for pair in reply.headers {
+        if pair.len()!=2 { return "" }
+        let name = pair[0].clone()
+        let value = pair[1].clone()
+        if name.is_empty() || value.contains("\r") || value.contains("\n") || value.contains("\0") { return "" }
+        for i in 0..name.len() {
+            let c = name.byte(i)
+            if !((c>=97 && c<=122) || (c>=48 && c<=57) || c==45 || c==95) { return "" }
+        }
+        if name=="connection" || name=="content-length" || name=="transfer-encoding" { continue }
+        result.push("$name: $value\r\n")
+    }
+    if status==204 || status==304 { return "${result}\r\n" }
+    result.push("Content-Length: ${reply.body.len()}\r\n\r\n")
+    if !head { result.push(reply.body) }
+    result
+}
+
+@export("bb_http_response") pub fn http_response(input: [u8], head: u8) -> u64 {
+    provide { Engine, std.mem.Arena } {
+        let json = std.text.from_utf8_slice(input) ?? { return 0 }
+        let reply = std.json.decode<Reply>(json) ?? { return 0 }
+        let text = serialize_http(reply,head!=0)
+        if text.is_empty() { return 0 }
+        Engine.utf8(std.ffi.CStr.from_str(text) ?? c"")
+    }
+}
+
+test "server waits for the full body and rejects invalid framing" {
+    assert parse_http(std.bytes.of_str("POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\na")).is_empty()
+    assert parse_http(std.bytes.of_str("GET / HTTP/1.1\r\nHost: a\r\nContent-Length: bad\r\n\r\n")) == "400"
+}
