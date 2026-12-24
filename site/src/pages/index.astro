@@ -22,19 +22,25 @@ const max=Math.max(...rows.flatMap(r=>r.values.map(v=>v[0])))
 <meta property="og:image" content="/linkedin.png"/>
 </head>
 <body>
-<header><a href="/" class="brand"><img src="/logo.png" alt=""/>bun-blood</a>
-<nav><a href="#bench">Benchmarks</a><a href={repo+'/blob/main/docs/runtime.md'}>Docs</a><a href={repo}>GitHub ↗</a></nav></header>
+<header><nav><a href="#bench">benchmarks</a><a href={repo+'/blob/main/docs/runtime.md'}>docs ↗</a><button id="watch">▶ trailer</button></nav></header>
 <main>
 <section class="hero">
-<div class="orbit" aria-hidden="true"><i></i><i></i><i></i></div>
 <h1><img alt="" src="/logo.png"/>BUN-BLOOD</h1>
-<p>An experimental port of Bun’s JavaScript CLI to <a href="https://blood-lang.org/">Blood</a>.<br/>Built on JavaScriptCore for Apple Silicon.</p>
-<div class="actions"><a href={repo+'#get-started'}>Get started ↗</a><button id="watch">▶ Watch trailer</button></div>
+<p>a <mark>JAVASCRIPT CLI</mark> built with <a href="https://blood-lang.org/">Blood</a> and JavaScriptCore.<br/>
+run <mark>LOCAL MODULES</mark>, read files and <mark>TEST SCRIPTS</mark>.<br/>
+built for Apple Silicon on macOS 15+.</p>
+<p class="warning"><em>early prototype.</em> TypeScript, ESM and package installs are still in development.</p>
+<div class="commands"><button aria-pressed="true">RUN</button><button aria-pressed="false">BUILD</button><button aria-pressed="false">TEST</button></div>
+<div class="snippet"><code id="command">./bun-blood -p 'Bun.escapeHTML("&lt;hello&gt;")'</code><button id="copy">copy</button></div>
+<div class="links"><a href={repo+'/releases/latest'}>Latest release ↗</a><a href={repo}>GitHub ↗</a></div>
 </section>
 <dialog><form method="dialog"><button aria-label="Close">Close ×</button></form><video src="/trailer.mp4" controls playsinline preload="none"></video></dialog>
 <section id="bench">
-<div class="head"><h2>Benchmarks</h2><div class="tabs">{['Median','P95','Mean'].map((label,i)=><button aria-pressed={i===0}>{label}</button>)}</div></div>
-<p>{data.runs} runs per runtime · {data.cpu} · Lower is faster</p>
+<aside><h2>BENCHMARKS</h2>
+<p><mark>{data.runs} runs</mark> per runtime on an {data.cpu}. Lower is faster.</p>
+<a href="/results.json" download>raw data ↓</a></aside>
+<div class="results"><div class="head"><div class="tabs">{['MEDIAN','P95','MEAN'].map((label,i)=><button aria-pressed={i===0}>{label}</button>)}</div></div>
+
 <div class="legend"><span>bun-blood {data.versions[1]}</span><span>Bun {data.versions[0]}</span></div>
 {rows.map(row=><details>
 <summary><strong>{row.name}</strong><div class="bars">
@@ -44,10 +50,24 @@ const max=Math.max(...rows.flatMap(r=>r.values.map(v=>v[0])))
 <pre><code>{row.code}</code></pre><p>Both printed {row.expected.trim()}</p>
 </details>)}
 <p class="note">Each run starts a new process with <code>-e</code>. Times include startup, execution and exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every time. Expand a row for the script.</p>
-<footer><a href="/results.json" download>Raw data ↓</a><a href={repo+'/blob/main/bench/run.ts'}>Runner ↗</a><time>{data.date.slice(0,10)}</time></footer>
+<footer><a href={repo+'/blob/main/bench/run.ts'}>Runner ↗</a><time>{data.date.slice(0,10)}</time></footer></div>
 </section>
 </main>
 <script>
+const commands = [document.querySelector('#command')!.textContent!, 'blood build -o bun-blood', './bun-blood test bench/fixtures/check.cjs']
+const controls=document.querySelectorAll<HTMLButtonElement>('.commands button')
+const copy=document.querySelector<HTMLButtonElement>('#copy')!
+const command=document.querySelector<HTMLElement>('#command')!
+controls.forEach((b,i)=>b.onclick=()=>{
+  controls.forEach(btn=>btn.setAttribute('aria-pressed',String(btn===b)))
+  command.innerText=commands[i]
+  copy.innerText='copy'
+})
+copy.onclick=async()=>{
+  try { await navigator.clipboard.writeText(command.innerText); copy.innerText='copied' }
+  catch { window.getSelection()?.selectAllChildren(command); copy.innerText='selected' }
+  setTimeout(()=>copy.innerText='copy',1800)
+}
 const outputs=[...document.querySelectorAll('output')]
 const tabs=document.querySelectorAll<HTMLButtonElement>('.tabs button')
 tabs.forEach((button,i)=>button.onclick=()=>{
@@ -64,31 +84,43 @@ document.querySelector('#watch')!.addEventListener('click',()=>{dialog.showModal
 dialog.onclose=()=>video.pause()
 </script>
 <style>
-:root{--red:#f12741;--white:#f7f2ed;background:#090808;color:var(--white);font:16px 'Space Mono',monospace;color-scheme:dark}
-*{box-sizing:border-box}body{margin:0}a,button{color:inherit;font:inherit;text-decoration:none;cursor:pointer}a:hover,button:hover{color:var(--red)}
-header,nav,.brand,.actions,.head,.tabs,.legend,footer,h1{display:flex;align-items:center}
-header,.head{justify-content:space-between}header{max-width:1240px;margin:auto;padding:24px 5%;font-size:14px}
-.brand{gap:8px;font-size:18px}.brand img{width:34px}nav,footer{gap:2em}
-.hero{text-align:center;position:relative;isolation:isolate;overflow:hidden;padding:clamp(68px,8vw,130px) 0 110px}
-.orbit{position:absolute;inset:0;z-index:-1;background:radial-gradient(#682327 1px,transparent 1.3px) 0 0/9px 9px;mask-image:linear-gradient(transparent,#000 40%,transparent 98%)}
-.orbit:after{content:'';position:absolute;inset:0;background:radial-gradient(ellipse,#090808 32%,transparent 76%)}
-i{position:absolute;border:1px solid #8a222b;inset:15% -10%;border-radius:50%;transform:rotate(-12deg)}i:nth-child(2){transform:rotate(-15deg)}i:last-child{transform:rotate(-18deg)}
-h1,h2{font:400  min(14.6vw,196px)/1 Anton,sans-serif;margin:0}h1{justify-content:center;gap:.07em;color:#ed1b33;letter-spacing:-.025em}
-h1 img{width:1.25em;mix-blend-mode:lighten;transform:rotate(-10deg)}
-.hero p{margin:32px auto;line-height:1.75;padding:0 18px}.hero p a{text-decoration:underline;text-underline-offset:4px}
-.actions{justify-content:center;gap:22px;font-size:14px}.actions a{background:var(--red);color:black;padding:12px 20px;border-radius:5px;font-weight:bold}.actions a:hover{background:white}
-button,dialog{border:none;background:none}dialog{width:min(920px,96vw);padding:0;text-align:right}dialog::backdrop{background:#000d}video{width:100%;display:block;margin-top:10px}
-#bench{max-width:990px;margin:auto;padding:0 24px 70px}h2{font-size:clamp(38px,5vw,68px)}
-.tabs{background:#221f20;padding:4px;border-radius:6px}button{padding:7px 13px;font-size:14px}
-[aria-pressed=true]{background:var(--white);color:#111;border-radius:3px}
-#bench p,time{color:#bcb3b5;font-size:14px;line-height:1.75}
-.legend{gap:24px;font-size:14px;margin:32px 0 20px}span:before{content:'';display:inline-block;width:12px;height:12px;margin-right:9px}
-span:first-child:before,.track:first-child .bar{background:var(--red)}span:last-child:before,.bar{background:#e7dcd7}
-details{border-top:1px solid #382e30}summary{display:grid;grid-template-columns:28% 1fr;align-items:center;padding:23px 0;cursor:pointer}summary::-webkit-details-marker{display:none}
-strong{font-weight:400}strong:before{content:'+';color:var(--red);margin-right:12px}details[open] strong:before{content:'−'}
-.track{display:flex;align-items:center;margin-right:95px;height:23px}.bar{height:13px;flex:none;transition:width .24s}output{white-space:nowrap;font-size:13px;margin-left:12px}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#201b1c;padding:20px;line-height:1.6}.note{border-top:1px solid #382e30;padding-top:24px}
-footer{font-size:14px}time{margin-left:auto}
-@media(max-width:710px){header,footer,button,.legend,#bench p,.actions{font-size:12px}nav,footer{gap:12px}.brand{font-size:0;gap:0}.hero{padding:70px 0}.hero p{font-size:13px}.head{align-items:start;flex-direction:column;gap:20px}summary{grid-template-columns:auto;gap:14px}#bench{padding-inline:18px}.actions{gap:8px}time{font-size:11px}}
+:root{--red:#fa2946;--ink:#0c0b0b;--muted:#a59fa1;color-scheme:dark;font:clamp(14px,1.18vw,19px)/1.65 'Space Mono',monospace;background:var(--ink);color:#f0eced}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 1% 14%,#460d171c,transparent 30%),radial-gradient(#ffffff08 .65px,transparent .8px) 0 0/4px 4px}
+a,button{color:var(--red);text-decoration:none;cursor:pointer;font:inherit}
+button{border:0;background:none;padding:0}button:hover,a:hover{color:white}
+header,nav,h1,.links,.commands,.tabs,.snippet,.legend,footer{display:flex;align-items:center;gap:1.6em}
+header{justify-content:flex-end;padding:1.25em 2.4vw;font-size:.9em}
+nav>*{color:var(--muted)}
+main{margin:auto;width:92%;max-width:1560px}
+.hero{padding:4.6vw 0 13vw}
+h1{font:400 clamp(43px,4.3vw,76px)/1 Anton,sans-serif;letter-spacing:.01em;color:#e4203c;gap:.09em;margin:0 0 .72em}
+h1 img{width:1.28em;margin-left:-.12em;mix-blend-mode:lighten}
+.hero p{margin:0 0 1.45em}.hero p a{color:inherit;text-decoration:underline;text-underline-offset:4px}
+mark{display:inline-block;position:relative;color:#100709;padding:0 .32em;font-weight:bold;line-height:1.37;background:#e92943;transform:rotate(-.55deg);clip-path:polygon(0 3%,22% 0,25% 3%,82% 0,100% 4%,99.5% 98%,60% 97%,58% 100%,3% 97%,0 100%)}
+mark:nth-of-type(2){transform:rotate(.55deg)}
+.warning,#bench p,time{color:var(--muted)}em{color:var(--red);font-style:normal}
+.commands,.tabs{gap:1.4em}
+[aria-pressed]{letter-spacing:.045em;color:var(--muted);border-bottom:1px solid #60585a;padding-bottom:.25em}
+[aria-pressed=true]{color:white;border-bottom:3px solid var(--red);transform:rotate(-.8deg)}
+.snippet{margin:1em 0;max-width:52em;background:#181516;padding:1.15em 1.45em;justify-content:space-between}
+code{font:inherit;overflow-wrap:anywhere}.snippet button{color:var(--muted)}
+dialog{border:none;background:none;width:min(920px,96vw);padding:0;text-align:right}dialog::backdrop{background:#000d}video{width:100%;display:block;margin-top:10px}
+#bench{display:grid;grid-template-columns:26% 1fr;gap:4%;padding:0 0 6em}
+h2{font:inherit;letter-spacing:.14em;margin:0}
+aside p{max-width:17em;margin:1em 0 2em}.results{min-width:0}
+.legend{margin:1.7em 0 1em;font-size:.9em;justify-content:flex-end}
+span:first-child{color:var(--red)}span:last-child{color:#c0babc}
+summary{display:grid;grid-template-columns:30% 1fr;align-items:center;padding:.7em 0;cursor:pointer}summary::-webkit-details-marker{display:none}
+strong{font-weight:400;font-size:.94em}strong:before{content:'+';color:var(--red);margin-right:.65em}details[open] strong:before{content:'−'}
+.track{display:flex;align-items:center;margin-right:7em;height:1.55em;position:relative}
+.track:before{content:'';position:absolute;inset:23% 0;background:repeating-linear-gradient(-50deg,#363033 0 1px,transparent 1px 4px)}
+.bar{height:54%;position:relative;flex:none;background:repeating-linear-gradient(-45deg,#a39b9e 0 2px,#635f61 2px 3px);transition:width .24s}
+.track:first-child .bar{background:radial-gradient(#63091c 10%,transparent 24%) 1px 2px/4px 3px,radial-gradient(#82091a 16%,transparent 29%) 0 0/3px 5px,#eb203e}
+.track:first-child{color:var(--red)}
+output{position:absolute;right:-8em;font-size:.87em}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#201b1c;padding:1em;font-size:.9em}.note{margin-top:2em;font-size:.9em}
+footer{font-size:.9em;justify-content:space-between}
+@media(max-width:800px){header{padding:1.4em 5%}main{width:90%}.hero{padding:9vw 0 18vw}#bench{display:block}aside{margin-bottom:2em}aside p{max-width:none;margin:.6em 0}summary{grid-template-columns:auto;gap:.55em}.legend{justify-content:flex-start}.snippet{padding:1em;gap:.8em;font-size:.88em}nav{gap:1.2em}h1{font-size:11vw}.hero p{line-height:1.9}}
 </style>
 </body></html>
