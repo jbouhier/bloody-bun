@@ -76,12 +76,13 @@ test("Bun.serve dispatches concurrent requests with async handlers and graceful 
 });
 test("server.stop called in the handler finishes the response",async()=>{
   expect(await run(`
+    Bun.sleep=()=>42;
     const s=Bun.serve({port:0,fetch(req,server){
       server.stop();
       return new Response("bye");
     }});
-    console.log(await (await fetch(s.url)).text());
-  `)).toBe("bye\n");
+    console.log(await (await fetch(s.url)).text(),Bun.sleep());
+  `)).toBe("bye 42\n");
 });
 
 test("external client reaches a standalone TypeScript HTTP server",async()=>{

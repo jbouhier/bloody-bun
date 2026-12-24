@@ -73,14 +73,14 @@ fn bootstrap(args: Vec<str>) -> str {
     {
       // Load related globals together on first use. Setters let callers
       // override one API without replacing the other members of its group.
-      const lazy=(mode,globals,bun)=>{
+      const lazy=(mode,globals,bun,dependency)=>{
         const bindings=[...globals.map(k=>[globalThis,k]),...bun.map(k=>[Bun,k])];
         let loaded=false;
         function init(){
           if(loaded)return;
           loaded=true;
           // The HTTP poller shares the timer tick even when a script never sets a timer.
-          if(mode===10) void Bun.sleep;
+          if(dependency)dependency();
           const saved=[];
           for(const [obj,key] of bindings){
             const d=Object.getOwnPropertyDescriptor(obj,key);
@@ -94,9 +94,10 @@ fn bootstrap(args: Vec<str>) -> str {
           get(){init();return obj[key]},
           set(value){Object.defineProperty(obj,key,{value,configurable:true,writable:true,enumerable:true})}
         });
+        return init;
       };
-      lazy(10,['Headers','Request','Response','fetch'],['serve']);
-      lazy(11,['setTimeout','setInterval','clearTimeout','clearInterval','queueMicrotask'],['sleep']);
+      const timers=lazy(11,['setTimeout','setInterval','clearTimeout','clearInterval','queueMicrotask'],['sleep']);
+      lazy(10,['Headers','Request','Response','fetch'],['serve'],timers);
       lazy(12,['__entry','require'],[]);
     }
     Bun.file = path => {
