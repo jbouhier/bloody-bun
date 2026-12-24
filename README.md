@@ -1,69 +1,97 @@
 <div align="center">
-  <img src="site/public/logo.png" width="150" alt="A smiling steamed bun shaped like a drop of blood">
-  <h1>bun-blood</h1>
+  <a href="https://github.com/jbouhier/bun-blood/releases/latest"><img src="site/public/linkedin.png" width="900" alt="bun-blood · JavaScript and TypeScript in Blood"></a>
 
-  **An experimental port of Bun’s JavaScript CLI to Blood.**
+  **Run JavaScript, load TypeScript, install npm packages and test your code in one binary.**
 
-  [Latest release](https://github.com/jbouhier/bun-blood/releases/latest) · [Get started](#get-started) · [Runtime support](docs/runtime.md) · [Benchmarks](#benchmarks) · [Trailer](site/public/trailer.mp4) · [Media kit](#media-kit)
+  [Latest release](https://github.com/jbouhier/bun-blood/releases/latest) · [Install](#install-bbun) · [Agent skill](skills/bbun/SKILL.md) · [Benchmarks](#benchmarks) · [Runtime docs](docs/runtime.md) · [Media kit](#media-kit)
 </div>
 
-Run JavaScript and TypeScript, load local ES and CommonJS modules and test scripts on Apple Silicon. Blood handles the command line, file loading and HTML escaping. A C bridge embeds macOS JavaScriptCore.
+`bbun` is an experimental rewrite of [Bun](https://github.com/oven-sh/bun) in [Blood](https://blood-lang.org/) for Apple Silicon. It embeds JavaScriptCore and runs independently of Bun and Node.js.
 
-This is an independent, partial rewrite of [Bun](https://github.com/oven-sh/bun). Type checking, Node compatibility, the package manager, bundler and HTTP server are still ahead. [See the compatibility table](docs/runtime.md).
+## Install bbun
 
-## Get started
+Use macOS 15+ and an authenticated GitHub CLI with access to this repository. The [installer](site/public/install) checks the release archive against its SHA-256 checksum and installs the unsigned binary in `~/.local/bin`.
 
-Use macOS 15 or newer on Apple Silicon, Xcode Command Line Tools, Bun for build dependencies and [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22).
+```sh
+gh api repos/jbouhier/bun-blood/contents/site/public/install -H 'Accept: application/vnd.github.raw+json' | bash
+export PATH="$HOME/.local/bin:$PATH"
+bbun --version
+bbun -p '6 * 7'
+```
+
+**Using a coding agent?** Paste this into your agent.
+
+> Set up bbun from https://github.com/jbouhier/bun-blood and read skills/bbun/SKILL.md. Verify the installed version and run a TypeScript smoke test.
+
+## Run and test
+
+Try the [TypeScript example](bench/fixtures/typescript.ts) and [test suite](bench/fixtures/suite.ts) included in the repository and release archive.
+
+![bbun running a TypeScript module, passing a test and evaluating an expression](docs/assets/terminal.png)
+
+## Manage npm packages
+
+Package commands ship with v0.3.0. Try them in a fresh directory.
+
+```sh
+bbun add is-odd@3.0.1
+bbun -p 'require("is-odd")(3)'
+bbun add -D @types/estree
+bbun install
+bbun update
+bbun remove is-odd
+```
+
+Commit `package.json` and `bbun.lock`. bbun checks SHA-512 integrity before extraction, caches verified tarballs and stages dependency changes before replacing its managed tree. Lifecycle scripts stay disabled. [Current coverage](docs/runtime.md)
+
+## Benchmarks
+
+Median milliseconds on an Apple M3 Pro. Each row covers 100 runs per CLI. Lower is faster.
+
+| Package operation | bbun 0.3.0 | Bun 1.5.0 |
+| --- | ---: | ---: |
+| Install, empty cache | 26.78 | **9.41** |
+| Restore from lock and cache | 21.45 | **7.55** |
+| Add | 36.93 | **10.33** |
+| Remove | 31.42 | **8.30** |
+| Update | 28.34 | **10.04** |
+
+Both CLIs used the same local registry with one direct package and one transitive dependency. The harness checked the installed versions or removal after each command.
+
+[Package data](site/public/packages.json) · [Package runner](bench/packages.ts) · [Runtime data](site/public/results.json) · [Methodology](docs/benchmarks.md)
+
+## Inside the runtime
+
+Blood handles [module transforms](src/modules.blood), [type erasure](src/typescript.blood), [package resolution](src/packages.blood) and the [install graph](src/install.blood). Native adapters connect Tree-sitter, JavaScriptCore and macOS libraries.
+
+The port is partial. Type checking, JSX, full Node compatibility, bundling, workspaces and HTTP serving remain open. [Compatibility table](docs/runtime.md)
+
+<details>
+<summary><strong>Build, test and preview the site</strong></summary>
+
+Install Xcode Command Line Tools, [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22), Bun and Node.js 24.
 
 ```sh
 git clone https://github.com/jbouhier/bun-blood.git
 cd bun-blood
-export PATH="$HOME/.blood/bin:$PATH"
 (cd native && bun install --ignore-scripts --frozen-lockfile)
-blood build -o bbun
-./bbun -p 'Bun.escapeHTML("<hello>")'
-./bbun run bench/fixtures/typescript.ts
-./bbun test bench/fixtures/suite.ts
-```
-
-The compiled `bbun` executable runs independently of Bun. Install Bun to reproduce the comparison and build the Astro site.
-
-## Benchmarks
-
-Median milliseconds from launch to exit on an Apple M3 Pro. Each cell covers 100 fresh processes. All 1,600 timed runs matched the expected stdout for their script.
-
-| Script | bun-blood 0.2.1 | Bun 1.5.0 |
-| --- | ---: | ---: |
-| Startup | **4.88** | 7.48 |
-| HTML escaping | **6.75** | 8.24 |
-| JSON round trip | **8.80** | 10.20 |
-| Numeric sort | 15.61 | **12.50** |
-| Regular expressions | 10.86 | **9.29** |
-| Map lookups | 15.43 | **11.79** |
-| ES modules | **5.60** | 8.64 |
-| TypeScript | **5.37** | 8.45 |
-
-These short scripts include startup cost. The two runtimes differ in features and JavaScriptCore versions.
-
-[Run the site and benchmarks](docs/benchmarks.md) · [Raw data](site/public/results.json) · [Benchmark code](bench/run.ts)
-
-## Development
-
-```sh
+blood pkg fetch
 blood test
 blood check
 blood lint
 blood build -o bbun
-bun test bench/cli.test.ts
+bun test bench/cli.test.ts bench/packages.test.ts
 cd site
 bun install --frozen-lockfile
 bun run dev
 ```
 
-[Architecture](docs/runtime.md#implementation) · [Blood guide](https://github.com/anomalyco/blood/tree/main/docs/guide) · [Bun docs](https://bun.com/docs)
+</details>
 
 ## Media kit
 
-[Logo](site/public/logo.png) · [X image](site/public/x.png) · [LinkedIn image](site/public/linkedin.png) · [15-second silent trailer](site/public/trailer.mp4)
+<div align="center">
+  <a href="site/public/trailer.mp4"><img src="docs/assets/preview.gif" width="640" alt="Animated trailer preview showing the bbun mascot and CLI"></a>
 
-[![bun-blood trailer cover](site/public/x.png)](site/public/trailer.mp4)
+  [Watch the 15-second trailer](site/public/trailer.mp4) · [Logo](site/public/logo.png) · [X](site/public/x.png) · [LinkedIn](site/public/linkedin.png)
+</div>
