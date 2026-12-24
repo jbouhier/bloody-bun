@@ -10,6 +10,7 @@ const cases: string[][] = [
   ["Regular expressions", 'console.log("bun-42 blood-13 ".repeat(50000).match(/[a-z]+-[0-9]+/g).length)'],
   ["Map lookups", 'const m=new Map;for(let i=0;i<100000;i++)m.set(i,i*i);let sum=0;for(let i=0;i<m.size;i++)sum+=m.get(i);console.log(sum)'],
   ["ES modules", await Bun.file("bench/fixtures/esm.mjs").text(), "bench/fixtures/esm.mjs"],
+  ["TypeScript", await Bun.file("bench/fixtures/typescript.ts").text(), "bench/fixtures/typescript.ts"],
 ];
 function command(argv: string[]) {
   const start = performance.now();

@@ -28,3 +28,17 @@ test("ES modules preserve live bindings through re-exports",()=>{
   expect(result.exitCode).toBe(0);
   expect(result.stdout.toString()).toBe("42 2 true\n");
 });
+test("TypeScript entry and dependencies",()=>{
+  const file="bench/fixtures/typescript.ts";
+  const p=run("run",file);
+  expect(p.exitCode).toBe(0);
+  expect(p.stdout.toString()).toBe(Bun.spawnSync(["bun",file]).stdout.toString());
+  expect(run("test","bench/fixtures/suite.ts").stdout.toString()).toContain("pass typed lookup");
+});
+test("dynamic import, entry await and errors",()=>{
+  const p=run("-e",'const {add}=await import("./bench/fixtures/math.mjs"); console.log(add(20,22))');
+  expect(p.stdout.toString()).toBe("42\n");
+  expect(run("-e",'await import("./missing.mjs")').exitCode).toBe(1);
+  expect(run("-e",'import {missing} from "./bench/fixtures/math.mjs"').exitCode).toBe(1);
+});
+test("unsettled entry fails",()=>expect(run("-e","await new Promise(()=>{})").exitCode).toBe(1));

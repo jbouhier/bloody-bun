@@ -7,13 +7,13 @@
   [Latest release](https://github.com/jbouhier/bun-blood/releases/latest) · [Get started](#get-started) · [Runtime support](docs/runtime.md) · [Benchmarks](#benchmarks) · [Trailer](site/public/trailer.mp4) · [Media kit](#media-kit)
 </div>
 
-Run JavaScript, load local CommonJS modules and test small scripts on Apple Silicon. Blood handles the command line, file loading and HTML escaping. A C bridge embeds macOS JavaScriptCore.
+Run JavaScript and TypeScript, load local ES and CommonJS modules and test scripts on Apple Silicon. Blood handles the command line, file loading and HTML escaping. A C bridge embeds macOS JavaScriptCore.
 
-This is an independent, partial rewrite of [Bun](https://github.com/oven-sh/bun). TypeScript, Node compatibility, the package manager, bundler and HTTP server are still ahead. [See the compatibility table](docs/runtime.md).
+This is an independent, partial rewrite of [Bun](https://github.com/oven-sh/bun). Type checking, Node compatibility, the package manager, bundler and HTTP server are still ahead. [See the compatibility table](docs/runtime.md).
 
 ## Get started
 
-Use macOS 15 or newer on Apple Silicon, Xcode Command Line Tools Bun for build dependencies and [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22).
+Use macOS 15 or newer on Apple Silicon, Xcode Command Line Tools, Bun for build dependencies and [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22).
 
 ```sh
 git clone https://github.com/jbouhier/bun-blood.git
@@ -22,24 +22,26 @@ export PATH="$HOME/.blood/bin:$PATH"
 (cd native && bun install --ignore-scripts --frozen-lockfile)
 blood build -o bun-blood
 ./bun-blood -p 'Bun.escapeHTML("<hello>")'
-./bun-blood run bench/example.js hello
-./bun-blood test bench/fixtures/check.cjs
+./bun-blood run bench/fixtures/typescript.ts
+./bun-blood test bench/fixtures/suite.ts
 ```
 
 The compiled executable runs independently of Bun. Install Bun to reproduce the comparison and build the Astro site.
 
 ## Benchmarks
 
-Median milliseconds from launch to exit on an Apple M3 Pro. Each cell covers 100 fresh processes. All 1,200 timed runs matched the expected stdout for their script.
+Median milliseconds from launch to exit on an Apple M3 Pro. Each cell covers 100 fresh processes. All 1,600 timed runs matched the expected stdout for their script.
 
-| Script | bun-blood 0.1.0 | Bun 1.5.0 |
+| Script | bun-blood 0.2.0 | Bun 1.5.0 |
 | --- | ---: | ---: |
-| Startup | **5.41** | 8.36 |
-| HTML escaping | **6.71** | 8.10 |
-| JSON round trip | **8.56** | 10.02 |
-| Numeric sort | 15.53 | **12.42** |
-| Regular expressions | 10.15 | **8.77** |
-| Map lookups | 15.17 | **11.68** |
+| Startup | **4.68** | 7.17 |
+| HTML escaping | **6.43** | 7.95 |
+| JSON round trip | **8.34** | 9.68 |
+| Numeric sort | 15.23 | **12.02** |
+| Regular expressions | 10.31 | **8.89** |
+| Map lookups | 14.92 | **11.22** |
+| ES modules | **5.24** | 8.02 |
+| TypeScript | **5.05** | 7.97 |
 
 These short scripts include startup cost. The two runtimes differ in features and JavaScriptCore versions.
 

@@ -1,5 +1,6 @@
 Package {
     name: "bunblood"
+    version: "0.2.0"
     src: "src"
     entry: "bunblood.main"
     ffi: Ffi {

@@ -44,7 +44,7 @@ fn bootstrap(args: Vec<str>) -> str {
     };
     globalThis.process = {argv: $argv, exitCode: 0};
     globalThis.Bun = {
-      argv: process.argv, version: '0.1.0',
+      argv: process.argv, version: '0.2.0',
       escapeHTML: value => __escape(String(value)),
       nanoseconds: __now,
       sleepSync(ms) {
@@ -131,8 +131,14 @@ fn bootstrap(args: Vec<str>) -> str {
         if(path.endsWith('.json')) mod.exports=JSON.parse(code);
         else {
           // Resolve imported identifiers through getter properties outside the strict function.
-          const factory=Function('scope','with(scope){return function(module,exports,require,__filename,__dirname,__bb){"use strict";\\n'+code+'\\n}}');
-          factory(scope)(mod,mod.exports,load,path,path.slice(0,path.lastIndexOf('/')+1)||'.',linker);
+          const asyncEntry=main && code.startsWith('/*bb:async*/');
+          const factory=Function('scope','with(scope){return '+(asyncEntry?'async ':'')+'function(module,exports,require,__filename,__dirname,__bb){"use strict";\\n'+code+'\\n}}');
+          const result=factory(scope)(mod,mod.exports,load,path,path.slice(0,path.lastIndexOf('/')+1)||'.',linker);
+          if(asyncEntry) {
+            globalThis.__pending=result;
+            globalThis.__waiting=true;
+            result.then(()=>{globalThis.__waiting=false},err=>{console.error(err);process.exitCode=1;});
+          }
         }
         return mod.exports;
       } catch(error) {
@@ -160,11 +166,11 @@ fn execute(code: str, name: str, args: Vec<str>, print: u8) -> u8 needs { Engine
 fn cli(args: Vec<str>) -> u8 needs { Syntax, Engine, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let cmd = args.get_cloned(0) ?? "--help"
     if cmd == "--version" || cmd == "-v" {
-        std.sys.Stdio.write_out("0.1.0\n")?
+        std.sys.Stdio.write_out("0.2.0\n")?
         return 0
     }
     if cmd == "--help" || cmd == "-h" {
-        std.sys.Stdio.write_out("bun-blood [run|test] file.js [args...] | -e code | -p code\n")?
+        std.sys.Stdio.write_out("bun-blood [run|test] file.js|file.ts [args...] | -e code | -p code\n")?
         return 0
     }
     let print = cmd == "-p" || cmd == "--print"
@@ -176,11 +182,11 @@ fn cli(args: Vec<str>) -> u8 needs { Syntax, Engine, std.sys.Fs, std.sys.Stdio }
     }
     let name = if inline_code { "[eval]" } else { args[index].clone() }
     let code = if inline_code { args[index].clone() } else { std.sys.Fs.read_text(name)? }
-    if !inline_code {
+    if !inline_code || !print && (code.contains("import") || code.contains("export") || code.contains("await")) {
         let compiled = transform(code, name)
         code = "__entry(${std.json.encode(compiled)});"
     }
-    if cmd == "test" { code.push("\n;__runTests();") }
+    if cmd == "test" { code.push("\n;Promise.resolve(globalThis.__pending).then(__runTests,()=>{process.exitCode=1});") }
     let argv: Vec<str> = ["bun-blood", name.clone()]
     for i in (index + 1)..args.len() { argv.push(args[i].clone()) }
     execute(code, name, argv, if print { 1 } else { 0 })?

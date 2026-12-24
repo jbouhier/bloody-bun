@@ -6,7 +6,7 @@ fn resolve(request: str, parent: str) -> Vec<str> needs { std.sys.Fs, Syntax } {
     }
     let dir = std.path.parent(parent) ?? "."
     let base = std.path.normalize(std.path.join(dir, request))
-    for suffix in ["", ".js", ".mjs", ".cjs", ".json", "/index.js", "/index.json"] {
+    for suffix in ["", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".json", "/index.ts", "/index.js", "/index.json"] {
         let path = "$base$suffix"
         if std.sys.Fs.exists(path) ?? false {
             let source = std.sys.Fs.read_text(path) catch {

@@ -127,7 +127,7 @@ uint8_t bb_run(const char *init, const char *src, const char *name, uint8_t prin
     }
     int status = 0;
     if (!error) {
-        JSValueRef exitCode = eval(ctx, "process.exitCode", "exit", &error);
+        JSValueRef exitCode = eval(ctx, "globalThis.__waiting ? 1 : process.exitCode", "exit", &error);
         if (!error) {
             double code = JSValueToNumber(ctx, exitCode, &error);
             status = code >= 0 && code <= 255 ? (int)code : 1;

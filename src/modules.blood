@@ -88,15 +88,41 @@ fn declaration(s: str, id: u32, default_export: bool) -> str needs { Syntax } {
 
 fn transform(source: str, path: str) -> str needs { Syntax } {
     if path.ends_with(".json") { return source.clone() }
+    let ts = typed(path)
     let count = Syntax.parse(source)
     if count == 0 { return source.clone() }
     let prelude = ""
+    let async_entry = false
     let out = ""
     let pos: u64 = 0
     let i: u32 = 1
     while i < count {
         let start = Syntax.start(i)
         let end = Syntax.end(i)
+        if kind(i,c"await_expression") {
+            let parent = Syntax.parent(i)
+            while parent != 0 {
+                if kind(parent,c"function_declaration") || kind(parent,c"arrow_function") ||
+                    kind(parent,c"function_expression") || kind(parent,c"method_definition") { break }
+                parent = Syntax.parent(parent)
+            }
+            if parent == 0 { async_entry = true }
+        }
+        if ts {
+            if erase(i) {
+                out.push(source[pos..start])
+                pos = end
+                i = Syntax.next(i)
+                continue
+            }
+            if kind(i,c"as") && kind(Syntax.parent(i),c"as_expression") ||
+                kind(i,c"satisfies") && kind(Syntax.parent(i),c"satisfies_expression") {
+                out.push(source[pos..start])
+                pos = Syntax.end(Syntax.parent(i))
+                i = Syntax.next(Syntax.parent(i))
+                continue
+            }
+        }
         if kind(i,c"import_statement") {
             out.push(source[pos..start])
             if child(i,c"type") == 0 { prelude.push(bindings(source,i,true)) }
@@ -115,6 +141,11 @@ fn transform(source: str, path: str) -> str needs { Syntax } {
             let d = child(i,c"default")
             let body = if d != 0 { d + 1 } else { i + 2 }
             if body >= Syntax.next(i) { return source.clone() }
+            if ts && erase(body) {
+                pos = end
+                i = Syntax.next(i)
+                continue
+            }
             let getters = declaration(source,body,d != 0)
             if d != 0 && !(kind(body,c"function_declaration") || kind(body,c"class_declaration")) {
                 out.push("exports.default = ")
@@ -144,6 +175,7 @@ fn transform(source: str, path: str) -> str needs { Syntax } {
         i += 1
     }
     out.push(source[pos..source.len()])
-    if !prelude.is_empty() { return "__bb.esm();$prelude\n$out" }
+    if !prelude.is_empty() { out = "__bb.esm();$prelude\n$out" }
+    if async_entry { return "/*bb:async*/$out" }
     out
 }
