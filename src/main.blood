@@ -101,9 +101,9 @@ fn bootstrap(args: Vec<str>) -> str {
       const mod = {exports: {}};
       cache.set(path, mod);
       const scope = Object.create(null);
-      function load(request) {
+      function load(request,mode=2) {
         if (request === 'bun:test') return suite;
-        const [file, source] = __load(String(request),path,2);
+        const [file, source] = __load(String(request),path,mode);
         if (!file) throw Error('Cannot resolve '+request+' from '+path);
         return executeModule(file,source);
       }
@@ -112,7 +112,8 @@ fn bootstrap(args: Vec<str>) -> str {
       }
       const linker = {
         meta: {main,path},
-        dynamic: async request => load(request),
+        load: request => load(request,3),
+        dynamic: async request => load(request,3),
         esm() { Object.defineProperty(mod.exports,'__esModule',{value:true}); },
         expose,
         star(dep) {

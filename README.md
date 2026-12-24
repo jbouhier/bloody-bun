@@ -34,14 +34,14 @@ Median milliseconds from launch to exit on an Apple M3 Pro. Each cell covers 100
 
 | Script | bun-blood 0.2.0 | Bun 1.5.0 |
 | --- | ---: | ---: |
-| Startup | **4.68** | 7.17 |
-| HTML escaping | **6.43** | 7.95 |
-| JSON round trip | **8.34** | 9.68 |
-| Numeric sort | 15.23 | **12.02** |
-| Regular expressions | 10.31 | **8.89** |
-| Map lookups | 14.92 | **11.22** |
-| ES modules | **5.24** | 8.02 |
-| TypeScript | **5.05** | 7.97 |
+| Startup | **5.47** | 8.24 |
+| HTML escaping | **7.64** | 8.94 |
+| JSON round trip | **8.64** | 9.96 |
+| Numeric sort | 15.37 | **12.27** |
+| Regular expressions | 11.14 | **9.57** |
+| Map lookups | 15.60 | **11.93** |
+| ES modules | **5.28** | 8.10 |
+| TypeScript | **5.28** | 8.30 |
 
 These short scripts include startup cost. The two runtimes differ in features and JavaScriptCore versions.
 

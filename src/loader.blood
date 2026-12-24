@@ -1,11 +1,20 @@
 namespace bunblood
 
-fn resolve(request: str, parent: str) -> Vec<str> needs { std.sys.Fs, Syntax } {
+fn resolve(request: str, parent: str, importing: bool) -> Vec<str> needs { std.sys.Fs, Syntax } {
     if !(request.starts_with("./") || request.starts_with("../") || request.starts_with("/")) {
-        return []
+        return package_file(request,std.path.parent(parent) ?? ".",importing)
     }
     let dir = std.path.parent(parent) ?? "."
     let base = std.path.normalize(std.path.join(dir, request))
+    let found = read_module(base)
+    if !found.is_empty() { return found }
+    if base.ends_with(".js") {
+        return read_module("${base[0..base.len()-3]}.ts")
+    }
+    []
+}
+
+fn read_module(base: str) -> Vec<str> needs { std.sys.Fs, Syntax } {
     for suffix in ["", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".json", "/index.ts", "/index.js", "/index.json"] {
         let path = "$base$suffix"
         if std.sys.Fs.exists(path) ?? false {
@@ -22,7 +31,7 @@ fn resolve(request: str, parent: str) -> Vec<str> needs { std.sys.Fs, Syntax } {
 fn read_request(request: str, parent: str, mode: u8) -> str needs { std.sys.Fs, Syntax } {
     if request.contains("\0") { return "null" }
     if mode == 1 { return std.json.encode(std.sys.Fs.exists(request) ?? false) }
-    if mode == 2 { return std.json.encode(resolve(request, parent)) }
+    if mode >= 2 { return std.json.encode(resolve(request, parent, mode == 3)) }
     let source = std.sys.Fs.read_text(request) catch {
         std.sys.IoError { .. } => { return "null" }
         std.Malformed { .. } => { return "null" }
@@ -43,11 +52,11 @@ test "resolve local dependencies relative to importer" {
     provide { Syntax, std.sys.MemFs } {
         std.sys.Fs.make_dir_all("lib")?
         std.sys.write_text("lib/data.json", "42")?
-        let found = resolve("./data", "lib/index.js")
+        let found = resolve("./data", "lib/index.js",true)
         assert found.len() == 2
         assert found[0] == "lib/data.json"
         assert found[1] == "42"
-        assert resolve("data", "lib/index.js").is_empty()
+        assert resolve("data", "lib/index.js",true).is_empty()
         assert read_request("missing", "", 0) == "null"
     }
 }

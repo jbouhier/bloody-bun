@@ -42,3 +42,29 @@ test("dynamic import, entry await and errors",()=>{
   expect(run("-e",'import {missing} from "./bench/fixtures/math.mjs"').exitCode).toBe(1);
 });
 test("unsettled entry fails",()=>expect(run("-e","await new Promise(()=>{})").exitCode).toBe(1));
+
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+
+test("resolve scoped installed packages through exports",()=>{
+  const root=mkdtempSync(join(tmpdir(),"bb-modules-"));
+  try {
+    const lib=join(root,"node_modules/@demo/lib");
+    mkdirSync(lib,{recursive:true});
+    mkdirSync(join(root,"src"));
+    writeFileSync(join(lib,"package.json"),JSON.stringify({exports:{".":{import:"./a.ts",require:"./b.cjs"},"./x":"./x.js"}}));
+    writeFileSync(join(lib,"a.ts"),"export const version: number=1");
+    writeFileSync(join(lib,"b.cjs"),"module.exports=2");
+    writeFileSync(join(lib,"x.js"),"export default 3");
+    const entry=join(root,"src/index.ts");
+    writeFileSync(entry,'import {version} from "@demo/lib"; import x from "@demo/lib/x";console.log(version,require("@demo/lib"),x)');
+    const p=run(entry);
+    expect(p.stderr.toString()).toBe("");
+    expect(p.stdout.toString()).toBe("1 2 3\n");
+    writeFileSync(entry,'import "@demo/lib/b.cjs"');
+    expect(run(entry).exitCode).toBe(1);
+  } finally {
+    rmSync(root,{recursive:true,force:true});
+  }
+});

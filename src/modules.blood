@@ -36,7 +36,7 @@ fn bindings(s: str, id: u32, importing: bool) -> str needs { Syntax } {
     let out = ""
     let module = specifier(s, id)
     let dep = "__dep$id"
-    if !module.is_empty() { out.push("const $dep=require($module);") }
+    if !module.is_empty() { out.push("const $dep=__bb.load($module);") }
     let i = id + 1
     while i < Syntax.next(id) {
         let parent = Syntax.parent(i)
@@ -93,6 +93,7 @@ fn transform(source: str, path: str) -> str needs { Syntax } {
     if count == 0 { return source.clone() }
     let prelude = ""
     let async_entry = false
+    let esm = false
     let out = ""
     let pos: u64 = 0
     let i: u32 = 1
@@ -131,6 +132,7 @@ fn transform(source: str, path: str) -> str needs { Syntax } {
             continue
         }
         if kind(i,c"export_statement") {
+            esm = true
             out.push(source[pos..start])
             if child(i,c"export_clause") != 0 || child(i,c"*") != 0 || child(i,c"namespace_export") != 0 {
                 if child(i,c"type") == 0 { prelude.push(bindings(source,i,false)) }
@@ -175,7 +177,7 @@ fn transform(source: str, path: str) -> str needs { Syntax } {
         i += 1
     }
     out.push(source[pos..source.len()])
-    if !prelude.is_empty() { out = "__bb.esm();$prelude\n$out" }
+    if esm || !prelude.is_empty() { out = "__bb.esm();$prelude\n$out" }
     if async_entry { return "/*bb:async*/$out" }
     out
 }
