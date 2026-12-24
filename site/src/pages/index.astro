@@ -26,6 +26,7 @@ const groups=[data.results,packages.results.map(({cmd,samples})=>({
     return [(a[49]+a[50])/2,a[94],a.reduce((p,q)=>p+q)/a.length]
   })
 })))
+const packageWins=groups[1].filter(row=>row.values[1][0]<row.values[0][0]).length
 const maxima=groups.map(rows=>Math.max(...rows.flatMap(r=>r.values.map(v=>v[0]))))
 ---
 <!doctype html>
@@ -81,14 +82,15 @@ const maxima=groups.map(rows=>Math.max(...rows.flatMap(r=>r.values.map(v=>v[0]))
 </section>
 {groups.map((rows,g)=><section class="compare" id={g?'package-bench':'bench'}>
 {g?<aside><h2>Package timings</h2>
-<p><mark>{packages.runs} runs</mark> per command on the same {packages.cpu}. Lower is faster.</p>
+<p>bbun recorded a lower median than Bun in <mark>{packageWins} of {rows.length}</mark> local tests.</p>
+<p>{packages.runs} runs per CLI per test on an {packages.cpu}. Lower is faster.</p>
 <a href="/packages.json" download>raw data ↓</a></aside>:
 <aside><h2>Benchmarks</h2>
 <p><mark>{data.runs} runs</mark> per runtime on an {data.cpu}. Lower is faster.</p>
 <a href="/results.json" download>raw data ↓</a></aside>}
 <div class="results"><div class="head"><div class="tabs">{['MEDIAN','P95','MEAN'].map((label,i)=><button aria-pressed={i===0}>{label}</button>)}</div></div>
 
-<div class="legend"><span>bun-blood {data.versions[1]}</span><span>Bun {data.versions[0]}</span></div>
+<div class="legend"><span>bun-blood {(g?packages:data).versions[1]}</span><span>Bun {(g?packages:data).versions[0]}</span></div>
 {rows.map(row=><details>
 <summary><strong>{row.name}</strong><div class="bars">
 {[1,0].map(index=><div class="track"><div class="bar" style={'width:'+100*row.values[index][0]/maxima[g]+'%'}></div>
@@ -104,7 +106,7 @@ const maxima=groups.map(rows=>Math.max(...rows.flatMap(r=>r.values.map(v=>v[0]))
 {row.file && <a href={repo+'/blob/main/'+row.file}>{row.file} ↗</a>}
 <pre><code>{row.code}</code></pre><p>{g?'':'Both printed '}{row.expected.trim()}</p>
 </details>)}
-{g?<p class="note">Both CLIs use an isolated local registry and fresh project directories. Setup runs outside the timer. Each run checks package versions or removal. These timings exclude internet latency.</p>:<p class="note">Each run starts a new process. ESM and TypeScript load files. Six scripts use <code>-e</code>. Times include startup, execution and exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every time. Expand any row to inspect all 100 pairs and the source.</p>}
+{g?<p class="note">Both CLIs use the same two packages, fresh project directories and a local HTTP registry. Setup runs outside the timer. Each run checks package versions or removal. Public npm uses HTTPS. Its network and TLS costs are excluded.</p>:<p class="note">Each run starts a new process. ESM and TypeScript load files. Six scripts use <code>-e</code>. Times include startup, execution and exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every time. Expand any row to inspect all 100 pairs and the source.</p>}
 <footer><a href={repo+'/blob/main/bench/'+(g?'packages':'run')+'.ts'}>Runner ↗</a><time>{(g?packages:data).date.slice(0,10)}</time></footer></div>
 </section>)}
 </main>

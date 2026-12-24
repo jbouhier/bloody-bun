@@ -31,7 +31,7 @@ Try the [TypeScript example](bench/fixtures/typescript.ts) and [test suite](benc
 
 ## Manage npm packages
 
-Package commands ship with v0.3.0. Try them in a fresh directory.
+Package commands require v0.3.0 or newer. Try them in a fresh directory.
 
 ```sh
 bbun add is-odd@3.0.1
@@ -46,17 +46,17 @@ Commit `package.json` and `bbun.lock`. bbun checks SHA-512 integrity before extr
 
 ## Benchmarks
 
-Median milliseconds on an Apple M3 Pro. Each row covers 100 runs per CLI. Lower is faster.
+bbun 0.3.1 took **18% to 41% less time** than Bun 1.5.0 across five local package benchmarks. Each value is the median of 100 runs per CLI on an Apple M3 Pro.
 
-| Package operation | bbun 0.3.0 | Bun 1.5.0 |
-| --- | ---: | ---: |
-| Install, empty cache | 26.78 | **9.41** |
-| Restore from lock and cache | 21.45 | **7.55** |
-| Add | 36.93 | **10.33** |
-| Remove | 31.42 | **8.30** |
-| Update | 28.34 | **10.04** |
+| Package operation | bbun 0.3.1 | Bun 1.5.0 | Time saved |
+| --- | ---: | ---: | ---: |
+| Install, empty cache | **5.67 ms** | 8.57 ms | 34% |
+| Restore from lock and cache | **4.05 ms** | 6.81 ms | 41% |
+| Add | **7.24 ms** | 8.84 ms | 18% |
+| Remove | **5.91 ms** | 7.29 ms | 19% |
+| Update | **5.48 ms** | 8.82 ms | 38% |
 
-Both CLIs used the same local registry with one direct package and one transitive dependency. The harness checked the installed versions or removal after each command.
+Both CLIs used a local HTTP registry with one direct package and one transitive dependency. The harness verified versions or removal after each command. Public npm uses HTTPS and has different network costs. These runs used [default write settings](docs/runtime.md).
 
 [Package data](site/public/packages.json) · [Package runner](bench/packages.ts) · [Runtime data](site/public/results.json) · [Methodology](docs/benchmarks.md)
 

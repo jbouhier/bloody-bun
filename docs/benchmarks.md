@@ -4,6 +4,7 @@ From the repository root with Blood 0.0.22 and Bun installed, run
 
 ```sh
 (cd native && bun install --ignore-scripts --frozen-lockfile)
+blood pkg fetch
 blood build -o bbun
 bun bench/run.ts
 bun bench/packages.ts
@@ -35,7 +36,11 @@ Each sample creates a fresh project, home and cache. A loopback npm registry ser
 - Remove starts with an untimed install. Both packages must disappear.
 - Update starts with 1.0.0 installed. The fixture changes the range to ^1.0.0 and checks for 1.1.0.
 
-Results include process overhead and filesystem work. They exclude internet latency. Larger graphs and lifecycle scripts need separate measurements.
+The median is the average of sorted samples 50 and 51. The site also reports the arithmetic mean and the 95th sorted sample. Each comparison uses unrounded times.
+
+Results include process startup, filesystem work and any local HTTP requests. bbun uses Blood HTTP on loopback and macOS libcurl for HTTPS. The benchmark excludes public npm, TLS setup and internet latency. Larger graphs and lifecycle scripts need separate measurements.
+
+Both CLIs use their default write settings. bbun buffers the lockfile and ownership marker and requests an ordered flush for manifest edits. See [write durability](runtime.md) for the tradeoff and the optional `BBUN_SYNC=stable` setting.
 
 ## Media and browser checks
 
