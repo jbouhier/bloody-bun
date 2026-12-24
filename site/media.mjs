@@ -51,7 +51,7 @@ try {
     text('$ bun-blood -p "6 * 7"'.slice(0,Math.floor(24*p))+(p>1.3?'   42':'_'),0,175,33)
    }else if(scene===2){
     text(String(Math.floor(100*Math.min(p,1)))+' RUNS',0,-48,200,red,'Anton')
-    text('6 scripts  ×  2 runtimes  ·  stdout checked',0,130,29)
+    text('8 scripts  ×  2 runtimes  ·  stdout checked',0,130,29)
    }else if(scene===3){
     text('MEDIAN STARTUP',0,-161,85,white,'Anton')
     const ms=data.results[0].samples.map(median)
@@ -65,7 +65,7 @@ try {
    }else{
     mark(-445,-62,255)
     text('BUN-BLOOD',132,-48,198,red,'Anton')
-    text(card?'An experimental JavaScript CLI in Blood':'github.com/jbouhier/bun-blood',0,115,32)
+    text(card?'JavaScript and TypeScript in Blood':'github.com/jbouhier/bun-blood',0,115,32)
    }
    return c.toDataURL().split(',')[1]
   }

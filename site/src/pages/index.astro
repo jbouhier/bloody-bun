@@ -3,7 +3,8 @@ import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
 import data from '../../public/results.json'
 const repo='https://github.com/jbouhier/bun-blood'
-const rows=data.results.map(({name,code,samples,expected})=>({
+const rows=data.results.map(({name,code,samples,expected,file})=>({
+  samples,file,peak:Math.max(...samples.flat()),
   name,code,expected,values:samples.map(s=>{
     const a=s.toSorted((x,y)=>x-y)
     return [(a[49]+a[50])/2,a[94],a.reduce((p,q)=>p+q)/a.length]
@@ -16,27 +17,31 @@ const max=Math.max(...rows.flatMap(r=>r.values.map(v=>v[0])))
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width"/>
-<title>bun-blood • JavaScript CLI benchmarks</title>
-<meta name="description" content="Run JavaScript with Blood and JavaScriptCore. Compare six CLI benchmarks against Bun on Apple Silicon."/>
+<title>bun-blood • JavaScript and TypeScript in Blood</title>
+<meta name="description" content="Run JavaScript with Blood and JavaScriptCore. Compare eight CLI benchmarks against Bun on Apple Silicon."/>
 <link rel="icon" href="/logo.png"/>
 <meta property="og:image" content="/linkedin.png"/>
 </head>
 <body>
-<header><nav><a href="#bench">benchmarks</a><a href={repo+'/blob/main/docs/runtime.md'}>docs ↗</a><button id="watch">▶ trailer</button></nav></header>
+<header><a href="/" class="logo"><img src="/logo.png" alt=""/>BUN-BLOOD</a><nav><a href="#bench">benchmarks</a><a href={repo+'/blob/main/docs/runtime.md'}>docs ↗</a><button id="watch">▶ trailer</button><button id="sound" aria-pressed="false" aria-label="Sound effects"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 7h4l5-4v14l-5-4H2Z"/><path id="waves" d="m14 8 4 4m0-4-4 4"/></svg><span>off</span></button></nav></header>
 <main>
 <section class="hero">
-<h1><img alt="" src="/logo.png"/>BUN-BLOOD</h1>
-<p>a <mark>JAVASCRIPT CLI</mark> built with <a href="https://blood-lang.org/">Blood</a> and JavaScriptCore.<br/>
-run <mark>LOCAL MODULES</mark>, read files and <mark>TEST SCRIPTS</mark>.<br/>
-built for Apple Silicon on macOS 15+.</p>
-<p class="warning"><em>early prototype.</em> TypeScript, ESM and package installs are still in development.</p>
-<div class="commands"><button aria-pressed="true">RUN</button><button aria-pressed="false">BUILD</button><button aria-pressed="false">TEST</button></div>
-<div class="snippet"><code id="command">./bun-blood -p 'Bun.escapeHTML("&lt;hello&gt;")'</code><button id="copy">copy</button></div>
-<div class="links"><a href={repo+'/releases/latest'}>Latest release ↗</a><a href={repo}>GitHub ↗</a></div>
+<div class="intro">
+<h1>Bun in Blood.<br/>A <mark>fast</mark> JavaScript<br/>runtime &amp; toolkit.</h1>
+<p>Run JavaScript and TypeScript, load ES modules and test your code in one binary. Built with <a href="https://blood-lang.org/">Blood</a> and JavaScriptCore for Apple Silicon.</p>
+<div class="commands">{['JAVASCRIPT','TYPESCRIPT','ESM','TEST'].map((label,i)=><button aria-pressed={i===0}>{label}</button>)}</div>
+<div class="snippet"><code id="command">./bun-blood -p '6 * 7'</code><button id="copy">copy</button></div>
+<div class="links"><a href={repo+'/releases/latest'}>Latest release ↗</a><a href={repo}>GitHub ↗</a><a href={repo+'/blob/main/docs/runtime.md'}>Alpha limits ↗</a></div>
+</div>
+<div class="orbit">
+<canvas id="sky" aria-hidden="true"></canvas>
+<button id="mascot" aria-label="Cycle through runtime examples"><img src="/logo.png" alt=""/></button>
+{['.js','.ts','.mjs','test'].map((s,i)=><button data-orbit={i} class:list={['satellite',{active:i===0}]}>{s}</button>)}
+</div>
 </section>
 <dialog><form method="dialog"><button aria-label="Close">Close ×</button></form><video src="/trailer.mp4" controls playsinline preload="none"></video></dialog>
 <section id="bench">
-<aside><h2>BENCHMARKS</h2>
+<aside><h2>Benchmarks</h2>
 <p><mark>{data.runs} runs</mark> per runtime on an {data.cpu}. Lower is faster.</p>
 <a href="/results.json" download>raw data ↓</a></aside>
 <div class="results"><div class="head"><div class="tabs">{['MEDIAN','P95','MEAN'].map((label,i)=><button aria-pressed={i===0}>{label}</button>)}</div></div>
@@ -47,28 +52,68 @@ built for Apple Silicon on macOS 15+.</p>
 {[1,0].map(index=><div class="track"><div class="bar" style={'width:'+100*row.values[index][0]/max+'%'}></div>
 <output data-values={JSON.stringify(row.values[index])} aria-label={index?'bun-blood':'Bun'}>{row.values[index][0].toFixed(2)} ms</output></div>)}
 </div></summary>
+<div class="run" data-samples={JSON.stringify(row.samples)}>
+<svg class="traces" viewBox="0 0 990 100" preserveAspectRatio="none" aria-label="Run time by sample, scaled from zero to the slowest run">
+{row.samples.map((set,i)=><polyline points={set.map((v,j)=>[j*10,97-94*v/row.peak].join(',')).join(' ')} stroke={i?'#fa2946':'#b6aaa9'} stroke-width="1.6" vector-effect="non-scaling-stroke" fill="none"/>)}
+<line x1="0" x2="0" y1="0" y2="100" stroke="white" stroke-dasharray="3 3"/>
+</svg>
+<div class="trace-label"><output></output><input aria-label="Run number" type="range" min="1" max="100" value="1"/></div>
+</div>
+{row.file && <a href={repo+'/blob/main/'+row.file}>{row.file} ↗</a>}
 <pre><code>{row.code}</code></pre><p>Both printed {row.expected.trim()}</p>
 </details>)}
-<p class="note">Each run starts a new process with <code>-e</code>. Times include startup, execution and exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every time. Expand a row for the script.</p>
+<p class="note">Each run starts a new process. ESM and TypeScript load files. Six scripts use <code>-e</code>. Times include startup, execution and exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every time. Expand any row to inspect all 100 pairs and the source.</p>
 <footer><a href={repo+'/blob/main/bench/run.ts'}>Runner ↗</a><time>{data.date.slice(0,10)}</time></footer></div>
 </section>
 </main>
 <script>
-const commands = [document.querySelector('#command')!.textContent!, 'blood build -o bun-blood', './bun-blood test bench/fixtures/check.cjs']
+import '../orbit'
+const audio=new Audio('/pop.wav')
+audio.preload='none'
+const sound=document.querySelector<HTMLButtonElement>('#sound')!
+let enabled=false
+sound.onclick=()=>{
+ enabled=!enabled
+ sound.setAttribute('aria-pressed',String(enabled))
+ sound.querySelector('span')!.textContent=enabled?'on':'off'
+ sound.querySelector('path#waves')!.setAttribute('d',enabled?'M14 7q3 3 0 6M17 4q5 6 0 12':'m14 8 4 4m0-4-4 4')
+}
+document.addEventListener('click',e=>{
+ if(!enabled || !(e.target instanceof Element))return
+ const target=e.target.closest('button,summary')
+ if(!target)return
+ audio.currentTime=0
+ audio.volume=.25
+ audio.preservesPitch=false
+ audio.playbackRate=target.id==='mascot'?.78:target.id==='copy'?1.4:1.12
+ audio.play().catch(()=>{})
+})
+const commands = [document.querySelector('#command')!.textContent!, './bun-blood run bench/fixtures/typescript.ts', './bun-blood bench/fixtures/esm.mjs','./bun-blood test bench/fixtures/suite.ts']
 const controls=document.querySelectorAll<HTMLButtonElement>('.commands button')
+const satellites=document.querySelectorAll<HTMLButtonElement>('.satellite')
 const copy=document.querySelector<HTMLButtonElement>('#copy')!
 const command=document.querySelector<HTMLElement>('#command')!
-controls.forEach((b,i)=>b.onclick=()=>{
-  controls.forEach(btn=>btn.setAttribute('aria-pressed',String(btn===b)))
+let active=0
+function select(i:number){
+  active=i
+  controls.forEach((btn,j)=>btn.setAttribute('aria-pressed',String(i===j)))
+  satellites.forEach((btn,j)=>btn.classList.toggle('active',i===j))
   command.innerText=commands[i]
   copy.innerText='copy'
-})
+  if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+    command.animate([{opacity:.3,transform:'translateY(3px)'},{opacity:1,transform:'none'}],{duration:180})
+    document.querySelector('#mascot img')!.animate([{scale:'1'},{scale:'.91'},{scale:'1.05'},{scale:'1'}],{duration:390})
+  }
+}
+controls.forEach((b,i)=>b.onclick=()=>select(i))
+satellites.forEach((b,i)=>b.onclick=()=>select(i))
+document.querySelector('#mascot')!.addEventListener('click',()=>select((active+1)%4))
 copy.onclick=async()=>{
   try { await navigator.clipboard.writeText(command.innerText); copy.innerText='copied' }
   catch { window.getSelection()?.selectAllChildren(command); copy.innerText='selected' }
   setTimeout(()=>copy.innerText='copy',1800)
 }
-const outputs=[...document.querySelectorAll('output')]
+const outputs=[...document.querySelectorAll('output[data-values]')]
 const tabs=document.querySelectorAll<HTMLButtonElement>('.tabs button')
 tabs.forEach((button,i)=>button.onclick=()=>{
   tabs.forEach(b=>b.setAttribute('aria-pressed',String(button===b)))
@@ -82,6 +127,31 @@ const dialog=document.querySelector('dialog')!
 const video=document.querySelector('video')!
 document.querySelector('#watch')!.addEventListener('click',()=>{dialog.showModal();video.play()})
 dialog.onclose=()=>video.pause()
+const bench=document.querySelector('#bench')!
+const reveal=new IntersectionObserver(entries=>{
+  if(entries[0].isIntersecting){bench.classList.add('seen');reveal.disconnect()}
+})
+reveal.observe(bench)
+document.querySelectorAll<HTMLElement>('.run').forEach(el=>{
+ const slider=el.querySelector('input')!
+ const out=el.querySelector('output')!
+ const cursor=el.querySelector('line')!
+ const values:number[][]=JSON.parse(el.dataset.samples!)
+ function show(){
+   const i=Number(slider.value)-1
+   cursor.setAttribute('x1',String(i*10))
+   cursor.setAttribute('x2',String(i*10))
+   out.innerText='Run '+(i+1)+'  ·  '+values[1][i].toFixed(2)+' ms vs '+values[0][i].toFixed(2)+' ms'
+ }
+ slider.oninput=show
+ const graph=el.querySelector('svg')!
+ graph.onpointermove=e=>{
+   const box=graph.getBoundingClientRect()
+   slider.value=String(1+Math.round((e.clientX-box.left)/box.width*99))
+   show()
+ }
+ show()
+})
 </script>
 <style>
 :root{--red:#fa2946;--ink:#0c0b0b;--muted:#a59fa1;color-scheme:dark;font:clamp(14px,1.18vw,19px)/1.65 'Space Mono',monospace;background:var(--ink);color:#f0eced}
@@ -122,5 +192,44 @@ output{position:absolute;right:-8em;font-size:.87em}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#201b1c;padding:1em;font-size:.9em}.note{margin-top:2em;font-size:.9em}
 footer{font-size:.9em;justify-content:space-between}
 @media(max-width:800px){header{padding:1.4em 5%}main{width:90%}.hero{padding:9vw 0 18vw}#bench{display:block}aside{margin-bottom:2em}aside p{max-width:none;margin:.6em 0}summary{grid-template-columns:auto;gap:.55em}.legend{justify-content:flex-start}.snippet{padding:1em;gap:.8em;font-size:.88em}nav{gap:1.2em}h1{font-size:11vw}.hero p{line-height:1.9}}
+header{margin:auto;max-width:1560px;width:92%;padding:24px 0;justify-content:space-between}
+.logo{display:flex;align-items:center;gap:.22em;font:28px/1 Anton;color:var(--red)}.logo img{width:1.28em;mix-blend-mode:lighten}
+#sound{display:flex;align-items:center;gap:7px;min-width:58px;border:0;transform:none;padding:0}
+#sound[aria-pressed=true]{color:var(--red)}
+.hero{display:grid;grid-template-columns:53% 47%;align-items:center;padding:5vw 0 8vw}
+h1{display:block;font:400 clamp(52px,5.8vw,99px)/1.12 Anton;letter-spacing:-.015em;color:#f6eeeb;margin:0 0 .36em}
+h1 mark{font-weight:400;line-height:1.07;padding:0 .09em .04em;transform:rotate(-2deg);color:var(--ink)}
+.hero p{max-width:39em;text-wrap:pretty;color:#cbc4c5;line-height:1.75}
+.intro{z-index:1}.snippet{max-width:39em;min-height:4em;gap:.7em;padding:1em}
+#command:before{content:'$ ';color:var(--red)}
+.commands,.links{font-size:.92em;flex-wrap:wrap}
+.orbit{position:relative;aspect-ratio:1.12}
+#sky{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.orbit button{position:absolute;top:50%;left:50%}
+#mascot{width:40%;transform:translate(-50%,-50%);border-radius:50%;mix-blend-mode:lighten}
+#mascot img{transform:translateY(var(--float,0px)) rotate(var(--tilt,0deg));width:100%;display:block;clip-path:polygon(0% 44%,13% 16%,66% 0%,65% 13%,89% 39%,100% 54%,100% 100%,0 100%)}
+.satellite{background:var(--ink);color:#e9e1db;border:1px solid #783440;padding:.18em .7em;min-width:3em;box-shadow:3px 3px 0 #51141e;transition:color .18s,background .18s}
+.satellite.active,.satellite:hover{color:var(--ink);background:var(--red);border-color:var(--red)}
+#bench{scroll-margin:3em}h2{font:400 clamp(29px,3vw,52px)/1.2 Anton;letter-spacing:0}
+.traces{display:block;width:100%;height:100px;background:repeating-linear-gradient(#1f1b1c 0 1px,transparent 1px 25px)}
+.trace-label{display:flex;justify-content:space-between;align-items:center;gap:.5em;flex-wrap:wrap;color:var(--muted);font-size:.9em}
+.trace-label input{accent-color:var(--red);max-width:45%;flex:1}
+.trace-label output{position:static;font-size:inherit}
+.run{padding:1.4em 0}
+@media(prefers-reduced-motion:no-preference){
+ @keyframes stamp{0%{opacity:.85;transform:scale(1.04) rotate(-4deg)}100%{opacity:1;transform:scale(1) rotate(-2deg)}}
+ h1 mark{animation:stamp .28s both}
+ @keyframes fill{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+ .seen .bar{transform-origin:left;animation:fill .6s ease-out}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media(max-width:900px){.commands,.links{font-size:.83em;gap:1em}.snippet{font-size:13px}nav{gap:1em}}
+@media(max-width:800px){
+ header{width:90%;gap:.3em}.logo{font-size:21px}nav{font-size:12px}#sound{min-width:auto}#sound span{display:none}
+ .hero{display:flex;flex-direction:column;align-items:stretch;padding:7vw 0 13vw}
+ h1{font-size:min(10.6vw,72px)}.intro p{margin-top:1.6em}.orbit{width:min(100%,440px);align-self:center;margin-top:1.5em}
+ .hero .snippet{max-width:100%}.satellite{font-size:13px}
+}
+@media(max-width:520px){nav a[href*="docs"]{display:none}.commands,.links{font-size:11px}.trace-label input{flex-basis:100%;max-width:100%}}
 </style>
 </body></html>
