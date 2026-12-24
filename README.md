@@ -63,28 +63,28 @@ Commit `package.json` and `bbun.lock`. bbun checks SHA-512 integrity before extr
 
 ## Benchmarks
 
-bbun 0.3.2 recorded lower median times than Bun 1.5.0 in **8 of 8 runtime tests** and **5 of 5 package tests** on an Apple M3 Pro. Each row covers 100 runs per CLI with alternating execution order.
+bbun 0.4.0 recorded lower median times than Bun 1.5.0 in **8 of 8 runtime tests** and **5 of 5 package tests** on an Apple M3 Pro. Each row covers 100 runs per CLI with alternating execution order.
 
-| Runtime | bbun 0.3.2 | Bun 1.5.0 | Time saved |
+| Runtime | bbun 0.4.0 | Bun 1.5.0 | Time saved |
 | --- | ---: | ---: | ---: |
-| Startup | **5.71 ms** | 7.13 ms | 19.9% |
-| HTML escaping | **7.16 ms** | 7.90 ms | 9.3% |
-| JSON round trip | **9.29 ms** | 9.81 ms | 5.3% |
-| Numeric sort | **10.22 ms** | 12.10 ms | 15.5% |
-| Regular expressions | **7.97 ms** | 8.96 ms | 11.1% |
-| Map lookups | **10.98 ms** | 11.38 ms | 3.5% |
-| ES modules | **6.39 ms** | 8.31 ms | 23.1% |
-| TypeScript | **6.06 ms** | 8.12 ms | 25.5% |
+| Startup | **5.56 ms** | 6.82 ms | 18.5% |
+| HTML escaping | **7.16 ms** | 7.75 ms | 7.6% |
+| JSON round trip | **9.25 ms** | 9.55 ms | 3.2% |
+| Numeric sort | **10.11 ms** | 11.72 ms | 13.7% |
+| Regular expressions | **7.77 ms** | 8.53 ms | 8.9% |
+| Map lookups | **10.79 ms** | 10.90 ms | 1.1% |
+| ES modules | **6.18 ms** | 7.81 ms | 20.8% |
+| TypeScript | **5.98 ms** | 7.79 ms | 23.2% |
 
 Each runtime sample starts a fresh process and checks stdout. Times include startup, execution and exit. bbun uses the system JavaScriptCore with JIT and its small VM profile. These short scripts measure CLI latency. Long-running applications may behave differently.
 
-| Package operation | bbun 0.3.2 | Bun 1.5.0 | Time saved |
+| Package operation | bbun 0.4.0 | Bun 1.5.0 | Time saved |
 | --- | ---: | ---: | ---: |
-| Install, empty cache | **5.88 ms** | 8.67 ms | 32.1% |
-| Restore from lock and cache | **4.09 ms** | 6.82 ms | 40.0% |
-| Add | **7.37 ms** | 8.72 ms | 15.4% |
-| Remove | **5.82 ms** | 6.80 ms | 14.3% |
-| Update | **5.49 ms** | 8.68 ms | 36.8% |
+| Install, empty cache | **5.71 ms** | 8.33 ms | 31.5% |
+| Restore from lock and cache | **3.93 ms** | 6.53 ms | 39.8% |
+| Add | **7.19 ms** | 8.51 ms | 15.4% |
+| Remove | **5.95 ms** | 6.53 ms | 8.9% |
+| Update | **5.34 ms** | 8.38 ms | 36.2% |
 
 Both CLIs used a local HTTP registry with one direct package and one transitive dependency. The harness verified versions or removal after each command. Public npm uses HTTPS and has different network costs. These runs used [default write settings](docs/runtime.md).
 

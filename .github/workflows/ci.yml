@@ -44,6 +44,7 @@ jobs:
           bun test bench/cli.test.ts bench/packages.test.ts bench/web.test.ts
           ./bbun test bench/fixtures/check.cjs
           bash -n site/public/install
+          bun bench/report.ts --check
       - name: Build benchmark site
         working-directory: site
         run: |

@@ -8,6 +8,7 @@ blood pkg fetch
 bash tools/build.sh
 bun bench/run.ts
 bun bench/packages.ts
+bun bench/report.ts
 cd site
 bun install --frozen-lockfile
 bun run build
