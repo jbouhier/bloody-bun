@@ -1,0 +1,17 @@
+{
+  "dependencies": {
+    "@fontsource/anton": "^5.3.1",
+    "@fontsource/space-mono": "^5.3.1",
+    "astro": "^7.5.3"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  },
+  "private": true,
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "media": "node media.mjs"
+  }
+}

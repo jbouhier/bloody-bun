@@ -1,0 +1,176 @@
+namespace bunblood
+
+extern service Engine {
+    fn run(init: std.ffi.CStr, source: std.ffi.CStr, name: std.ffi.CStr, print: u8) -> u8 = "bb_run"
+    fn string(chars: [u16]) -> u64 = "bb_string"
+    fn utf8(s: std.ffi.CStr) -> u64 = "bb_utf8"
+}
+
+// Preserve UTF-16 code units, including isolated surrogates.
+fn escape_html(input: [u16]) -> Vec<u16> {
+    let out = Vec.with_capacity<u16>(input.len())
+    for c in input {
+        let entity = match c {
+            38 => "&amp;"
+            60 => "&lt;"
+            62 => "&gt;"
+            34 => "&quot;"
+            39 => "&#x27;"
+            _ => ""
+        }
+        if entity.is_empty() {
+            out.push(c)
+        } else {
+            for i in 0..entity.len() {
+                out.push(entity.byte(i).to_u16())
+            }
+        }
+    }
+    out
+}
+
+@export("bb_escape") pub fn escape(input: [u16]) -> u64 {
+    provide { Engine } {
+        Engine.string(escape_html(input))
+    }
+}
+
+fn bootstrap(args: Vec<str>) -> str {
+    let argv = std.json.encode(args)
+    """
+    globalThis.console = {
+      log: (...xs) => __out(xs.map(String).join(' ')),
+      error: (...xs) => __err(xs.map(String).join(' '))
+    };
+    globalThis.process = {argv: $argv, exitCode: 0};
+    globalThis.Bun = {
+      argv: process.argv, version: '0.1.0',
+      escapeHTML: value => __escape(String(value)),
+      nanoseconds: __now,
+      sleepSync(ms) {
+        ms = Math.trunc(Number(ms));
+        if (ms < 0) throw new RangeError('negative delay');
+        __sleep(Math.min(ms || 0, 2147483647));
+      }
+    };
+    Bun.file = path => {
+      const name = String(path);
+      function read() {
+        const text = __load(name, '', 0);
+        if (text === null) throw Error('Cannot read UTF-8 file: ' + name);
+        return text;
+      }
+      return {
+        text: async () => read(),
+        json: async () => JSON.parse(read()),
+        exists: async () => __load(name, '', 1)
+      };
+    };
+    {
+    const cases = [];
+    const suite = {
+      test(name, fn) { cases.push([name,fn]); },
+      expect(actual) {
+        return {
+          toBe(value) {
+            if (!Object.is(actual,value)) throw Error('Expected '+value+', got '+actual);
+          },
+          toContain(value) {
+            if (!actual.includes(value)) throw Error('Missing '+value);
+          },
+          toThrow() {
+            try { actual(); } catch { return; }
+            throw Error('Expected an exception');
+          }
+        };
+      }
+    };
+    globalThis.__runTests = async () => {
+      process.exitCode=1;
+      let failed=false;
+      if (!cases.length) { console.error('No tests'); return; }
+      for (const [name,fn] of cases) {
+        try { await fn(); console.log('pass',name); }
+        catch (e) { console.error('fail',name,e); failed=true; }
+      }
+      process.exitCode=failed?1:0;
+    };
+    globalThis.require = (() => {
+      const cache = new Map();
+      function from(parent) {
+        return request => {
+          if (request === 'bun:test') return suite;
+          const [path, code] = __load(String(request), parent, 2);
+          if (!path) throw Error('Cannot resolve ' + request + ' from ' + parent);
+          if (cache.has(path)) return cache.get(path).exports;
+          const mod = {exports: {}};
+          cache.set(path, mod);
+          try {
+            if (path.endsWith('.json')) mod.exports = JSON.parse(code);
+            else {
+              const run = Function('module','exports','require','__filename','__dirname',code);
+              run.call(mod.exports,mod,mod.exports,from(path),path,path.slice(0,path.lastIndexOf('/')+1)||'.');
+            }
+            return mod.exports;
+          } catch (err) {
+            cache.delete(path);
+            throw err;
+          }
+        };
+      }
+      return from(process.argv[1]);
+    })();
+    }
+    """
+}
+
+fn execute(code: str, name: str, args: Vec<str>, print: u8) -> u8 needs { Engine } fails { std.Malformed } {
+    provide { std.mem.Arena } {
+        Engine.run(std.ffi.CStr.from_str(bootstrap(args))?, std.ffi.CStr.from_str(code)?, std.ffi.CStr.from_str(name)?, print)
+    }
+}
+
+fn cli(args: Vec<str>) -> u8 needs { Engine, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let cmd = args.get_cloned(0) ?? "--help"
+    if cmd == "--version" || cmd == "-v" {
+        std.sys.Stdio.write_out("0.1.0\n")?
+        return 0
+    }
+    if cmd == "--help" || cmd == "-h" {
+        std.sys.Stdio.write_out("bun-blood [run|test] file.js [args...] | -e code | -p code\n")?
+        return 0
+    }
+    let print = cmd == "-p" || cmd == "--print"
+    let inline_code = print || cmd == "-e" || cmd == "--eval"
+    let index: u64 = if inline_code || cmd == "run" || cmd == "test" { 1 } else { 0 }
+    if args.len() <= index {
+        std.sys.Stdio.eprintln("Missing script or expression")
+        return 2
+    }
+    let name = if inline_code { "[eval]" } else { args[index].clone() }
+    let code = if inline_code { args[index].clone() } else { std.sys.Fs.read_text(name)? }
+    if cmd == "test" { code.push("\n;__runTests();") }
+    let argv: Vec<str> = ["bun-blood", name.clone()]
+    for i in (index + 1)..args.len() { argv.push(args[i].clone()) }
+    execute(code, name, argv, if print { 1 } else { 0 })?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Engine } {
+        cli(std.os.args()) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("Cannot read script or write output")
+                1
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("Expected UTF-8 without NUL bytes")
+                1
+            }
+        }
+    }
+}
+
+test "HTML entities and surrogate pair" {
+    assert escape_html([38, 60, 62, 34, 39]) == [38,97,109,112,59,38,108,116,59,38,103,116,59,38,113,117,111,116,59,38,35,120,50,55,59]
+    assert escape_html([55357, 56832]) == [55357, 56832]
+}

@@ -1,0 +1,12 @@
+Package {
+    name: "bunblood"
+    src: "src"
+    entry: "bunblood.main"
+    ffi: Ffi {
+        symbols: ["bb_*"]
+        macos: Link {
+            c_sources: ["src/jsc.c"]
+            frameworks: ["JavaScriptCore"]
+        }
+    }
+}
