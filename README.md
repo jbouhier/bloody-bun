@@ -4,7 +4,7 @@
 
   **An experimental port of Bun’s JavaScript CLI to Blood.**
 
-  [Get started](#get-started) · [Runtime support](docs/runtime.md) · [Benchmarks](#benchmarks) · [Trailer](site/public/trailer.mp4) · [Media kit](#media-kit)
+  [Latest release](https://github.com/jbouhier/bun-blood/releases/latest) · [Get started](#get-started) · [Runtime support](docs/runtime.md) · [Benchmarks](#benchmarks) · [Trailer](site/public/trailer.mp4) · [Media kit](#media-kit)
 </div>
 
 Run JavaScript, load local CommonJS modules and test small scripts on Apple Silicon. Blood handles the command line, file loading and HTML escaping. A C bridge embeds macOS JavaScriptCore.
