@@ -9,6 +9,8 @@ for(const width of [1300,375]){
  await page.waitForTimeout(850)
  await page.screenshot({path:'/tmp/bun-page-'+width+'.png',fullPage:true})
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+ assert.match(await page.locator("#command").innerText(),/^bbun /)
+ assert.match(await page.locator("#installer").innerText(),/^curl -fsSL .+\/install \| bash$/)
  await page.locator('#sound').click()
  assert.equal(await page.locator('#sound').getAttribute('aria-pressed'),'true')
  await page.locator('#mascot').click()

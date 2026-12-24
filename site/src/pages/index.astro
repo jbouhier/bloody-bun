@@ -23,14 +23,14 @@ const max=Math.max(...rows.flatMap(r=>r.values.map(v=>v[0])))
 <meta property="og:image" content="/linkedin.png"/>
 </head>
 <body>
-<header><a href="/" class="logo"><img src="/logo.png" alt=""/>BUN-BLOOD</a><nav><a href="#bench">benchmarks</a><a href={repo+'/blob/main/docs/runtime.md'}>docs ↗</a><button id="watch">▶ trailer</button><button id="sound" aria-pressed="false" aria-label="Sound effects"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 7h4l5-4v14l-5-4H2Z"/><path id="waves" d="m14 8 4 4m0-4-4 4"/></svg><span>off</span></button></nav></header>
+<header><a href="/" class="logo"><img src="/logo.png" alt=""/>BUN-BLOOD</a><nav><a href="#install">install</a><a href="#bench">benchmarks</a><a href={repo+'/blob/main/docs/runtime.md'}>docs ↗</a><button id="watch">▶ trailer</button><button id="sound" aria-pressed="false" aria-label="Sound effects"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 7h4l5-4v14l-5-4H2Z"/><path id="waves" d="m14 8 4 4m0-4-4 4"/></svg><span>off</span></button></nav></header>
 <main>
 <section class="hero">
 <div class="intro">
 <h1>Bun in Blood.<br/>A <mark>fast</mark> JavaScript<br/>runtime &amp; toolkit.</h1>
 <p>Run JavaScript and TypeScript, load ES modules and test your code in one binary. Built with <a href="https://blood-lang.org/">Blood</a> and JavaScriptCore for Apple Silicon.</p>
 <div class="commands">{['JAVASCRIPT','TYPESCRIPT','ESM','TEST'].map((label,i)=><button aria-pressed={i===0}>{label}</button>)}</div>
-<div class="snippet"><code id="command">./bbun -p '6 * 7'</code><button id="copy">copy</button></div>
+<div class="snippet"><code id="command">bbun -p '6 * 7'</code><button id="copy">copy</button></div>
 <div class="links"><a href={repo+'/releases/latest'}>Latest release ↗</a><a href={repo}>GitHub ↗</a><a href={repo+'/blob/main/docs/runtime.md'}>Alpha limits ↗</a></div>
 </div>
 <div class="orbit">
@@ -40,6 +40,14 @@ const max=Math.max(...rows.flatMap(r=>r.values.map(v=>v[0])))
 </div>
 </section>
 <dialog><form method="dialog"><button aria-label="Close">Close ×</button></form><video src="/trailer.mp4" controls playsinline preload="none"></video></dialog>
+<section id="install" class="guide">
+<aside><h2>Install bbun</h2><p>macOS 15+ · Apple Silicon</p></aside>
+<div>
+<p>Install the latest release into <code>~/.local/bin</code>. Private releases require GitHub CLI access to the repository.</p>
+<div class="snippet"><code id="installer">gh api repos/jbouhier/bun-blood/contents/site/public/install -H 'Accept: application/vnd.github.raw+json' | bash</code><button data-copy="installer">copy</button></div>
+<a href="/install" download>Read the installer ↓</a>
+</div>
+</section>
 <section id="bench">
 <aside><h2>Benchmarks</h2>
 <p><mark>{data.runs} runs</mark> per runtime on an {data.cpu}. Lower is faster.</p>
@@ -68,6 +76,18 @@ const max=Math.max(...rows.flatMap(r=>r.values.map(v=>v[0])))
 </main>
 <script>
 import '../orbit'
+const installer=document.querySelector<HTMLElement>('#installer')!
+if(location.protocol==='https:' || ['127.0.0.1','localhost'].includes(location.hostname)){
+  installer.innerText='curl -fsSL '+location.origin+'/install | bash'
+}
+document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach(button=>{
+  button.onclick=async()=>{
+    const code=document.getElementById(button.dataset.copy!)!
+    try{await navigator.clipboard.writeText(code.innerText);button.innerText='copied'}
+    catch{window.getSelection()?.selectAllChildren(code);button.innerText='selected'}
+    setTimeout(()=>button.innerText='copy',1800)
+  }
+})
 const audio=new Audio('/pop.wav')
 audio.preload='none'
 const sound=document.querySelector<HTMLButtonElement>('#sound')!
@@ -88,7 +108,7 @@ document.addEventListener('click',e=>{
  audio.playbackRate=target.id==='mascot'?.78:target.id==='copy'?1.4:1.12
  audio.play().catch(()=>{})
 })
-const commands = [document.querySelector('#command')!.textContent!, './bbun run bench/fixtures/typescript.ts', './bbun bench/fixtures/esm.mjs','./bbun test bench/fixtures/suite.ts']
+const commands = [document.querySelector('#command')!.textContent!, 'bbun run bench/fixtures/typescript.ts', 'bbun bench/fixtures/esm.mjs','bbun test bench/fixtures/suite.ts']
 const controls=document.querySelectorAll<HTMLButtonElement>('.commands button')
 const satellites=document.querySelectorAll<HTMLButtonElement>('.satellite')
 const copy=document.querySelector<HTMLButtonElement>('#copy')!
@@ -231,5 +251,10 @@ h1 mark{font-weight:400;line-height:1.07;padding:0 .09em .04em;transform:rotate(
  .hero .snippet{max-width:100%}.satellite{font-size:13px}
 }
 @media(max-width:520px){nav a[href*="docs"]{display:none}.commands,.links{font-size:11px}.trace-label input{flex-basis:100%;max-width:100%}}
+.guide{display:grid;grid-template-columns:30% minmax(0,1fr);padding-bottom:6em;scroll-margin:3em}
+.guide p{color:var(--muted);margin-top:0;max-width:52em}.guide aside p{margin-top:1em}
+.guide .snippet{max-width:100%}.guide code{min-width:0}
+@media(max-width:800px){.guide{display:block}.guide aside{margin-bottom:1em}}
+@media(max-width:440px){nav{gap:.7em;font-size:11px}.logo{font-size:18px}}
 </style>
 </body></html>
