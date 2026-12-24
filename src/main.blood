@@ -1,7 +1,7 @@
 namespace bbun
 
 extern service Engine {
-    fn run(init: std.ffi.CStr, source: std.ffi.CStr, name: std.ffi.CStr, print: u8) -> u8 = "bb_run"
+    fn run(init: std.ffi.CStr, source: std.ffi.CStr, name: std.ffi.CStr, mode: u8) -> u16 = "bb_run"
     fn string(chars: [u16]) -> u64 = "bb_string"
     fn utf8(s: std.ffi.CStr) -> u64 = "bb_utf8"
 }
@@ -116,9 +116,9 @@ fn bootstrap(args: Vec<str>) -> str {
     """
 }
 
-fn execute(code: str, name: str, args: Vec<str>, print: u8) -> u8 needs { Engine } fails { std.Malformed } {
+fn execute(code: str, name: str, args: Vec<str>, mode: u8) -> u16 needs { Engine } fails { std.Malformed } {
     provide { std.mem.Arena } {
-        Engine.run(std.ffi.CStr.from_str(bootstrap(args))?, std.ffi.CStr.from_str(code)?, std.ffi.CStr.from_str(name)?, print)
+        Engine.run(std.ffi.CStr.from_str(bootstrap(args))?, std.ffi.CStr.from_str(code)?, std.ffi.CStr.from_str(name)?, mode)
     }
 }
 
@@ -130,7 +130,7 @@ fn cli(args: Vec<str>) -> u8 needs { http.Client, Registry, Syntax, Engine, std.
         return 0
     }
     if cmd == "--help" || cmd == "-h" {
-        std.sys.Stdio.write_out("bbun [run] file.js|file.ts [args...] | -e code | -p code\nbbun test [file or directory ...]\nbbun install | add [-D] name[@range] | remove name | update [name]\n")?
+        std.sys.Stdio.write_out("bbun [run] file.js|file.ts [args...] | -e code | -p code\nbbun test [-t pattern] [--pass-with-no-tests] [file or directory ...]\nbbun install | add [-D] name[@range] | remove name | update [name]\n")?
         return 0
     }
     if cmd == "test" { return run_tests(args)? }
@@ -149,7 +149,7 @@ fn cli(args: Vec<str>) -> u8 needs { http.Client, Registry, Syntax, Engine, std.
     }
     let argv: Vec<str> = ["bbun", name.clone()]
     for i in (index + 1)..args.len() { argv.push(args[i].clone()) }
-    execute(code, name, argv, if print { 1 } else { 0 })?
+    execute(code, name, argv, if print { 1 } else { 0 })?.to_u8()
 }
 
 pub fn main() -> u8 {
@@ -182,7 +182,7 @@ fn module_bootstrap() -> str {
     ${builtins()}
     let suite;
     const tests=()=>suite??=Function(__load('','',9))();
-    globalThis.__runTests=()=>tests().run();
+    globalThis.__runTests=filter=>tests().run(filter);
     const cache = new Map();
     function executeModule(path,code,main=false) {
       if (cache.has(path)) return cache.get(path).exports;

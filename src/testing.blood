@@ -26,18 +26,52 @@ fn collect_tests(root: str, mut files: Vec<str>) needs { std.sys.Fs } fails { st
 fn run_tests(args: Vec<str>) -> u8 needs { Engine, Syntax, std.sys.Fs, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed } {
     let files: Vec<str> = []
-    if args.len()==1 { collect_tests(".",mut files)? }
-    for i in 1..args.len() {
-        let path = std.path.normalize(args[i])
+    let pattern = ""
+    let allow_empty = false
+    let paths_only = false
+    let roots: Vec<str> = []
+    let i = 1u64
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        if paths_only { roots.push(move arg); continue }
+        if arg=="--" { paths_only=true; continue }
+        if arg=="--pass-with-no-tests" { allow_empty=true; continue }
+        if arg=="-t" || arg=="--test-name-pattern" {
+            if i==args.len() {
+                std.sys.Stdio.eprintln("Missing test name pattern")
+                return 2
+            }
+            pattern=args[i].clone()
+            i += 1
+            continue
+        }
+        let prefix = "--test-name-pattern="
+        if arg.starts_with(prefix) {
+            pattern=arg[prefix.len()..arg.len()].clone()
+            continue
+        }
+        if arg.starts_with("-") {
+            std.sys.Stdio.eprintln("Unknown test option $arg")
+            return 2
+        }
+        roots.push(move arg)
+    }
+    if roots.is_empty() { roots.push(".") }
+    for root in roots {
+        let path = std.path.normalize(root)
         if (std.sys.Fs.stat(path)?).kind is .Dir { collect_tests(path,mut files)? }
         else { files.push(path.clone()) }
     }
     if files.is_empty() {
+        if allow_empty { return 0 }
         std.sys.Stdio.eprintln("No test files found")
         return 1
     }
+    let filter = std.json.encode(pattern)
     files.sort()
     let status = 0u8
+    let matched = false
     let previous = ""
     for file in files {
         let path = std.path.normalize(file)
@@ -45,9 +79,16 @@ fn run_tests(args: Vec<str>) -> u8 needs { Engine, Syntax, std.sys.Fs, std.sys.S
         previous = path.clone()
         let source = std.sys.Fs.read_text(path)?
         let code = std.json.encode(transform(source,path))
-        let script = "__entry($code);\nPromise.resolve(globalThis.__pending).then(__runTests,()=>{process.exitCode=1});"
+        let script = "const __filter=new RegExp($filter);__entry($code);\nPromise.resolve(globalThis.__pending).then(()=>__runTests(__filter),()=>{process.exitCode=1});"
         if files.len()>1 { std.sys.Stdio.eprintln(path) }
-        if execute(script,path,["bbun",path.clone()],0)? != 0 { status=1 }
+        let result = execute(script,path,["bbun",path.clone()],2)?
+        if result==256 { continue }
+        matched=true
+        if result!=0 { status=1 }
+    }
+    if !matched && !allow_empty {
+        std.sys.Stdio.eprintln("No tests matched $pattern")
+        return 1
     }
     status
 }
@@ -129,16 +170,30 @@ fn test_api() -> str {
         }
       };
     }
-    const selected=e=>!e.skip && (e.entries?e.entries.some(selected):!focused||e.only);
+    function select(g,prefix,filter){
+      const path=g.label?[...prefix,g.label]:prefix;
+      let found=false;
+      g.chosen=false;
+      for(const e of g.entries){
+        if(e.entries){if(select(e,path,filter))found=true}
+        else {
+          const hit=filter.test([...path,e.name].join(' '));
+          if(hit)found=true;
+          e.chosen=hit&&!e.skip&&(!focused||e.only);
+        }
+        if(e.chosen&&!g.skip)g.chosen=true;
+      }
+      return found;
+    }
     async function hooks(list){for(const fn of list)await fn()}
     async function run(g,parents){
-      if(!selected(g))return;
+      if(!g.chosen)return;
       const stack=[...parents,g];
       const label=stack.map(s=>s.label).filter(Boolean).join(' > ');
       try{
         await hooks(g.beforeAll);
         for(const entry of g.entries){
-          if(!selected(entry))continue;
+          if(!entry.chosen)continue;
           if(entry.entries){await run(entry,stack);continue}
           const name=label?label+' > '+entry.name:entry.name;
           const errors=[];
@@ -159,9 +214,9 @@ fn test_api() -> str {
     }
     const api={test,it:test,describe,expect};
     for(const key of ['beforeEach','afterEach','beforeAll','afterAll'])api[key]=fn=>{current[key].push(fn)};
-    api.run=async ()=>{
+    api.run=async filter=>{
       process.exitCode=1;
-      if(!count){console.error('No tests');return}
+      if(!count||!select(root,[],filter)){globalThis.__filtered=true;process.exitCode=0;return}
       await run(root,[]);
       process.exitCode=failed?1:0;
     };

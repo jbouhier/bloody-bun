@@ -139,7 +139,7 @@ static void drain(JSContextRef ctx, JSValueRef *error) {
     JSValueUnprotect(ctx,tick);
 }
 
-uint8_t bb_run(const char *init, const char *src, const char *name, uint8_t print) {
+uint16_t bb_run(const char *init, const char *src, const char *name, uint8_t mode) {
     start = clock_gettime_nsec_np(CLOCK_MONOTONIC);
     // Favor the smaller VM profile for short-lived CLI jobs. Preserve explicit overrides.
     setenv("JSC_forceMiniVMMode", "true", 0);
@@ -159,7 +159,7 @@ uint8_t bb_run(const char *init, const char *src, const char *name, uint8_t prin
     JSValueRef error = NULL;
     eval(ctx, init, "bootstrap", &error);
     JSValueRef result = error ? NULL : eval(ctx, src, name, &error);
-    if (print && !error) {
+    if (mode == 1 && !error) {
         JSStringRef value = JSValueToStringCopy(ctx, result, &error);
         if (value) { output(stdout, value); JSStringRelease(value); }
     }
@@ -167,10 +167,14 @@ uint8_t bb_run(const char *init, const char *src, const char *name, uint8_t prin
     if (!error) drain(ctx,&error);
     int status = 0;
     if (!error) {
-        JSValueRef exitCode = eval(ctx, "globalThis.__waiting ? 1 : process.exitCode", "exit", &error);
+        // Test mode adds a no-match result outside the process exit-code range.
+        const char *exitExpr = mode == 2
+            ? "globalThis.__waiting ? 1 : globalThis.__filtered && process.exitCode === 0 ? 256 : process.exitCode"
+            : "globalThis.__waiting ? 1 : process.exitCode";
+        JSValueRef exitCode = eval(ctx, exitExpr, "exit", &error);
         if (!error) {
             double code = JSValueToNumber(ctx, exitCode, &error);
-            status = code >= 0 && code <= 255 ? (int)code : 1;
+            status = code >= 0 && code <= 255 + (mode == 2) ? (int)code : 1;
         }
     }
     if (error) {

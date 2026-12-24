@@ -228,3 +228,35 @@ test("lazy API groups preserve user overrides and initialize once",()=>{
   expect(p.stderr.toString()).toBe("");
   expect(p.stdout.toString()).toBe("true true false\ntrue\ndone\n");
 });
+
+test("test name selection matches nested suite names across files and skips unrelated hooks",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"bbun-select-"));
+  try{
+    writeFileSync(join(dir,"a.test.js"),`
+      const {describe,test,beforeAll}=require("bun:test");
+      beforeAll(()=>{throw Error("unselected")});
+      test("other",()=>{});
+    `);
+    writeFileSync(join(dir,"b.test.ts"),`
+      import {describe,test,beforeAll} from "bun:test";
+      describe("math",()=>{
+        describe("integer",()=>{
+          test("adds 2",()=>console.log("matched"));
+          test("subtracts 1",()=>{throw Error("unselected")});
+        });
+      });
+    `);
+    for(const args of [["-t","^math integer adds [0-9]$",dir],[dir,"--test-name-pattern=adds 2"]]){
+      const reference=Bun.spawnSync(["bun","test",...args]);
+      const p=run("test",...args);
+      expect(reference.exitCode).toBe(0);
+      expect(p.exitCode).toBe(reference.exitCode);
+      expect(p.stdout.toString()).toContain("pass math > integer > adds 2");
+      expect(p.stderr.toString()).not.toContain("unselected");
+    }
+    expect(run("test",dir,"-t","absent").exitCode).toBe(1);
+    expect(run("test",dir,"--test-name-pattern","absent","--pass-with-no-tests").exitCode).toBe(0);
+    expect(run("test",dir,"-t","[").exitCode).toBe(1);
+    expect(run("test",dir,"-t").exitCode).toBe(2);
+  }finally{rmSync(dir,{recursive:true,force:true})}
+});
