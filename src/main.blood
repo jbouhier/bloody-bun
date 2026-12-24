@@ -95,31 +95,58 @@ fn bootstrap(args: Vec<str>) -> str {
       }
       process.exitCode=failed?1:0;
     };
-    globalThis.require = (() => {
-      const cache = new Map();
-      function from(parent) {
-        return request => {
-          if (request === 'bun:test') return suite;
-          const [path, code] = __load(String(request), parent, 2);
-          if (!path) throw Error('Cannot resolve ' + request + ' from ' + parent);
-          if (cache.has(path)) return cache.get(path).exports;
-          const mod = {exports: {}};
-          cache.set(path, mod);
-          try {
-            if (path.endsWith('.json')) mod.exports = JSON.parse(code);
-            else {
-              const run = Function('module','exports','require','__filename','__dirname',code);
-              run.call(mod.exports,mod,mod.exports,from(path),path,path.slice(0,path.lastIndexOf('/')+1)||'.');
-            }
-            return mod.exports;
-          } catch (err) {
-            cache.delete(path);
-            throw err;
-          }
-        };
+    const cache = new Map();
+    function executeModule(path,code,main=false) {
+      if (cache.has(path)) return cache.get(path).exports;
+      const mod = {exports: {}};
+      cache.set(path, mod);
+      const scope = Object.create(null);
+      function load(request) {
+        if (request === 'bun:test') return suite;
+        const [file, source] = __load(String(request),path,2);
+        if (!file) throw Error('Cannot resolve '+request+' from '+path);
+        return executeModule(file,source);
       }
-      return from(process.argv[1]);
-    })();
+      function expose(key,get) {
+        Object.defineProperty(mod.exports,key,{enumerable:true,get});
+      }
+      const linker = {
+        meta: {main,path},
+        dynamic: async request => load(request),
+        esm() { Object.defineProperty(mod.exports,'__esModule',{value:true}); },
+        expose,
+        star(dep) {
+          for(const key of Object.keys(dep)) if(key!=='default' && !(key in mod.exports)) expose(key,()=>dep[key]);
+        },
+        bind(key,dep,field) {
+          if(field==='default' && !dep?.__esModule) {
+            Object.defineProperty(scope,key,{get:()=>dep});
+          } else {
+            if(dep==null || !(field in Object(dep))) throw SyntaxError('Missing export '+field);
+            Object.defineProperty(scope,key,{get:()=>dep[field]});
+          }
+        }
+      };
+      try {
+        if(path.endsWith('.json')) mod.exports=JSON.parse(code);
+        else {
+          // Resolve imported identifiers through getter properties outside the strict function.
+          const factory=Function('scope','with(scope){return function(module,exports,require,__filename,__dirname,__bb){"use strict";\\n'+code+'\\n}}');
+          factory(scope)(mod,mod.exports,load,path,path.slice(0,path.lastIndexOf('/')+1)||'.',linker);
+        }
+        return mod.exports;
+      } catch(error) {
+        cache.delete(path);
+        throw error;
+      }
+    }
+    globalThis.__entry=code=>executeModule(process.argv[1],code,true);
+    globalThis.require=request=>{
+      if(request==='bun:test') return suite;
+      const [path,code]=__load(String(request),process.argv[1],2);
+      if(!path) throw Error('Cannot resolve '+request);
+      return executeModule(path,code);
+    };
     }
     """
 }
@@ -130,7 +157,7 @@ fn execute(code: str, name: str, args: Vec<str>, print: u8) -> u8 needs { Engine
     }
 }
 
-fn cli(args: Vec<str>) -> u8 needs { Engine, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+fn cli(args: Vec<str>) -> u8 needs { Syntax, Engine, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let cmd = args.get_cloned(0) ?? "--help"
     if cmd == "--version" || cmd == "-v" {
         std.sys.Stdio.write_out("0.1.0\n")?
@@ -149,6 +176,10 @@ fn cli(args: Vec<str>) -> u8 needs { Engine, std.sys.Fs, std.sys.Stdio } fails {
     }
     let name = if inline_code { "[eval]" } else { args[index].clone() }
     let code = if inline_code { args[index].clone() } else { std.sys.Fs.read_text(name)? }
+    if !inline_code {
+        let compiled = transform(code, name)
+        code = "__entry(${std.json.encode(compiled)});"
+    }
     if cmd == "test" { code.push("\n;__runTests();") }
     let argv: Vec<str> = ["bun-blood", name.clone()]
     for i in (index + 1)..args.len() { argv.push(args[i].clone()) }
@@ -156,7 +187,7 @@ fn cli(args: Vec<str>) -> u8 needs { Engine, std.sys.Fs, std.sys.Stdio } fails {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, Engine } {
+    provide { std.sys.Host, Engine, Syntax } {
         cli(std.os.args()) catch {
             std.sys.IoError { .. } => {
                 std.sys.Stdio.eprintln("Cannot read script or write output")

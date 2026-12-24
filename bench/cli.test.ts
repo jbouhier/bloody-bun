@@ -23,3 +23,8 @@ test("CommonJS, files and test command",()=>{
   expect(p.stdout.toString()).toContain("pass read JSON");
   expect(run("test","bench/example.js").exitCode).toBe(1);
 });
+test("ES modules preserve live bindings through re-exports",()=>{
+  const result=run("bench/fixtures/esm.mjs");
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout.toString()).toBe("42 2 true\n");
+});

@@ -5,7 +5,16 @@ Package {
     ffi: Ffi {
         symbols: ["bb_*"]
         macos: Link {
-            c_sources: ["src/jsc.c"]
+            c_sources: [
+                "src/jsc.c", "src/parser.c",
+                "native/node_modules/tree-sitter/vendor/tree-sitter/lib/src/lib.c",
+                "native/node_modules/tree-sitter-typescript/typescript/src/parser.c",
+                "native/node_modules/tree-sitter-typescript/typescript/src/scanner.c"
+            ]
+            include_dirs: [
+                "native/node_modules/tree-sitter/vendor/tree-sitter/lib/include",
+                "native/node_modules/tree-sitter-typescript/typescript/src"
+            ]
             frameworks: ["JavaScriptCore"]
         }
     }

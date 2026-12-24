@@ -1,25 +1,25 @@
 namespace bunblood
 
-fn resolve(request: str, parent: str) -> Vec<str> needs { std.sys.Fs } {
+fn resolve(request: str, parent: str) -> Vec<str> needs { std.sys.Fs, Syntax } {
     if !(request.starts_with("./") || request.starts_with("../") || request.starts_with("/")) {
         return []
     }
     let dir = std.path.parent(parent) ?? "."
     let base = std.path.normalize(std.path.join(dir, request))
-    for suffix in ["", ".js", ".json", "/index.js", "/index.json"] {
+    for suffix in ["", ".js", ".mjs", ".cjs", ".json", "/index.js", "/index.json"] {
         let path = "$base$suffix"
         if std.sys.Fs.exists(path) ?? false {
             let source = std.sys.Fs.read_text(path) catch {
                 std.sys.IoError { .. } => { continue }
                 std.Malformed { .. } => { return [] }
             }
-            return [path.clone(), source.clone()]
+            return [path.clone(), transform(source, path)]
         }
     }
     []
 }
 
-fn read_request(request: str, parent: str, mode: u8) -> str needs { std.sys.Fs } {
+fn read_request(request: str, parent: str, mode: u8) -> str needs { std.sys.Fs, Syntax } {
     if request.contains("\0") { return "null" }
     if mode == 1 { return std.json.encode(std.sys.Fs.exists(request) ?? false) }
     if mode == 2 { return std.json.encode(resolve(request, parent)) }
@@ -31,7 +31,7 @@ fn read_request(request: str, parent: str, mode: u8) -> str needs { std.sys.Fs }
 }
 
 @export("bb_load") pub fn load(input: [u8], base: [u8], mode: u8) -> u64 {
-    provide { Engine, std.sys.Host, std.mem.Arena } {
+    provide { Syntax, Engine, std.sys.Host, std.mem.Arena } {
         let request = std.text.from_utf8_slice(input) ?? ""
         let parent = std.text.from_utf8_slice(base) ?? ""
         let result = read_request(request, parent, mode)
@@ -40,7 +40,7 @@ fn read_request(request: str, parent: str, mode: u8) -> str needs { std.sys.Fs }
 }
 
 test "resolve local dependencies relative to importer" {
-    provide { std.sys.MemFs } {
+    provide { Syntax, std.sys.MemFs } {
         std.sys.Fs.make_dir_all("lib")?
         std.sys.write_text("lib/data.json", "42")?
         let found = resolve("./data", "lib/index.js")

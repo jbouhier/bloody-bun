@@ -9,16 +9,17 @@
 
 Run JavaScript, load local CommonJS modules and test small scripts on Apple Silicon. Blood handles the command line, file loading and HTML escaping. A C bridge embeds macOS JavaScriptCore.
 
-This is an independent, partial rewrite of [Bun](https://github.com/oven-sh/bun). TypeScript, ESM, Node compatibility, the package manager, bundler and HTTP server are still ahead. [See the compatibility table](docs/runtime.md).
+This is an independent, partial rewrite of [Bun](https://github.com/oven-sh/bun). TypeScript, Node compatibility, the package manager, bundler and HTTP server are still ahead. [See the compatibility table](docs/runtime.md).
 
 ## Get started
 
-Use macOS 15 or newer on Apple Silicon, Xcode Command Line Tools and [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22).
+Use macOS 15 or newer on Apple Silicon, Xcode Command Line Tools Bun for build dependencies and [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22).
 
 ```sh
 git clone https://github.com/jbouhier/bun-blood.git
 cd bun-blood
 export PATH="$HOME/.blood/bin:$PATH"
+(cd native && bun install --ignore-scripts --frozen-lockfile)
 blood build -o bun-blood
 ./bun-blood -p 'Bun.escapeHTML("<hello>")'
 ./bun-blood run bench/example.js hello
