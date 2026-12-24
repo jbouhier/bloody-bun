@@ -84,3 +84,38 @@ test("escapeHTML preserves UTF-16 and coerces values before the unchanged-string
   expect(p.stderr.toString()).toBe("");
   expect(p.exitCode).toBe(0);
 });
+
+test("timers drain promises in order, support cancellation and pass arguments",()=>{
+  const p=run("-e",`
+    const cancel=setTimeout(()=>console.log("wrong"),1);
+    clearTimeout(+cancel);
+    const skipped=setTimeout(()=>console.log("unref"),60000).unref();
+    console.log(skipped.hasRef());
+    setTimeout(x=>{console.log(x);queueMicrotask(()=>console.log("job"))},1,"first");
+    setTimeout(()=>console.log("second"),1);
+    let count=0;
+    const interval=setInterval(()=>{
+      console.log(++count);
+      if(count===2)clearInterval(interval)
+    },4);
+  `);
+  expect(p.exitCode).toBe(0);
+  expect(p.stdout.toString()).toBe("false\nfirst\njob\nsecond\n1\n2\n");
+});
+test("await sleep and callback failures affect script completion",()=>{
+  expect(run("-e",'await Bun.sleep(2);console.log("awake")').stdout.toString()).toBe("awake\n");
+  const p=run("-e",'setTimeout(()=>{throw Error("timer failed")},0)');
+  expect(p.exitCode).toBe(1);
+  expect(p.stderr.toString()).toContain("timer failed");
+  expect(run("-e",'setTimeout(()=>process.exitCode=8,0)').exitCode).toBe(8);
+});
+test("timer heap handles many cancelled and rescheduled callbacks",()=>{
+  const p=run("-e",`
+    let count=0;
+    for(let i=0;i<1000;i++){
+      const timer=setTimeout(()=>{if(++count===500)console.log(count)},i%7);
+      if(i%2===0)clearTimeout(timer);
+    }
+  `);
+  expect(p.stdout.toString()).toBe("500\n");
+});

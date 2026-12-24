@@ -17,6 +17,7 @@ Build with `bash tools/build.sh` to match the release. The script builds the Blo
 | `Bun.file(path)` | Promise-based text(), json() and exists() with synchronous underlying I/O |
 | `Bun.escapeHTML` | Escape five HTML characters and preserve UTF-16 code units |
 | `Bun.sleepSync`, `Bun.nanoseconds` | Millisecond sleep and elapsed monotonic time from engine setup |
+| Timers (main branch) | `Bun.sleep`, `queueMicrotask`, timeouts and intervals with cancellation, callback arguments and ref/unref |
 | `Bun.argv`, `process.argv` | Synthetic binary name, input path or [eval], then user arguments |
 | `console.log`, `console.error` | Space-separated string conversion |
 | `process.exitCode` | Integer exit codes from 0 to 255 |
@@ -27,7 +28,7 @@ Files run in strict function wrappers. Tree-sitter parses UTF-8 source, Blood re
 
 TypeScript support is transpile-only. Type checking, enums, parameter properties, namespaces, JSX, source maps and tsconfig path mappings remain open. Use explicit type-only imports for erased declarations. Syntax errors can surface in the transformed source.
 
-JavaScriptCore drains microtasks. There is no server event loop, network stack, timer queue or general unhandled rejection reporter. The test command accepts immediately settling promises. File errors are generic and script sources must be UTF-8 without embedded NUL bytes.
+The event loop drains timers and JavaScriptCore promise jobs, including in tests. General unhandled rejection reporting and network I/O remain open. File errors are generic and script sources must be UTF-8 without embedded NUL bytes.
 
 The bundler, JSX transpiler, watcher, full test runner and most Bun APIs remain open.
 

@@ -82,13 +82,16 @@ CALLBACK(now) {
     return JSValueMakeNumber(ctx, clock_gettime_nsec_np(CLOCK_MONOTONIC) - start);
 }
 
-CALLBACK(delay) {
-    double ms = n ? JSValueToNumber(ctx, args[0], error) : 0;
+static void sleep_ms(double ms) {
     if (ms > 0 && ms <= INT32_MAX) {
         int t = (int)ms;
         struct timespec d = { t / 1000, (t % 1000) * 1000000L };
         while (nanosleep(&d, &d) && errno == EINTR) {}
     }
+}
+
+CALLBACK(delay) {
+    sleep_ms(n ? JSValueToNumber(ctx, args[0], error) : 0);
     return JSValueMakeUndefined(ctx);
 }
 
@@ -110,6 +113,22 @@ static JSValueRef eval(JSContextRef ctx, const char *code, const char *name, JSV
     return result;
 }
 
+static void drain(JSContextRef ctx, JSValueRef *error) {
+    JSValueRef value = eval(ctx, "globalThis.__tick", "timers", error);
+    if (*error || !JSValueIsObject(ctx,value)) return;
+    JSObjectRef tick = JSValueToObject(ctx,value,error);
+    if (*error || !JSObjectIsFunction(ctx,tick)) return;
+    JSValueProtect(ctx,tick);
+    while (!*error) {
+        JSValueRef result = JSObjectCallAsFunction(ctx,tick,NULL,0,NULL,error);
+        if (*error || !JSValueIsNumber(ctx,result)) break;
+        double ms = JSValueToNumber(ctx,result,error);
+        if (!(ms >= 0 && ms <= INT32_MAX)) break;
+        sleep_ms(ms);
+    }
+    JSValueUnprotect(ctx,tick);
+}
+
 uint8_t bb_run(const char *init, const char *src, const char *name, uint8_t print) {
     start = clock_gettime_nsec_np(CLOCK_MONOTONIC);
     // Favor the smaller VM profile for short-lived CLI jobs. Preserve explicit overrides.
@@ -128,6 +147,7 @@ uint8_t bb_run(const char *init, const char *src, const char *name, uint8_t prin
         JSStringRef value = JSValueToStringCopy(ctx, result, &error);
         if (value) { output(stdout, value); JSStringRelease(value); }
     }
+    if (!error) drain(ctx,&error);
     int status = 0;
     if (!error) {
         JSValueRef exitCode = eval(ctx, "globalThis.__waiting ? 1 : process.exitCode", "exit", &error);

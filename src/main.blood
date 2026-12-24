@@ -58,6 +58,7 @@ fn bootstrap(args: Vec<str>) -> str {
         __sleep(Math.min(ms || 0, 2147483647));
       }
     };
+    ${timer_bootstrap()}
     Bun.file = path => {
       const name = String(path);
       function read() {
