@@ -1,0 +1,111 @@
+namespace bbun
+
+extern service Registry {
+    fn begin() -> u8 = "bb_begin"
+    fn cleanup() = "bb_cleanup"
+    fn metadata(url: std.ffi.CStr) -> u8 = "bb_metadata"
+    fn unpack(url: std.ffi.CStr, dest: std.ffi.CStr, digest: [u8]) -> u8 = "bb_unpack"
+    fn commit(manifest: u8) -> u8 = "bb_commit"
+}
+
+@derive(std.Json)
+struct Pin {
+    spec: str
+    version: str
+    url: str
+    integrity: str
+    deps: Map<str,str>
+}
+
+fn valid_part(s: str) -> bool {
+    if s.is_empty() || s.starts_with(".") || s.starts_with("_") || s == "node_modules" { return false }
+    for c in s.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+            c == '-' || c == '_' || c == '.') { return false }
+    }
+    true
+}
+
+fn valid_package(s: str) -> bool {
+    if s.len() > 214 { return false }
+    if !s.starts_with("@") { return valid_part(s) }
+    let parts = s[1..s.len()].clone().split("/")
+    parts.len() == 2 && valid_part(parts[0]) && valid_part(parts[1])
+}
+
+fn satisfies(version: str, spec: str) -> bool {
+    if spec == version { return true }
+    let v = semver.Version.parse(version) catch { semver.Error { .. } => { return false } }
+    for group in spec.split("||") {
+        let g = group.trim()
+        let list: Vec<str> = []
+        for item in g.split(" ") {
+            if item.is_empty() { continue }
+            if item.byte(0) >= '0' && item.byte(0) <= '9' && !item.contains("*") && !item.contains("x") {
+                list.push("=$item")
+            } else { list.push(item.clone()) }
+        }
+        let range = semver.VersionReq.parse(std.text.join(list,",")) catch {
+            semver.Error { .. } => { continue }
+        }
+        if range.matches(v) { return true }
+    }
+    false
+}
+
+fn choose(info: str, spec: str) -> Pin fails { std.json.Bad } {
+    let root = std.json.Cursor.new(info)
+    let tags = root.field("dist-tags")?
+    let versions = root.field("versions")?
+    let selected = tags.str_or(spec,"")?
+    if selected.is_empty() {
+        while versions.next_field()? is .Some(field) {
+            let name = field.key_str()?
+            if !satisfies(name,spec) { continue }
+            let version = semver.Version.parse(name) catch { semver.Error { .. } => { continue } }
+            let previous = semver.Version.parse(selected) ?? version.clone()
+            if selected.is_empty() || version.cmp_precedence(previous) is .Greater { selected = name.clone() }
+        }
+    }
+    let release = root.field("versions")?.field(selected)?
+    let dist = release.field("dist")?
+    let deps: Map<str,str> = Map.new()
+    if release.get_field("dependencies")? is .Some(d) { deps = d.decode<Map<str,str>>()? }
+    Pin { spec: spec.clone(), version: selected, url: dist.field("tarball")?.as_str()?,
+        integrity: dist.field("integrity")?.as_str()?, deps: move deps }
+}
+
+fn registry_pin(registry: str, name: str, spec: str) -> Option<Pin> needs { Registry, std.sys.Fs } {
+    let escaped = name.replace("/","%2f")
+    provide { std.mem.Arena } {
+        let url = std.ffi.CStr.from_str("$registry/$escaped") ?? c""
+        if Registry.metadata(url) == 0 { return .None }
+    }
+    let info = std.sys.Fs.read_text(".bbun-stage/info") ?? ""
+    let pin = choose(info,spec) catch { std.json.Bad { .. } => { return .None } }
+    .Some(move pin)
+}
+
+fn materialize(p: Pin, path: str, registry: str) -> bool needs { Registry, std.sys.Fs } {
+    if !p.url.starts_with("$registry/") || p.url.contains("\0") || !p.integrity.starts_with("sha512-") { return false }
+    let digest = std.enc.base64_decode_vec(p.integrity[7..p.integrity.len()],.Standard) ?? []
+    if digest.len() != 64 { return false }
+    provide { std.mem.Arena } {
+        let url = std.ffi.CStr.from_str(p.url) ?? c""
+        let dest = std.ffi.CStr.from_str(path) ?? c""
+        if Registry.unpack(url,dest,digest) == 0 { return false }
+    }
+    let text = std.sys.Fs.read_text(".bbun-stage/node_modules/$path/package.json") ?? ""
+    let manifest = std.json.Cursor.new(text)
+    (manifest.str_or("version","") ?? "") == p.version
+}
+
+test "npm scoped names and semantic ranges" {
+    assert valid_package("@scope/pkg-name")
+    assert !valid_package("../outside")
+    assert !valid_package("@abc/..")
+    assert satisfies("1.2.3","^1.0.0")
+    assert satisfies("1.2.3",">=1.2.0 <2")
+    assert !satisfies("1.2.4","1.2.3")
+    assert !satisfies("0.3.1","^0.2.1")
+}

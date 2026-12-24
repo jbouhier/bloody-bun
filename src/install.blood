@@ -1,0 +1,151 @@
+namespace bbun
+
+struct Task {
+    name: str
+    spec: str
+    parent: str
+    chain: Vec<str>
+}
+
+fn dependencies(project: Map<str,std.json.Value>, field: str) -> Map<str,str> fails { std.json.Bad } {
+    let .Some(value) = project.get_cloned(field) else { return Map.new() }
+    std.json.decode<Map<str,str>>(value.encode())?
+}
+
+fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Map<str,Pin>) -> u8
+    needs { Registry, std.sys.Fs, std.sys.Stdio } fails { std.json.Bad, std.sys.IoError } {
+    let cmd = args[0].clone()
+    let prod = dependencies(project,"dependencies")?
+    let dev = dependencies(project,"devDependencies")?
+    let fresh: Vec<str> = []
+    let defaults: Vec<str> = []
+    let development = args.contains("-D") || args.contains("--dev")
+    for i in 1..args.len() {
+        let arg = args[i].clone()
+        if arg == "-D" || arg == "--dev" { continue }
+        if arg.is_empty() { return 2 }
+        let at = arg.find_from("@",1) ?? arg.len()
+        let name = arg[0..at].clone()
+        if !valid_package(name) || cmd == "install" || fresh.contains(name) {
+            std.sys.Stdio.eprintln("Invalid argument: $arg")
+            return 2
+        }
+        fresh.push(name.clone())
+        if cmd == "add" {
+            let spec = if at == arg.len() { "latest" } else { arg[at+1..arg.len()].clone() }
+            if spec.is_empty() { return 2 }
+            if at == arg.len() { defaults.push(name.clone()) }
+            if development || dev.contains(name) {
+                let _ = prod.remove(name)
+                dev.insert(name.clone(),spec.clone())
+            } else { prod.insert(name.clone(),spec.clone()) }
+        } else {
+            if at != arg.len() || !(prod.contains(name) || dev.contains(name)) {
+                std.sys.Stdio.eprintln("Unknown direct dependency: $arg")
+                return 2
+            }
+            if cmd == "remove" {
+                let _ = prod.remove(name)
+                let _ = dev.remove(name)
+            }
+        }
+    }
+    if (cmd == "add" || cmd == "remove") && fresh.is_empty() {
+        std.sys.Stdio.eprintln("Usage: bbun $cmd <package> ...")
+        return 2
+    }
+    let pending: Vec<Task> = []
+    let roots = prod.clone()
+    for (key,value) in dev.entries() { roots.insert(key.clone(),value.clone()) }
+    for (name,spec) in roots.entries() {
+        pending.push(Task { name: name.clone(), spec: spec.clone(), parent: "", chain: [] })
+    }
+    let pins: Map<str,Pin> = Map.new()
+    let cursor: u64 = 0
+    std.sys.Fs.make_dir_all(".bbun-stage/node_modules")?
+    while cursor < pending.len() {
+        let job = pending[cursor].clone()
+        cursor += 1
+        let name = job.name.clone()
+        if !valid_package(name) || job.chain.len() > 48 || pending.len() > 10000 {
+            std.sys.Stdio.eprintln("Unsupported dependency tree at $name")
+            return 1
+        }
+        let path = name.clone()
+        if pins.get_view(name) is .Some(root) {
+            if satisfies(root.version,job.spec) { continue }
+            path = "${job.parent}/node_modules/$name"
+        }
+        let refresh = cmd == "update" && fresh.is_empty() || fresh.contains(name) && job.parent.is_empty()
+        let saved = old.get_cloned(path)
+        let candidate = if !refresh && saved is .Some(pin) && pin.spec == job.spec {
+            saved.clone()
+        } else { registry_pin(registry,name,job.spec) }
+        let .Some(pkg) = candidate else {
+            std.sys.Stdio.eprintln("Cannot resolve $name@${job.spec}")
+            return 1
+        }
+        let key = "$name@${pkg.version}"
+        if job.chain.contains(key) { continue }
+        if !materialize(pkg,path,registry) {
+            std.sys.Stdio.eprintln("Download, integrity or extraction failed for $key")
+            return 1
+        }
+        let chain = job.chain.clone()
+        chain.push(key.clone())
+        for (child_name,range) in pkg.deps.entries() {
+            pending.push(Task { name: child_name.clone(), spec: range.clone(), parent: path.clone(), chain: chain.clone() })
+        }
+        let stored = pkg.clone()
+        if job.parent.is_empty() && defaults.contains(name) {
+            let range = "^${pkg.version}"
+            if dev.contains(name) { dev.insert(name.clone(),range.clone()) }
+            else { prod.insert(name.clone(),range.clone()) }
+            stored.spec = range.clone()
+        }
+        pins.insert(path.clone(),move stored)
+    }
+    let edit = cmd == "add" || cmd == "remove"
+    if edit {
+        let doc = project.clone()
+        if !prod.is_empty() || doc.contains("dependencies") {
+            doc.insert("dependencies",std.json.Value.parse(std.json.encode(prod))?)
+        }
+        if !dev.is_empty() || doc.contains("devDependencies") {
+            doc.insert("devDependencies",std.json.Value.parse(std.json.encode(dev))?)
+        }
+        let content = std.json.format_pretty(std.json.encode(doc))?
+        std.sys.write_text(".bbun-stage/package.json","$content\n")?
+    }
+    let lock = std.json.format_pretty(std.json.encode(pins))?
+    std.sys.write_text(".bbun-stage/bbun.lock","$lock\n")?
+    std.sys.write_text(".bbun-stage/node_modules/.bbun-managed","bbun\n")?
+    if Registry.commit(if edit { 1 } else { 0 }) == 0 {
+        std.sys.Stdio.eprintln("Cannot publish installed dependencies")
+        return 1
+    }
+    std.sys.Stdio.write_out("$cmd: ${pins.len()} packages\n")?
+    0
+}
+
+fn manage(args: Vec<str>) -> u8 needs { Registry, std.sys.Fs, std.sys.Env, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let registry = std.sys.Env.var("BBUN_REGISTRY") ?? "https://registry.npmjs.org"
+    if !(registry.starts_with("https://") || registry.starts_with("http://127.0.0.1:")) ||
+        registry.contains("@") || registry.contains("\0") {
+        std.sys.Stdio.eprintln("Use an HTTPS registry or a local test server")
+        return 2
+    }
+    if Registry.begin() == 0 {
+        std.sys.Stdio.eprintln("Project busy or .bbun-stage already exists")
+        return 1
+    }
+    defer Registry.cleanup()
+    let text = if args[0] == "add" && !std.sys.Fs.exists("package.json")? { "{}" } else { std.sys.Fs.read_text("package.json")? }
+    let project = std.json.decode<Map<str,std.json.Value>>(text)?
+    let old: Map<str,Pin> = Map.new()
+    if std.sys.Fs.exists("bbun.lock")? {
+        old = std.json.decode<Map<str,Pin>>(std.sys.Fs.read_text("bbun.lock")?)?
+    }
+    pack(project,args,registry,old)?
+}

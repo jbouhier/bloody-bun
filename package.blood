@@ -1,13 +1,13 @@
 Package {
     name: "bbun"
-    version: "0.2.1"
+    version: "0.3.0"
     src: "src"
     entry: "bbun.main"
     ffi: Ffi {
         symbols: ["bb_*"]
         macos: Link {
             c_sources: [
-                "src/jsc.c", "src/parser.c",
+                "src/jsc.c", "src/parser.c", "src/registry.c",
                 "native/node_modules/tree-sitter/vendor/tree-sitter/lib/src/lib.c",
                 "native/node_modules/tree-sitter-typescript/typescript/src/parser.c",
                 "native/node_modules/tree-sitter-typescript/typescript/src/scanner.c"
@@ -16,7 +16,9 @@ Package {
                 "native/node_modules/tree-sitter/vendor/tree-sitter/lib/include",
                 "native/node_modules/tree-sitter-typescript/typescript/src"
             ]
+            libs: ["curl", "archive"]
             frameworks: ["JavaScriptCore"]
         }
     }
+    deps: [Dep { name: "semver", source: .Blood }]
 }

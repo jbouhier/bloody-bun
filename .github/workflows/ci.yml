@@ -36,11 +36,12 @@ jobs:
         run: bun install --ignore-scripts --frozen-lockfile
       - name: Build and test
         run: |
+          blood pkg fetch
           blood test
           blood check
           blood lint
           blood build -o bbun
-          bun test bench/cli.test.ts
+          bun test bench/cli.test.ts bench/packages.test.ts
           ./bbun test bench/fixtures/check.cjs
       - name: Build benchmark site
         working-directory: site
