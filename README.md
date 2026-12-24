@@ -92,9 +92,9 @@ Both CLIs used a local HTTP registry with one direct package and one transitive 
 
 ## Inside the runtime
 
-Blood handles [module transforms](src/modules.blood), [type erasure](src/typescript.blood), [package resolution](src/packages.blood) and the [install graph](src/install.blood). Native adapters connect Tree-sitter, JavaScriptCore and macOS libraries.
+Blood handles [module transforms](src/modules.blood), [type erasure](src/typescript.blood), [classic JSX](src/jsx.blood), [package resolution](src/packages.blood) and the [install graph](src/install.blood). Native adapters connect Tree-sitter, JavaScriptCore and macOS libraries.
 
-The port is partial. Type checking, JSX, full Node compatibility, bundling and workspaces remain open. [Compatibility table](docs/runtime.md)
+The port is partial. Type checking, full Node compatibility, bundling and workspaces remain open. [Compatibility table](docs/runtime.md)
 
 <details>
 <summary><strong>Build, test and preview the site</strong></summary>

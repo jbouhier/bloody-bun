@@ -155,3 +155,17 @@ test("environment access uses the child process and supports local overrides",()
   `],{env:{...process.env,BBUN_TEST_VALUE:"example"}});
   expect(p.stdout.toString()).toBe("example true\ntrue\nundefined\n");
 });
+
+test("TSX and JSX compose local components, fragments, spreads and nested expressions",()=>{
+  const p=run("bench/fixtures/view-test.tsx");
+  expect(p.stderr.toString()).toBe("");
+  expect(p.exitCode).toBe(0);
+  expect(JSON.parse(p.stdout.toString())).toEqual({
+    tag:"fragment",props:null,children:[{
+      tag:"section",props:{title:"A > B",hidden:true,"data-num":2},children:[
+        {tag:"span",props:{"data-id":"label"},children:["Hello & welcome, ","Ada","!"]},
+        {tag:"b",props:null,children:["Ada"]}
+      ]
+    }]
+  });
+});

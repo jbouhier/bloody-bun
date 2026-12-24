@@ -3,6 +3,7 @@
 #include <string.h>
 
 extern const TSLanguage *tree_sitter_typescript(void);
+extern const TSLanguage *tree_sitter_tsx(void);
 
 // The Blood transform consumes a preorder array. 'next' skips a subtree.
 // No JS executes while a tree is in use. One parser per CLI process.
@@ -14,12 +15,10 @@ static Node *nodes;
 static uint32_t capacity;
 static TSParser *parser;
 
-uint32_t bb_parse(const char *source, size_t size) {
+uint32_t bb_parse(const char *source, size_t size, uint8_t jsx) {
     if (size > UINT32_MAX) return 0;
-    if (!parser) {
-        parser = ts_parser_new();
-        if (!ts_parser_set_language(parser, tree_sitter_typescript())) return 0;
-    }
+    if (!parser) parser = ts_parser_new();
+    if (!ts_parser_set_language(parser, jsx ? tree_sitter_tsx() : tree_sitter_typescript())) return 0;
     TSTree *tree = ts_parser_parse_string(parser, NULL, source, size);
     if (!tree) return 0;
     TSNode root = ts_tree_root_node(tree);

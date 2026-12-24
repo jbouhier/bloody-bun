@@ -2,7 +2,7 @@ namespace bbun
 
 // Nodes are preorder indices into a single parse. next skips the entire subtree.
 extern service Syntax {
-    fn parse(source: [u8]) -> u32 = "bb_parse"
+    fn parse(source: [u8], jsx: u8) -> u32 = "bb_parse"
     fn start(id: u32) -> u64 = "bb_start"
     fn end(id: u32) -> u64 = "bb_end"
     fn next(id: u32) -> u32 = "bb_next"
@@ -88,8 +88,14 @@ fn declaration(s: str, id: u32, default_export: bool) -> str needs { Syntax } {
 
 fn transform(source: str, path: str) -> str needs { Syntax } {
     if path.ends_with(".json") { return source.clone() }
+    if path.ends_with(".jsx") || path.ends_with(".tsx") {
+        let count = Syntax.parse(source,1)
+        if count == 0 { return source.clone() }
+        let lowered = jsx_range(source,1,count,0,source.len(),0)
+        return transform(lowered,if path.ends_with(".tsx") { "input.ts" } else { "input.js" })
+    }
     let ts = typed(path)
-    let count = Syntax.parse(source)
+    let count = Syntax.parse(source,0)
     if count == 0 { return source.clone() }
     let prelude = ""
     let async_entry = false

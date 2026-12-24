@@ -1,0 +1,121 @@
+namespace bbun
+
+// Lower JSX before the module pass. The second parse sees ordinary calls,
+// including nested TypeScript assertions and dynamic imports inside props.
+fn jsx_range(source: str, first: u32, last: u32, start: u64, end: u64, depth: u64) -> str needs { Syntax } {
+    let out = ""
+    let pos = start
+    let i = first
+    while i < last {
+        if kind(i,c"jsx_element") || kind(i,c"jsx_self_closing_element") {
+            out.push(source[pos..Syntax.start(i)])
+            out.push(jsx_node(source,i,depth))
+            pos = Syntax.end(i)
+            i = Syntax.next(i)
+        } else { i += 1 }
+    }
+    out.push(source[pos..end])
+    out
+}
+
+fn jsx_decode(value: str) -> str {
+    value.replace("&lt;","<").replace("&gt;",">").replace("&quot;","\"").replace("&apos;","'").replace("&#39;","'").replace("&amp;","&")
+}
+
+fn jsx_text(value: str) -> str {
+    let lines = std.text.split(value.replace("\r\n","\n").replace("\r","\n").replace("\t"," "),"\n")
+    let out = ""
+    for i in 0..lines.len() {
+        let line = lines[i].clone()
+        if i > 0 { line = std.text.trim_start(line) }
+        if i+1 < lines.len() { line = std.text.trim_end(line) }
+        if line.is_empty() { continue }
+        if !out.is_empty() { out.push(" ") }
+        out.push(line)
+    }
+    jsx_decode(out)
+}
+
+fn jsx_expression(source: str, id: u32, depth: u64) -> str needs { Syntax } {
+    let i = id + 1
+    while i < Syntax.next(id) {
+        if !kind(i,c"{") && !kind(i,c"}") && !kind(i,c"comment") {
+            let expr = jsx_range(source,i,Syntax.next(i),Syntax.start(i),Syntax.end(i),depth+1)
+            if kind(i,c"spread_element") { return expr }
+            return "($expr)"
+        }
+        i = Syntax.next(i)
+    }
+    ""
+}
+
+fn jsx_node(source: str, id: u32, depth: u64) -> str needs { Syntax } {
+    if depth > 128 { return "(()=>{throw RangeError('JSX nesting limit')})()" }
+    let paired = kind(id,c"jsx_element")
+    let open = if paired { child(id,c"jsx_opening_element") } else { id }
+    let tag = "React.Fragment"
+    let props = ""
+    let i = open+1
+    while i < Syntax.next(open) {
+        if kind(i,c"identifier") || kind(i,c"member_expression") || kind(i,c"jsx_namespace_name") {
+            let name = token(source,i)
+            if !name.contains(".") && (name.byte(0)>=97 && name.byte(0)<=122 || name.contains("-") || name.contains(":")) {
+                tag = std.json.encode(name)
+            } else { tag = name.clone() }
+        } else if kind(i,c"jsx_attribute") {
+            let key = std.json.encode(token(source,i+1))
+            let eq = child(i,c"=")
+            let value = "true"
+            if eq != 0 {
+                let v = eq+1
+                if kind(v,c"string") {
+                    let raw = token(source,v)
+                    value = std.json.encode(jsx_decode(raw[1..raw.len()-1].clone()))
+                } else if kind(v,c"jsx_expression") { value = jsx_expression(source,v,depth) }
+                else { value = jsx_node(source,v,depth+1) }
+            }
+            props.push("[$key]:$value,")
+        } else if kind(i,c"jsx_expression") {
+            props.push(jsx_expression(source,i,depth))
+            props.push(",")
+        }
+        i = Syntax.next(i)
+    }
+    let attrs = if props.is_empty() { "null" } else { "{$props}" }
+    let out = "React.createElement($tag,$attrs"
+    if paired {
+        i = Syntax.next(open)
+        while i < Syntax.next(id) {
+            if kind(i,c"jsx_text") || kind(i,c"html_character_reference") {
+                let start = Syntax.start(i)
+                let end = Syntax.end(i)
+                i = Syntax.next(i)
+                while i < Syntax.next(id) && (kind(i,c"jsx_text") || kind(i,c"html_character_reference")) {
+                    end = Syntax.end(i)
+                    i = Syntax.next(i)
+                }
+                let text = jsx_text(source[start..end])
+                if !text.is_empty() { out.push(",${std.json.encode(text)}") }
+                continue
+            }
+            if kind(i,c"jsx_expression") {
+                let value = jsx_expression(source,i,depth)
+                if !value.is_empty() { out.push(",$value") }
+            } else if kind(i,c"jsx_element") || kind(i,c"jsx_self_closing_element") {
+                out.push(",${jsx_node(source,i,depth+1)}")
+            }
+            i = Syntax.next(i)
+        }
+    }
+    out.push(")")
+    out
+}
+
+test "JSX uses classic factory calls and preserves literal markup inside strings" {
+    provide { Syntax } {
+        let s = transform("const html='<tag/>'; const view=<input required/>;", "input.jsx")
+        assert s.contains("'<tag/>'")
+        assert s.contains("React.createElement(\"input\",")
+        assert s.contains("[\"required\"]:true")
+    }
+}

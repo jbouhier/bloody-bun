@@ -9,6 +9,8 @@ Package {
             c_sources: [
                 "src/jsc.c", "src/parser.c", "src/registry.c", "src/fetch.c", "src/server.c",
                 "native/node_modules/tree-sitter/vendor/tree-sitter/lib/src/lib.c",
+                "native/node_modules/tree-sitter-typescript/tsx/src/parser.c",
+                "native/node_modules/tree-sitter-typescript/tsx/src/scanner.c",
                 "native/node_modules/tree-sitter-typescript/typescript/src/parser.c",
                 "native/node_modules/tree-sitter-typescript/typescript/src/scanner.c"
             ]

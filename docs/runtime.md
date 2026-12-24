@@ -11,6 +11,7 @@ Build with `bash tools/build.sh` to match the release. The script builds the Blo
 | `-p`, `--print` | Print the completion value using JavaScript string conversion |
 | `test file.cjs` | One JS or TS file. Use `require("bun:test")`, `test`, `expect`, `toBe`, `toContain`, `toThrow`. Runs sequentially. |
 | `import` and `export` | Local default, named, namespace and side-effect imports, re-exports, dynamic import, entry-level await and import.meta.main/path/dir/file/dirname/filename/url |
+| JSX and TSX on main | Classic React.createElement and React.Fragment lowering, component members, spread props, text, nested expressions and comments. Bring a React binding in every JSX module. |
 | TypeScript | .ts, .mts and .cts files with erasable syntax, including interfaces, generic arguments, annotations, type-only imports, as and satisfies |
 | `require` | Local relative or absolute paths with JS, TS and JSON extension lookup. Per-process exports cache. |
 | Node built-ins on main | POSIX path and path/posix, process.cwd(), process.env property reads and local overrides, fs.existsSync, UTF-8 fs.readFileSync and fs/promises.readFile, timers and timers/promises.setTimeout. Both bare and node: names work. |
@@ -35,11 +36,13 @@ The [Blood parser and serializer](../src/server.blood) handle one HTTP/1.x reque
 
 Files run in strict function wrappers. Tree-sitter parses UTF-8 source, Blood rewrites module declarations and erases supported TypeScript nodes, then JavaScriptCore evaluates the result. Imported bindings read through getters. Modules are cached by path. Cycles, ambiguous star exports, destructured exports, some default exports, generated identifier collisions and full ESM linking semantics remain incomplete. Top-level await works in the entry file only. The resolver searches node_modules from the importing directory up to the filesystem root for absolute paths or the working directory for relative paths. Conditional exports support one level. Wildcards, package self-references, symlink canonicalization and most Node built-ins remain open. The environment proxy supports direct property access. Enumeration only includes local overrides.
 
-TypeScript support is transpile-only. Type checking, enums, parameter properties, namespaces, JSX, source maps and tsconfig path mappings remain open. Use explicit type-only imports for erased declarations. Syntax errors can surface in the transformed source.
+Try the [TSX fixture](../bench/fixtures/view-test.tsx) with `bbun bench/fixtures/view-test.tsx`. The classic transform uses the TSX grammar, handles common named entities and limits JSX nesting to 128 levels. JSX pragmas, full HTML entity decoding and automatic runtime imports remain open.
+
+TypeScript support is transpile-only. Type checking, enums, parameter properties, namespaces, automatic JSX runtime, source maps and tsconfig path mappings remain open. Use explicit type-only imports for erased declarations. Syntax errors can surface in the transformed source.
 
 The event loop drains timers and JavaScriptCore promise jobs, including in tests. General unhandled rejection reporting remains open. Fetch uses macOS libcurl with a 60-second timeout, a 16 MiB text limit per response and a 64 KiB header limit. Redirects are returned directly. Binary bodies, embedded NULs, streaming and cancellation remain open. File errors are generic and script sources must be UTF-8 without embedded NUL bytes.
 
-The bundler, JSX transpiler, watcher, full test runner and most Bun APIs remain open.
+The bundler, watcher, full test runner and most Bun APIs remain open.
 
 ## Package manager
 

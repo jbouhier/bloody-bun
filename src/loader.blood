@@ -15,7 +15,7 @@ fn resolve(request: str, parent: str, importing: bool) -> Vec<str> needs { std.s
 }
 
 fn read_module(base: str) -> Vec<str> needs { std.sys.Fs, Syntax } {
-    for suffix in ["", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".json", "/index.ts", "/index.js", "/index.json"] {
+    for suffix in ["", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx", ".json", "/index.ts", "/index.js", "/index.tsx", "/index.jsx", "/index.json"] {
         let path = "$base$suffix"
         if std.sys.Fs.exists(path) ?? false {
             let source = std.sys.Fs.read_text(path) catch {
