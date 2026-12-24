@@ -1,0 +1,103 @@
+namespace bbun
+
+// POSIX lexical operations do not inspect the filesystem or follow symlinks.
+fn path_normalize(input: str) -> str {
+    let path = std.path.normalize(input)
+    if input.ends_with("/") && path != "/" { return "$path/" }
+    path
+}
+
+fn path_parts(input: str) -> Vec<str> {
+    let end = std.path.trim_slashes(input)
+    let start = end
+    while start > 0 && input.byte(start-1) != 47 { start -= 1 }
+    let base = input[start..end].clone()
+    let dot = end
+    while dot > start && input.byte(dot-1) != 46 { dot -= 1 }
+    let split = if dot > start+1 && base != ".." { dot-1 } else { end }
+    let root = if input.starts_with("/") { "/" } else { "" }
+    let dir = if start == 0 { root.clone() } else if start == 1 { "/" } else { input[0..start-1].clone() }
+    [root.clone(),dir.clone(),base.clone(),input[split..end].clone(),input[start..split].clone()]
+}
+
+fn builtins() -> str {
+    """
+    const core=new Map();
+    function register(name,value) {
+      core.set('node:'+name,value);
+      core.set(name,value);
+    }
+    function stringPath(p) {
+      if(typeof p!=='string'||p.includes('\\0'))throw TypeError('Expected a path string');
+      return p;
+    }
+    function parsePath(p) {
+      const [root,dir,base,ext,name]=__load(stringPath(p),'',7);
+      return {root,dir,base,ext,name};
+    }
+    process.cwd=()=>__load('.','',4);
+    process.platform='darwin';
+    process.arch='arm64';
+    process.env=Bun.env=new Proxy(Object.create(null),{
+      get(target,key){
+        if(typeof key!=='string')return undefined;
+        if(key in target)return target[key];
+        return __load(key,'',8)??undefined;
+      },
+      set(target,key,value){target[key]=String(value);return true},
+      deleteProperty(target,key){target[key]=undefined;return true}
+    });
+    const paths={
+      sep:'/',delimiter:':',parse:parsePath,
+      normalize:p=>__load(stringPath(p),'',5),
+      join:(...ps)=>paths.normalize(ps.map(stringPath).filter(Boolean).join('/')),
+      isAbsolute:p=>stringPath(p).startsWith('/'),
+      resolve(...ps){
+        let combined='';
+        for(const p of ps.map(stringPath)){
+          if(p.startsWith('/'))combined=p;
+          else if(p)combined=combined?combined+'/'+p:p;
+        }
+        return __load(combined||'.','',4);
+      },
+      relative(from,to){
+        const a=paths.resolve(from),b=paths.resolve(to);
+        return a===b?'':__load(a,b,6);
+      },
+      dirname(p){const {dir,root}=parsePath(p);return dir==='/'&&p.length>2&&p.startsWith('//')?'//':dir||root||'.'},
+      basename(p,suffix=''){
+        const {base}=parsePath(p);
+        return suffix&&base.endsWith(suffix)?base.slice(0,-suffix.length):base;
+      },
+      extname:p=>parsePath(p).ext,
+      format({dir,root='',base,name='',ext=''}){
+        const folder=dir||root;
+        const leaf=base||(name+(ext&&!ext.startsWith('.')?'.':'')+ext);
+        return folder?folder+(folder===root?'':'/')+leaf:leaf;
+      }
+    };
+    paths.posix=paths;
+    register('path',paths);
+    register('path/posix',paths);
+    register('process',process);
+    register('timers',{setTimeout,setInterval,clearTimeout,clearInterval});
+    register('timers/promises',{setTimeout:(ms,value)=>Bun.sleep(ms).then(()=>value)});
+    function readFileSync(file,options) {
+      const encoding=typeof options==='string'?options:options?.encoding;
+      if(!/^utf-?8$/i.test(encoding))throw TypeError('Expected UTF-8 encoding');
+      const text=__load(stringPath(file),'',0);
+      if(text===null)throw Error('Cannot read UTF-8 file: '+file);
+      return text;
+    }
+    const promises={readFile:async (file,options)=>readFileSync(file,options)};
+    register('fs',{readFileSync,existsSync:p=>__load(stringPath(p),'',1),promises});
+    register('fs/promises',promises);
+    """
+}
+
+test "POSIX path components preserve extensions and dotted names" {
+    assert path_parts("/a/b.ts/") == ["/","/a","b.ts",".ts","b"]
+    assert path_parts(".env") == ["","",".env","",".env"]
+    assert path_parts("..") == ["","","..","",".."]
+    assert path_normalize("lib/../src/") == "src/"
+}

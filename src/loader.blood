@@ -31,6 +31,10 @@ fn read_module(base: str) -> Vec<str> needs { std.sys.Fs, Syntax } {
 fn read_request(request: str, parent: str, mode: u8) -> str needs { std.sys.Fs, Syntax } {
     if request.contains("\0") { return "null" }
     if mode == 1 { return std.json.encode(std.sys.Fs.exists(request) ?? false) }
+    if mode == 4 { return std.json.encode(std.path.normalize(std.path.join(std.sys.Fs.resolve(".") ?? ".",request))) }
+    if mode == 5 { return std.json.encode(path_normalize(request)) }
+    if mode == 6 { return std.json.encode(std.path.relative(request,parent)) }
+    if mode == 7 { return std.json.encode(path_parts(request)) }
     if mode >= 2 { return std.json.encode(resolve(request, parent, mode == 3)) }
     let source = std.sys.Fs.read_text(request) catch {
         std.sys.IoError { .. } => { return "null" }
@@ -43,7 +47,11 @@ fn read_request(request: str, parent: str, mode: u8) -> str needs { std.sys.Fs, 
     provide { Syntax, Engine, std.sys.Host, std.mem.Arena } {
         let request = std.text.from_utf8_slice(input) ?? ""
         let parent = std.text.from_utf8_slice(base) ?? ""
-        let result = read_request(request, parent, mode)
+        let result = if mode == 8 {
+            if request.contains("\0") { "null" }
+            else if std.sys.Env.var(request) is .Some(value) { std.json.encode(value) }
+            else { "null" }
+        } else { read_request(request, parent, mode) }
         Engine.utf8(std.ffi.CStr.from_str(result) ?? c"null")
     }
 }

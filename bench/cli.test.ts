@@ -119,3 +119,39 @@ test("timer heap handles many cancelled and rescheduled callbacks",()=>{
   `);
   expect(p.stdout.toString()).toBe("500\n");
 });
+
+test("POSIX path functions match Bun for relative, absolute, trailing and dotted paths",()=>{
+  const code=`
+    const p=require('node:path');
+    for (const input of ["","/","//","///a","//a","/a/b/","a//b","../a/./b","a/../",".","..","...","a.",".env",".env.local","🙂/index.ts"]) {
+      const {root,dir,base,ext,name}=p.parse(input);
+      console.log(JSON.stringify([input,p.normalize(input),p.resolve(input),p.dirname(input),p.basename(input),p.extname(input),root,dir,base,ext,name,p.join('p',input),p.relative('a',input)]));
+    }
+  `;
+  const expected=Bun.spawnSync(["bun","-e",code]);
+  expect(expected.exitCode).toBe(0);
+  expect(run("-e",code).stdout.toString()).toBe(expected.stdout.toString());
+});
+test("built-ins work in ESM, dynamic imports and CommonJS",()=>{
+  const p=run("-e",`
+    import path,{join} from "node:path";
+    import {readFileSync,existsSync} from "fs";
+    import {setTimeout as pause} from "node:timers/promises";
+    const {readFile}=await import("node:fs/promises");
+    const f=join(process.cwd(),"bench","fixtures","data.json");
+    console.log(path===require("path"),existsSync(f),readFileSync(f,"utf8")===await readFile(f,"utf-8"));
+    console.log(await pause(1,42));
+  `);
+  expect(p.stderr.toString()).toBe("");
+  expect(p.stdout.toString()).toBe("true true true\n42\n");
+});
+test("environment access uses the child process and supports local overrides",()=>{
+  const p=Bun.spawnSync(["./bbun","-e",`
+    console.log(process.env.BBUN_TEST_VALUE,Bun.env===process.env);
+    Bun.env.BBUN_TEST_VALUE=12;
+    console.log(process.env.BBUN_TEST_VALUE=== '12');
+    delete process.env.BBUN_TEST_VALUE;
+    console.log(process.env.BBUN_TEST_VALUE);
+  `],{env:{...process.env,BBUN_TEST_VALUE:"example"}});
+  expect(p.stdout.toString()).toBe("example true\ntrue\nundefined\n");
+});

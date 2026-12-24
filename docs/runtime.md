@@ -10,9 +10,10 @@ Build with `bash tools/build.sh` to match the release. The script builds the Blo
 | `-e`, `--eval` | Evaluate JavaScript |
 | `-p`, `--print` | Print the completion value using JavaScript string conversion |
 | `test file.cjs` | One JS or TS file. Use `require("bun:test")`, `test`, `expect`, `toBe`, `toContain`, `toThrow`. Runs sequentially. |
-| `import` and `export` | Local default, named, namespace and side-effect imports, re-exports, dynamic import, entry-level await and import.meta.main/path |
+| `import` and `export` | Local default, named, namespace and side-effect imports, re-exports, dynamic import, entry-level await and import.meta.main/path/dir/file/dirname/filename/url |
 | TypeScript | .ts, .mts and .cts files with erasable syntax, including interfaces, generic arguments, annotations, type-only imports, as and satisfies |
 | `require` | Local relative or absolute paths with JS, TS and JSON extension lookup. Per-process exports cache. |
+| Node built-ins on main | POSIX path and path/posix, process.cwd(), process.env property reads and local overrides, fs.existsSync, UTF-8 fs.readFileSync and fs/promises.readFile, timers and timers/promises.setTimeout. Both bare and node: names work. |
 | Installed dependencies | Scoped and plain packages, main/module fields, exact exports and import/require/default targets |
 | `Bun.file(path)` | Promise-based text(), json() and exists() with synchronous underlying I/O |
 | `Bun.escapeHTML` | Escape five HTML characters and preserve UTF-16 code units |
@@ -32,7 +33,7 @@ The [Blood parser and serializer](../src/server.blood) handle one HTTP/1.x reque
 
 ## Boundaries
 
-Files run in strict function wrappers. Tree-sitter parses UTF-8 source, Blood rewrites module declarations and erases supported TypeScript nodes, then JavaScriptCore evaluates the result. Imported bindings read through getters. Modules are cached by path. Cycles, ambiguous star exports, destructured exports, some default exports, generated identifier collisions and full ESM linking semantics remain incomplete. Top-level await works in the entry file only. The resolver searches node_modules from the importing directory up to the filesystem root for absolute paths or the working directory for relative paths. Conditional exports support one level. Wildcards, package self-references, symlink canonicalization and Node built-ins remain open.
+Files run in strict function wrappers. Tree-sitter parses UTF-8 source, Blood rewrites module declarations and erases supported TypeScript nodes, then JavaScriptCore evaluates the result. Imported bindings read through getters. Modules are cached by path. Cycles, ambiguous star exports, destructured exports, some default exports, generated identifier collisions and full ESM linking semantics remain incomplete. Top-level await works in the entry file only. The resolver searches node_modules from the importing directory up to the filesystem root for absolute paths or the working directory for relative paths. Conditional exports support one level. Wildcards, package self-references, symlink canonicalization and most Node built-ins remain open. The environment proxy supports direct property access. Enumeration only includes local overrides.
 
 TypeScript support is transpile-only. Type checking, enums, parameter properties, namespaces, JSX, source maps and tsconfig path mappings remain open. Use explicit type-only imports for erased declarations. Syntax errors can surface in the transformed source.
 
