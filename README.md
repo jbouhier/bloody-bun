@@ -93,7 +93,7 @@ blood test
 blood check
 blood lint
 bash tools/build.sh
-bun test bench/cli.test.ts bench/packages.test.ts
+bun test bench/cli.test.ts bench/packages.test.ts bench/web.test.ts
 cd site
 bun install --frozen-lockfile
 bun run dev

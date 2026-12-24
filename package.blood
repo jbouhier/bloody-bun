@@ -7,7 +7,7 @@ Package {
         symbols: ["bb_*"]
         macos: Link {
             c_sources: [
-                "src/jsc.c", "src/parser.c", "src/registry.c",
+                "src/jsc.c", "src/parser.c", "src/registry.c", "src/fetch.c",
                 "native/node_modules/tree-sitter/vendor/tree-sitter/lib/src/lib.c",
                 "native/node_modules/tree-sitter-typescript/typescript/src/parser.c",
                 "native/node_modules/tree-sitter-typescript/typescript/src/scanner.c"

@@ -1,0 +1,116 @@
+namespace bbun
+
+fn web_bootstrap() -> str {
+    """
+    (() => {
+      function key(name) {
+        const k=String(name).toLowerCase();
+        if(!/^[a-z0-9!#%&'*+.^_|~-]+$/.test(k)) throw TypeError('Invalid header name');
+        return k;
+      }
+      class Headers {
+        #values = new Map();
+        constructor(init={}) {
+          for(const [k,v] of init[Symbol.iterator]?init:Object.entries(init)) this.append(k,v);
+        }
+        set(k,v) {
+          const s=String(v);
+          if(/[\\r\\n\\0]/.test(s)) throw TypeError('Invalid header value');
+          this.#values.set(key(k),s.trim());
+        }
+        get(k){return this.#values.get(key(k)) ?? null}
+        has(k){return this.#values.has(key(k))}
+        delete(k){this.#values.delete(key(k))}
+        append(k,v){this.set(k,this.has(k)?this.get(k)+', '+v:v)}
+        entries(){return this.#values.entries()}
+        keys(){return this.#values.keys()}
+        values(){return this.#values.values()}
+        [Symbol.iterator](){return this.entries()}
+        forEach(fn,self){for(const [k,v] of this) fn.call(self,v,k,this)}
+      }
+      class Body {
+        constructor(text,headers){
+          this.headers=new Headers(headers);
+          this.bodyUsed=false;
+          this._text=text==null?null:String(text);
+          if(text!=null && !this.headers.has('content-type'))
+            this.headers.set('content-type','text/plain;charset=UTF-8');
+        }
+        async text(){
+          if(this.bodyUsed)throw TypeError('Body already consumed');
+          if(this._text!==null)this.bodyUsed=true;
+          return this._text??'';
+        }
+        async json(){return JSON.parse(await this.text())}
+      }
+      class Response extends Body {
+        constructor(body=null,init={}){
+          super(body,init.headers);
+          this.status=Number(init.status??200);
+          if(!Number.isInteger(this.status)||this.status<200||this.status>599)throw RangeError('Invalid response status');
+          if([204,205,304].includes(this.status)&&body!=null)throw TypeError('Unexpected response body');
+          this.statusText=String(init.statusText??'');
+          this.url='';
+        }
+        get ok(){return this.status>=200&&this.status<300}
+        clone(){
+          if(this.bodyUsed)throw TypeError('Body already consumed');
+          const r=new Response(this._text,this);r.url=this.url;return r;
+        }
+        static json(value,init={}){
+          const text=JSON.stringify(value);
+          if(text===undefined)throw TypeError('Cannot serialize response');
+          const headers=new Headers(init.headers);
+          if(!headers.has('content-type'))headers.set('content-type','application/json');
+          return new Response(text,{...init,headers});
+        }
+      }
+      class Request extends Body {
+        constructor(input,init={}){
+          const old=input instanceof Request?input:null;
+          super(init.body??old?._text,init.headers??old?.headers);
+          this.url=old?.url??String(input);
+          this.method=String(init.method??old?.method??'GET').toUpperCase();
+          if(!/^https?:\\/\\//i.test(this.url)||/[\\r\\n\\0]/.test(this.url))throw TypeError('Invalid URL');
+          if(!/^(GET|HEAD|POST|PUT|DELETE|OPTIONS|PATCH)$/.test(this.method))throw TypeError('Unsupported method');
+          if(this._text!==null && ['GET','HEAD'].includes(this.method))throw TypeError('Unexpected request body');
+        }
+        clone(){
+          if(this.bodyUsed)throw TypeError('Body already consumed');
+          return new Request(this);
+        }
+      }
+      Object.assign(globalThis,{Headers,Request,Response});
+      globalThis.fetch=async (input,init)=>{
+        const req=new Request(input,init);
+        if(input instanceof Request && input.bodyUsed)throw TypeError('Body already consumed');
+        if(input instanceof Request && input._text!==null)input.bodyUsed=true;
+        const lines=[];
+        for(const [k,v] of req.headers) {
+          if(!['transfer-encoding','content-length','connection','host'].includes(k))lines.push(k+': '+v);
+        }
+        return new Promise((resolve,reject)=>{
+          const finish=(status,head,body,error)=>{
+            if(error)return reject(TypeError(error));
+            try{
+              const rows=head.split('\\r\\n');
+              const statusText=rows.shift().split(' ').slice(2).join(' ');
+              const headers=new Headers();
+              for(const row of rows){
+                const i=row.indexOf(':');
+                if(i>0)headers.append(row.slice(0,i),row.slice(i+1));
+              }
+              const empty=req.method==='HEAD'||[204,205,304].includes(status);
+              const r=new Response(empty?null:body,{headers,status,statusText});
+              r.headers=headers;
+              r.url=req.url;
+              resolve(r);
+            }catch(e){reject(e)}
+          };
+          if(!__fetch(req.url,req.method,req._text,lines.join('\\n'),finish))
+            reject(TypeError('Cannot start request'));
+        });
+      };
+    })();
+    """
+}

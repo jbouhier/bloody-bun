@@ -113,6 +113,10 @@ static JSValueRef eval(JSContextRef ctx, const char *code, const char *name, JSV
     return result;
 }
 
+extern JSValueRef bb_fetch(JSContextRef,JSObjectRef,JSObjectRef,size_t,const JSValueRef[],JSValueRef *);
+extern int bb_poll_fetch(JSContextRef,int,JSValueRef *);
+extern void bb_close_fetch(JSContextRef);
+
 static void drain(JSContextRef ctx, JSValueRef *error) {
     JSValueRef value = eval(ctx, "globalThis.__tick", "timers", error);
     if (*error || !JSValueIsObject(ctx,value)) return;
@@ -123,7 +127,9 @@ static void drain(JSContextRef ctx, JSValueRef *error) {
         JSValueRef result = JSObjectCallAsFunction(ctx,tick,NULL,0,NULL,error);
         if (*error || !JSValueIsNumber(ctx,result)) break;
         double ms = JSValueToNumber(ctx,result,error);
-        if (!(ms >= 0 && ms <= INT32_MAX)) break;
+        if (!(ms >= -1 && ms <= INT32_MAX)) break;
+        if (bb_poll_fetch(ctx,(int)ms,error)) continue;
+        if (ms < 0) break;
         sleep_ms(ms);
     }
     JSValueUnprotect(ctx,tick);
@@ -140,6 +146,7 @@ uint8_t bb_run(const char *init, const char *src, const char *name, uint8_t prin
     bind_fn(ctx, "__load", load);
     bind_fn(ctx, "__now", now);
     bind_fn(ctx, "__sleep", delay);
+    bind_fn(ctx, "__fetch", bb_fetch);
     JSValueRef error = NULL;
     eval(ctx, init, "bootstrap", &error);
     JSValueRef result = error ? NULL : eval(ctx, src, name, &error);
@@ -163,6 +170,7 @@ uint8_t bb_run(const char *init, const char *src, const char *name, uint8_t prin
         else fputs("uncaught exception\n", stderr);
         status = 1;
     }
+    bb_close_fetch(ctx);
     JSGlobalContextRelease(ctx);
     return status;
 }

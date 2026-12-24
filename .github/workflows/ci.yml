@@ -41,7 +41,7 @@ jobs:
           blood check
           blood lint
           bash tools/build.sh
-          bun test bench/cli.test.ts bench/packages.test.ts
+          bun test bench/cli.test.ts bench/packages.test.ts bench/web.test.ts
           ./bbun test bench/fixtures/check.cjs
           bash -n site/public/install
       - name: Build benchmark site

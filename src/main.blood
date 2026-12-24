@@ -59,6 +59,7 @@ fn bootstrap(args: Vec<str>) -> str {
       }
     };
     ${timer_bootstrap()}
+    ${web_bootstrap()}
     Bun.file = path => {
       const name = String(path);
       function read() {
