@@ -231,3 +231,61 @@ a full exact scan, an opportunity for a cheaper exact mask.
 The [packed scan](html-profile.md#repeated-digits-and-punctuation) clamps
 UTF-16 before narrowing and tests 16 bytes at once. Keep the narrow path
 out of the writer. The exhaustive test checks all 65,536 possible units.
+
+## POSIX dirname and first module loads
+
+Every newly evaluated module gets a directory string. In 455c6a6, getting
+that string called the general path parser through the module loader.
+The bridge copied two arguments to UTF-8, Blood built all five path
+components, and JavaScriptCore decoded a JSON array to extract one field.
+
+[Bun's Latin-1 path](https://github.com/oven-sh/bun/blob/f4d77acea0cafb126149762d7b155707ac7d99ec/src/runtime/node/path.rs#L217-L249)
+can return a prefix of the input. [9fba849](https://github.com/jbouhier/bun-blood/commit/9fba849)
+borrows UTF-16 units from JavaScriptCore and scans backwards in Blood.
+Skip trailing slashes, then find the separator before the last component.
+Return its position to the binding, preserving the special double slash
+at the root. The binding slices the original string and normalizes unpaired
+surrogates like Bun. Lexical dirname accepts embedded NULs. File I/O still
+validates paths separately.
+
+Build 455c6a6 separately and 9fba849 in the current directory. Both report
+0.6.9. Run `bun bench/dirname.ts /path/to/baseline/bbun` with the
+[runner](../bench/dirname.ts) from this checkout. The [raw samples](../bench/dirname.json)
+cover 100 paired trials on Apple M3 Pro after five discarded warmups.
+Each trial rotates the order of the three executables and starts fresh
+processes. Wins count pairs faster than the previous bbun.
+
+### Directory lookup
+
+Median ns per call. Verify against Bun, warm 1,024 calls, then time
+1,024 calls cycling through four paths and consuming each result.
+
+| Input | Bun 1.5 | 455c6a6 | 9fba849 | Wins |
+|---|---:|---:|---:|---:|
+| Module path | 23.2 | 2399.4 | 158.2 | 100 |
+| Leaf only | 17.9 | 2416.0 | 125.0 | 100 |
+| Trailing slash | 24.7 | 2363.3 | 151.9 | 100 |
+| Unicode | 80.1 | 2458.5 | 189.5 | 100 |
+| Long prefix | 32.1 | 3458.5 | 216.8 | 100 |
+
+Bun leads all five. bbun reduced its own medians by 92.3% to 94.8%.
+The remaining path still crosses the public JavaScriptCore string API.
+
+### First execution of TypeScript graphs
+
+Median ms per process, including startup, first load and output. Each
+[graph](../bench/bundle-graphs.ts) is generated once and run from source.
+Every process must print the expected total. The previously published
+build and repeated-import tests measure different work.
+
+| Graph | Bun 1.5 | 455c6a6 | 9fba849 | Wins |
+|---|---:|---:|---:|---:|
+| Linear chain | 9.848 | 8.750 | 7.993 | 98 |
+| Shared TypeScript | 9.377 | 14.173 | 13.468 | 96 |
+| Shared package | 9.599 | 14.941 | 14.243 | 92 |
+| Mixed aliases | 9.739 | 14.775 | 13.952 | 93 |
+
+All four medians dropped by 4.7% to 8.6%. Only the linear chain beat Bun.
+The shared graphs have 32 importers in the same directory. The runtime
+cache keys each resolution by importer file. Measure repeated resolution
+and source conversion across distinct parents before changing cache scope.
