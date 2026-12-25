@@ -76,14 +76,11 @@ const maxima=groups.map(rows=>Math.max(...rows.flatMap(r=>r.values.map(v=>v[0]))
 <div class="intro">
 <h1>Bun in Blood.<br/>A <mark>fast</mark> JavaScript<br/>runtime &amp; toolkit.</h1>
 <p>Run JavaScript and TypeScript, load ES modules and test your code in one binary. Built with <a href="https://blood-lang.org/">Blood</a> and JavaScriptCore for Apple Silicon.</p>
-<div class="commands">{['JAVASCRIPT','TYPESCRIPT','ESM','TEST'].map((label,i)=><button aria-pressed={i===0}>{label}</button>)}</div>
-<div class="snippet"><code id="command">bbun -p '6 * 7'</code><button id="copy">copy</button></div>
 <div class="links"><a href={repo+'/releases/latest'}>Latest release ↗</a><a href={repo}>GitHub ↗</a><a href={repo+'/blob/main/docs/runtime.md'}>Alpha limits ↗</a></div>
 </div>
 <div class="orbit">
 <canvas id="sky" aria-hidden="true"></canvas>
-<button id="mascot" aria-label="Cycle through runtime examples"><img src="/logo.png" alt=""/></button>
-{['.js','.ts','.mjs','test'].map((s,i)=><button data-orbit={i} class:list={['satellite',{active:i===0}]}>{s}</button>)}
+<button id="mascot" aria-label="Animate the mascot"><img src="/logo.png" alt=""/></button>
 </div>
 </section>
 <dialog><form method="dialog"><button aria-label="Close">Close ×</button></form><video src="/trailer.mp4" controls playsinline preload="none"></video></dialog>
@@ -218,34 +215,10 @@ document.addEventListener('click',e=>{
  audio.currentTime=0
  audio.volume=.25
  audio.preservesPitch=false
- audio.playbackRate=target.id==='mascot'?.78:target.id==='copy'?1.4:1.12
+ audio.playbackRate=target.id==='mascot'?.78:target.hasAttribute('data-copy')?1.4:1.12
  audio.play().catch(()=>{})
 })
-const commands = [document.querySelector('#command')!.textContent!, 'bbun run app.ts', 'bbun app.mjs','bbun test app.test.ts']
-const controls=document.querySelectorAll<HTMLButtonElement>('.commands button')
-const satellites=document.querySelectorAll<HTMLButtonElement>('.satellite')
-const copy=document.querySelector<HTMLButtonElement>('#copy')!
-const command=document.querySelector<HTMLElement>('#command')!
-let active=0
-function select(i:number){
-  active=i
-  controls.forEach((btn,j)=>btn.setAttribute('aria-pressed',String(i===j)))
-  satellites.forEach((btn,j)=>btn.classList.toggle('active',i===j))
-  command.innerText=commands[i]
-  copy.innerText='copy'
-  if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
-    command.animate([{opacity:.3,transform:'translateY(3px)'},{opacity:1,transform:'none'}],{duration:180})
-    document.querySelector('#mascot img')!.animate([{scale:'1'},{scale:'.91'},{scale:'1.05'},{scale:'1'}],{duration:390})
-  }
-}
-controls.forEach((b,i)=>b.onclick=()=>select(i))
-satellites.forEach((b,i)=>b.onclick=()=>select(i))
-document.querySelector('#mascot')!.addEventListener('click',()=>select((active+1)%4))
-copy.onclick=async()=>{
-  try { await navigator.clipboard.writeText(command.innerText); copy.innerText='copied' }
-  catch { window.getSelection()?.selectAllChildren(command); copy.innerText='selected' }
-  setTimeout(()=>copy.innerText='copy',1800)
-}
+
 document.querySelectorAll<HTMLElement>('.compare').forEach(section=>{
 const outputs=[...section.querySelectorAll('output[data-values]')]
 const tabs=section.querySelectorAll<HTMLButtonElement>('.tabs button')
@@ -294,7 +267,7 @@ document.querySelectorAll<HTMLElement>('.run').forEach(el=>{
 body{margin:0;background:radial-gradient(ellipse at 1% 14%,#460d171c,transparent 30%),radial-gradient(#ffffff08 .65px,transparent .8px) 0 0/4px 4px}
 a,button{color:var(--red);text-decoration:none;cursor:pointer;font:inherit}
 button{border:0;background:none;padding:0}button:hover,a:hover{color:white}
-header,nav,h1,.links,.commands,.tabs,.snippet,.legend,footer{display:flex;align-items:center;gap:1.6em}
+header,nav,h1,.links,.tabs,.snippet,.legend,footer{display:flex;align-items:center;gap:1.6em}
 header{justify-content:flex-end;padding:1.25em 2.4vw;font-size:.9em}
 nav>*{color:var(--muted)}
 main{margin:auto;width:92%;max-width:1560px}
@@ -305,7 +278,7 @@ h1 img{width:1.28em;margin-left:-.12em;mix-blend-mode:lighten}
 mark{display:inline-block;position:relative;color:#100709;padding:0 .32em;font-weight:bold;line-height:1.37;background:#e92943;transform:rotate(-.55deg);clip-path:polygon(0 3%,22% 0,25% 3%,82% 0,100% 4%,99.5% 98%,60% 97%,58% 100%,3% 97%,0 100%)}
 mark:nth-of-type(2){transform:rotate(.55deg)}
 .warning,.compare p,time{color:var(--muted)}em{color:var(--red);font-style:normal}
-.commands,.tabs{gap:1.4em}
+.tabs{gap:1.4em}
 [aria-pressed]{letter-spacing:.045em;color:var(--muted);border-bottom:1px solid #60585a;padding-bottom:.25em}
 [aria-pressed=true]{color:white;border-bottom:3px solid var(--red);transform:rotate(-.8deg)}
 .snippet{margin:1em 0;max-width:52em;background:#181516;padding:1.15em 1.45em;justify-content:space-between}
@@ -331,20 +304,17 @@ header{margin:auto;max-width:1560px;width:92%;padding:24px 0;justify-content:spa
 .logo{display:flex;align-items:center;gap:.22em;font:28px/1 Anton;color:var(--red)}.logo img{width:1.28em;mix-blend-mode:lighten}
 #sound{display:flex;align-items:center;gap:7px;min-width:58px;border:0;transform:none;padding:0}
 #sound[aria-pressed=true]{color:var(--red)}
-.hero{display:grid;grid-template-columns:53% 47%;align-items:center;padding:5vw 0 8vw}
+.hero{display:grid;grid-template-columns:51% 47%;column-gap:2%;align-items:center;padding:5vw 0 8vw}
 h1{display:block;font:400 clamp(52px,5.8vw,99px)/1.12 Anton;letter-spacing:-.015em;color:#f6eeeb;margin:0 0 .36em}
 h1 mark{font-weight:400;line-height:1.07;padding:0 .09em .04em;transform:rotate(-2deg);color:var(--ink)}
-.hero p{max-width:39em;text-wrap:pretty;color:#cbc4c5;line-height:1.75}
+.hero p{max-width:36em;text-wrap:pretty;color:#cbc4c5;line-height:1.75}
 .intro{z-index:1}.snippet{max-width:39em;min-height:4em;gap:.7em;padding:1em}
-#command:before{content:'$ ';color:var(--red)}
-.commands,.links{font-size:.92em;flex-wrap:wrap}
+.links{font-size:.92em;flex-wrap:wrap}
 .orbit{position:relative;aspect-ratio:1.12}
 #sky{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .orbit button{position:absolute;top:50%;left:50%}
 #mascot{width:40%;transform:translate(-50%,-50%);border-radius:50%;mix-blend-mode:lighten}
 #mascot img{transform:translateY(var(--float,0px)) rotate(var(--tilt,0deg));width:100%;display:block;clip-path:polygon(0% 44%,13% 16%,66% 0%,65% 13%,89% 39%,100% 54%,100% 100%,0 100%)}
-.satellite{background:var(--ink);color:#e9e1db;border:1px solid #783440;padding:.18em .7em;min-width:3em;box-shadow:3px 3px 0 #51141e;transition:color .18s,background .18s}
-.satellite.active,.satellite:hover{color:var(--ink);background:var(--red);border-color:var(--red)}
 .compare{scroll-margin:3em}h2{font:400 clamp(29px,3vw,52px)/1.2 Anton;letter-spacing:0}
 .traces{display:block;width:100%;height:100px;background:repeating-linear-gradient(#1f1b1c 0 1px,transparent 1px 25px)}
 .trace-label{display:flex;justify-content:space-between;align-items:center;gap:.5em;flex-wrap:wrap;color:var(--muted);font-size:.9em}
@@ -358,14 +328,13 @@ h1 mark{font-weight:400;line-height:1.07;padding:0 .09em .04em;transform:rotate(
  .seen .bar{transform-origin:left;animation:fill .6s ease-out}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
-@media(max-width:900px){.commands,.links{font-size:.83em;gap:1em}.snippet{font-size:13px}nav{gap:1em}}
+@media(max-width:900px){.links{font-size:.83em;gap:1em}.snippet{font-size:13px}nav{gap:1em}}
 @media(max-width:800px){
  header{width:90%;gap:.3em}.logo{font-size:21px}nav{font-size:12px}#sound{min-width:auto}#sound span{display:none}
  .hero{display:flex;flex-direction:column;align-items:stretch;padding:7vw 0 13vw}
- h1{font-size:min(10.6vw,72px)}.intro p{margin-top:1.6em}.orbit{width:min(100%,440px);align-self:center;margin-top:1.5em}
- .hero .snippet{max-width:100%}.satellite{font-size:13px}
+ h1{font-size:min(10.6vw,72px)}.intro p{margin-top:1.6em}.orbit{width:min(100%,440px);align-self:center;margin-top:2em}
 }
-@media(max-width:520px){nav a[href*="docs"]{display:none}.commands,.links{font-size:11px}.trace-label input{flex-basis:100%;max-width:100%}}
+@media(max-width:520px){nav a[href*="docs"]{display:none}.links{font-size:11px}.trace-label input{flex-basis:100%;max-width:100%}}
 .guide{display:grid;grid-template-columns:30% minmax(0,1fr);padding-bottom:6em;scroll-margin:3em}
 .guide p{color:var(--muted);margin-top:0;max-width:52em}.guide aside p{margin-top:1em}
 .guide .snippet{max-width:100%}.guide code{min-width:0}

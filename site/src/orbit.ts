@@ -1,4 +1,4 @@
-// Dotted perspective rings. An orbiting source file fires a trail when selected.
+// Perspective rings and a click-triggered starburst.
 const canvas=document.querySelector<HTMLCanvasElement>('#sky')!
 const ctx=canvas.getContext('2d')!
 const stage=canvas.parentElement!
@@ -7,7 +7,6 @@ let w=0,h=0,phase=0,hoverX=0,hoverY=0,x=0,y=0,visible=false,frame=0
 let seed=84
 const random=()=> (seed=seed*16807%2147483647)/2147483647
 const stars=Array.from({length:480},()=>[random(),random(),random(),random()])
-const buttons=[...stage.querySelectorAll<HTMLButtonElement>('[data-orbit]')]
 const tau=Math.PI*2
 const accent='#fe2a47'
 const bursts:{angle:number,time:number}[]=[]
@@ -33,15 +32,15 @@ function paint(t:number){
    }
  }
  ctx.globalAlpha=1
- for(let j=0;j<4;j++){
-   const radius=[131,169,216,270][j]
+ for(let j=0;j<3;j++){
+   const radius=[168,218,270][j]
    ctx.beginPath()
    for(let k=0;k<=220;k++){
      const [px,py]=ellipse(k*tau/220,radius)
      ctx.lineTo(px,py)
    }
    ctx.setLineDash(j%2?[1,4]:[])
-   ctx.strokeStyle=['#842331','#d14152','#742331','#d14152'][j];ctx.lineWidth=1;ctx.stroke()
+   ctx.strokeStyle=['#842331','#d14152','#a62c40'][j];ctx.lineWidth=1;ctx.stroke()
    for(let k=0;k<3;k++){
      const [px,py]=ellipse(phase*(.33-j*.051)+k*tau/3+j*3,radius)
      ctx.fillStyle=k?accent:'#ffd2cd'
@@ -59,10 +58,6 @@ function paint(t:number){
    }
  }
  ctx.restore()
- for(const [i,button] of buttons.entries()){
-   const [a,b]=ellipse([3.15,4.8,.07,1.7][i],[212,255,235,265][i])
-   button.style.transform='translate(-50%,-50%) translate('+a*scale+'px,'+b*scale+'px)'
- }
  stage.style.setProperty('--tilt',x*9+'deg')
  stage.style.setProperty('--float',Math.sin(phase*1.5)*5+'px')
 }
@@ -88,6 +83,9 @@ stage.onpointermove=e=>{
  hoverX=(e.clientX-r.left)/w*2-1;hoverY=(e.clientY-r.top)/h*2-1
 }
 stage.onpointerleave=()=>{hoverX=0;hoverY=0}
-stage.onclick=()=>{
- if(!reduce.matches)bursts.push({time:performance.now(),angle:phase})
+const mascot=stage.querySelector<HTMLButtonElement>('#mascot')!
+mascot.onclick=()=>{
+ if(reduce.matches)return
+ bursts.push({time:performance.now(),angle:phase})
+ mascot.querySelector('img')!.animate([{scale:'1'},{scale:'.91'},{scale:'1.05'},{scale:'1'}],{duration:390})
 }
