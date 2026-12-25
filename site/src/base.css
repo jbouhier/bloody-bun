@@ -9,7 +9,7 @@ nav>*{color:var(--muted)}
 main{margin:auto;width:92%;max-width:1560px}
 mark{display:inline-block;position:relative;color:#100709;padding:0 .32em;font-weight:bold;line-height:1.37;background:#e92943;transform:rotate(-.55deg);clip-path:polygon(0 3%,22% 0,25% 3%,82% 0,100% 4%,99.5% 98%,60% 97%,58% 100%,3% 97%,0 100%)}
 mark:nth-of-type(2){transform:rotate(.55deg)}
-.warning,.compare p,time{color:var(--muted)}em{color:var(--red);font-style:normal}
+.compare p,time{color:var(--muted)}em{color:var(--red);font-style:normal}
 .commands,.tabs{gap:1.4em}
 [aria-pressed]{letter-spacing:.045em;color:var(--muted);border-bottom:1px solid #60585a;padding-bottom:.25em}
 [aria-pressed=true]{color:white;border-bottom:3px solid var(--red);transform:rotate(-.8deg)}

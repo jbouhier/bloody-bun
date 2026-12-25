@@ -1,88 +1,52 @@
 <div align="center">
   <a href="https://github.com/jbouhier/bloody-bun/releases/latest"><img src="docs/assets/banner.png" width="900" alt="Bloody Bun. Bun, rewritten in Blood."></a>
 
-  **Run JavaScript and TypeScript, install npm packages and test your code in one binary.**
+  **Run JavaScript and TypeScript on Apple Silicon with one download.**
 
-  [Website](https://jbouhier.github.io/bloody-bun/) · [Install bbun](#install-bbun) · [Latest release](https://github.com/jbouhier/bloody-bun/releases/latest) · [Agent skill](skills/bbun/SKILL.md) · [Benchmarks](#benchmarks) · [Runtime docs](docs/runtime.md) · [Media kit](#media-kit)
+  [Install bbun](#install-bbun) · [Playground](https://jbouhier.github.io/bloody-bun/play/) · [Benchmarks](https://jbouhier.github.io/bloody-bun/results/) · [Latest release](https://github.com/jbouhier/bloody-bun/releases/latest)
 </div>
 
-**Bloody Bun** (`bbun`) is an experimental rewrite of [Bun](https://github.com/oven-sh/bun) in [Blood](https://blood-lang.org/) for Apple Silicon. It embeds JavaScriptCore and runs independently of Bun and Node.js.
+Bloody Bun (`bbun`) runs your TypeScript files directly. The same binary installs npm packages, runs tests and bundles your project into a single JavaScript file. It works without Bun or Node.js.
+
+**6.53 ms to start** on an Apple M3 Pro, compared with 8.02 ms for Bun. That's the median of 100 runs with bbun 0.6.9 and Bun 1.5.0. [See how we measured it](docs/benchmarks.md).
 
 ## Install bbun
 
-Requires macOS 15+ on Apple Silicon. The [installer](https://jbouhier.github.io/bloody-bun/install) checks the release archive against its SHA-256 checksum and installs the ad hoc signed binary in `~/.local/bin`.
+For **macOS 15+ on Apple Silicon**. The installer puts `bbun` in `~/.local/bin`.
 
 ```sh
 curl -fsSL https://jbouhier.github.io/bloody-bun/install | bash
 export PATH="$HOME/.local/bin:$PATH"
-bbun --version
-bbun -p '6 * 7'
 ```
 
-**Using a coding agent?** Paste this into your agent.
+## Run your first TypeScript file
 
-> Set up bbun from https://github.com/jbouhier/bloody-bun and read skills/bbun/SKILL.md. Verify the installed version and run a TypeScript smoke test.
-
-## Run and test
-
-Try the [TypeScript example](bench/fixtures/typescript.ts) and [test suite](bench/fixtures/suite.ts) included in the repository and release archive.
-
-With v0.5.0 or newer, `bbun test` discovers suites recursively. Pass a directory or a list of files to narrow the run. The [TSX example](bench/fixtures/view-test.tsx) uses a local JSX factory and runs without installing dependencies.
+Try this in an empty directory.
 
 ```sh
-bbun bench/fixtures/view-test.tsx
-bbun test bench/fixtures/check.cjs bench/fixtures/suite.ts
+echo 'const prices: number[] = [18, 24]; console.log(prices.reduce((a, b) => a + b))' > total.ts
+bbun total.ts
+# 42
 ```
 
-![bbun running a TypeScript module, passing a test and evaluating an expression](docs/assets/terminal.png)
-
-In v0.6.0, [parameterized tests](bench/fixtures/parameterized.ts) support name filters and async assertions. Try `bbun test ./bench/fixtures/parameterized.ts -t "^lookup"` in this checkout.
-
-v0.6.0 also supports [binary file I/O](docs/runtime.md#file-io). Use `await Bun.write("out/copy.bin", Bun.file("input.bin"))` to copy a file and `await Bun.file("out/copy.bin").bytes()` to read it as a Uint8Array.
-
-## Build a single JavaScript file
-
-Bundle a TypeScript entry and its imports, then run the output from the output directory.
+Bundle it and run the result.
 
 ```sh
-bbun build bench/fixtures/typescript.ts --outfile dist/app.js
-bbun dist/app.js
-# 42 blood
+bbun build total.ts --outfile total.js
+bbun total.js
+# 42
 ```
 
-The [bundler](docs/runtime.md#bundling) accepts JS, TS, JSX, TSX and JSON dependencies. It follows literal module names and keeps host APIs external.
+In an existing project, use `bbun install` to install dependencies and `bbun test` to discover and run tests.
 
-## Serve HTTP locally
+## Compatibility
 
-Save this as `server.ts` and run `bbun server.ts` with v0.4.0 or newer. Open [localhost](http://127.0.0.1:3000/) to see the JSON response.
+Bloody Bun is an experimental port of [Bun](https://github.com/oven-sh/bun) to [Blood](https://blood-lang.org/). It strips TypeScript types without checking them. Node.js support is partial, and package lifecycle scripts are disabled.
 
-```ts
-const server = Bun.serve({
-  port: 3000,
-  async fetch(request: Request) {
-    await Bun.sleep(1);
-    return Response.json({ method: request.method, url: request.url });
-  },
-});
-console.log(server.url);
-```
+[Runtime coverage](docs/runtime.md) · [Agent skill](skills/bbun/SKILL.md) · [Website](https://jbouhier.github.io/bloody-bun/) · [Media kit](#media-kit)
 
-The [HTTP implementation](src/server.blood) supports one loopback listener and buffered text bodies. See the [server limits](docs/runtime.md#http).
-
-## Manage npm packages
-
-Package commands require v0.3.0 or newer. Try them in a fresh directory.
-
-```sh
-bbun add is-odd@3.0.1
-bbun -p 'require("is-odd")(3)'
-bbun add -D @types/estree
-bbun install
-bbun update
-bbun remove is-odd
-```
-
-Commit `package.json` and `bbun.lock`. bbun checks SHA-512 integrity before extraction, caches verified tarballs and stages dependency changes before replacing its managed tree. Lifecycle scripts stay disabled. [Current coverage](docs/runtime.md)
+<details>
+<summary><strong>Benchmark tables and runtime internals</strong></summary>
 
 ## Benchmarks
 
@@ -164,7 +128,7 @@ Compared with bbun 0.6.8, [long plain scans](docs/html-profile.md#long-plain-sca
 
 Blood handles [module transforms](src/modules.blood), [type erasure](src/typescript.blood), [classic JSX](src/jsx.blood), [package resolution](src/packages.blood) and the [install graph](src/install.blood). Native adapters connect Tree-sitter, JavaScriptCore and macOS libraries.
 
-The port is partial. Type checking, full Node compatibility, code splitting and workspaces remain open. [Compatibility table](docs/runtime.md)
+</details>
 
 <details>
 <summary><strong>Build, test and preview the site</strong></summary>
@@ -193,5 +157,5 @@ bun run dev
 <div align="center">
   <a href="site/public/trailer.mp4"><img src="docs/assets/preview.gif" width="640" alt="Animated trailer preview showing the bbun mascot and CLI"></a>
 
-  [Watch the 15-second trailer](site/public/trailer.mp4) · [Logo](site/public/logo.png) · [X](site/public/x.png) · [LinkedIn](site/public/linkedin.png)
+  [Watch the 54-second trailer](site/public/trailer.mp4) · [Logo](site/public/logo.png) · [X](site/public/x.png) · [LinkedIn](site/public/linkedin.png)
 </div>

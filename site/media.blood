@@ -76,30 +76,11 @@ fn frame(w: u64, h: u64, index: u64, card: bool, stats: Stats) -> str {
     svg
 }
 
-fn run(program: str, args: Vec<str>, cwd: str) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
-    let output = std.sys.Process.run(std.sys.Command {
-        program: program.clone(), args: args.clone(), cwd: cwd.clone(),
-        stdout: .Capture, stderr: .Inherit, timeout_ns: 180000000000
+fn run(program: str, args: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = std.sys.Process.run(std.sys.Command {
+        program: program.clone(), args: args.clone(), cwd: ".",
+        stdout: .Inherit, stderr: .Inherit, timeout_ns: 180000000000
     })?
-    output.stdout.trim()
-}
-
-fn terminal() -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
-    let svg = "<svg width='1440' height='496'><rect width='100%' height='100%' fill='#0c0a0b'/><path stroke='#42222a' d='M60 96H1380'/>"
-    svg.push(label("bbun  /  terminal",1380,52,23,"Space","#aba1a2","end"))
-    let commands: Vec<Vec<str>> = [["run","bench/fixtures/typescript.ts"],["test","bench/fixtures/suite.ts"],["-p","6 * 7"]]
-    for i in 0..commands.len() {
-        let args = commands[i]
-        let output = run("./bbun",args,"..")?
-        let arg = if args[1].contains(" ") { std.json.encode(args[1]) } else { args[1].clone() }
-        let y = 150 + i.to_i64() * 117
-        svg.push("<circle cx='${69+i*29}' cy='52' r='8.5' fill='#eb1e3f' opacity='${1.0-i.to_f64()*0.375}'/>")
-        svg.push(label("$",60,y,30,"Space","#ff2945","start"))
-        svg.push(label("bbun ${args[0]} $arg",96,y,30,"Space","#f6efef","start"))
-        svg.push(label(output,60,y+49,30,"Space","#b4aaa8","start"))
-    }
-    svg.push("</svg>")
-    svg
 }
 
 fn pop() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -138,19 +119,18 @@ fn generate(dir: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails
     std.sys.write_text("$dir/banner.svg",frame(1440,540,0,true,stats))?
     std.sys.write_text("$dir/x.svg",frame(1600,900,0,true,stats))?
     std.sys.write_text("$dir/linkedin.svg",frame(1200,627,0,true,stats))?
-    std.sys.write_text("$dir/terminal.svg",terminal()?)?
     for i in 0..360 {
         std.sys.write_text("$dir/$i.svg",frame(1280,720,i,false,stats))?
     }
     std.sys.Stdio.eprintln("Rendering cards and trailer frames")
-    run("node",["rasterize.mjs",dir.clone()],".")?
-    run("ffmpeg",["-loglevel","error","-framerate","24","-i","$dir/%d.png","-c:v","libx264","-pix_fmt","yuv420p","-crf","17","-movflags","+faststart","$dir/trailer.mp4"],".")?
-    run("ffmpeg",["-loglevel","error","-t","6","-framerate","24","-i","$dir/%d.png","-filter_complex","fps=10,scale=576:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=bayer","-loop","0","$dir/preview.gif"],".")?
+    run("node",["rasterize.mjs",dir.clone()])?
+    run("ffmpeg",["-loglevel","error","-framerate","24","-i","$dir/%d.png","-c:v","libx264","-pix_fmt","yuv420p","-crf","17","-movflags","+faststart","$dir/trailer.mp4"])?
+    run("ffmpeg",["-loglevel","error","-t","6","-framerate","24","-i","$dir/%d.png","-filter_complex","fps=10,scale=576:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=bayer","-loop","0","$dir/preview.gif"])?
     std.sys.Fs.write("$dir/pop.wav",pop()?)?
     for file in ["logo.png","linkedin.png","x.png","pop.wav","trailer.mp4"] {
         std.sys.Fs.rename("$dir/$file","public/$file")?
     }
-    for file in ["preview.gif","terminal.png","banner.png"] {
+    for file in ["preview.gif","banner.png"] {
         std.sys.Fs.rename("$dir/$file","../docs/assets/$file")?
     }
 }
