@@ -12,7 +12,7 @@ try{
    await page.goto(base+'?bun='+i)
    await page.evaluate(()=>document.fonts.ready)
    assert.equal(await page.locator('.switcher,[data-variant]').count(),0)
-   assert.equal(await page.locator('#mascot img').getAttribute('src'),'/buns/'+i+'.svg')
+   assert.equal(await page.locator('#mascot img').evaluate(img=>img.src),new URL('buns/'+i+'.svg',page.url()).href)
    await page.locator('#mascot img').evaluate(el=>el.decode())
    await page.locator('.orbit').screenshot({path:'/tmp/thick-'+width+'-'+i+'.png'})
    await page.locator('#mascot').click()
@@ -22,7 +22,7 @@ try{
  }
  await page.emulateMedia({reducedMotion:'no-preference'})
  await page.goto(base)
- assert.equal(await page.locator('#mascot img').getAttribute('src'),'/buns/6.svg')
+ assert.equal(await page.locator('#mascot img').evaluate(img=>img.src),new URL('buns/6.svg',page.url()).href)
  await page.locator('#mascot').click()
  assert.equal(await page.locator('.spray').count(),0)
  assert.equal(await page.locator('.ink').evaluate(el=>el.getAnimations({subtree:true}).length),0)

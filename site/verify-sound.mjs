@@ -27,7 +27,7 @@ try{
   }
  })
  await page.goto(process.env.SITE_URL||'http://127.0.0.1:4321/?skin=1')
- assert.equal(await page.locator('#mascot img').getAttribute('src'),'/buns/6.svg')
+ assert.equal(await page.locator('#mascot img').evaluate(img=>img.src),new URL('buns/6.svg',page.url()).href)
  assert.equal(await page.evaluate(()=>performance.getEntriesByType('resource').some(r=>r.name.endsWith('/drips.wav'))),false)
  await page.click('#sound')
  await page.waitForFunction(()=>window.cues.length)

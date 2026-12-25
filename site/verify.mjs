@@ -61,7 +61,7 @@ for(const width of [1300,375]){
        times.map((v,k)=>(k?'Bun ':'bbun ')+(i<3?v.toFixed(2)+' ms':v.toFixed(1)+' ns')))
    }
    assert.equal(await panel.locator('mark').innerText(),wins+' of '+data.results.length)
-   assert.equal(await panel.locator('[download]').getAttribute('href'),'/'+file+'.json')
+   assert.equal(await panel.locator('[download]').evaluate(a=>a.href),new URL(file+'.json',base).href)
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
    if(i===0 || i===4)await page.locator('#bench').screenshot({path:'/tmp/bbun-'+width+'-'+i+'.png'})
  }
