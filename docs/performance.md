@@ -225,3 +225,9 @@ vectors. Earlier experiments widened the scan without this reduction.
 move a digit or equals sign through otherwise clean text. Retry the fast
 filter once before entering the writer. Repeated punctuation still forces
 a full exact scan, an opportunity for a cheaper exact mask.
+
+## Exact scanning after a second candidate
+
+The [packed scan](html-profile.md#repeated-digits-and-punctuation) clamps
+UTF-16 before narrowing and tests 16 bytes at once. Keep the narrow path
+out of the writer. The exhaustive test checks all 65,536 possible units.

@@ -398,3 +398,41 @@ rose 0.6% and 0.9% against the release. The other six medians fell by
 0.2% to 1.6%. In the [long plain control](../bench/escape-filter-plain.json)
 Latin-1 moved from +0.8% at 24 calls to −0.5% at 256 calls. These small
 shifts do not establish a consistent gain on clean strings.
+
+## Repeated digits and punctuation
+
+[Bun's UTF-16 search](https://github.com/oven-sh/bun/blob/f4d77acea0cafb126149762d7b155707ac7d99ec/src/jsc/bindings/highway_strings.cpp#L797-L832)
+compares five values per vector. On Apple Silicon, LLVM already combines
+two pairs in the bbun scanner. The disassembly of e422def shows three
+`cmeq.8h` instructions per eight units. Writing out the bit masks by hand
+gave the same instruction count.
+
+[8707afc](https://github.com/jbouhier/bun-blood/commit/8707afc) changes the
+exact scan after a second candidate group. Clamp each UTF-16 lane at 255
+before selecting its low byte. All five targets are below 255. This keeps
+the low byte of a wide code unit from falsely matching an ASCII entity.
+Two NEON table lookups and a lane move pack 16 units into one register
+for the five comparisons. A scalar packing loop produced 15 byte moves
+in the hot path. Applying the packed mask to every check also increased
+sparse Latin-1 time in two runs. The writer keeps the old wide comparisons.
+
+Build e422def and 8707afc separately with Blood 0.0.22. Both identify as
+0.6.9. With the candidate in the current directory run
+`bun bench/escape.ts /path/to/baseline --filter bench/escape-packed.json`
+and `bun bench/escape.ts /path/to/baseline /tmp/control`. See the
+[20 diagnostics](../bench/escape-packed.json) and
+[eight isolated controls](../bench/escape-packed-control.json).
+Medians in ns per call over 100 paired trials on Apple M3 Pro.
+Wins count pairs faster than e422def.
+
+| Input | Bun 1.5 | e422def | 8707afc | Time saved | Wins |
+|---|---:|---:|---:|---:|---:|
+| ASCII digit every 64 | 626.1 | 2125.0 | 1937.5 | 8.8% | 83 |
+| ASCII digit every 256 | 635.6 | 2088.5 | 1921.9 | 8.0% | 81 |
+| Wide digit every 64 | 1418.2 | 1916.7 | 1687.5 | 12.0% | 97 |
+| Wide digit every 256 | 1417.8 | 1942.7 | 1713.5 | 11.8% | 93 |
+
+Bun still leads all four. Across the isolated controls, the six long
+inputs shifted by less than 1% each. Short plain and markup rose by
+2.3% and 0.6%. Neither reaches the new loop. The original eight cases
+still give bbun two wins against Bun.
