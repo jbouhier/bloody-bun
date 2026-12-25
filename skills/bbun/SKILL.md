@@ -39,6 +39,8 @@ Use the directory containing package.json. Check its scripts and lockfiles befor
 
 When `bbun --help` lists `-t pattern`, use `bbun test -t "suite case" tests` to select cases by regular expression. Await `expect(promise).resolves` and `.rejects` assertions.
 
+Check `bbun -p "typeof Bun.write"` before using file writes on a source build. Use `await Bun.file(path).bytes()` for binary reads. Writes replace existing content unless you use the Node append or exclusive flags.
+
 With v0.4.0 or newer, use `Bun.serve({port: 0, fetch})` for local HTTP tests. Read `server.url` as a string and call `server.stop()` in cleanup. Use text or JSON bodies.
 
 Run trusted code only. The runtime has filesystem access. TypeScript uses type erasure. Run the project's separate type checker when required. Package installation supports public registry tarballs with SHA-512 integrity. Peer and optional dependency resolution, lifecycle scripts, workspaces and full Node APIs remain incomplete. On failure check stderr, the requested range, registry availability and whether the package relies on an unsupported feature.

@@ -38,6 +38,8 @@ bbun test bench/fixtures/check.cjs bench/fixtures/suite.ts
 
 On the main branch, [parameterized tests](bench/fixtures/parameterized.ts) support name filters and async assertions. Try `bbun test ./bench/fixtures/parameterized.ts -t "^lookup"` from a source build.
 
+Source builds also support [binary file I/O](docs/runtime.md#file-io-on-main). Use `await Bun.write("out/copy.bin", Bun.file("input.bin"))` to copy a file and `await Bun.file("out/copy.bin").bytes()` to read it as a Uint8Array.
+
 ## Serve HTTP locally
 
 Save this as `server.ts` and run `bbun server.ts` with v0.4.0 or newer. Open [localhost](http://127.0.0.1:3000/) to see the JSON response.

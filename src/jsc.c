@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <errno.h>
 
@@ -31,23 +32,31 @@ uintptr_t bb_utf8(const char *s) {
 
 extern uintptr_t bb_load(const char *, size_t, const char *, size_t, uint8_t);
 
+static char *utf8_copy(JSContextRef ctx,JSValueRef value,size_t *len) {
+    JSStringRef str=JSValueToStringCopy(ctx,value,NULL);
+    if(!str)return NULL;
+    size_t cap=JSStringGetMaximumUTF8CStringSize(str);
+    char *buf=malloc(cap);
+    size_t used=buf?JSStringGetUTF8CString(str,buf,cap):0;
+    JSStringRelease(str);
+    if(!used){free(buf);return NULL;}
+    *len=used-1;
+    return buf;
+}
+
 CALLBACK(load) {
     if (n != 3 || !JSValueIsString(ctx,args[0]) || !JSValueIsString(ctx,args[1]) ||
         !JSValueIsNumber(ctx,args[2])) return JSValueMakeNull(ctx);
-    char *words[2];
     size_t lengths[2];
-    for (int i=0; i<2; i++) {
-        JSStringRef str = JSValueToStringCopy(ctx, args[i], error);
-        size_t cap = JSStringGetMaximumUTF8CStringSize(str);
-        words[i] = malloc(cap);
-        if (!words[i]) abort();
-        size_t used = JSStringGetUTF8CString(str, words[i], cap);
-        lengths[i] = used ? used-1 : 0;
-        JSStringRelease(str);
+    char *words[2]={utf8_copy(ctx,args[0],lengths),utf8_copy(ctx,args[1],lengths+1)};
+    if(!words[0] || !words[1]){
+        free(words[0]);
+        free(words[1]);
+        return JSValueMakeNull(ctx);
     }
     double mode = JSValueToNumber(ctx, args[2], error);
     JSStringRef json = (JSStringRef)bb_load(words[0], lengths[0], words[1], lengths[1],
-                                           mode >= 0 && mode <= 12 ? (uint8_t)mode : 0);
+                                           mode >= 0 && mode <= 14 ? (uint8_t)mode : 0);
     free(words[0]);
     free(words[1]);
     if (!json) return JSValueMakeNull(ctx);
@@ -55,6 +64,59 @@ CALLBACK(load) {
     JSStringRelease(json);
     return result ? result : JSValueMakeNull(ctx);
 }
+extern uintptr_t bb_disk_read(uintptr_t,const char *,size_t);
+extern uint8_t bb_disk_write(const char *,size_t,const uint8_t *,size_t,uint8_t);
+
+uintptr_t bb_bytes(uintptr_t context,const uint8_t *src,size_t len) {
+    JSContextRef ctx=(JSContextRef)context;
+    JSObjectRef array=JSObjectMakeTypedArray(ctx,kJSTypedArrayTypeUint8Array,len,NULL);
+    if(array && len){
+        void *out=JSObjectGetTypedArrayBytesPtr(ctx,array,NULL);
+        if(!out)return 0;
+        memcpy(out,src,len);
+    }
+    return (uintptr_t)array;
+}
+
+CALLBACK(disk) {
+    JSValueRef result=JSValueMakeNull(ctx);
+    if(n<2 || !JSValueIsString(ctx,args[0]) || !JSValueIsNumber(ctx,args[1]))return result;
+    double mode=JSValueToNumber(ctx,args[1],error);
+    size_t path_len=0,len=0;
+    char *path=utf8_copy(ctx,args[0],&path_len);
+    if(!path)return result;
+    if(mode==0){
+        JSValueRef bytes=(JSValueRef)bb_disk_read((uintptr_t)ctx,path,path_len);
+        if(bytes)result=bytes;
+    }else if(n==3 && mode>=1 && mode<=4 && mode==(int)mode){
+        char *text=NULL;
+        const uint8_t *data=NULL;
+        if(JSValueIsString(ctx,args[2])){
+            text=utf8_copy(ctx,args[2],&len);
+            data=(const uint8_t *)text;
+        }else if(JSValueGetTypedArrayType(ctx,args[2],error)==kJSTypedArrayTypeUint8Array){
+            JSObjectRef view=JSValueToObject(ctx,args[2],error);
+            JSObjectRef buffer=JSObjectGetTypedArrayBuffer(ctx,view,error);
+            if(!buffer || *error)goto done;
+            size_t offset=JSObjectGetTypedArrayByteOffset(ctx,view,error);
+            len=JSObjectGetTypedArrayByteLength(ctx,view,error);
+            size_t capacity=JSObjectGetArrayBufferByteLength(ctx,buffer,error);
+            if(*error || offset>capacity || len>capacity-offset)goto done;
+            // Keep the backing pointer local to this call. No JavaScriptCore
+            // APIs run while the synchronous Blood writer borrows its bytes.
+            const uint8_t *base=JSObjectGetArrayBufferBytesPtr(ctx,buffer,error);
+            if(*error || (!base && len))goto done;
+            data=len?base+offset:(const uint8_t *)"";
+        }
+        if(data && bb_disk_write(path,path_len,data,len,(uint8_t)mode))
+            result=JSValueMakeNumber(ctx,(double)len);
+        free(text);
+    }
+done:
+    free(path);
+    return result;
+}
+
 CALLBACK(log_line) {
     if (n) {
         JSStringRef s = JSValueToStringCopy(ctx, args[0], error);
@@ -150,6 +212,7 @@ uint16_t bb_run(const char *init, const char *src, const char *name, uint8_t mod
     err_fn = bind_fn(ctx, "__err", log_line);
     bind_fn(ctx, "__escape", escape);
     bind_fn(ctx, "__load", load);
+    bind_fn(ctx, "__disk", disk);
     bind_fn(ctx, "__now", now);
     bind_fn(ctx, "__sleep", delay);
     bind_fn(ctx, "__fetch", bb_fetch);

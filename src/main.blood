@@ -3,6 +3,7 @@ namespace bbun
 extern service Engine {
     fn run(init: std.ffi.CStr, source: std.ffi.CStr, name: std.ffi.CStr, mode: u8) -> u16 = "bb_run"
     fn string(chars: [u16]) -> u64 = "bb_string"
+    fn bytes(context: u64, data: [u8]) -> u64 = "bb_bytes"
     fn utf8(s: std.ffi.CStr) -> u64 = "bb_utf8"
 }
 
@@ -99,20 +100,8 @@ fn bootstrap(args: Vec<str>) -> str {
       const timers=lazy(11,['setTimeout','setInterval','clearTimeout','clearInterval','queueMicrotask'],['sleep']);
       lazy(10,['Headers','Request','Response','fetch'],['serve'],timers);
       lazy(12,['__entry','require'],[]);
+      lazy(14,['__write'],['file','write']);
     }
-    Bun.file = path => {
-      const name = String(path);
-      function read() {
-        const text = __load(name, '', 0);
-        if (text === null) throw Error('Cannot read UTF-8 file: ' + name);
-        return text;
-      }
-      return {
-        text: async () => read(),
-        json: async () => JSON.parse(read()),
-        exists: async () => __load(name, '', 1)
-      };
-    };
     """
 }
 

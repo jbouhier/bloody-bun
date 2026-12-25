@@ -294,3 +294,66 @@ test("negation and wrong promise outcomes fail cases and allow the suite to cont
     expect(p.stdout.toString()).toBe("pass last\n");
   }finally{rmSync(dir,{recursive:true,force:true})}
 });
+
+test("Bun.write and Bun.file round-trip UTF-8, binary views, copies and empty files like Bun",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"bbun-write-"));
+  try{
+    const code=String.raw`
+      const file=Bun.file("nested/a.bin");
+      console.log(await file.exists());
+      console.log(await Bun.write(file,"hi🙂\0"),JSON.stringify(await file.text()));
+      console.log(file.name,Bun.file(file.name).size);
+      const bytes=new Uint8Array([99,0,255,12,77]);
+      console.log(await file.write(bytes.subarray(1,4)),[...await file.bytes()].join(","));
+      console.log(await Bun.write("copy.bin",file),[...new Uint8Array(await Bun.file("copy.bin").arrayBuffer())].join(","));
+      console.log(await Bun.write("empty",new ArrayBuffer(0)),(await Bun.file("empty").bytes()).length);
+      console.log(await file.write(new DataView(bytes.buffer,2,2)),[...await file.bytes()].join(","));
+      console.log(await file.write(bytes.buffer),[...await file.bytes()].join(","));
+    `;
+    const outputs=[Bun.which("bun")!,resolve("bbun")].map((bin,index)=>{
+      const cwd=join(dir,String(index));
+      mkdirSync(cwd);
+      const p=Bun.spawnSync([bin,"-e",code],{cwd});
+      expect(p.stderr.toString()).toBe("");
+      expect(p.exitCode).toBe(0);
+      return p.stdout.toString();
+    });
+    expect(outputs[1]).toBe(outputs[0]);
+  }finally{rmSync(dir,{recursive:true,force:true})}
+});
+
+test("Node file writes respect append and exclusive flags and reject invalid data before truncating",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"bbun-node-io-"));
+  try{
+    const p=Bun.spawnSync([resolve("bbun"),"-e",String.raw`
+      import {writeFileSync,readFileSync,appendFileSync} from "node:fs";
+      import {writeFile,readFile,appendFile} from "fs/promises";
+      writeFileSync("msg","🙂",{flag:"wx"});
+      appendFileSync("msg","!");
+      await appendFile("msg"," ok","utf8");
+      console.log(await readFile("msg","utf-8"));
+      for(const fail of [
+        ()=>writeFile("msg","bad",{flag:"wx"}),
+        ()=>writeFile("msg","bad",{flag:"invalid"}),
+        ()=>Bun.write("msg",{}),
+        ()=>Bun.write("msg\0bad","bad"),
+        ()=>Bun.write("other/msg","bad",{createPath:false}),
+        ()=>writeFile("other/msg","bad"),
+        ()=>Bun.write("msg",Bun.file("missing"))
+      ]){
+        try{await fail();throw Error("unexpected success")}catch(e){
+          if(e.message==="unexpected success")throw e;
+        }
+      }
+      console.log(readFileSync("msg","utf8"),await Bun.file("other/msg").exists());
+      await writeFile("msg",new Uint8Array([0,128,255]));
+      console.log([...readFileSync("msg")].join(","));
+      const first=await readFile("msg");
+      first[0]=33;
+      console.log((await readFile("msg"))[0]);
+    `],{cwd:dir});
+    expect(p.stderr.toString()).toBe("");
+    expect(p.exitCode).toBe(0);
+    expect(p.stdout.toString()).toBe("🙂! ok\n🙂! ok false\n0,128,255\n0\n");
+  }finally{rmSync(dir,{recursive:true,force:true})}
+});
