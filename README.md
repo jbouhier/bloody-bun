@@ -86,32 +86,49 @@ Commit `package.json` and `bbun.lock`. bbun checks SHA-512 integrity before extr
 
 ## Benchmarks
 
-bbun 0.6.0 recorded lower median times than Bun 1.5.0 in **8 of 8 runtime tests** and **5 of 5 package tests** on an Apple M3 Pro. Each row covers 100 runs per CLI with alternating execution order.
+bbun 0.6.1 recorded lower median times than Bun 1.5.0 in **8 of 8 runtime tests** and **5 of 5 package tests** on an Apple M3 Pro. Each row covers 100 runs per CLI with alternating execution order.
 
-| Runtime | bbun 0.6.0 | Bun 1.5.0 | Time saved |
+| Runtime | bbun 0.6.1 | Bun 1.5.0 | Time saved |
 | --- | ---: | ---: | ---: |
-| Startup | **5.84 ms** | 7.22 ms | 19.1% |
-| HTML escaping | **7.37 ms** | 8.04 ms | 8.4% |
-| JSON round trip | **9.42 ms** | 9.88 ms | 4.7% |
-| Numeric sort | **10.35 ms** | 12.16 ms | 14.9% |
-| Regular expressions | **7.94 ms** | 8.84 ms | 10.2% |
-| Map lookups | **10.76 ms** | 11.27 ms | 4.5% |
-| ES modules | **6.78 ms** | 8.35 ms | 18.8% |
-| TypeScript | **6.57 ms** | 8.17 ms | 19.6% |
+| Startup | **5.71 ms** | 7.05 ms | 19.0% |
+| HTML escaping | **7.27 ms** | 7.98 ms | 8.9% |
+| JSON round trip | **9.26 ms** | 9.76 ms | 5.1% |
+| Numeric sort | **10.22 ms** | 11.98 ms | 14.8% |
+| Regular expressions | **7.87 ms** | 8.83 ms | 10.9% |
+| Map lookups | **10.60 ms** | 11.17 ms | 5.1% |
+| ES modules | **6.68 ms** | 8.15 ms | 18.1% |
+| TypeScript | **6.48 ms** | 8.09 ms | 19.9% |
 
 Each runtime sample starts a fresh process and checks stdout. Times include startup, execution and exit. bbun uses the system JavaScriptCore with JIT and its small VM profile. These short scripts measure CLI latency. Long-running applications may behave differently.
 
-| Package operation | bbun 0.6.0 | Bun 1.5.0 | Time saved |
+| Package operation | bbun 0.6.1 | Bun 1.5.0 | Time saved |
 | --- | ---: | ---: | ---: |
-| Install, empty cache | **6.07 ms** | 8.83 ms | 31.3% |
-| Restore from lock and cache | **4.18 ms** | 6.87 ms | 39.1% |
-| Add | **6.70 ms** | 8.56 ms | 21.7% |
-| Remove | **5.35 ms** | 7.03 ms | 23.9% |
-| Update | **5.49 ms** | 8.64 ms | 36.5% |
+| Install, empty cache | **5.84 ms** | 8.54 ms | 31.7% |
+| Restore from lock and cache | **4.10 ms** | 6.83 ms | 40.0% |
+| Add | **7.54 ms** | 8.67 ms | 12.9% |
+| Remove | **6.07 ms** | 6.84 ms | 11.1% |
+| Update | **5.55 ms** | 8.62 ms | 35.7% |
 
 Both CLIs used a local HTTP registry with one direct package and one transitive dependency. The harness verified versions or removal after each command. Public npm uses HTTPS and has different network costs. These runs used [default write settings](docs/runtime.md).
 
 [Package data](site/public/packages.json) · [Package runner](bench/packages.ts) · [Runtime data](site/public/results.json) · [Runtime runner](bench/run.ts) · [Methodology](docs/benchmarks.md)
+
+### Warm HTML escaping
+
+Median nanoseconds per call across 100 trials on the same machine. Lower is faster. The timer excludes process startup. Short plain strings regressed slightly in this run.
+
+| Input | Bun 1.5.0 | bbun 0.6.0 | bbun 0.6.1 |
+| --- | ---: | ---: | ---: |
+| short plain | **23.2** | 92.1 | 93.9 |
+| short markup | **29.0** | 229.8 | 200.3 |
+| Latin-1 plain | **2144.1** | 22666.7 | 6958.3 |
+| Latin-1 sparse | 28479.2 | 64437.5 | **22062.5** |
+| Latin-1 dense | **51102.1** | 99750.0 | 95850.0 |
+| UTF-16 plain | **4713.5** | 21791.7 | 7125.0 |
+| UTF-16 sparse | 33653.6 | 63312.5 | **22125.0** |
+| UTF-16 dense | 75691.6 | 64100.0 | **63000.0** |
+
+[Optimization notes](docs/performance.md) · [Raw samples](site/public/escape.json) · [Runner](bench/escape.ts)
 
 ## Inside the runtime
 

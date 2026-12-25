@@ -48,3 +48,19 @@ Both CLIs use their default write settings. bbun buffers the lockfile and owners
 ## Media and browser checks
 
 Run `bun run media` inside site before rebuilding to update the trailer and cards. This requires FFmpeg with libx264 and Brave on macOS. Set CHROME_PATH for another Chromium executable. With the preview running at http://127.0.0.1:4321, run `node verify.mjs` inside site to check both viewport sizes, chart controls, script disclosure and playback.
+
+## Warm HTML calls
+
+Build bbun in the current checkout and a separate checkout of 2e3f5f4 (v0.6.0)
+with the same Blood compiler and build settings. From the current checkout run
+`bun bench/escape.ts /path/to/old/checkout/bbun` followed by `bun bench/report.ts`.
+See [optimization notes](performance.md).
+
+Each trial starts Bun, the old bbun and the new bbun in rotating order across
+six permutations. Discard five trials. In each process run eight fixtures in
+fixed order. Compare every output to a scalar JS reference before timing.
+Warm one batch, then time one batch with Bun.nanoseconds, including the loop,
+length and a sampled character read. Divide by the batch count. Each median
+uses 100 batch averages. The measurements exclude process startup and include
+the JS binding. Latin-1 fixtures use ASCII. UTF-16 fixtures include non-Latin
+characters. See [the runner](../bench/escape.ts) for exact inputs and counts.

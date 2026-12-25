@@ -1,5 +1,6 @@
-// Generate both README tables from the same samples Astro consumes.
+// Generate README tables from the same samples Astro consumes.
 import assert from "node:assert/strict";
+import html from "../site/public/escape.json";
 import runtime from "../site/public/results.json";
 import packages from "../site/public/packages.json";
 
@@ -33,9 +34,19 @@ function summarize(rows:{samples:number[][],name?:string,cmd?:string}[],title:st
   return {count:`${wins} of ${rows.length}`,table:table.join("\n")};
 }
 const r=summarize(runtime.results,"Runtime"),p=summarize(packages.results,"Package operation");
+assert.equal(html.runs,100);
+assert.equal(html.cpu,runtime.cpu);
+assert.equal(html.versions[0],bun);
+assert.equal(html.versions[2],bbun);
+const warm=html.results.map(row=>{
+  assert.equal(row.samples.length,3);
+  const values=row.samples.map(median);
+  const cells=values.map(n=>n===Math.min(...values)?`**${n.toFixed(1)}**`:n.toFixed(1));
+  return `| ${row.name} | ${cells.join(" | ")} |`;
+});
 const file="README.md",current=await Bun.file(file).text();
 const start=current.indexOf("## Benchmarks\n");
-const end=current.indexOf("Both CLIs used a local HTTP registry",start);
+const end=current.indexOf("## Inside the runtime",start);
 assert.ok(start>0&&end>start);
 const next=current.slice(0,start)+`## Benchmarks
 
@@ -46,6 +57,20 @@ ${r.table}
 Each runtime sample starts a fresh process and checks stdout. Times include startup, execution and exit. bbun uses the system JavaScriptCore with JIT and its small VM profile. These short scripts measure CLI latency. Long-running applications may behave differently.
 
 ${p.table}
+
+Both CLIs used a local HTTP registry with one direct package and one transitive dependency. The harness verified versions or removal after each command. Public npm uses HTTPS and has different network costs. These runs used [default write settings](docs/runtime.md).
+
+[Package data](site/public/packages.json) · [Package runner](bench/packages.ts) · [Runtime data](site/public/results.json) · [Runtime runner](bench/run.ts) · [Methodology](docs/benchmarks.md)
+
+### Warm HTML escaping
+
+Median nanoseconds per call across 100 trials on the same machine. Lower is faster. The timer excludes process startup. Short plain strings regressed slightly in this run.
+
+| Input | Bun ${bun} | bbun ${html.versions[1]} | bbun ${bbun} |
+| --- | ---: | ---: | ---: |
+${warm.join("\n")}
+
+[Optimization notes](docs/performance.md) · [Raw samples](site/public/escape.json) · [Runner](bench/escape.ts)
 
 `+current.slice(end);
 if(process.argv.includes("--check"))assert.ok(current===next,"Run bun bench/report.ts to refresh README benchmarks");

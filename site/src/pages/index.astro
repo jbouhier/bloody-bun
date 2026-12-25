@@ -2,6 +2,11 @@
 import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
 import data from '../../public/results.json'
+import html from '../../public/escape.json'
+const hot=html.results.map(row=>({...row,times:row.samples.map(samples=>{
+  const sorted=samples.toSorted((a,b)=>a-b)
+  return (sorted[49]+sorted[50])/2
+})}))
 import packages from '../../public/packages.json'
 const repo='https://github.com/jbouhier/bun-blood'
 const packageCases: Record<string,[string,string,string]> = {
@@ -110,6 +115,17 @@ const maxima=groups.map(rows=>Math.max(...rows.flatMap(r=>r.values.map(v=>v[0]))
 {g?<p class="note">Both CLIs use the same two packages, fresh project directories and a local HTTP registry. Setup runs outside the timer. Each run checks package versions or removal. Public npm uses HTTPS. Its network and TLS costs are excluded.</p>:<p class="note">Each run starts a new process. bbun uses the system JavaScriptCore with JIT and its small VM profile. ESM and TypeScript load files. Six scripts use <code>-e</code>. Times include startup, execution and exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every time. Expand any row to inspect all 100 pairs and the source.</p>}
 <footer><a href={repo+'/blob/main/bench/'+(g?'packages':'run')+'.ts'}>Runner ↗</a><time>{(g?packages:data).date.slice(0,10)}</time></footer></div>
 </section>)}
+<section class="compare" id="escape-bench">
+<aside><h2>Warm HTML calls</h2>
+<p>bbun beat Bun on <mark>{hot.filter(r=>r.times[2]<r.times[0]).length} of {hot.length}</mark> inputs.</p>
+<p>Median nanoseconds per call across {html.runs} trials. Lower is faster.</p>
+<a href="/escape.json" download>raw data ↓</a></aside>
+<div class="results">
+<table><thead><tr><th>Input</th>{html.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
+<tbody>{hot.map(row=><tr><th scope="row">{row.name}</th>{row.times.map(t=><td class:list={{fast:t===Math.min(...row.times)}}>{t.toFixed(1)}</td>)}</tr>)}</tbody></table>
+<p class="note">Each process checks the escaped string and warms up before timing. Startup is excluded. Bun leads on both short strings. bbun leads on sparse markup and dense UTF-16.</p>
+<footer><a href={repo+'/blob/main/docs/performance.md'}>Engineering notes ↗</a><a href={repo+'/blob/main/bench/escape.ts'}>Runner ↗</a></footer>
+</div></section>
 </main>
 <script>
 import '../orbit'
@@ -311,5 +327,10 @@ h1 mark{font-weight:400;line-height:1.07;padding:0 .09em .04em;transform:rotate(
 .guide .snippet button:hover{color:var(--red)}
 #prompt{color:#ffede9}
 @media(max-width:580px){.choices{font-size:.83em;gap:1em}.guide{padding-bottom:4em}}
+#escape-bench table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:clamp(11px,1.25vw,16px)}
+#escape-bench :is(th,td){padding:1em .25em;text-align:right;font-weight:400;border-bottom:1px solid #ffffff24}
+#escape-bench th:first-child{text-align:left}
+#escape-bench tr:hover{background:#ff334411}
+#escape-bench .fast{color:var(--red)}
 </style>
 </body></html>
