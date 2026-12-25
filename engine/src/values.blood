@@ -1,0 +1,199 @@
+namespace engine
+
+@derive(Eq)
+enum Value {
+    Undefined, Null, Bool { b: bool }, Num { n: f64 }, Text { s: str },
+    Link { frame: u64, key: str }, Ref { index: u64 }, Native { name: str }
+}
+
+struct Object {
+    kind: str
+    getters: Map<str,Value> = Map.new()
+    fields: Map<str,Value> = Map.new()
+    keys: Vec<str> = []
+    items: Vec<Value> = []
+    code: u64 = 0
+    program: u64 = 0
+    scope: u64 = 0
+}
+
+struct Frame {
+    parent: u64 = 0
+    block: bool = false
+    captured: bool = false
+    vars: Map<str,Value> = Map.new()
+    constants: Vec<str> = []
+}
+
+struct Vm {
+    heap: Vec<Object> = []
+    frames: Vec<Frame> = []
+    scope: u64 = 0
+    returning: bool = false
+    depth: u64 = 0
+    suite: Suite = Suite {}
+    web: Web = Web {}
+    timers: Vec<Timer> = []
+    started: u64 = 0
+    program: u64 = 0
+    trees: Vec<Vec<Node>> = []
+    paths: Vec<str> = []
+    modules: Map<str,Value> = Map.new()
+    core: Map<str,Value> = Map.new()
+}
+
+fn Vm.alloc(mut vm: Vm, move obj: Object) -> Value {
+    vm.heap.push(move obj)
+    .Ref(vm.heap.len()-1)
+}
+
+fn Vm.find(vm: Vm, name: str) -> u64 fails { Fault } {
+    let i = vm.scope
+    loop {
+        if vm.frames[i].vars.contains(name) { return i }
+        if i == 0 { fail Fault { message: "ReferenceError: $name is not defined" } }
+        i = vm.frames[i].parent
+    }
+}
+
+fn truth(v: Value) -> bool {
+    match v {
+        .Undefined | .Null => false
+        .Bool(b) => b
+        .Num(n) => n != 0.0 && !n.is_nan()
+        .Text(s) => !s.is_empty()
+        _ => true
+    }
+}
+
+fn number(v: Value) -> f64 {
+    match v {
+        .Num(n) => n
+        .Null => 0.0
+        .Bool(b) => if b { 1.0 } else { 0.0 }
+        .Text(s) => if s.trim().is_empty() { 0.0 } else { std.num.parse_f64(s.trim()) ?? std.f64.NAN }
+        _ => std.f64.NAN
+    }
+}
+
+fn Vm.render(vm: Vm, v: Value, json: bool, depth: u64) -> str fails { Fault } {
+    if depth > 64 { fail Fault { message: "Nested or circular value" } }
+    match v {
+        .Link { .. } => vm.render(vm.deref(v),json,depth+1)?
+        .Undefined => if json { "null" } else { "undefined" }
+        .Null => "null"
+        .Bool(b) => if b { "true" } else { "false" }
+        .Num(n) => {
+            if n == 0.0 { return "0" }
+            if n >= -9007199254740991.0 && n <= 9007199254740991.0 && n.trunc() == n { return "${n.to_i64()}" }
+            if n.is_finite() { return std.json.Value.from_f64(n).encode() }
+            if json { return "null" }
+            if n.is_nan() { "NaN" } else if n < 0.0 { "-Infinity" } else { "Infinity" }
+        }
+        .Text(s) => if json { std.json.encode(s) } else { s.clone() }
+        .Native(name) => name.clone()
+        .Ref(i) => {
+            let parts: Vec<str> = []
+            if vm.heap[i].kind == "array" {
+                for item in vm.heap[i].items {
+                    if !json && item is .Null | .Undefined { parts.push("") }
+                    else { parts.push(vm.render(item,json,depth+1)?) }
+                }
+                let body = std.text.join(parts,",")
+                if json { "[$body]" } else { body.clone() }
+            } else if json {
+                for key in vm.heap[i].keys {
+                    let item = vm.heap[i].fields.get_cloned(key) ?? Value.Undefined
+                    if item is .Undefined { continue }
+                    let text = vm.render(item,true,depth+1)?
+                    parts.push("${std.json.encode(key)}:$text")
+                }
+                "{${std.text.join(parts,",")}}"
+            } else { "[object Object]" }
+        }
+    }
+}
+
+fn Vm.text(vm: Vm, v: Value) -> str fails { Fault } { vm.render(v,false,0)? }
+
+fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
+    if v is .Null | .Undefined { fail Fault { message: "Cannot read property $key" } }
+    if v is .Native(name) && (name=="test" || name=="it" || name=="describe") { return .Native("$name.$key") }
+    if v is .Native(name) && name == "import" && key == "meta" { return .Native("import.meta") }
+    if v is .Native(name) && name == "import.meta" && key == "main" { return .Bool(vm.program==0) }
+    if v is .Ref(i) {
+        if vm.heap[i].kind == "global" { return vm.frames[0].vars.get_cloned(key) ?? .Undefined }
+        if vm.heap[i].kind == "array" {
+            if key == "buffer" { return v.clone() }
+            if key == "length" { return .Num(vm.heap[i].items.len().to_f64()) }
+            let n = std.num.parse_u64(key) ?? vm.heap[i].items.len()
+            if n < vm.heap[i].items.len() { return vm.heap[i].items[n].clone() }
+        }
+        return vm.deref(vm.heap[i].fields.get_cloned(key) ?? .Undefined)
+    }
+    if v is .Text(s) {
+        let units = std.sys.utf8_to_utf16_nul(s)
+        if key == "length" { return .Num((units.len()-1).to_f64()) }
+        let n = std.num.parse_u64(key) ?? units.len()
+        if n < units.len()-1 { return .Text(std.sys.utf16_slice_to_utf8(units[n..n+1]) ?? "�") }
+    }
+    .Undefined
+}
+
+fn Vm.put(mut vm: Vm, v: Value, key: str, value: Value) fails { Fault } {
+    let .Ref(i) = v else { fail Fault { message: "Invalid assignment" } }
+    if vm.heap[i].kind == "env" {
+        let text = vm.text(value)?
+        vm.heap[i].fields.insert(key.clone(),.Text(move text))
+        return
+    }
+    if vm.heap[i].kind == "global" { vm.global(key,value); return }
+    if vm.heap[i].kind == "array" {
+        let n = std.num.parse_u64(key) ?? { fail Fault { message: "Expected array index" } }
+        if n > 1000000 { fail Fault { message: "Array index too large" } }
+        while vm.heap[i].items.len() <= n { vm.heap[i].items.push(.Undefined) }
+        vm.heap[i].items[n] = value.clone()
+        return
+    }
+    if !vm.heap[i].fields.contains(key) { vm.heap[i].keys.push(key.clone()) }
+    vm.heap[i].fields.insert(key.clone(),value.clone())
+}
+
+fn Vm.binary(vm: Vm, op: str, a: Value, b: Value) -> Value fails { Fault } {
+    if op == "+" && (a is .Text(_) | .Ref(_) || b is .Text(_) | .Ref(_)) {
+        let x = vm.text(a)?
+        x.push(vm.text(b)?)
+        return .Text(move x)
+    }
+    let x = number(a)
+    let y = number(b)
+    if a is .Text(left) && b is .Text(right) {
+        if op == "<" { return .Bool(left < right) }
+        if op == ">" { return .Bool(left > right) }
+        if op == "<=" { return .Bool(left <= right) }
+        if op == ">=" { return .Bool(left >= right) }
+    }
+    match op {
+        "+" => .Num(x+y)
+        "-" => .Num(x-y)
+        "*" => .Num(x*y)
+        "/" => .Num(x/y)
+        "%" => .Num(x-(x/y).trunc()*y)
+        "**" => .Num(std.f64.pow(x,y))
+        "<" => .Bool(x<y)
+        ">" => .Bool(x>y)
+        "<=" => .Bool(x<=y)
+        ">=" => .Bool(x>=y)
+        "===" => .Bool(a==b)
+        "!==" => .Bool(a!=b)
+        "==" | "!=" => {
+            let equal = if a is .Null | .Undefined { b is .Null | .Undefined }
+                else if b is .Null | .Undefined { false }
+                else if a is .Text(_) && b is .Text(_) { a == b }
+                else { a == b || x == y }
+            .Bool(equal == (op == "=="))
+        }
+        "&&" | "||" | "??" => b.clone()
+        _ => fail Fault { message: "Unknown operator $op" }
+    }
+}

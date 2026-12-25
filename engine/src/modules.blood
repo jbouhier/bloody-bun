@@ -1,0 +1,205 @@
+namespace engine
+
+// Exact export keys and string targets. Unknown conditions stay private.
+fn target(value: std.json.Cursor, importing: bool) -> str {
+    let direct = value.as_str() ?? ""
+    if !direct.is_empty() { return direct }
+    let key = if importing { "import" } else { "require" }
+    let branch = value.field(key) ?? value
+    let selected = branch.as_str() ?? ""
+    if !selected.is_empty() { return selected }
+    let fallback = value.field("default") ?? value
+    fallback.as_str() ?? ""
+}
+
+fn entry(manifest: str, subpath: str, importing: bool) -> str {
+    let root = std.json.Cursor.new(manifest)
+    let exports = root.field("exports") catch {
+        std.json.Bad { .. } => {
+            if subpath != "." { return subpath.clone() }
+            if importing {
+                let module = root.field("module") ?? root
+                let path = module.as_str() ?? ""
+                if !path.is_empty() { return path }
+            }
+            let main = root.field("main") ?? root
+            return main.as_str() ?? "index"
+        }
+    }
+    let exact = exports.field(subpath) catch {
+        std.json.Bad { .. } => {
+            if subpath != "." { return "" }
+            let path = target(exports, importing)
+            if path.starts_with("./") { return path }
+            return ""
+        }
+    }
+    let path = target(exact, importing)
+    if path.starts_with("./") { return path }
+    ""
+}
+
+fn package_file(request: str, directory: str, importing: bool) -> Option<ModuleSource> needs { std.sys.Fs } {
+    let parts = request.split("/")
+    for part in parts {
+        if part.is_empty() || part == ".." || part == "." { return .None }
+    }
+    let offset: u64 = if request.starts_with("@") { 2 } else { 1 }
+    if parts.len() < offset { return .None }
+    let pkg = std.text.join(parts.slice(0,offset),"/")
+    let key = "."
+    for i in offset..parts.len() { key.push("/${parts[i]}") }
+    let dir = directory.clone()
+    while true {
+        let base = std.path.normalize(std.path.join(dir,"node_modules/$pkg"))
+        if std.sys.Fs.exists(base) ?? false {
+            let manifest = std.sys.Fs.read_text("$base/package.json") ?? "{}"
+            let path = entry(manifest,key,importing)
+            if path.is_empty() || path.starts_with("/") || path.split("/").contains("..") { return .None }
+            return read_module(std.path.normalize(std.path.join(base,path)))
+        }
+        if dir.is_empty() || dir == "." || dir == "/" { break }
+        let parent = std.path.parent(dir) ?? "."
+        if parent == dir { break }
+        dir = parent.clone()
+    }
+    .None
+}
+
+struct ModuleSource {
+    path: str
+    source: str
+}
+
+fn local_request(request: str) -> bool {
+    request.starts_with("./") || request.starts_with("../") || request.starts_with("/")
+}
+
+fn resolve_local(base: str) -> Option<ModuleSource> needs { std.sys.Fs } {
+    let found = read_module(base)
+    if found is .Some(_) { return move found }
+    if base.ends_with(".js") {
+        return read_module("${base[0..base.len()-3]}.ts")
+    }
+    .None
+}
+
+fn read_module(base: str) -> Option<ModuleSource> needs { std.sys.Fs } {
+    for suffix in ["", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx", ".json", "/index.ts", "/index.js", "/index.tsx", "/index.jsx", "/index.json"] {
+        let path = "$base$suffix"
+        if std.sys.Fs.exists(path) ?? false {
+            let source = std.sys.Fs.read_text(path) catch {
+                std.sys.IoError { .. } => { continue }
+                std.Malformed { .. } => { return .None }
+            }
+            return .Some(ModuleSource { path: move path, source: move source })
+        }
+    }
+    .None
+}
+
+
+fn Vm.deref(vm: Vm, v: Value) -> Value {
+    if v is .Link { frame, key } { return vm.frames[frame].vars.get_cloned(key) ?? .Undefined }
+    v.clone()
+}
+
+fn Vm.bind_pattern(mut vm: Vm, tree: Vec<Node>, id: u64, value: Value) needs { Runtime } fails { Fault } {
+    let scope = vm.scope
+    if tree[id].op == "pattern" {
+        for kid in tree[id].kids {
+            let item = vm.read_property(tree,value,tree[tree[kid].kids[0]].text)?
+            vm.frames[scope].vars.insert(tree[kid].text.clone(),move item)
+        }
+    } else { vm.frames[scope].vars.insert(tree[id].text.clone(),value.clone()) }
+}
+
+// Cache the record before evaluation so circular imports see partial exports.
+fn Vm.module_frame(mut vm: Vm, path: str) -> Value fails { Fault } {
+    let exports = vm.alloc(Object { kind:"object" })
+    let record = vm.alloc(Object { kind:"module" })
+    vm.put(record,"exports",exports)?
+    vm.modules.insert(path.clone(),record.clone())
+    let frame = Frame { captured:true }
+    frame.vars.insert("module",record.clone())
+    frame.vars.insert("exports",move exports)
+    frame.vars.insert("__filename",.Text(path.clone()))
+    frame.vars.insert("__dirname",.Text(std.path.parent(path) ?? "."))
+    vm.scope = vm.frames.len()
+    vm.frames.push(move frame)
+    record
+}
+
+fn resolve_source(request: str, parent: str, importing: bool) -> ModuleSource needs { std.sys.Fs } fails { Fault } {
+    let dir = std.path.parent(parent) ?? "."
+    let found = if local_request(request) {
+        resolve_local(std.path.normalize(std.path.join(dir,request)))
+    } else { package_file(request,dir,importing) }
+    let .Some(file) = move found else { fail Fault { message:"Cannot resolve $request from $parent" } }
+    move file
+}
+
+fn Vm.load(mut vm: Vm, request: str, importing: bool) -> Value needs { Runtime } fails { Fault } {
+    let key = if request.starts_with("node:") { request[5..request.len()].clone() } else { request.clone() }
+    if vm.core.get_cloned(key) is .Some(lib) { return lib.clone() }
+    let file = resolve_source(request,vm.paths[vm.program],importing)?
+    if vm.modules.get_cloned(file.path) is .Some(record) { return vm.get(record,"exports")? }
+    let parent = vm.program
+    let scope = vm.scope
+    let record = vm.module_frame(file.path)?
+    vm.program = vm.paths.len()
+    vm.paths.push(file.path.clone())
+    let json = file.path.ends_with(".json")
+    let source = if json { "(${file.source})" } else { file.source.clone() }
+    let parser = new_parser(source)?
+    let root = parser.block("")?
+    vm.trees.push(parser.nodes.clone())
+    let value = vm.eval(parser.nodes,root) catch {
+        e => {
+            vm.program = parent
+            vm.scope = scope
+            let _ = vm.modules.remove(file.path)
+            fail e
+        }
+    }
+    vm.program = parent
+    vm.scope = scope
+    if json { vm.put(record,"exports",value)? }
+    vm.get(record,"exports")?
+}
+
+fn Vm.module_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs { Runtime } fails { Fault } {
+    let scope = vm.scope
+    let exports = vm.frames[vm.find("exports")?].vars.get_cloned("exports") ?? Value.Undefined
+    if node.op == "export" {
+        let child = node.kids[0]
+        let result = vm.eval(tree,child)?
+        let op = tree[child].op.clone()
+        if op == "let" || op == "var" || op == "const" {
+            vm.frames[scope].captured = true
+            vm.put(exports,node.text,.Link { frame: scope, key:tree[child].text.clone() })?
+        } else { vm.put(exports,node.text,result)? }
+        return .Undefined
+    }
+    let lib = vm.load(node.text,true)?
+    for kid in node.kids {
+        let key = tree[kid].op.clone()
+        let alias = tree[kid].text.clone()
+        if key == "*" && alias == "*" && lib is .Ref(i) {
+            let keys = vm.heap[i].keys.clone()
+            for name in keys {
+                if name == "default" { continue }
+                let v = vm.heap[i].fields.get_cloned(name) ?? Value.Undefined
+                vm.put(exports,name,v)?
+            }
+            continue
+        }
+        let v = if key == "*" { lib.clone() }
+            else if lib is .Ref(i) && vm.heap[i].fields.contains(key) { vm.heap[i].fields.get_cloned(key) ?? Value.Undefined }
+            else if key == "default" { lib.clone() }
+            else { fail Fault { message: "Missing export $key" } }
+        if node.op=="reexport" { vm.put(exports,alias,v)? }
+        else { vm.frames[scope].vars.insert(alias.clone(),move v) }
+    }
+    .Undefined
+}

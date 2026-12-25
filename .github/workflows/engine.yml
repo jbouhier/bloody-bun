@@ -1,0 +1,60 @@
+name: Blood engine
+on:
+  pull_request:
+  push:
+    branches: [main, 'test/pure-blood-port-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: macos-arm64
+            sha: c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4
+          - os: ubuntu-24.04
+            target: linux-x86_64
+            sha: f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
+          - os: windows-2025
+            target: windows-x86_64
+            sha: 52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.5.0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Install pinned Blood compiler
+        shell: python
+        run: |
+          import hashlib, os, pathlib, shutil, urllib.request
+          tmp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          ext = "zip" if os.name == "nt" else "tar.gz"
+          archive = tmp / f"blood-0.0.22-${{ matrix.target }}.{ext}"
+          urllib.request.urlretrieve(f"https://github.com/anomalyco/blood/releases/download/v0.0.22/{archive.name}", archive)
+          if hashlib.sha256(archive.read_bytes()).hexdigest() != "${{ matrix.sha }}":
+              raise SystemExit("Blood checksum mismatch")
+          shutil.unpack_archive(archive, tmp / "compiler")
+          exe = "blood.exe" if os.name == "nt" else "blood"
+          with open(os.environ["GITHUB_PATH"], "a") as f:
+              print(next((tmp / "compiler").rglob(exe)).parent, file=f)
+      - name: Verify the pure interpreter
+        shell: python
+        run: |
+          import os, subprocess
+          exe = "bbun.exe" if os.name == "nt" else "bbun"
+          for args in [["pkg", "fetch"], ["check", "engine"], ["test", "engine"], ["build", "engine.main", "-o", exe]]:
+              subprocess.run(["blood", *args], check=True)
+      - name: Run all integration suites
+        run: bun test ./tests

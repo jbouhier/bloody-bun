@@ -1,0 +1,306 @@
+namespace engine
+
+// POSIX lexical operations do not inspect the filesystem or follow symlinks.
+fn path_normalize(input: str) -> str {
+    let path = std.path.normalize(input)
+    if input.ends_with("/") && path != "/" { return "$path/" }
+    path
+}
+
+fn path_parts(input: str) -> Vec<str> {
+    let end = std.path.trim_slashes(input)
+    let start = end
+    while start > 0 && input.byte(start-1) != 47 { start -= 1 }
+    let base = input[start..end].clone()
+    let dot = end
+    while dot > start && input.byte(dot-1) != 46 { dot -= 1 }
+    let split = if dot > start+1 && base != ".." { dot-1 } else { end }
+    let root = if input.starts_with("/") { "/" } else { "" }
+    let dir = if start == 0 { root.clone() } else if start == 1 { "/" } else { input[0..start-1].clone() }
+    [root.clone(),dir.clone(),base.clone(),input[split..end].clone(),input[start..split].clone()]
+}
+
+fn save_bytes(path: str, bytes: [u8], parents: bool, how: std.sys.OpenHow)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if parents {
+        let dir = std.path.parent(path) ?? ""
+        if !dir.is_empty() { std.sys.Fs.make_dir_all(dir)? }
+    }
+    let fd = std.sys.Fs.open(path,how)?
+    try {
+        std.sys.Fs.write_all(fd,bytes)?
+    } catch {
+        e => {
+            std.sys.Fs.close_quiet(move fd)
+            fail e
+        }
+    }
+    std.sys.Fs.close(move fd)?
+}
+
+
+fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { Fault } {
+    vm.install_web(bun)?
+    let api = vm.alloc(Object {kind:"object"})
+    for name in ["test","it","expect","describe","beforeAll","beforeEach","afterEach","afterAll"] { vm.put(api,name,.Native(name.clone()))? }
+    vm.core.insert("bun:test",move api)
+    let env = vm.alloc(Object { kind:"env" })
+    for pair in std.sys.Env.vars_bytes() {
+        let k = std.text.from_utf8_slice(pair.key.view_of()) ?? { continue }
+        let v = std.text.from_utf8_slice(pair.value.view_of()) ?? { continue }
+        vm.put(env,k,.Text(v.clone()))?
+    }
+    vm.put(bun,"env",env)?
+    vm.put(proc,"env",env)?
+    vm.put(proc,"cwd",.Native("cwd"))?
+    for key in ["file","write","sleep"] { vm.put(bun,key,.Native(key.clone()))? }
+    for name in ["new Uint8Array","new ArrayBuffer","new DataView","TypeError","new TypeError","new Error","new RangeError"] {
+        vm.global(name,.Native(name.clone()))
+    }
+    let fs = vm.alloc(Object { kind:"object" })
+    for key in ["existsSync","readFileSync","writeFileSync","appendFileSync","readFile","writeFile","appendFile"] {
+        vm.put(fs,key,.Native(key.clone()))?
+    }
+    vm.core.insert("fs",fs.clone())
+    vm.core.insert("fs/promises",move fs)
+    let path = vm.alloc(Object { kind:"object" })
+    for key in ["parse","normalize","resolve","dirname","basename","extname","join","relative"] {
+        vm.put(path,key,.Native("path.$key"))?
+    }
+    vm.core.insert("path",path.clone())
+    vm.core.insert("path/posix",move path)
+    let timers = vm.alloc(Object {kind:"object"})
+    for key in ["setTimeout","setInterval","clearTimeout","clearInterval","queueMicrotask"] {
+        vm.global(key,.Native(key.clone()))
+        vm.put(timers,key,.Native(key.clone()))?
+    }
+    vm.core.insert("timers",move timers)
+    let promises = vm.alloc(Object {kind:"object"})
+    vm.put(promises,"setTimeout",.Native("sleep"))?
+    vm.core.insert("timers/promises",move promises)
+    let _ = vm.namespace_object("Object",["keys","defineProperty"])?
+    let _ = vm.namespace_object("Promise",["resolve","reject","all"])?
+}
+
+fn arg_at(args: Vec<Value>, i: u64) -> Value { args.get_cloned(i) ?? .Undefined }
+fn path_of(vm: Vm, arg: Value) -> str fails { Fault } {
+    let name = if arg is .Ref(i) && vm.heap[i].kind == "file" { vm.get(arg,"name")? } else { arg.clone() }
+    if name is .Text(s) && !s.is_empty() && !s.contains("\0") { return s.clone() }
+    fail Fault { message:"Invalid path",kind:"TypeError" }
+}
+
+fn Vm.path_call(mut vm: Vm, name: str,args: Vec<Value>) -> Value needs { Runtime } fails { Fault } {
+    let paths: Vec<str> = []
+    for arg in args {
+        let .Text(s) = arg else { fail Fault { message:"Expected path string",kind:"TypeError" } }
+        paths.push(s.clone())
+    }
+    let first = paths.get_cloned(0) ?? ""
+    let parts = path_parts(first)
+    let cwd = std.sys.Fs.resolve(".") ?? "."
+    match name {
+        "path.parse" => {
+            let result = vm.alloc(Object {kind:"object"})
+            let keys = ["root","dir","base","ext","name"]
+            for i in 0..5 { vm.put(result,keys[i],.Text(parts[i].clone()))? }
+            result
+        }
+        "path.dirname" => {
+            if parts[1].is_empty() { return .Text(".") }
+            if first.starts_with("//") && parts[1] == "/" && !parts[2].is_empty() { return .Text("//") }
+            .Text(parts[1].clone())
+        }
+        "path.basename" => .Text(parts[2].clone())
+        "path.extname" => .Text(parts[3].clone())
+        "path.normalize" => .Text(path_normalize(first))
+        "path.resolve" => {
+            let path = cwd.clone()
+            for p in paths { path = std.path.join(path,p) }
+            .Text(std.path.normalize(path))
+        }
+        "path.join" => {
+            let values: Vec<str> = []
+            for p in paths { if !p.is_empty() { values.push(p.clone()) } }
+            .Text(path_normalize(std.text.join(values,"/")))
+        }
+        _ => {
+            let a = std.path.normalize(std.path.join(cwd,first))
+            let b = std.path.normalize(std.path.join(cwd,paths.get_cloned(1) ?? ""))
+            .Text(if a==b { "" } else { std.path.relative(a,b) })
+        }
+    }
+}
+
+fn Vm.bytes(mut vm: Vm, data: [u8]) -> Value {
+    let items: Vec<Value> = []
+    for byte in data { items.push(.Num(byte.to_f64())) }
+    vm.alloc(Object {kind:"array",items:move items,code:1})
+}
+
+fn Vm.bytes_of(vm: Vm, v: Value) -> Vec<u8> needs { Runtime } fails { Fault } {
+    let out: Vec<u8> = []
+    if v is .Text(s) { for b in std.bytes.of_str(s) { out.push(b) }; return move out }
+    if v is .Ref(i) {
+        if vm.heap[i].kind=="file" {
+            return std.sys.Fs.read(path_of(vm,v)?) ?? { fail Fault {message:"Cannot read file"} }
+        }
+        if vm.heap[i].kind=="array" {
+            for item in vm.heap[i].items {
+                let n = number(item)
+                out.push(if n>=0.0 && n<=255.0 { n.to_u8() } else { 0 })
+            }
+            return move out
+        }
+    }
+    fail Fault { message:"Expected text or bytes" }
+}
+
+fn index_arg(v: Value, fallback: u64) -> u64 {
+    let n = number(v)
+    if n>=0.0 && n<=4294967295.0 { n.to_u64() } else { fallback }
+}
+
+fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtime } fails { Fault } {
+    let a = arg_at(args,0)
+    let b = arg_at(args,1)
+    let opts = arg_at(args,2)
+    if name=="Object.keys" && a is .Ref(i) {
+        let keys:Vec<Value>=[]
+        for k in vm.heap[i].keys { keys.push(.Text(k.clone())) }
+        return vm.alloc(Object {kind:"array",items:move keys})
+    }
+    if name=="Object.defineProperty" && a is .Ref(i) {
+        let key=vm.text(b)?
+        let getter=vm.get(opts,"get")?
+        if !vm.heap[i].keys.contains(key) { vm.heap[i].keys.push(key.clone()) }
+        vm.heap[i].getters.insert(key.clone(),move getter)
+        return a
+    }
+    if name.starts_with("path.") { return vm.path_call(name,args)? }
+    if name=="cwd" { return .Text(std.sys.Fs.resolve(".") ?? ".") }
+    if name=="TypeError" || name.starts_with("new ") && name.ends_with("Error") {
+        let message = vm.text(a)?
+        return .Text(message.clone())
+    }
+    if name=="new Uint8Array" || name=="new ArrayBuffer" || name=="new DataView" {
+        if a is .Num(_) {
+            let size = index_arg(a,0)
+            if size>16777216 { fail Fault { message:"Array too large" } }
+            let data: Vec<u8> = []
+            for _ in 0..size { data.push(0) }
+            return vm.bytes(data)
+        }
+        let data = vm.bytes_of(a)?
+        let start = index_arg(b,0)
+        let end = start+index_arg(opts,data.len()-std.num.min(data.len(),start))
+        if end>data.len() { fail Fault {message:"Invalid view"} }
+        return vm.bytes(data[start..end])
+    }
+    if name=="file" {
+        let path = path_of(vm,a)?
+        let file = vm.alloc(Object {kind:"file"})
+        vm.put(file,"name",.Text(path.clone()))?
+        let size = (std.sys.Fs.stat(path) ?? { return file }).len
+        vm.put(file,"size",.Num(size.to_f64()))?
+        return file
+    }
+    if name=="existsSync" { return .Bool(std.sys.Fs.exists(path_of(vm,a)?) ?? false) }
+    if name=="readFile" || name=="readFileSync" {
+        let path = path_of(vm,a)?
+        if b is .Text(_) { return .Text(std.sys.Fs.read_text(path) ?? {fail Fault {message:"Cannot read $path"}}) }
+        let data = std.sys.Fs.read(path) ?? { fail Fault {message:"Cannot read $path"} }
+        return vm.bytes(data)
+    }
+    if name=="write" || name.starts_with("writeFile") || name.starts_with("appendFile") {
+        let path = path_of(vm,a)?
+        let data = vm.bytes_of(b)?
+        let create = name=="write" && !(opts is .Ref(_) && vm.get(opts,"createPath")? == Value.Bool(false))
+        let flag = if opts is .Ref(_) { vm.get(opts,"flag")? } else { Value.Undefined }
+        let how: std.sys.OpenHow = if flag == Value.Text("wx") { .CreateNew }
+            else if flag == Value.Text("a") || name.starts_with("appendFile") { .Append }
+            else if flag is .Undefined || flag == Value.Text("w") { .Truncate }
+            else { fail Fault {message:"Invalid write flag"} }
+        save_bytes(path,data,create,how) ?? { fail Fault {message:"Cannot write $path"} }
+        if name=="write" { return .Num(data.len().to_f64()) }
+        return .Undefined
+    }
+    if name=="serve" || name=="fetch" || name=="Response.json" || name=="new Response" || name=="new Headers" {
+        return vm.web_call(name,args)?
+    }
+    vm.schedule(name,args)?
+}
+
+fn Vm.method(mut vm: Vm, tree: Vec<Node>, receiver: Value, key: str, args: Vec<Value>) -> Value needs { Runtime } fails { Fault } {
+    let a = arg_at(args,0)
+    let b = arg_at(args,1)
+    if receiver is .Text(s) {
+        if key=="repeat" {
+            let count = index_arg(a,0)
+            if count > 16777216 || count*s.len() > 67108864 { fail Fault { message:"String too long" } }
+            return .Text(std.text.repeat(s,count))
+        }
+        if key=="endsWith" { return .Bool(s.ends_with(vm.text(a)?)) }
+        if key=="slice" {
+            let units = std.sys.utf8_to_utf16_nul(s)
+            let end = std.num.min(index_arg(b,units.len()-1),units.len()-1)
+            let start = std.num.min(index_arg(a,0),end)
+            return .Text(std.sys.utf16_slice_to_utf8(units[start..end]) ?? "")
+        }
+    }
+    if receiver is .Ref(i) {
+        let kind = vm.heap[i].kind.clone()
+        if kind=="array" && key=="subarray" {
+            let data = vm.bytes_of(receiver)?
+            let end = std.num.min(index_arg(b,data.len()),data.len())
+            return vm.bytes(data[std.num.min(index_arg(a,0),end)..end])
+        }
+        if kind=="fetch" && key=="then" {
+            return vm.alloc(Object {kind:"chain",items:[receiver.clone(),a.clone()]})
+        }
+        if kind=="server" || kind=="headers" || kind=="response" || kind=="request" {
+            return vm.web_method(receiver,kind,key,args)?
+        }
+        if kind=="expect" { return vm.assertion(tree,i,key,args)? }
+        if kind=="file" {
+            if key=="write" { return vm.host_call("write",[receiver.clone(),a.clone(),b.clone()])? }
+            if key=="exists" { return vm.host_call("existsSync",[receiver.clone()])? }
+            if key=="text" || key=="json" {
+                let path = path_of(vm,receiver)?
+                let text = std.sys.Fs.read_text(path) ?? { fail Fault {message:"Cannot read $path"} }
+                if key=="text" { return .Text(move text) }
+                return vm.json_value(std.json.Value.parse(text) ?? {fail Fault {message:"Invalid JSON"}})?
+            }
+            if key=="bytes" || key=="arrayBuffer" { return vm.host_call("readFile",[receiver.clone()])? }
+        }
+        if kind=="timer" {
+            let id = vm.heap[i].code
+            if key=="hasRef" { return .Bool(vm.timers[id].referenced) }
+            vm.timers[id].referenced = key=="ref"
+            return receiver.clone()
+        }
+        if key=="then" {
+            let value = vm.await_value(tree,receiver)?
+            return vm.invoke(tree,a,[move value])?
+        }
+    }
+    fail Fault {message:"Unknown method $key",kind:"TypeError"}
+}
+
+fn Vm.json_value(mut vm: Vm, json: std.json.Value) -> Value fails { Fault } {
+    match json {
+        .Null => .Null
+        .Bool(b) => .Bool(b)
+        .Number(_) => .Num(json.as_f64() ?? 0.0)
+        .Str(s) => .Text(s.clone())
+        .List(items) => {
+            let values: Vec<Value> = []
+            for i in 0..items.len() { values.push(vm.json_value(items[i])?) }
+            vm.alloc(Object {kind:"array",items:move values})
+        }
+        .Object { keys, values } => {
+            let obj = vm.alloc(Object {kind:"object"})
+            for i in 0..keys.len() { let v = vm.json_value(values[i])?; vm.put(obj,keys[i],v)? }
+            obj
+        }
+    }
+}
