@@ -110,11 +110,26 @@ output size.
 * Sparse UTF-16 wins in isolation and loses when run immediately after dense
   UTF-16. The plain UTF-16 result flips the other way in reverse order.
 * Short markup is still the largest relative gap. Bun's own median changes
-  from 28.9 ns in the original sequence to 57.5 ns alone. The next experiment
-  should vary warmup length independently and trace allocation during output
-  conversion before changing the transformation itself.
+  from 28.9 ns in the original sequence to 57.5 ns alone. Longer warmup alone does not reproduce this change.
 
 [Isolated samples](../site/public/escape-isolated.json) ·
 [Original order](../site/public/escape.json) ·
 [Reverse order](../site/public/escape-reverse.json) ·
 [Runner](../bench/escape.ts)
+
+### Does short markup just need more warmup?
+
+Run `bun bench/escape.ts /path/to/v0.6.2/bbun --warmup` with 0.6.3 built
+locally. Each input gets its own process. Every batch contains 3,000 calls.
+These [100 trials per setting](../bench/markup-warmup.json) keep the timed
+batch fixed and vary only the number of warm batches inside the process.
+
+| Warm calls | Bun 1.5 | bbun 0.6.2 | bbun 0.6.3 |
+|---:|---:|---:|---:|
+| 3,000 | 57.2 ns | 198.3 ns | 199.2 ns |
+| 12,000 | 58.5 ns | 200.5 ns | 202.7 ns |
+| 48,000 | 68.1 ns | 214.7 ns | 216.3 ns |
+
+Even after 48,000 warm calls bbun took 3.18 times as long. The settings
+ran sequentially, so small differences across rows could reflect system
+load. The next useful measurement is allocation during output conversion.

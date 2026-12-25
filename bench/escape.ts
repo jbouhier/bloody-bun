@@ -10,7 +10,7 @@ const bins=[Bun.which("bun")!,resolve(process.argv[2]),resolve("bbun")];
 const runs=100,warmups=5;
 const versions=bins.map(bin=>Bun.spawnSync([bin,"--version"]).stdout.toString().trim());
 const orders=[[0,1,2],[2,1,0],[1,2,0],[0,2,1],[2,0,1],[1,0,2]];
-function measure(fixtures:typeof all){
+function measure(fixtures:typeof all,warm?:number){
   const script=`
 const fixtures=${JSON.stringify(fixtures)};
 const results=[];
@@ -26,7 +26,7 @@ for(const {name,chunk,repeats,iterations,escaped} of fixtures){
   const x=chunk.repeat(repeats),want=escaped.repeat(repeats);
   if(Bun.escapeHTML(x)!==want)throw Error(name);
   const expected=batch(x,iterations);
-  const t=Bun.nanoseconds();
+${warm?`  for(let k=1;k<${warm};k++)if(batch(x,iterations)!==expected)throw Error(name);\n`:""}  const t=Bun.nanoseconds();
   const sum=batch(x,iterations);
   const elapsed=Bun.nanoseconds()-t;
   if(sum!==expected)throw Error(name);
@@ -51,7 +51,13 @@ console.log(JSON.stringify(results));`;
   }
   return results;
 }
-for(const mode of ["standard","reverse","isolated"]){
+if(process.argv[3]==="--warmup"){
+  const markup=all.find(f=>f.name==="short markup")!;
+  const trials=[1,4,16].map(warm=>({warm,results:measure([markup],warm)}));
+  await Bun.write("bench/markup-warmup.json",JSON.stringify({
+    cpu:cpus()[0].model,versions,runs,warmups,unit:"ns per call",trials
+  },null,2)+"\n");
+} else for(const mode of ["standard","reverse","isolated"]){
   console.log(mode);
   const results=mode==="isolated"?all.flatMap(f=>measure([f])):measure(mode==="reverse"?all.toReversed():all);
   const suffix=mode==="standard"?"":"-"+mode;
