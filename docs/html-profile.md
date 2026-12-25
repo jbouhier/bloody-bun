@@ -143,7 +143,7 @@ can match. Subtract 32 and test a bit for each of 34, 38, 39, 60 and 62.
 The range check prevents higher Unicode characters from aliasing those
 bits. Blood still handles all escaping and inputs of at least 16 units.
 
-The [short suite](../site/public/escape-boundary.json) measures 100 isolated
+The [short suite](https://github.com/jbouhier/bun-blood/blob/2c5a5d8/site/public/escape-boundary.json) measures 100 isolated
 trials per case with a 5,000-call batch. Wide 15 is 15 copies of 東. The
 lookalike fixture is ĢĦħļľ repeated three times. Every code unit gets a
 separate correctness check both alone and within a short string.
@@ -181,3 +181,36 @@ The main isolated rerun still gave bbun two wins in eight inputs. Short
 plain strings dropped from 27.4 to 25.3 ns per call. Short markup moved
 from 206.3 to 204.2 ns. Sparse Latin-1, dense Latin-1 and dense UTF-16
 rose by 0.6%, 0.5% and 1.0% respectively. Their inputs exceed the cutoff.
+
+## Short HTML output
+
+[Bun's writer](https://github.com/oven-sh/bun/blob/bun-v1.5.0/src/jsc/bindings/escapeHTML.cpp#L61-L102)
+writes into the final string. bbun uses the public JavaScriptCore API,
+which copies the result. In 0.6.8 the Blood writer removes one temporary
+heap allocation for escaped inputs up to 32 UTF-16 units. Each unit expands
+to at most six, so a 384-byte stack buffer covers even 32 consecutive quotes.
+A separate function keeps that storage off the long-input path.
+
+For inputs below 16 units the adapter has already checked for markup.
+The writer skips a second scan. For 16 to 32 units it copies the clean
+prefix and starts escaping at the first matching block.
+
+Median ns per call across 100 paired trials. Wins count pairs faster than
+0.6.7. See the [isolated suite](../site/public/escape-isolated.json) and
+[boundary suite](../site/public/escape-boundary.json).
+
+| Input | Bun | 0.6.7 | 0.6.8 | Wins |
+|---|---:|---:|---:|---:|
+| Short markup | 57.8 | 199.7 | 194.7 | 81 |
+| Late match 31 | 41.7 | 204.0 | 192.0 | 86 |
+| Astral and markup | 36.0 | 177.8 | 169.7 | 77 |
+| Apostrophe | 40.3 | 185.6 | 176.2 | 79 |
+| Early match | 49.9 | 197.9 | 190.3 | 81 |
+| Late match | 38.3 | 224.5 | 217.9 | 75 |
+
+Short markup still costs 3.37 times as much as Bun. The next experiment
+should isolate the cost of returning a new JS string through the binding.
+Clean wide text at 15 units regressed from 27.4 to 28.6 ns. It bypasses
+the writer. Long dense Latin-1 and UTF-16 rose 0.6% and 0.3% respectively.
+We dropped a prototype with shared constant arrays after larger dense
+slowdowns and kept inline entity stores.

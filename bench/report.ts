@@ -72,8 +72,8 @@ for(const row of boundary.results){
   assert.equal(row.samples.length,3);
   row.samples.forEach(median);
 }
-const wide=boundary.results.find(r=>r.name==="Wide 15")!;
-const wideTimes=wide.samples.map(median).map(n=>n.toFixed(1));
+const lateMatch=boundary.results.find(r=>r.name==="Late match 31")!;
+const lateMatchTimes=lateMatch.samples.map(median).map(n=>n.toFixed(1));
 const file="README.md",current=await Bun.file(file).text();
 const start=current.indexOf("## Benchmarks\n");
 const end=current.indexOf("## Inside the runtime",start);
@@ -122,7 +122,7 @@ bbun led on **${counts[0]} of ${html.results.length} isolated inputs**. When all
 | --- | ---: | ---: | ---: |
 ${comparisonTable(html.results)}
 
-On a separate [15-unit wide-string test](docs/html-profile.md#short-utf-16-scans-in-067), bbun ${bbun} took ${wideTimes[2]} ns versus ${wideTimes[1]} ns in ${boundary.versions[1]} and ${wideTimes[0]} ns in Bun. [All 14 short-string cases](site/public/escape-boundary.json)
+On a separate [31-unit late HTML match](docs/html-profile.md#short-html-output), bbun ${bbun} took ${lateMatchTimes[2]} ns versus ${lateMatchTimes[1]} ns in ${boundary.versions[1]} and ${lateMatchTimes[0]} ns in Bun. [All 14 short-string cases](site/public/escape-boundary.json)
 
 [Optimization notes](docs/performance.md) · [Isolated samples](site/public/escape-isolated.json) · [Runner](bench/escape.ts)
 
