@@ -140,7 +140,9 @@ fn Vm.path_call(mut vm: Vm, api: str,args: Vec<Value>) -> Value needs { Runtime 
         "path.resolve" => {
             let path = cwd.clone()
             for p in paths { path = resolve_host(path,p,win) }
-            path_display(std.path.normalize(path),win)
+            // Normalization drops the slash that distinguishes a drive root from a drive-relative path.
+            if win && path.len()==2 && path.byte(1)==58 { path.push("/") }
+            path_display(path,win)
         }
         "path.join" => {
             let values: Vec<str> = []
