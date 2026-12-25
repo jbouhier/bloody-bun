@@ -1,0 +1,65 @@
+# Why five HTML inputs lost to Bun
+
+On Apple M3 Pro, bbun 0.6.2 lost every one of the 100 pairs on each of
+these five inputs. All 13 process-level cases still had lower median, mean
+and p95 times than Bun. The two harnesses time different work.
+See the [original comparison](https://github.com/jbouhier/bun-blood/blob/861779c/site/public/escape.json)
+and [instrumented samples](../bench/stages.json).
+
+## Where the time goes
+
+Medians in ns per call. Bun and bbun are from the unmodified executables.
+The middle columns come from a separate bbun build, with each path timed
+independently and including previous work. The public short plain path skips
+native code.
+
+| Input | Bun 1.5 | Identity | JSString | UTF-16 access | First block | Build buffer | Native | bbun 0.6.2 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Short plain | 23.2 | 27.6 | 68.6 | 84.5 | 89.1 | 97.0 | 96.4 | 33.0 |
+| Short markup | 28.9 | 26.7 | 74.3 | 91.0 | 93.7 | 125.0 | 208.5 | 202.8 |
+| Latin-1 plain | 2,142 | 25 | 619 | 2,256 | 6,917 | 6,917 | 6,917 | 6,875 |
+| Latin-1 dense | 51,533 | 25 | 622 | 2,116 | 2,100 | 48,250 | 62,000 | 88,100 |
+| UTF-16 plain | 4,707 | 25 | 1,227 | 1,240 | 6,833 | 6,771 | 7,042 | 7,167 |
+
+1. **Short plain.** The 10-unit input never crosses the JS binding. Each
+   indexed character goes through up to five comparisons. Bun checks eight
+   bytes at once using a 64-bit word on its short 8-bit path. A native
+   identity call alone exceeds Bun's entire median here.
+2. **Short markup.** The first unit is a match. Finding it adds little.
+   Converting the input costs more than Bun's entire call. Returning the
+   escaped result also matters. Suppressing JSC string creation lowered the
+   instrumented median from 208.5 to 125 ns. Faster searching alone cannot
+   close this gap. A new binding would need tests for coercion, exceptions,
+   embedded NULs and lone surrogates.
+3. **Latin-1 plain.** The fixture is 61,440 ASCII characters. Bun reads its
+   8-bit string directly. Our adapter requests 122,880 bytes of UTF-16.
+   The path through character access alone took about as long as Bun's full
+   call. The rest is mostly a complete scan with no output allocation.
+4. **Latin-1 dense.** The 60,800-unit input contains 22,400 escapes. The
+   first scan stops immediately. Building the expanded buffer dominates the
+   pre-output path. Bun can write one-byte output directly. bbun builds a
+   UTF-16 vector and creates a JSC string. The native and public instrumented
+   paths diverge substantially on dense inputs. Allocation, collection and
+   batch order can affect these timings. The difference cannot be attributed
+   to the JS wrapper alone. Use the unmodified binaries to judge improvements.
+5. **UTF-16 plain.** Both engines need wide characters. Access adds little
+   after JSString conversion. Most time goes to searching all units for
+   five ASCII values. This is the cleanest test of the scanner itself.
+
+[Bun binding and scalar paths](https://github.com/oven-sh/bun/blob/bun-v1.5.0/src/jsc/bindings/escapeHTML.cpp)
+· [Bun SIMD kernels](https://github.com/oven-sh/bun/blob/bun-v1.5.0/src/jsc/bindings/highway_strings.cpp)
+· [bbun adapter](../src/jsc.c) · [Blood scanner](../src/html.blood)
+
+## Reproduction
+
+Run `bun bench/bridge.ts /tmp/stages.json` at the commit that introduced
+this document. The temporary build adds callbacks for identity, creating and
+releasing a JSString, requesting characters and length, finding the first
+candidate block, and building a buffer with the output conversion suppressed.
+Each partial callback returns the original input. A compiler barrier keeps the
+buffer observable. The other two paths call the native and public functions.
+All paths check their expected output, warm up, then time a batch including a
+length and character read. The first three use at least 512 iterations for
+timer resolution. Each of 100 fresh processes rotates stage order after five
+discarded processes. These are cumulative timings, so adding columns or
+treating differences as exact component costs would be misleading.
