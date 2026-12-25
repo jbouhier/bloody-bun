@@ -1,6 +1,6 @@
 # Runtime coverage
 
-bun-blood 0.6.3 targets macOS 15+ on Apple Silicon. Run trusted scripts only. Scripts can read files accessible to the current user. The runtime has no sandbox.
+bun-blood 0.6.4 targets macOS 15+ on Apple Silicon. Run trusted scripts only. Scripts can read files accessible to the current user. The runtime has no sandbox.
 
 Build with `bash tools/build.sh` to match the release. The script builds the Blood executable and applies an ad hoc macOS signature with the JIT entitlement. Apple has not notarized this build. JavaScriptCore uses its small VM profile and an optimization warmup threshold of 100 for short CLI jobs. Override the threshold with `JSC_thresholdForOptimizeAfterWarmUp`. Web, module and timer globals initialize on first use. For long-running scripts, compare with `JSC_forceMiniVMMode=false bbun app.js`. The option is specific to the system JavaScriptCore version. macOS policies may restrict JIT execution.
 
@@ -14,7 +14,7 @@ Build with `bash tools/build.sh` to match the release. The script builds the Blo
 | `import` and `export` | Local default, named, namespace and side-effect imports, re-exports, dynamic import, entry-level await and import.meta.main/path/dir/file/dirname/filename/url |
 | JSX and TSX | Classic React.createElement and React.Fragment lowering, component members, spread props, text, nested expressions and comments. Bring a React binding in every JSX module. |
 | TypeScript | .ts, .mts and .cts files with erasable syntax, including interfaces, generic arguments, annotations, type-only imports, as and satisfies |
-| `require` | Local relative or absolute paths with JS, TS and JSON extension lookup. Per-process exports cache. |
+| `require` | Local relative or absolute paths with JS, TS and JSON extension lookup. Per-context module and resolution caches. |
 | Node built-ins | POSIX path and path/posix, process.cwd(), process.env property reads and local overrides, fs.existsSync, UTF-8 fs.readFileSync and fs/promises.readFile, timers and timers/promises.setTimeout. Both bare and node: names work. |
 | Installed dependencies | Scoped and plain packages, main/module fields, exact exports and import/require/default targets |
 | `Bun.file(path)` | Promise-based text(), json() and exists() with synchronous underlying I/O |
@@ -62,6 +62,8 @@ The [Blood parser and serializer](../src/server.blood) handle one HTTP/1.x reque
 ## Boundaries
 
 Files run in strict function wrappers. Tree-sitter parses UTF-8 source, Blood rewrites module declarations and erases supported TypeScript nodes, then JavaScriptCore evaluates the result. Imported bindings read through getters. Modules are cached by path. Cycles, ambiguous star exports, destructured exports, some default exports, generated identifier collisions and full ESM linking semantics remain incomplete. Top-level await works in the entry file only. The resolver searches node_modules from the importing directory up to the filesystem root for absolute paths or the working directory for relative paths. Conditional exports support one level. Wildcards, package self-references, symlink canonicalization and most Node built-ins remain open. The environment proxy supports direct property access. Enumeration only includes local overrides.
+
+From 0.6.4, successful module resolutions are cached by importing file, request string and import or require mode. Repeated calls read current exports from the module record. Failed loads can be retried. Restart the process after changing files or package exports. There is no cache invalidation API. Each unique successful request retains a mapping until the context exits.
 
 Try the [TSX fixture](../bench/fixtures/view-test.tsx) with `bbun bench/fixtures/view-test.tsx`. The classic transform uses the TSX grammar, handles common named entities and limits JSX nesting to 128 levels. JSX pragmas, full HTML entity decoding and automatic runtime imports remain open.
 

@@ -1,0 +1,58 @@
+[
+  {
+    "revision": "v0.6.3",
+    "name": "CommonJS",
+    "initialLoads": 2,
+    "repeatedLoads": 128,
+    "repeatedJSONUnits": 10624
+  },
+  {
+    "revision": "v0.6.3",
+    "name": "JSON",
+    "initialLoads": 1,
+    "repeatedLoads": 128,
+    "repeatedJSONUnits": 5504
+  },
+  {
+    "revision": "v0.6.3",
+    "name": "TypeScript",
+    "initialLoads": 1,
+    "repeatedLoads": 128,
+    "repeatedJSONUnits": 19072
+  },
+  {
+    "revision": "v0.6.3",
+    "name": "Dynamic import",
+    "initialLoads": 1,
+    "repeatedLoads": 128,
+    "repeatedJSONUnits": 30720
+  },
+  {
+    "revision": "working-tree",
+    "name": "CommonJS",
+    "initialLoads": 2,
+    "repeatedLoads": 0,
+    "repeatedJSONUnits": 0
+  },
+  {
+    "revision": "working-tree",
+    "name": "JSON",
+    "initialLoads": 1,
+    "repeatedLoads": 0,
+    "repeatedJSONUnits": 0
+  },
+  {
+    "revision": "working-tree",
+    "name": "TypeScript",
+    "initialLoads": 1,
+    "repeatedLoads": 0,
+    "repeatedJSONUnits": 0
+  },
+  {
+    "revision": "working-tree",
+    "name": "Dynamic import",
+    "initialLoads": 1,
+    "repeatedLoads": 0,
+    "repeatedJSONUnits": 0
+  }
+]

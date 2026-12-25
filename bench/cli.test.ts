@@ -422,3 +422,57 @@ test("HTML coercion and short scans match Bun across the native boundary",()=>{
   expect(actual.exitCode).toBe(0);
   expect(actual.stdout.toString()).toBe(expected.stdout.toString());
 });
+
+test("resolution cache respects parents, cycles, reassigned exports and failed loads",()=>{
+  const root=mkdtempSync(join(tmpdir(),"bbun-edges-"));
+  try {
+    for(const dir of ["one","two"]){
+      mkdirSync(join(root,dir));
+      writeFileSync(join(root,dir,"entry.cjs"),'module.exports=()=>require("./value")');
+      writeFileSync(join(root,dir,"value.js"),"module.exports="+JSON.stringify(dir));
+    }
+    writeFileSync(join(root,"cycle.cjs"),`
+      exports.state="partial";
+      const peer=require("./peer.cjs");
+      if(peer.seen!=="partial")throw Error("cycle");
+      module.exports={state:"ready",replace(){module.exports=0}};
+    `);
+    writeFileSync(join(root,"peer.cjs"),`
+      exports.read=()=>require("./cycle.cjs");
+      exports.seen=exports.read().state;
+    `);
+    writeFileSync(join(root,"retry.cjs"),`
+      if(!globalThis.retried){globalThis.retried=true;throw Error("first")}
+      module.exports=42;
+    `);
+    const file=join(root,"main.cjs");
+    writeFileSync(file,`
+      const one=require("./one/entry.cjs"),two=require("./two/entry.cjs");
+      console.log(one(),two(),one(),two());
+      const cycle=require("./cycle.cjs"),peer=require("./peer.cjs");
+      console.log(peer.seen,peer.read().state,cycle===peer.read());
+      cycle.replace();
+      console.log(peer.read(),require("./cycle.cjs"));
+      try { require("./retry.cjs"); } catch(e) { console.log(e.message) }
+      console.log(require("./retry.cjs"));
+      try { require("./created.cjs"); } catch(e) {}
+      require("node:fs").writeFileSync(__dirname+"/created.cjs","module.exports=7");
+      console.log(require("./created.cjs"));
+    `);
+    const p=run(file);
+    expect(p.stderr.toString()).toBe("");
+    expect(p.stdout.toString()).toBe("one two one two\npartial ready true\n0 0\nfirst\n42\n7\n");
+  } finally { rmSync(root,{recursive:true,force:true}) }
+});
+
+test("dynamic imports reuse live exports on repeated requests",()=>{
+  const p=run("-e",`
+    const path="./bench/fixtures/math.mjs";
+    const a=await import(path);
+    a.default();
+    const b=await import(path);
+    console.log(a===b,b.count);
+  `);
+  expect(p.stderr.toString()).toBe("");
+  expect(p.stdout.toString()).toBe("true 1\n");
+});

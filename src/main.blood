@@ -16,7 +16,7 @@ fn bootstrap(args: Vec<str>) -> str {
     };
     globalThis.process = {argv: $argv, exitCode: 0};
     globalThis.Bun = {
-      argv: process.argv, version: '0.6.3',
+      argv: process.argv, version: '0.6.4',
       escapeHTML: ((escape, stringify) => text => {
         if (typeof text !== 'string') {
           if (typeof text === 'symbol') return escape(text);
@@ -95,7 +95,7 @@ fn cli(args: Vec<str>) -> u8 needs { http.Client, Registry, Syntax, Engine, std.
     let cmd = args.get_cloned(0) ?? "--help"
     if cmd == "install" || cmd == "add" || cmd == "remove" || cmd == "update" { return manage(args)? }
     if cmd == "--version" || cmd == "-v" {
-        std.sys.Stdio.write_out("0.6.3\n")?
+        std.sys.Stdio.write_out("0.6.4\n")?
         return 0
     }
     if cmd == "--help" || cmd == "-h" {
@@ -149,12 +149,31 @@ fn module_bootstrap() -> str {
     const tests=()=>suite??=Function(__load('','',9))();
     globalThis.__runTests=filter=>tests().run(filter);
     ${module_executor()}
+    // Cache successful edges, never source or exports. The module record
+    // owns the current exports, including partial exports during cycles.
+    const required = new Map(), imported = new Map();
     function dependency(path,request,mode) {
         if (request === 'bun:test') return tests();
         if (core.has(request)) return core.get(request);
-        const [file, source] = __load(String(request),path,mode);
-        if (!file) throw Error('Cannot resolve '+request+' from '+path);
-        return executeModule(file,source);
+        const key = String(request);
+        const graph = mode === 2 ? required : mode === 3 ? imported : null;
+        const edges = graph?.get(path);
+        const target = edges?.get(key);
+        if (target !== undefined) {
+          const record = cache.get(target);
+          if (record) return record.exports;
+          edges.delete(key);
+        }
+        const [file, source] = __load(key,path,mode);
+        if (!file) throw Error('Cannot resolve '+key+' from '+path);
+        const value = executeModule(file,source);
+        if (graph) {
+          // A circular load can populate this parent while we evaluate.
+          let resolved = graph.get(path);
+          if (!resolved) graph.set(path,resolved=new Map());
+          resolved.set(key,file);
+        }
+        return value;
     }
     globalThis.__entry=code=>executeModule(paths.resolve(process.argv[1]),code,true);
     globalThis.require=request=>dependency(process.argv[1],request,2);

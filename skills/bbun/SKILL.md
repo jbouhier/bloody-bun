@@ -45,6 +45,8 @@ Check `bbun -p "typeof Bun.write"` before writing files. Use `await Bun.file(pat
 
 With v0.4.0 or newer, use `Bun.serve({port: 0, fetch})` for local HTTP tests. Read `server.url` as a string and call `server.stop()` in cleanup. Use text or JSON bodies.
 
+On v0.6.4 and newer, restart the process after changing module files or package exports. Successful resolutions are cached for the life of the JS context.
+
 Run trusted code only. The runtime has filesystem access. TypeScript uses type erasure. Run the project's separate type checker when required. Package installation supports public registry tarballs with SHA-512 integrity. Peer and optional dependency resolution, lifecycle scripts, workspaces and full Node APIs remain incomplete. On failure check stderr, the requested range, registry availability and whether the package relies on an unsupported feature.
 
 ## Change the runtime
