@@ -121,19 +121,45 @@ index. An unseen spelling can still cause a read. The cache lasts one build.
 | Shared package | 99 | 68 | 37,802 | 10,646 |
 | Mixed aliases | 99 | 68 | 38,058 | 10,902 |
 
-The [parser probe](../bench/bundle-probe.json) counts both the initial
+The [0.6.5 parser probe](https://github.com/jbouhier/bun-blood/blob/1dbd7d1/bench/bundle-probe.json) counts both the initial
 transform and the dependency scan of transformed code. Each shared fixture
 has 34 files. Removing 31 redundant transforms cut input bytes by about 71%.
 The chain has 33 files and no shared dependencies. See the
 [benchmark procedure](benchmarks.md#single-file-builds).
 
-Across [100 matched trials](../site/public/bundles.json), the three shared
+Across [100 matched trials](https://github.com/jbouhier/bun-blood/blob/1dbd7d1/site/public/bundles.json), the three shared
 graphs saved 39.3–41.6% versus 0.6.4. The chain median rose 0.2%, with
 each version faster in 50 pairs. All four 0.6.5 medians were lower than
 Bun 1.5.0 on these fixtures. Both bbun versions emitted identical bytes.
 The existing isolated HTML suite still trails Bun on six cases. Dense
 Latin-1 and UTF-16 rose 1.1% and 1.2% versus 0.6.4. Those timings exclude
 bundling and use the same HTML implementation.
+
+## Reusing the first syntax tree
+
+Bun's [bundler](https://github.com/oven-sh/bun/blob/f4d77acea0cafb126149762d7b155707ac7d99ec/src/bundler/bundle_v2.rs#L2035-L2052)
+keeps import records alongside its input files. In bbun 0.6.5 we parsed
+generated JavaScript a second time just to discover dependencies.
+
+0.6.6 reads static import specifiers directly from the original tree while
+it is still available. The scan skips whole top-level subtrees and ignores
+type-only statements. It falls back to the transformed scanner for JSX,
+CommonJS calls, dynamic imports, re-exports and unfamiliar statements.
+The quick check can send strings or comments containing `require` down
+the slower path. This trades coverage for a conservative fallback.
+
+| Graph | Calls 0.6.5 | Calls 0.6.6 | Input bytes 0.6.5 | Input bytes 0.6.6 |
+| --- | ---: | ---: | ---: | ---: |
+| Linear chain | 66 | 33 | 5,503 | 1,943 |
+| Shared TypeScript | 68 | 34 | 10,774 | 3,750 |
+| Shared package | 68 | 34 | 10,646 | 3,686 |
+| Mixed aliases | 68 | 34 | 10,902 | 3,814 |
+
+The [instrumented builds](../bench/bundle-probe.json) counted one parse per
+file on these four graphs. All four are static TypeScript graphs. Results
+for mixed CommonJS and ESM projects can differ. The timed
+[runner](../bench/bundles.ts) also compares output bytes to the previous
+version and executes every generated file on Bun.
 
 ## Next experiments
 

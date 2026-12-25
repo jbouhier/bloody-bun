@@ -1,6 +1,6 @@
 # Runtime coverage
 
-bun-blood 0.6.5 targets macOS 15+ on Apple Silicon. Run trusted scripts only. Scripts can read files accessible to the current user. The runtime has no sandbox.
+bun-blood 0.6.6 targets macOS 15+ on Apple Silicon. Run trusted scripts only. Scripts can read files accessible to the current user. The runtime has no sandbox.
 
 Build with `bash tools/build.sh` to match the release. The script builds the Blood executable and applies an ad hoc macOS signature with the JIT entitlement. Apple has not notarized this build. JavaScriptCore uses its small VM profile and an optimization warmup threshold of 100 for short CLI jobs. Override the threshold with `JSC_thresholdForOptimizeAfterWarmUp`. Web, module and timer globals initialize on first use. For long-running scripts, compare with `JSC_forceMiniVMMode=false bbun app.js`. The option is specific to the system JavaScriptCore version. macOS policies may restrict JIT execution.
 
@@ -31,7 +31,7 @@ Build with `bash tools/build.sh` to match the release. The script builds the Blo
 
 Run `bbun build bench/fixtures/esm.mjs --outdir dist` and then `bbun dist/esm.js`. Without an output flag the CLI prints the JavaScript to stdout. Output files use atomic replacement after resolution and validation. The builder checks for collisions with the entry and its dependencies.
 
-The [Blood graph builder](../src/bundle.blood) scans transformed modules without executing them. It follows literal import, re-export, dynamic import and CommonJS require calls, including compatible npm dependencies. Import and require conditions can select different package targets. The generated script embeds transformed sources and JSON, caches modules and assigns the entry exports to `module.exports` when available. Built-ins such as `node:path` still require a compatible host. Module paths are virtual, relative to the entry directory. Runtime file reads and assets remain external.
+The [Blood graph builder](../src/bundle.blood) discovers dependencies without executing modules. Since 0.6.6, simple static imports reuse the syntax tree used for transformation. Other modules, including JSX, dynamic imports, CommonJS calls and re-exports, use a second scan of the transformed code. It follows literal import, re-export, dynamic import and CommonJS require calls, including compatible npm dependencies. Import and require conditions can select different package targets. The generated script embeds transformed sources and JSON, caches modules and assigns the entry exports to `module.exports` when available. Built-ins such as `node:path` still require a compatible host. Module paths are virtual, relative to the entry directory. Runtime file reads and assets remain external.
 
 Starting with 0.6.5, each build remembers successful local resolutions by normalized path and package resolutions by importing directory, request and import mode. Different requests that resolve to the same file share a single transformation. The map expires when the build finishes. Every build reads its inputs again.
 

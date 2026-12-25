@@ -38,6 +38,37 @@ fn dependencies_of(code: str) -> Option<Vec<Dependency>> needs { Syntax } {
     .Some(move edges)
 }
 
+// Reuse the parser tree only for static imports and ordinary declarations.
+// The fallback checks generated code for dynamic calls, re-exports, JSX,
+// unusual binding syntax and transformations that can change a callee.
+fn static_imports(source: str, code: str, count: u32) -> Option<Vec<Dependency>> needs { Syntax } {
+    if count==0 || code.contains("require") || source.contains("__bb") || code.contains("__bb.dynamic") {
+        return .None
+    }
+    let edges: Vec<Dependency> = []
+    let i=1u32
+    while i<count {
+        if kind(i,c"import_statement") {
+            if child(i,c"type")==0 {
+                let literal=specifier(source,i)
+                if literal.len()<3 || literal.contains("\\") || literal.contains("\0") { return .None }
+                let clause=child(i,c"import_clause")
+                if clause!=0 {
+                    for k in clause+1..Syntax.next(clause) {
+                        if kind(k,c"string") || kind(k,c"comment") { return .None }
+                    }
+                }
+                edges.push(Dependency { request: literal[1..literal.len()-1].clone(), importing: true })
+            }
+        } else if kind(i,c"export_statement") {
+            if child(i,c"lexical_declaration")==0 || child(i,c"default")!=0 { return .None }
+        } else if !kind(i,c"lexical_declaration") && !kind(i,c"expression_statement") &&
+            !kind(i,c"comment") && !kind(i,c"empty_statement") { return .None }
+        i=Syntax.next(i)
+    }
+    .Some(move edges)
+}
+
 fn builtin_request(name: str) -> bool {
     name.starts_with("node:") || name=="bun:test" || name=="path" || name=="path/posix" ||
         name=="timers" || name=="timers/promises" || name=="fs" || name=="fs/promises" || name=="process"
@@ -84,7 +115,14 @@ fn bundle_graph(entry_path: str,output: str) -> Option<str>
     let cursor = 0u64
     while cursor < paths.len() {
         let path = paths[cursor].clone()
-        let code = transform(sources[cursor],path)
+        let simple = !path.ends_with(".json") && !path.ends_with(".jsx") && !path.ends_with(".tsx")
+        let count = if simple { Syntax.parse(sources[cursor],0) } else { 0u32 }
+        if simple && count==0 {
+            std.sys.Stdio.eprintln("Cannot bundle $path. Check syntax and use literal module names.")
+            return .None
+        }
+        let code = if simple { transform_parsed(sources[cursor],typed(path),count) }
+            else { transform(sources[cursor],path) }
         let imports: Map<str,u64> = Map.new()
         let cjs: Map<str,u64> = Map.new()
         let external: Vec<str> = []
@@ -98,7 +136,9 @@ fn bundle_graph(entry_path: str,output: str) -> Option<str>
                 std.sys.Stdio.eprintln("Top-level await is only supported in the entry: $path")
                 return .None
             }
-            let .Some(edges) = dependencies_of(code) else {
+            let preliminary = static_imports(sources[cursor],code,count)
+            let scanned = if preliminary is .Some(_) { move preliminary } else { dependencies_of(code) }
+            let .Some(edges) = move scanned else {
                 std.sys.Stdio.eprintln("Cannot bundle $path. Check syntax and use literal module names.")
                 return .None
             }
@@ -208,5 +248,25 @@ test "scan transformed dependencies without following comments or plain strings"
         assert deps[1].request=="./cjs" && !deps[1].importing
         assert deps[2].request=="./async" && deps[2].importing
         assert dependencies_of("require(name)") is .None
+    }
+}
+
+test "static dependency order matches the lowered scanner" {
+    provide { Syntax } {
+        let source = "import type { Type } from './types'; import './init'; import { n as value } from './lib'; export const x: number = value; console.log(x);"
+        let count = Syntax.parse(source,0)
+        let code = transform_parsed(source,true,count)
+        let direct = static_imports(source,code,count) ?? []
+        let lowered = dependencies_of(code) ?? []
+        assert direct.len()==2 && direct.len()==lowered.len()
+        for i in 0..direct.len() {
+            assert direct[i].request==lowered[i].request
+            assert direct[i].importing && lowered[i].importing
+        }
+        for text in ["const q = require('./file');","import('./async');","export {value} from './file';","__bb.load('./file');"] {
+            let size = Syntax.parse(text,0)
+            let output = transform_parsed(text,true,size)
+            assert static_imports(text,output,size) is .None
+        }
     }
 }

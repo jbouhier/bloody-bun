@@ -97,6 +97,11 @@ fn transform(source: str, path: str) -> str needs { Syntax } {
     let ts = typed(path)
     let count = Syntax.parse(source,0)
     if count == 0 { return source.clone() }
+    transform_parsed(source,ts,count)
+}
+
+// The bundler also reads the current tree for simple static imports.
+fn transform_parsed(source: str, ts: bool, count: u32) -> str needs { Syntax } {
     let prelude = ""
     let async_entry = false
     let esm = false

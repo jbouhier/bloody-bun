@@ -6,13 +6,13 @@ import {join} from "node:path";
 import {graphs,graph} from "./bundle-graphs";
 
 const results=[];
-for(const revision of ["v0.6.4","working-tree"]){
+for(const revision of ["v0.6.5","working-tree"]){
   const dir=mkdtempSync(join(tmpdir(),"bbun-parse-"));
   try {
     for(const path of ["native","src","tools","package.blood","package.lock"])
       cpSync(path,join(dir,path),{recursive:true});
     if(revision!=="working-tree"){
-      for(const path of ["src/main.blood","src/bundle.blood","src/loader.blood","src/packages.blood","package.blood"]){
+      for(const path of ["src/main.blood","src/modules.blood","src/bundle.blood","src/loader.blood","src/packages.blood","package.blood"]){
         const old=Bun.spawnSync(["git","show",revision+":"+path]);
         assert.equal(old.exitCode,0);
         await Bun.write(join(dir,path),old.stdout);
@@ -33,8 +33,9 @@ for(const revision of ["v0.6.4","working-tree"]){
       assert.equal(p.exitCode,0,p.stderr.toString());
       const sizes=p.stderr.toString().trim().split("\n").map(Number);
       assert.ok(sizes.every(n=>n>0));
-      // One transform and one dependency scan per unique TypeScript file.
-      if(revision==="working-tree")assert.equal(sizes.length,name==="Linear chain"?66:68);
+      // Simple static modules can reuse the transform tree for their edges.
+      const files=name==="Linear chain"?33:34;
+      assert.equal(sizes.length,files*(revision==="working-tree"?1:2));
       results.push({revision,name,calls:sizes.length,bytes:sizes.reduce((a,b)=>a+b,0)});
     }
   } finally {rmSync(dir,{recursive:true,force:true})}
