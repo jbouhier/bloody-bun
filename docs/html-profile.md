@@ -150,16 +150,16 @@ separate correctness check both alone and within a short string.
 
 | Input | Bun 1.5.0 | bbun 0.6.6 | bbun 0.6.7 |
 | --- | ---: | ---: | ---: |
-| ASCII 15 | 24.7 ns | 32.6 ns | 29.1 ns |
-| Wide 15 | 26.6 ns | 455.0 ns | 29.4 ns |
-| Wide 16 | 27.1 ns | 79.2 ns | 78.6 ns |
-| Entity lookalikes | 26.7 ns | 455.9 ns | 27.4 ns |
-| Astral characters and markup | 35.9 ns | 643.3 ns | 181.8 ns |
-| Match at unit 15 | 38.2 ns | 224.5 ns | 226.0 ns |
+| ASCII 15 | 24.7 ns | 33.4 ns | 28.4 ns |
+| Wide 15 | 26.6 ns | 456.9 ns | 28.5 ns |
+| Wide 16 | 27.0 ns | 79.7 ns | 79.6 ns |
+| Entity lookalikes | 26.7 ns | 461.2 ns | 28.6 ns |
+| Astral characters and markup | 35.7 ns | 664.4 ns | 179.8 ns |
+| Match at unit 15 | 38.1 ns | 227.0 ns | 225.8 ns |
 
 The two 15-unit wide fixtures improved in every pair against 0.6.6.
-A match in the last position of a 15-unit string measured 0.7% slower,
-with 50 pairs won by each version. Bun led on all 14 diagnostic medians.
+A match in the final position of a 31-unit string measured 0.1% slower
+on the unchanged native path. Bun led on all 14 diagnostic medians.
 
 A [32-unit prototype](../bench/escape-trial32.json) lowered the 31-unit plain
 ASCII median from 107.4 to 51.2 ns. It raised the 31-unit final-match
@@ -167,3 +167,17 @@ median from 204.7 to 242.7 ns because the binding and native scanner
 both traversed the prefix. We retained 16. To reproduce the prototype,
 change the short guard in src/main.blood to 32, rebuild, then run the
 [boundary suite](benchmarks.md#short-strings) with a separate output copy.
+
+The first version combined the length and intrinsic checks into a single
+branch. Its 24-call UTF-16 plain batch took 6.38 µs versus 6.08 µs in 0.6.6.
+Separating the length check keeps the native path independent of the
+short scanner. In a [separate control](../bench/escape-plain.json), 24 calls
+per batch measured 5.75 versus 6.17 µs per call. With 256 calls the same
+versions measured 5.08 versus 5.01 µs, a 1.4% increase. The change in
+direction with batch length rules out claiming a general speedup for long
+strings.
+
+The main isolated rerun still gave bbun two wins in eight inputs. Short
+plain strings dropped from 27.4 to 25.3 ns per call. Short markup moved
+from 206.3 to 204.2 ns. Sparse Latin-1, dense Latin-1 and dense UTF-16
+rose by 0.6%, 0.5% and 1.0% respectively. Their inputs exceed the cutoff.

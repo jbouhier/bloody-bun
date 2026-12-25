@@ -121,3 +121,7 @@ a timed batch of 5,000 calls. Results are separate from the eight original
 inputs. Counts are UTF-16 code units. ASCII and wide strings use the same
 lengths on each side of the 16 and 32 unit cutoffs. The last fixture uses
 non-ASCII characters whose low bytes equal HTML metacharacters.
+
+The long-input control uses `bun bench/escape.ts /path/to/v0.6.6/bbun --plain`.
+It repeats both long plain fixtures in fresh processes, first with 24
+calls per batch and then with 256. The results go to `bench/escape-plain.json`.

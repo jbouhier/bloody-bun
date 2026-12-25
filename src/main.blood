@@ -24,7 +24,8 @@ fn bootstrap(args: Vec<str>) -> str {
           text = stringify(text);
         }
         // Below one SIMD block, skip the native copy for clean strings.
-        if (text.length >= 16 || owns(codeAt,"call") || codeAt.call !== call) return escape(text);
+        if (text.length >= 16) return escape(text);
+        if (owns(codeAt,"call") || codeAt.call !== call) return escape(text);
         for (let i = 0; i < text.length; i++) {
           const c = codeAt.call(text, i);
           // Five bits in the ASCII range 32..63, for 34, 38, 39, 60 and 62.

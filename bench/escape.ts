@@ -51,7 +51,16 @@ console.log(JSON.stringify(results));`;
   }
   return results;
 }
-if(process.argv[3]==="--boundary"){
+if(process.argv[3]==="--plain"){
+  const plain=all.filter(f=>f.name.endsWith(" plain") && f.repeats>1);
+  const trials=[24,256].map(iterations=>({
+    iterations,results:plain.flatMap(f=>measure([{...f,iterations}]))
+  }));
+  await Bun.write("bench/escape-plain.json",JSON.stringify({
+    date:new Date().toISOString(),cpu:cpus()[0].model,versions,runs,warmups,unit:"ns per call",
+    order:["Bun","bbun baseline","bbun candidate"],trials
+  },null,2)+"\n");
+} else if(process.argv[3]==="--boundary"){
   const results=boundaryFixtures.flatMap(f=>measure([f]));
   await Bun.write("site/public/escape-boundary.json",JSON.stringify({
     date:new Date().toISOString(),cpu:cpus()[0].model,versions,runs,warmups,unit:"ns per call",
