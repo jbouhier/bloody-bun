@@ -85,7 +85,7 @@ fn evaluate(source: str, argv: Vec<str>) -> (str,u8)
     let parser = new_parser(source)?
     let root = parser.block("")?
     let vm = runtime(argv)?
-    let path = std.path.normalize(argv.get_cloned(1) ?? "[eval]")
+    let path = source_path(argv.get_cloned(1) ?? "[eval]")
     vm.paths.push(path.clone())
     vm.trees.push(parser.nodes.clone())
     let _ = vm.module_frame(path)?

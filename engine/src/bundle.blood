@@ -83,6 +83,7 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Fs
         "str" => std.json.encode(s)
         "id" => g.imports.get_cloned(s) ?? s.clone()
         "rest" => "...$s"
+        "quoted" => s.clone()
         "num" => s.clone()
         "array" => "[${std.text.join(xs,",")}]"
         "block" => "{${std.text.join(xs,";\n")};}"
@@ -192,7 +193,8 @@ fn build_bundle(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
         } else { input=arg.clone() }
     }
     if input.is_empty() { std.sys.Stdio.eprintln("Missing build entry"); return 2 }
-    let path = std.sys.Fs.resolve(input)?
+    let path = source_path(std.sys.Fs.resolve(input)?)
+    if !output.is_empty() { output=source_path(output) }
     if directory {
         let base = std.path.file_name(path) ?? "index"
         output=std.path.join(output,std.path.with_extension(base,"js") ?? "index.js")

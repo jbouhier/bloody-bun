@@ -16,6 +16,12 @@ fn Vm.invoke(mut vm: Vm, tree: Vec<Node>, callee: Value, args: Vec<Value>) -> Va
             let .Text(request) = args.get_cloned(0) ?? Value.Undefined else { fail Fault { message: "Expected module name" } }
             return vm.load(request,name=="import")?
         }
+        if name=="Bun.escapeHTML" || name.ends_with(".dirname") {
+            let input=vm.string_arg(tree,arg_at(args,0),name.ends_with(".dirname"))?
+            if name=="Bun.escapeHTML" && input is .Units(data) {return escape_units(data)}
+            let text=vm.text(input)?
+            return vm.builtin(name,[.Text(move text)])?
+        }
         if is_test_api(name) { return vm.register(tree,name,args)? }
         return vm.builtin(name,args)?
     }
@@ -48,6 +54,11 @@ fn Vm.invoke(mut vm: Vm, tree: Vec<Node>, callee: Value, args: Vec<Value>) -> Va
             for k in j..args.len() { rest.push(args[k].clone()) }
             vm.alloc(Object { kind: "array", items: move rest })
         } else { args.get_cloned(j) ?? Value.Undefined }
+        if tree[param].op=="id" && value is .Text(_) | .Units(_) {
+            let data=vm.units_of(value)?
+            let scope=vm.scope
+            vm.frames[scope].units.insert(tree[param].text.clone(),move data)
+        }
         vm.bind_pattern(tree,param,value)?
     }
     let result = vm.eval(tree,tree[code].kids[params])?
@@ -101,6 +112,16 @@ fn Vm.array_call(mut vm: Vm, tree: Vec<Node>, index: u64, name: str, args: Vec<V
 fn Vm.call(mut vm: Vm, tree: Vec<Node>, kids: Vec<u64>) -> Value
     needs { Runtime } fails { Fault } {
     let target = kids[0]
+    if tree[target].op=="get" && tree[tree[target].kids[0]].op=="id" &&
+        tree[tree[target].kids[1]].text=="charCodeAt" && kids.len()==2 {
+        let name=tree[tree[target].kids[0]].text.clone()
+        let arg=vm.eval(tree,kids[1])?
+        let index=index_arg(arg,0)
+        if vm.unit_at(name,index,"code") is .Some(value) {return value.clone()}
+        let v=vm.eval(tree,tree[target].kids[0])?
+        let data=vm.units_of(v)?
+        return .Num(if index<data.len() {data[index].to_f64()} else {std.f64.NAN})
+    }
     let receiver = Value.Undefined
     let key = ""
     let callee = if tree[target].op == "get" {
@@ -142,7 +163,10 @@ fn Vm.assign(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value
         Value.Num(number(old) + (if node.text == "++" { 1.0 } else { -1.0 }))
     } else { vm.binary(node.text[0..1],old,rhs)? }
     if tree[lhs].op == "get" { vm.put(obj,name,value)? }
-    else { vm.frames[scope].vars.insert(name.clone(),value.clone()) }
+    else {
+        let _=vm.frames[scope].units.remove(name)
+        vm.frames[scope].vars.insert(name.clone(),value.clone())
+    }
     if node.op == "update" { old } else { value }
 }
 
@@ -166,6 +190,7 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
         "regex" => vm.alloc(Object {kind:"regex",keys:[s.clone()]})
         "empty" => .Undefined
         "num" => .Num(std.num.parse_f64(s) ?? { fail Fault { message: "Invalid number $s" } })
+        "quoted" => quoted(s)?
         "str" => .Text(move s)
         "id" => {
             let frame = vm.find(s)?
@@ -203,6 +228,19 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
             obj
         }
         "get" | "optional" => {
+            if tree[node.kids[0]].op=="id" {
+                let name=tree[node.kids[0]].text.clone()
+                let prop=node.kids[1]
+                if tree[prop].op=="str" && tree[prop].text=="length" {
+                    if vm.unit_at(name,0,"length") is .Some(value) {return value.clone()}
+                } else if tree[prop].op=="id" {
+                    let key=tree[prop].text.clone()
+                    let frame=vm.find(key)?
+                    if vm.frames[frame].vars.get_cloned(key) is .Some(.Num(index)) && index>=0.0 && index<4294967296.0 {
+                        if vm.unit_at(name,index.to_u64(),"item") is .Some(value) {return value.clone()}
+                    }
+                }
+            }
             let obj = vm.eval(tree,node.kids[0])?
             if op=="optional" && obj is .Null | .Undefined { return .Undefined }
             let key = vm.eval(tree,node.kids[1])?
@@ -270,6 +308,7 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
                     let error = vm.alloc(Object {kind:"error"})
                     vm.put(error,"message",.Text(message.clone()))?
                     vm.put(error,"name",.Text(kind.clone()))?
+                    if kind=="TypeError" {vm.put(error,"code",.Text("ERR_INVALID_ARG_TYPE"))?}
                     let scope = vm.scope
                     vm.frames[scope].vars.insert(s.clone(),move error)
                     vm.eval(tree,node.kids[1])?
@@ -287,7 +326,7 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
                 "+" => if v is .Ref(i) && vm.heap[i].kind=="timer" { .Num(vm.heap[i].code.to_f64()) } else { .Num(number(v)) }
                 "!" => .Bool(!truth(v))
                 _ => .Text(match v {
-                    .Text(_) => "string", .Num(_) => "number", .Bool(_) => "boolean"
+                    .Text(_) | .Units(_) => "string", .Num(_) => "number", .Bool(_) => "boolean"
                     .Undefined => "undefined", .Native(_) => "function"
                     .Ref(i) if vm.heap[i].kind == "fn" => "function"
                     _ => "object"
@@ -307,12 +346,18 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
         }
         "while" | "for" => {
             let index: u64 = if op == "for" { 1 } else { 0 }
-            if index == 1 { let _ = vm.eval(tree,node.kids[0])? }
+            let parent=vm.scope
+            if index == 1 {
+                vm.scope=vm.frames.len()
+                vm.frames.push(Frame {parent,block:true})
+                let _ = vm.eval(tree,node.kids[0])?
+            }
             while truth(vm.eval(tree,node.kids[index])?) {
-                let result = vm.eval(tree,node.kids[node.kids.len()-1])?
-                if vm.returning { return result }
+                let result = vm.loop_body(tree,node.kids[node.kids.len()-1])?
+                if vm.returning { if index==1 {vm.leave(parent)};return result }
                 if index == 1 { let _ = vm.eval(tree,node.kids[2])? }
             }
+            if index==1 {vm.leave(parent)}
             .Undefined
         }
         "return" => {
@@ -322,7 +367,11 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
         }
         "throw" => {
             let v = vm.eval(tree,node.kids[0])?
-            fail Fault { message: vm.text(v)? }
+            let kind=if tree[node.kids[0]].op=="call" {
+                let ctor=tree[tree[node.kids[0]].kids[0]].text.clone()
+                if ctor.ends_with("Error") {ctor.replace("new ","")} else {"Error"}
+            } else {"Error"}
+            fail Fault { message: vm.text(v)?,kind:move kind }
         }
         "block" => {
             let saved = vm.scope

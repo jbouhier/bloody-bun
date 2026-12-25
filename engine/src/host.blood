@@ -41,6 +41,11 @@ fn save_bytes(path: str, bytes: [u8], parents: bool, how: std.sys.OpenHow)
 
 fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { Fault } {
     vm.install_web(bun)?
+    let proto=vm.alloc(Object {kind:"object"})
+    let char_fn=vm.alloc(Object {kind:"object"})
+    vm.put(proto,"charCodeAt",char_fn)?
+    vm.core.insert("String.prototype",move proto)
+    for key in ["Symbol","new Map","new String","new Proxy"] {vm.global(key,.Native(key.clone()))}
     let api = vm.alloc(Object {kind:"object"})
     for name in ["test","it","expect","describe","beforeAll","beforeEach","afterEach","afterAll"] { vm.put(api,name,.Native(name.clone()))? }
     vm.core.insert("bun:test",move api)
@@ -68,7 +73,11 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
         vm.put(path,key,.Native("path.$key"))?
     }
     vm.core.insert("path",path.clone())
-    vm.core.insert("path/posix",move path)
+    let posix=vm.alloc(Object {kind:"object"})
+    for key in ["parse","normalize","resolve","dirname","basename","extname","join","relative"] {
+        vm.put(posix,key,.Native("posix.$key"))?
+    }
+    vm.core.insert("path/posix",move posix)
     let timers = vm.alloc(Object {kind:"object"})
     for key in ["setTimeout","setInterval","clearTimeout","clearInterval","queueMicrotask"] {
         vm.global(key,.Native(key.clone()))
@@ -78,7 +87,7 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     let promises = vm.alloc(Object {kind:"object"})
     vm.put(promises,"setTimeout",.Native("sleep"))?
     vm.core.insert("timers/promises",move promises)
-    let _ = vm.namespace_object("Object",["keys","defineProperty"])?
+    vm.global("Object",.Native("Object"))
     let _ = vm.namespace_object("Promise",["resolve","reject","all"])?
 }
 
@@ -89,15 +98,30 @@ fn path_of(vm: Vm, arg: Value) -> str fails { Fault } {
     fail Fault { message:"Invalid path",kind:"TypeError" }
 }
 
-fn Vm.path_call(mut vm: Vm, name: str,args: Vec<Value>) -> Value needs { Runtime } fails { Fault } {
+fn path_display(path:str,win:bool) -> Value {
+    if win {return .Text(path.replace("/","\\"))}
+    .Text(path.clone())
+}
+
+fn resolve_host(cwd:str, path:str,win:bool) -> str {
+    if win && path.starts_with("/") && cwd.len()>=2 && cwd.byte(1)==58 {
+        return std.path.normalize("${cwd[0..2]}$path")
+    }
+    if win && path.len()>=2 && path.byte(1)==58 {return std.path.normalize(path)}
+    std.path.normalize(std.path.join(cwd,path))
+}
+
+fn Vm.path_call(mut vm: Vm, api: str,args: Vec<Value>) -> Value needs { Runtime } fails { Fault } {
+    let win=std.os.target() is .Windows && api.starts_with("path.")
+    let name=api.replace("posix.","path.")
     let paths: Vec<str> = []
     for arg in args {
         let .Text(s) = arg else { fail Fault { message:"Expected path string",kind:"TypeError" } }
-        paths.push(s.clone())
+        paths.push(if win {s.replace("\\","/")} else {s.clone()})
     }
     let first = paths.get_cloned(0) ?? ""
     let parts = path_parts(first)
-    let cwd = std.sys.Fs.resolve(".") ?? "."
+    let cwd = source_path(std.sys.Fs.resolve(".") ?? ".")
     match name {
         "path.parse" => {
             let result = vm.alloc(Object {kind:"object"})
@@ -107,26 +131,26 @@ fn Vm.path_call(mut vm: Vm, name: str,args: Vec<Value>) -> Value needs { Runtime
         }
         "path.dirname" => {
             if parts[1].is_empty() { return .Text(".") }
-            if first.starts_with("//") && parts[1] == "/" && !parts[2].is_empty() { return .Text("//") }
+            if !win && first.starts_with("//") && parts[1] == "/" && !parts[2].is_empty() { return .Text("//") }
             .Text(parts[1].clone())
         }
         "path.basename" => .Text(parts[2].clone())
         "path.extname" => .Text(parts[3].clone())
-        "path.normalize" => .Text(path_normalize(first))
+        "path.normalize" => path_display(path_normalize(first),win)
         "path.resolve" => {
             let path = cwd.clone()
-            for p in paths { path = std.path.join(path,p) }
-            .Text(std.path.normalize(path))
+            for p in paths { path = resolve_host(path,p,win) }
+            path_display(std.path.normalize(path),win)
         }
         "path.join" => {
             let values: Vec<str> = []
             for p in paths { if !p.is_empty() { values.push(p.clone()) } }
-            .Text(path_normalize(std.text.join(values,"/")))
+            path_display(path_normalize(std.text.join(values,"/")),win)
         }
         _ => {
-            let a = std.path.normalize(std.path.join(cwd,first))
-            let b = std.path.normalize(std.path.join(cwd,paths.get_cloned(1) ?? ""))
-            .Text(if a==b { "" } else { std.path.relative(a,b) })
+            let a = resolve_host(cwd,first,win)
+            let b = resolve_host(cwd,paths.get_cloned(1) ?? "",win)
+            path_display(if a==b { "" } else { std.path.relative(a,b) },win)
         }
     }
 }
@@ -164,6 +188,34 @@ fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtim
     let a = arg_at(args,0)
     let b = arg_at(args,1)
     let opts = arg_at(args,2)
+    if name=="Object" {return a}
+    if name=="new String" || name=="new Proxy" || name=="Symbol" {
+        return vm.alloc(Object {kind:name.clone(),items:[a.clone()]})
+    }
+    if name=="Object.assign" && b is .Ref(i) {
+        let keys=vm.heap[i].keys.clone()
+        for key in keys {let val=vm.get(b,key)?;vm.put(a,key,val)?}
+        return a
+    }
+    if name=="new Map" {
+        let map=vm.alloc(Object {kind:"map"})
+        if a is .Ref(i) {
+            let entries=vm.heap[i].items.clone()
+            for pair in entries {
+                let k=vm.get(pair,"0")?
+                let v=vm.get(pair,"1")?
+                let key=vm.text(k)?
+                vm.put(map,key,v)?
+            }
+        }
+        return map
+    }
+    if name=="fromCharCode" {
+        let units:Vec<u16>=[]
+        for item in args {units.push((index_arg(item,0)%65536).to_u16())}
+        if units.len()==1 {return unit_value(units[0])}
+        return .Units(move units)
+    }
     if name=="Object.keys" && a is .Ref(i) {
         let keys:Vec<Value>=[]
         for k in vm.heap[i].keys { keys.push(.Text(k.clone())) }
@@ -176,7 +228,7 @@ fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtim
         vm.heap[i].getters.insert(key.clone(),move getter)
         return a
     }
-    if name.starts_with("path.") { return vm.path_call(name,args)? }
+    if name.starts_with("path.") || name.starts_with("posix.") { return vm.path_call(name,args)? }
     if name=="cwd" { return .Text(std.sys.Fs.resolve(".") ?? ".") }
     if name=="TypeError" || name.starts_with("new ") && name.ends_with("Error") {
         let message = vm.text(a)?
@@ -233,6 +285,20 @@ fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtim
 fn Vm.method(mut vm: Vm, tree: Vec<Node>, receiver: Value, key: str, args: Vec<Value>) -> Value needs { Runtime } fails { Fault } {
     let a = arg_at(args,0)
     let b = arg_at(args,1)
+    if receiver is .Units(data) {
+        if key=="repeat" {
+            let out:Vec<u16>=[]
+            let count=index_arg(a,0)
+            if count>16777216 || count*data.len()>67108864 {fail Fault {message:"String too long"}}
+            for _ in 0..count {for c in data {out.push(c)}}
+            return .Units(move out)
+        }
+        if key=="slice" {
+            let end=std.num.min(index_arg(b,data.len()),data.len())
+            let start=std.num.min(index_arg(a,0),end)
+            return .Units(data.slice(start,end))
+        }
+    }
     if receiver is .Text(s) {
         if key=="repeat" {
             let count = index_arg(a,0)
@@ -253,6 +319,14 @@ fn Vm.method(mut vm: Vm, tree: Vec<Node>, receiver: Value, key: str, args: Vec<V
             let data = vm.bytes_of(receiver)?
             let end = std.num.min(index_arg(b,data.len()),data.len())
             return vm.bytes(data[std.num.min(index_arg(a,0),end)..end])
+        }
+        if kind=="map" {
+            if key=="get" {return vm.get(receiver,vm.text(a)?)?}
+            if key=="keys" {
+                let keys:Vec<Value>=[]
+                for k in vm.heap[i].keys {keys.push(.Num(std.num.parse_f64(k) ?? std.f64.NAN))}
+                return vm.alloc(Object {kind:"array",items:move keys})
+            }
         }
         if kind=="fetch" && key=="then" {
             return vm.alloc(Object {kind:"chain",items:[receiver.clone(),a.clone()]})

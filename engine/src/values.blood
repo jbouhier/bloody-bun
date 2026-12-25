@@ -2,7 +2,7 @@ namespace engine
 
 @derive(Eq)
 enum Value {
-    Undefined, Null, Bool { b: bool }, Num { n: f64 }, Text { s: str },
+    Units { data:Vec<u16> }, Undefined, Null, Bool { b: bool }, Num { n: f64 }, Text { s: str },
     Link { frame: u64, key: str }, Ref { index: u64 }, Native { name: str }
 }
 
@@ -21,6 +21,7 @@ struct Frame {
     parent: u64 = 0
     block: bool = false
     captured: bool = false
+    units: Map<str,Vec<u16>> = Map.new()
     vars: Map<str,Value> = Map.new()
     constants: Vec<str> = []
 }
@@ -61,6 +62,7 @@ fn truth(v: Value) -> bool {
         .Undefined | .Null => false
         .Bool(b) => b
         .Num(n) => n != 0.0 && !n.is_nan()
+        .Units(data) => !data.is_empty()
         .Text(s) => !s.is_empty()
         _ => true
     }
@@ -79,6 +81,10 @@ fn number(v: Value) -> f64 {
 fn Vm.render(vm: Vm, v: Value, json: bool, depth: u64) -> str fails { Fault } {
     if depth > 64 { fail Fault { message: "Nested or circular value" } }
     match v {
+        .Units(data) => {
+            let text=std.utf16.utf16_to_utf8_lossy(data)
+            if json {std.json.encode(text)} else {text.clone()}
+        }
         .Link { .. } => vm.render(vm.deref(v),json,depth+1)?
         .Undefined => if json { "null" } else { "undefined" }
         .Null => "null"
@@ -118,6 +124,17 @@ fn Vm.text(vm: Vm, v: Value) -> str fails { Fault } { vm.render(v,false,0)? }
 
 fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
     if v is .Null | .Undefined { fail Fault { message: "Cannot read property $key" } }
+    if v is .Native(name) && name=="Object" {return .Native("Object.$key")}
+    if v is .Native(name) && name=="String" {
+        if key=="fromCharCode" {return .Native("fromCharCode")}
+        if key=="prototype" {return vm.core.get_cloned("String.prototype") ?? .Undefined}
+    }
+    if v is .Units(data) {
+        if key=="length" {return .Num(data.len().to_f64())}
+        let j=std.num.parse_u64(key) ?? data.len()
+        if j<data.len() {return unit_value(data[j])}
+        return .Undefined
+    }
     if v is .Native(name) && (name=="test" || name=="it" || name=="describe") { return .Native("$name.$key") }
     if v is .Native(name) && name == "import" && key == "meta" { return .Native("import.meta") }
     if v is .Native(name) && name == "import.meta" && key == "main" { return .Bool(vm.program==0) }
@@ -132,10 +149,11 @@ fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
         return vm.deref(vm.heap[i].fields.get_cloned(key) ?? .Undefined)
     }
     if v is .Text(s) {
+        if key!="length" && (key.is_empty() || !digit(key.byte(0))) {return .Undefined}
         let units = std.sys.utf8_to_utf16_nul(s)
         if key == "length" { return .Num((units.len()-1).to_f64()) }
         let n = std.num.parse_u64(key) ?? units.len()
-        if n < units.len()-1 { return .Text(std.sys.utf16_slice_to_utf8(units[n..n+1]) ?? "�") }
+        if n < units.len()-1 { return unit_value(units[n]) }
     }
     .Undefined
 }
@@ -160,6 +178,13 @@ fn Vm.put(mut vm: Vm, v: Value, key: str, value: Value) fails { Fault } {
 }
 
 fn Vm.binary(vm: Vm, op: str, a: Value, b: Value) -> Value fails { Fault } {
+    if a is .Units(_) || b is .Units(_) {
+        let x=vm.units_of(a)?
+        let y=vm.units_of(b)?
+        if op=="+" { for c in y {x.push(c)}; return .Units(move x) }
+        if op=="===" || op=="==" {return .Bool(x==y)}
+        if op=="!==" || op=="!=" {return .Bool(x!=y)}
+    }
     if op == "+" && (a is .Text(_) | .Ref(_) || b is .Text(_) | .Ref(_)) {
         let x = vm.text(a)?
         x.push(vm.text(b)?)

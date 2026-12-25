@@ -59,7 +59,7 @@ fn run_tests(args: Vec<str>) -> u8 needs { Runtime }
     }
     if roots.is_empty() { roots.push(".") }
     for root in roots {
-        let path = std.path.normalize(root)
+        let path = source_path(root)
         if (std.sys.Fs.stat(path)?).kind is .Dir { collect_tests(path,mut files)? }
         else { files.push(path.clone()) }
     }

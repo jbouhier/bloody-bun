@@ -1,0 +1,99 @@
+namespace engine
+
+fn unit_value(unit:u16) -> Value {
+    if unit>=55296 && unit<=57343 {return .Units([unit])}
+    .Text(std.text.from_scalar(unit.to_u32()))
+}
+
+fn Vm.units_of(vm:Vm,v:Value) -> Vec<u16> fails {Fault} {
+    if v is .Units(data) {return data.clone()}
+    std.utf16.utf8_to_utf16(vm.text(v)?)
+}
+
+// JSON decoding replaces isolated surrogate escapes. JS preserves code units.
+fn quoted(word:str) -> Value fails {Fault} {
+    let units:Vec<u16>=[]
+    let i=1u64
+    let start=i
+    while i+1<word.len() {
+        if word.byte(i)!=92 {i+=1;continue}
+        if word.byte(i+1)!=117 {i+=2;continue}
+        if i+6>=word.len() {fail Fault {message:"Invalid Unicode escape"}}
+        let chunk=std.json.decode<str>("\"${word[start..i]}\"") ?? {fail Fault {message:"Invalid string"}}
+        for u in std.utf16.utf8_to_utf16(chunk) {units.push(u)}
+        let n=std.num.parse_u64_radix(word[i+2..i+6],16) ?? {fail Fault {message:"Invalid Unicode escape"}}
+        units.push(n.to_u16())
+        i+=6
+        start=i
+    }
+    let tail=std.json.decode<str>("\"${word[start..word.len()-1]}\"") ?? {fail Fault {message:"Invalid string"}}
+    for u in std.utf16.utf8_to_utf16(tail) {units.push(u)}
+    let text=std.utf16.utf16_to_utf8_strict(units) ?? {return .Units(move units)}
+    .Text(move text)
+}
+
+fn escape_units(data:Vec<u16>) -> Value {
+    let out:Vec<u16>=[]
+    for c in data {
+        let entity=match c {
+            38=>"&amp;",60=>"&lt;",62=>"&gt;",34=>"&quot;",39=>"&#x27;",_=>""
+        }
+        if entity.is_empty() {out.push(c)}
+        else {for b in std.bytes.of_str(entity) {out.push(b.to_u16())}}
+    }
+    .Units(move out)
+}
+
+fn Vm.string_arg(mut vm:Vm,tree:Vec<Node>,value:Value,path:bool) -> Value needs {Runtime} fails {Fault} {
+    if value is .Text(_) | .Units(_) {return value.clone()}
+    if value is .Ref(i) {
+        let kind=vm.heap[i].kind.clone()
+        if path && kind!="new String" {fail web_error("Expected string path")}
+        if kind=="Symbol" {fail web_error("Cannot convert symbol")}
+        let primitive=vm.option(value,"Symbol.toPrimitive")
+        if primitive is .Ref(_) {return vm.invoke(tree,primitive,[.Text("string")])?}
+        let convert=vm.option(value,"toString")
+        if convert is .Ref(_) {return vm.invoke(tree,convert,[])?}
+        if kind=="new String" {return vm.heap[i].items[0].clone()}
+    }
+    if path {fail web_error("Expected string path")}
+    .Text(vm.text(value)?)
+}
+
+fn Vm.unit_at(vm:Vm,name:str,index:u64,mode:str) -> Option<Value> {
+    let scope=vm.find(name) ?? {return .None}
+    if vm.frames[scope].units.get_view(name) is .Some(data) {
+        if mode=="length" {return .Some(.Num(data.len().to_f64()))}
+        if index>=data.len() {return .Some(if mode=="code" {Value.Num(std.f64.NAN)} else {Value.Undefined})}
+        if mode=="code" {return .Some(.Num(data[index].to_f64()))}
+        return .Some(unit_value(data[index]))
+    }
+    .None
+}
+
+// An unused += result can append to the owned buffer instead of copying
+// the entire prefix on every iteration.
+fn Vm.loop_body(mut vm:Vm,tree:Vec<Node>,id:u64) -> Value needs {Runtime} fails {Fault} {
+    if tree[id].op=="assign" && tree[id].text=="+=" {
+        let lhs=tree[id].kids[0]
+        if tree[lhs].op=="id" {
+            let name=tree[lhs].text.clone()
+            let scope=vm.find(name)?
+            if !vm.frames[scope].constants.contains(name) && vm.frames[scope].vars.get_view(name) is .Some(old) &&
+                old is .Text(_) | .Units(_) {
+                let rhs=vm.eval(tree,tree[id].kids[1])?
+                let suffix=vm.units_of(rhs)?
+                let previous=vm.frames[scope].vars.remove(name) ?? Value.Undefined
+                let units=match move previous {
+                    .Units(data)=>move data
+                    .Text(s)=>std.utf16.utf8_to_utf16(s)
+                    _=>fail Fault {message:"String binding changed during concatenation"}
+                }
+                for unit in suffix {units.push(unit)}
+                vm.frames[scope].vars.insert(name.clone(),.Units(move units))
+                return .Undefined
+            }
+        }
+    }
+    vm.eval(tree,id)?
+}

@@ -218,7 +218,13 @@ fn Parser.primary(mut p: Parser) -> u64 fails { Fault } {
                 continue
             }
             let _ = p.take("async")
-            let key = if p.peek().starts_with("\"") {
+            let key = if p.take("[") {
+                let obj=p.name()?
+                p.expect(".")?
+                let field=p.name()?
+                p.expect("]")?
+                "$obj.$field"
+            } else if p.peek().starts_with("\"") {
                 let s = std.json.decode<str>(p.peek()) ?? { fail Fault { message: "Invalid key" } }
                 p.pos += 1
                 s
@@ -239,11 +245,13 @@ fn Parser.primary(mut p: Parser) -> u64 fails { Fault } {
     }
     if word.starts_with("\"") {
         p.pos += 1
+        if word.contains("\\u") { return p.add(Node {op:"quoted",text:move word}) }
         let s = std.json.decode<str>(word) ?? { fail Fault { message: "Invalid string" } }
         return p.add(Node { op: "str", text: move s })
     }
     if digit(word.byte(0)) || word.starts_with(".") {
         p.pos += 1
+        let _ = p.take("n")
         return p.add(Node { op: "num", text: move word })
     }
     let name = p.name()?

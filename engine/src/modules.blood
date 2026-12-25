@@ -71,6 +71,13 @@ struct ModuleSource {
     source: str
 }
 
+// Keep module cache keys slash-separated on every host. Windows accepts
+// these paths at the filesystem boundary as well.
+fn source_path(path:str) -> str {
+    if std.os.target() is .Windows {return std.path.normalize(path.replace("\\","/"))}
+    std.path.normalize(path)
+}
+
 fn local_request(request: str) -> bool {
     request.starts_with("./") || request.starts_with("../") || request.starts_with("/")
 }
