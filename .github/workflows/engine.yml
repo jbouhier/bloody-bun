@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   engine:
+    name: ${{ matrix.target }}
     strategy:
       fail-fast: false
       matrix:
@@ -54,7 +55,7 @@ jobs:
         run: |
           import os, subprocess
           exe = "bbun.exe" if os.name == "nt" else "bbun"
-          for args in [["pkg", "fetch"], ["check", "engine"], ["test", "engine"], ["build", "engine.main", "-o", exe]]:
+          for args in [["pkg", "fetch"], ["check"], ["lint"], ["test"], ["build", "-o", exe]]:
               subprocess.run(["blood", *args], check=True)
       - name: Run all integration suites
         run: bun test ./tests

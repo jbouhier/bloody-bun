@@ -60,3 +60,51 @@ test "newlines, lexical blocks and captured bindings" {
         assert result_of("function f(){return\n42}f()")? == "undefined"
     }
 }
+
+test "promise executors settle once and timers can resume await" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("await new Promise(resolve=>{resolve(42);resolve(0)})")? == "42"
+        assert result_of("await new Promise(resolve=>setTimeout(resolve,1,42))")? == "42"
+        let _ = result_of("await new Promise(()=>{})") catch {
+            e => { assert e.message=="Unsettled promise"; return }
+        }
+        assert false
+    }
+}
+
+test "file writes create parents on request, truncate and append arbitrary bytes" {
+    provide { std.sys.MemFs } {
+        save_bytes("nested/out",[255,0,42],true,.Truncate)?
+        assert std.sys.Fs.read("nested/out")? == [255,0,42]
+        save_bytes("nested/out",[1],false,.Truncate)?
+        save_bytes("nested/out",[2],false,.Append)?
+        assert std.sys.Fs.read("nested/out")? == [1,2]
+    }
+}
+
+test "POSIX path components preserve extensions and dotted names" {
+    assert path_parts("/a/b.ts/") == ["/","/a","b.ts",".ts","b"]
+    assert path_parts(".env") == ["","",".env","",".env"]
+    assert path_parts("..") == ["","","..","",".."]
+    assert path_normalize("lib/../src/") == "src/"
+}
+
+test "test discovery filters helpers and dependency trees" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("src/node_modules/foo")?
+        std.sys.write_text("src/node_modules/foo/x.test.js","")?
+        std.sys.write_text("src/x.spec.tsx","")?
+        std.sys.write_text("src/helper.ts","")?
+        let files: Vec<str> = []
+        collect_tests("src",mut files)?
+        assert files == ["src/x.spec.tsx"]
+    }
+}
+
+test "package exports select import, require and exact subpaths" {
+    let manifest = r#"{"exports":{".":{"import":"./esm.js","require":"./cjs.js"},"./sub":"./child.js"}}"#
+    assert entry(manifest,".",true) == "./esm.js"
+    assert entry(manifest,".",false) == "./cjs.js"
+    assert entry(manifest,"./sub",true) == "./child.js"
+    assert entry(manifest,"./private",true) == ""
+}

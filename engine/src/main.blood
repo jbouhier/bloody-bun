@@ -118,9 +118,11 @@ pub fn run(args: Vec<str>) -> u8 needs { Runtime } {
     }
     if cmd == "--help" || cmd == "-h" {
         print_line("bbun [run] file.js|file.ts [args...] | -e code | -p expression")
+        print_line("bbun build entry [--outfile file | --outdir dir] | test [paths...] [-t pattern]")
+        print_line("bbun install | add [-D] packages... | update [packages...] | remove packages...")
         return 0
     }
-    if cmd == "-v" || cmd == "--version" { print_line("0.1.0-dev"); return 0 }
+    if cmd == "-v" || cmd == "--version" { print_line("0.7.0-dev"); return 0 }
     let print = cmd == "-p" || cmd == "--print"
     let inline_code = print || cmd == "-e" || cmd == "--eval"
     let i: u64 = if inline_code || cmd == "run" { 1 } else { 0 }

@@ -284,6 +284,7 @@ fn Vm.assertion(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,args:Vec<Value>) -> Value
     let b=arg_at(args,0)
     if flags>=2 {
         let .Ref(j)=a else { fail Fault {message:"Expected promise"} }
+        if vm.heap[j].kind=="pending" {vm.pump(tree,std.u64.MAX,j)?}
         if vm.heap[j].kind != (if flags>=4 { "rejected" } else { "promise" }) { fail Fault {message:"Unexpected promise outcome"} }
         a=vm.heap[j].items[0].clone()
     }
@@ -304,16 +305,18 @@ fn Vm.assertion(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,args:Vec<Value>) -> Value
         "toHaveProperty" => vm.property(a,args)?
         "toMatch" | "toThrow" => {
             let message=""
+            let error_kind="Error"
             let thrown=key=="toMatch" || flags>=4
             if thrown { message=vm.text(a)? }
             else {
                 let scope=vm.scope
                 let _ = vm.invoke(tree,a,[]) catch {
-                    Fault {message:msg,..} => { vm.scope=scope; thrown=true; message=msg.clone(); Value.Undefined }
+                    Fault {message:msg,kind} => { vm.scope=scope; thrown=true; error_kind=kind.clone(); message=msg.clone(); Value.Undefined }
                 }
             }
             if b is .Ref(j) && vm.heap[j].kind=="regex" { thrown && matches(vm.heap[j].keys[0],message)? }
             else if b is .Text(part) { thrown && message.contains(part) }
+            else if b is .Native(ctor) { thrown && (ctor=="Error" || error_kind==ctor) }
             else { thrown }
         }
         _ => fail Fault {message:"Unknown assertion $key"}

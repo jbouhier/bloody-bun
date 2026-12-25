@@ -12,6 +12,22 @@ fn Vm.leave(mut vm: Vm, saved: u64) {
 fn Vm.invoke(mut vm: Vm, tree: Vec<Node>, callee: Value, args: Vec<Value>) -> Value
     needs { Runtime } fails { Fault } {
     if callee is .Native(name) {
+        if name == "new Promise" {
+            let id = vm.heap.len()
+            let promise = vm.alloc(Object {kind:"pending"})
+            let resolve = vm.alloc(Object {kind:"resolve",code:id})
+            let reject = vm.alloc(Object {kind:"reject",code:id})
+            let _ = vm.invoke(tree,arg_at(args,0),[move resolve,move reject]) catch {
+                e => {
+                    if vm.heap[id].kind=="pending" {
+                        vm.heap[id].kind="rejected"
+                        vm.heap[id].items.push(.Text(e.message.clone()))
+                    }
+                    return promise
+                }
+            }
+            return promise
+        }
         if name == "require" || name == "import" {
             let .Text(request) = args.get_cloned(0) ?? Value.Undefined else { fail Fault { message: "Expected module name" } }
             return vm.load(request,name=="import")?
@@ -26,6 +42,15 @@ fn Vm.invoke(mut vm: Vm, tree: Vec<Node>, callee: Value, args: Vec<Value>) -> Va
         return vm.builtin(name,args)?
     }
     let .Ref(i) = callee else { fail Fault { message: "Value is not callable" } }
+    if vm.heap[i].kind=="resolve" || vm.heap[i].kind=="reject" {
+        let id=vm.heap[i].code
+        if vm.heap[id].kind=="pending" {
+            let kind=if vm.heap[i].kind=="resolve" {"promise"} else {"rejected"}
+            vm.heap[id].kind=move kind
+            vm.heap[id].items.push(arg_at(args,0).clone())
+        }
+        return .Undefined
+    }
     if vm.heap[i].kind=="table" {
         let rows = vm.heap[i].items.clone()
         let api = vm.heap[i].keys[0].clone()

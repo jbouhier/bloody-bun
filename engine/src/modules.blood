@@ -151,17 +151,24 @@ fn Vm.load(mut vm: Vm, request: str, importing: bool) -> Value needs { Runtime }
     if vm.core.get_cloned(key) is .Some(lib) { return lib.clone() }
     let file = resolve_source(request,vm.paths[vm.program],importing)?
     if vm.modules.get_cloned(file.path) is .Some(record) { return vm.get(record,"exports")? }
+    if file.path.ends_with(".json") {
+        let json=std.json.Value.parse(file.source) ?? {fail Fault {message:"Invalid JSON module"}}
+        let value=vm.json_value(json)?
+        let record=vm.alloc(Object {kind:"object"})
+        vm.put(record,"exports",value)?
+        vm.modules.insert(file.path.clone(),move record)
+        return value
+    }
+    // A syntax error must leave both the caller and the module cache intact.
+    let parser = new_parser(file.source)?
+    let root = parser.block("")?
     let parent = vm.program
     let scope = vm.scope
     let record = vm.module_frame(file.path)?
     vm.program = vm.paths.len()
     vm.paths.push(file.path.clone())
-    let json = file.path.ends_with(".json")
-    let source = if json { "(${file.source})" } else { file.source.clone() }
-    let parser = new_parser(source)?
-    let root = parser.block("")?
     vm.trees.push(parser.nodes.clone())
-    let value = vm.eval(parser.nodes,root) catch {
+    let _ = vm.eval(parser.nodes,root) catch {
         e => {
             vm.program = parent
             vm.scope = scope
@@ -171,7 +178,6 @@ fn Vm.load(mut vm: Vm, request: str, importing: bool) -> Value needs { Runtime }
     }
     vm.program = parent
     vm.scope = scope
-    if json { vm.put(record,"exports",value)? }
     vm.get(record,"exports")?
 }
 

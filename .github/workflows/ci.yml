@@ -31,9 +31,6 @@ jobs:
           echo '1ea6e84a721766502bac2cdcb22c96eb5157e161f321ef13d95f656d68ffc6cd  install.sh' | shasum -a 256 -c -
           sh install.sh --version 0.0.22
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - name: Install parser sources
-        working-directory: native
-        run: bun install --ignore-scripts --frozen-lockfile
       - name: Build and test
         run: |
           blood pkg fetch
@@ -41,7 +38,7 @@ jobs:
           blood check
           blood lint
           bash tools/build.sh
-          bun test bench/cli.test.ts bench/packages.test.ts bench/web.test.ts bench/build.test.ts
+          bun test ./tests
           ./bbun test bench/fixtures/check.cjs
           bash -n site/public/install
           bun bench/report.ts --check
@@ -62,9 +59,7 @@ jobs:
           cp "$HOME/.blood/default/LICENSE" BLOOD-LICENSE
           cp "$HOME/.blood/default/THIRD-PARTY-NOTICES.md" .
           cp "$HOME/.blood/default/UNICODE-LICENSE.txt" .
-          cp native/node_modules/tree-sitter/LICENSE TREE-SITTER-LICENSE
-          cp native/node_modules/tree-sitter-typescript/LICENSE TYPESCRIPT-GRAMMAR-LICENSE
-          COPYFILE_DISABLE=1 tar -czf bbun-macos-arm64.tar.gz bbun README.md docs bench/fixtures skills/bbun TREE-SITTER-LICENSE TYPESCRIPT-GRAMMAR-LICENSE BLOOD-LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt
+          COPYFILE_DISABLE=1 tar -czf bbun-macos-arm64.tar.gz bbun README.md docs bench/fixtures skills/bbun BLOOD-LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt
           shasum -a 256 bbun-macos-arm64.tar.gz > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v')
@@ -89,7 +84,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "bloody-bun $GITHUB_REF_NAME" --notes "bbun is an experimental JavaScript and TypeScript CLI for macOS on Apple Silicon. Ad hoc signed build. See the compatibility table in docs/runtime.md." bbun-macos-arm64.tar.gz SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "bloody-bun $GITHUB_REF_NAME" --notes "bbun is an experimental JavaScript and TypeScript CLI for macOS on Apple Silicon. See the compatibility table in docs/runtime.md." bbun-macos-arm64.tar.gz SHA256SUMS.txt
 
   pages:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

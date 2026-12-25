@@ -38,6 +38,10 @@ fn Vm.schedule(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtime
 
 fn Vm.await_value(mut vm: Vm, tree: Vec<Node>, value: Value) -> Value needs { Runtime } fails { Fault } {
     if value is .Ref(i) {
+        if vm.heap[i].kind=="pending" {
+            vm.pump(tree,std.u64.MAX,i)?
+            if vm.heap[i].kind=="pending" {fail Fault {message:"Unsettled promise"}}
+        }
         if vm.heap[i].kind=="chain" {
             let base=vm.heap[i].items[0].clone()
             let cb=vm.heap[i].items[1].clone()
@@ -68,7 +72,12 @@ fn Vm.drain(mut vm: Vm, tree: Vec<Node>) needs { Runtime } fails { Fault } {
 }
 
 fn Vm.run_until(mut vm: Vm, tree: Vec<Node>, deadline: u64) needs { Runtime } fails { Fault } {
+    vm.pump(tree,deadline,std.u64.MAX)?
+}
+
+fn Vm.pump(mut vm: Vm, tree: Vec<Node>, deadline: u64, pending: u64) needs { Runtime } fails { Fault } {
     loop {
+        if pending!=std.u64.MAX && vm.heap[pending].kind!="pending" {break}
         let next = vm.timers.len()
         let due = deadline
         let live = deadline != std.u64.MAX

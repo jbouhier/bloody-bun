@@ -1,5 +1,6 @@
 Package {
     name: "engine"
+    version: "0.7.0-dev"
     src: "engine/src"
     entry: "engine.main"
     deps: [

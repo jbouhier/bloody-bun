@@ -59,7 +59,7 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     vm.put(proc,"env",env)?
     vm.put(proc,"cwd",.Native("cwd"))?
     for key in ["file","write","sleep"] { vm.put(bun,key,.Native(key.clone()))? }
-    for name in ["new Uint8Array","new ArrayBuffer","new DataView","TypeError","new TypeError","new Error","new RangeError"] {
+    for name in ["new Promise","new Uint8Array","new ArrayBuffer","new DataView","TypeError","new TypeError","new Error","new RangeError"] {
         vm.global(name,.Native(name.clone()))
     }
     let fs = vm.alloc(Object { kind:"object" })
