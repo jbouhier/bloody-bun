@@ -357,3 +357,31 @@ test("Node file writes respect append and exclusive flags and reject invalid dat
     expect(p.stdout.toString()).toBe("🙂! ok\n🙂! ok false\n0,128,255\n0\n");
   }finally{rmSync(dir,{recursive:true,force:true})}
 });
+
+test("HTML escaping matches a scalar reference for every UTF-16 unit and SIMD boundary",()=>{
+  const p=run("-e",`
+    const entities=new Map([[38,"&amp;"],[60,"&lt;"],[62,"&gt;"],[34,"&quot;"],[39,"&#x27;"]]);
+    function check(x){
+      let expected="";
+      for(let i=0;i<x.length;i++)expected+=entities.get(x.charCodeAt(i))??x[i];
+      if(Bun.escapeHTML(x)!==expected)throw Error("escape mismatch at length "+x.length);
+    }
+    let all="";
+    for(let c=0;c<65536;c++)all+=String.fromCharCode(c);
+    check(all);
+    check(all.slice(128));
+    for(let i=0;i<=129;i++){
+      const prefix="x".repeat(i);
+      check(prefix);
+      for(const c of entities.keys()){
+        const ch=String.fromCharCode(c);
+        check(prefix+ch);
+        check(prefix+ch+"東".repeat(129-i));
+        check(ch.repeat(i));
+      }
+    }
+    console.log("ok");
+  `);
+  expect(p.stderr.toString()).toBe("");
+  expect(p.stdout.toString()).toBe("ok\n");
+});

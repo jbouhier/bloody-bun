@@ -1,0 +1,57 @@
+namespace bbun
+
+fn append_entity(mut out: Vec<u16>, entity: str) {
+    for i in 0..entity.len() {
+        out.push(entity.byte(i).to_u16())
+    }
+}
+
+// Preserve UTF-16 code units, including isolated surrogates.
+fn escape_html(input: [u16]) -> Vec<u16> {
+    let out = Vec.with_capacity<u16>(input.len())
+    for c in input {
+        match c {
+            38 => append_entity(mut out,"&amp;")
+            60 => append_entity(mut out,"&lt;")
+            62 => append_entity(mut out,"&gt;")
+            34 => append_entity(mut out,"&quot;")
+            39 => append_entity(mut out,"&#x27;")
+            _ => out.push(c)
+        }
+    }
+    out
+}
+
+@inline
+fn entity_lanes(v: simd<u16,16>) -> simd<bool,16> {
+    (v==std.simd.u16x16.splat(38)) | (v==std.simd.u16x16.splat(60)) |
+        (v==std.simd.u16x16.splat(62)) | (v==std.simd.u16x16.splat(34)) |
+        (v==std.simd.u16x16.splat(39))
+}
+
+fn needs_escape(input: [u16]) -> bool {
+    let i=0u64
+    while i+16<=input.len() {
+        if entity_lanes(std.simd.u16x16.load_slice(input,i)).any() { return true }
+        i+=16
+    }
+    while i<input.len() {
+        let c=input[i]
+        if c==38 || c==60 || c==62 || c==34 || c==39 { return true }
+        i+=1
+    }
+    false
+}
+
+@export("bb_escape") pub fn escape(input: [u16]) -> u64 {
+    provide { Engine } {
+        // Zero asks the adapter to return the original JS string.
+        if !needs_escape(input) { return 0 }
+        Engine.string(escape_html(input))
+    }
+}
+
+test "HTML entities and surrogate pair" {
+    assert escape_html([38, 60, 62, 34, 39]) == [38,97,109,112,59,38,108,116,59,38,103,116,59,38,113,117,111,116,59,38,35,120,50,55,59]
+    assert escape_html([55357, 56832]) == [55357, 56832]
+}
