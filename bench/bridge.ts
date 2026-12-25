@@ -12,7 +12,7 @@ const fixtures=output?[all[1],...boundaryFixtures.filter(f=>f.chunk!==f.escaped)
 const dir=mkdtempSync(join(tmpdir(),"bbun-bridge-"));
 try {
   for(const path of ["native","src","tools","package.blood","package.lock"])cpSync(path,join(dir,path),{recursive:true});
-  const file=join(dir,"src/jsc.c");
+  const file=join(dir,"native/src/jsc.c");
   const source=await Bun.file(file).text();
   const probes=`
 extern uint64_t bb_scan_probe(const JSChar *,size_t);
@@ -128,7 +128,7 @@ CALLBACK(chars_probe) {
     const b=a.toSorted((x,y)=>x-y);return ((b[49]+b[50])/2).toFixed(1)
   }));
   const version=Bun.spawnSync([join(dir,"bbun"),"--version"]).stdout.toString().trim();
-  await Bun.write(process.argv[2]??"bench/stages.json",JSON.stringify({
+  await Bun.write(process.argv[2]??"bench/results/stages.json",JSON.stringify({
     date:new Date().toISOString(),cpu:cpus()[0].model,version,runs,warmups,minimumAdapterIterations:512,unit:"ns per call",stages,results
   },null,2)+"\n");
 } finally {rmSync(dir,{recursive:true,force:true})}

@@ -1,4 +1,4 @@
-import {launch} from './browser.mjs'
+import {launch} from '../browser.mjs'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 const browser=await launch()
@@ -24,7 +24,7 @@ try{
  await page.setViewportSize({width:360,height:760})
  let index=0
  for(const file of ['results','packages','bundles','modules','escape-isolated']){
-   const data=JSON.parse(readFileSync(new URL('public/'+file+'.json',import.meta.url)))
+   const data=JSON.parse(readFileSync(new URL('../public/'+file+'.json',import.meta.url)))
    for(const row of data.results){
      await menu.selectOption({index:index++})
      await go.click()

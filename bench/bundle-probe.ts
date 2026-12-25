@@ -12,6 +12,9 @@ for(const revision of ["v0.6.5","working-tree"]){
     for(const path of ["native","src","tools","package.blood","package.lock"])
       cpSync(path,join(dir,path),{recursive:true});
     if(revision!=="working-tree"){
+      // The tagged manifest still looks for these adapters under src/.
+      for(const file of ["jsc.c","fetch.c","server.c"])
+        cpSync(join(dir,"native/src",file),join(dir,"src",file));
       for(const path of ["src/main.blood","src/modules.blood","src/bundle.blood","src/loader.blood","src/packages.blood","package.blood"]){
         const old=Bun.spawnSync(["git","show",revision+":"+path]);
         assert.equal(old.exitCode,0);
@@ -41,4 +44,4 @@ for(const revision of ["v0.6.5","working-tree"]){
   } finally {rmSync(dir,{recursive:true,force:true})}
 }
 console.table(results);
-await Bun.write("bench/bundle-probe.json",JSON.stringify(results,null,2)+"\n");
+await Bun.write("bench/results/bundle-probe.json",JSON.stringify(results,null,2)+"\n");

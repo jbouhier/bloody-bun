@@ -1,4 +1,4 @@
-import './blood.css'
+import '../styles/blood.css'
 import './pool'
 const range=(low:number,high:number)=>low+Math.random()*(high-low)
 const reds=['#920018','#c7001c','#e60821','#ad0017','#ed1230']

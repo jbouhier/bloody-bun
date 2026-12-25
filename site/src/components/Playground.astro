@@ -37,7 +37,7 @@ const base=import.meta.env.BASE_URL
 <script>
  const panel=document.getElementById('playground')!
  const shared=()=>new URLSearchParams(location.hash.slice(1)).has('source')
- const load=()=>import('./play')
+ const load=()=>import('../scripts/play')
  if(!panel.classList.contains('embedded')||shared())void load()
  else{
    const observer=new IntersectionObserver(([entry])=>{

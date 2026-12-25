@@ -1,7 +1,7 @@
 ---
 import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
-import '../base.css'
+import '../styles/base.css'
 import {repo,groups,wins,maxima,comparisons,profiles,html,packages,data} from '../benchmarks'
 const base=import.meta.env.BASE_URL
 ---
@@ -15,7 +15,7 @@ const base=import.meta.env.BASE_URL
 </head>
 <body>
 <script>
-import '../blood'
+import '../scripts/blood'
 </script>
 <header><a href={base} class="logo"><img src={base+'buns/6.svg'} alt=""/>BLOODY BUN</a><a href={base+'#bench'}>Back to overview</a></header>
 <main>

@@ -43,7 +43,7 @@ In an existing project, use `bbun install` to install dependencies and `bbun tes
 
 Bloody Bun is an experimental port of [Bun](https://github.com/oven-sh/bun) to [Blood](https://blood-lang.org/). It strips TypeScript types without checking them. Node.js support is partial, and package lifecycle scripts are disabled.
 
-[Runtime coverage](docs/runtime.md) · [Agent skill](skills/bbun/SKILL.md) · [Website](https://jbouhier.github.io/bloody-bun/) · [Media kit](#media-kit)
+[Repository layout](docs/development.md#repository-layout) · [Runtime coverage](docs/runtime.md) · [Agent skill](skills/bbun/SKILL.md) · [Website](https://jbouhier.github.io/bloody-bun/) · [Media kit](#media-kit)
 
 <details>
 <summary><strong>Benchmark tables and runtime internals</strong></summary>
@@ -144,7 +144,7 @@ blood test
 blood check
 blood lint
 bash tools/build.sh
-bun test bench/cli.test.ts bench/packages.test.ts bench/web.test.ts bench/build.test.ts
+bun test ./tests
 cd site
 bun install --frozen-lockfile
 bun run dev

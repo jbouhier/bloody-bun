@@ -41,7 +41,7 @@ jobs:
           blood check
           blood lint
           bash tools/build.sh
-          bun test bench/cli.test.ts bench/packages.test.ts bench/web.test.ts bench/build.test.ts
+          bun test ./tests
           ./bbun test bench/fixtures/check.cjs
           bash -n site/public/install
           bun bench/report.ts --check
@@ -50,7 +50,7 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun run build --base /bloody-bun/
-          node verify-pages.mjs
+          node tests/verify-pages.mjs
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:

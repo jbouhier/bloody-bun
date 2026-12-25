@@ -15,13 +15,13 @@ test("status and diagnostics",()=>{
   expect(run("-e","Bun.sleepSync(-1)").exitCode).toBe(1);
 });
 test("file execution",()=>{
-  for(const prefix of [[],["run"]]) expect(run(...prefix,"bench/example.js","hello").stdout.toString()).toBe("hello\n");
+  for(const prefix of [[],["run"]]) expect(run(...prefix,"bench/fixtures/example.js","hello").stdout.toString()).toBe("hello\n");
 });
 test("CommonJS, files and test command",()=>{
   const p=run("test","bench/fixtures/check.cjs");
   expect(p.exitCode).toBe(0);
   expect(p.stdout.toString()).toContain("pass read JSON");
-  expect(run("test","bench/example.js").exitCode).toBe(1);
+  expect(run("test","bench/fixtures/example.js").exitCode).toBe(1);
 });
 test("ES modules preserve live bindings through re-exports",()=>{
   const result=run("bench/fixtures/esm.mjs");

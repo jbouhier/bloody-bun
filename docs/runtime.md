@@ -59,7 +59,7 @@ Import `test`, `it`, `describe`, `expect`, `beforeAll`, `beforeEach`, `afterEach
 
 Run `bbun bench/fixtures/server.ts` and request the printed URL from another process. The fixture serves one JSON response and stops. Use `port: 0` for a free port or omit the port for 3000. Only IPv4 loopback is available. `server.url` is a string. `server.stop()` closes the listener and lets active handlers reply. `server.stop(true)` closes active sockets immediately.
 
-The [Blood parser and serializer](../src/server.blood) handle one HTTP/1.x request per connection. The [socket adapter](../src/server.c) shares the timer and fetch loop. The server allows 64 simultaneous clients, a 30-second connection lifetime, 1 MiB UTF-8 request bodies and 16 MiB serialized responses. Chunked requests, TLS listeners, WebSockets, streaming and keep-alive remain open. Use it for local development.
+The [Blood parser and serializer](../src/server.blood) handle one HTTP/1.x request per connection. The [socket adapter](../native/src/server.c) shares the timer and fetch loop. The server allows 64 simultaneous clients, a 30-second connection lifetime, 1 MiB UTF-8 request bodies and 16 MiB serialized responses. Chunked requests, TLS listeners, WebSockets, streaming and keep-alive remain open. Use it for local development.
 
 ## Boundaries
 
@@ -102,8 +102,8 @@ Archives must use SHA-512, originate from the configured registry and contain or
 - [Install graph](../src/install.blood), [version selection](../src/npm.blood) and [native archive handling](../src/registry.c) use the Blood semver and HTTP libraries, macOS libcurl, CommonCrypto and libarchive.
 - [Package resolver](../src/packages.blood) reads package.json through Blood’s JSON cursor. It loads dependencies already present on disk.
 - [Blood loader](../src/loader.blood) resolves local paths and reads files through std.sys.Fs. Tests use an in-memory file system.
-- [Native bridge](../src/jsc.c) calls Apple's JavaScriptCore C API and connects callbacks, output and clocks. One global context runs per invocation. The bridge assumes one invocation per process.
-- [Integration tests](../bench/cli.test.ts) execute the compiled binary. [Example tests](../bench/fixtures/check.cjs) run inside bbun.
+- [Native bridge](../native/src/jsc.c) calls Apple's JavaScriptCore C API and connects callbacks, output and clocks. One global context runs per invocation. The bridge assumes one invocation per process.
+- [Integration tests](../tests/cli.test.ts) execute the compiled binary. [Example tests](../bench/fixtures/check.cjs) run inside bbun.
 
 ## References
 

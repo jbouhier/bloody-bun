@@ -52,13 +52,13 @@ Both CLIs use their default write settings. bbun buffers the lockfile and owners
 ## Media and browser checks
 
 Run `bun run media` in `site/` before rebuilding the site.
-The [media script](../site/media.blood) uses the [mascot](bloody-bun/stills/05.png),
+The [media script](../site/media.blood) uses the [mascot](assets/mascot/stills/05.png),
 PCM samples and benchmark results to generate the logo, banner, social cards,
 sound effect, trailer and README preview GIF.
 Node and Playwright rasterize Blood's SVGs in Brave on macOS. Set `CHROME_PATH`
 for another Chromium executable. FFmpeg with libx264 encodes the video and GIF.
 
-With the preview running at http://127.0.0.1:4321, run `node verify.mjs` inside site to check both viewport sizes, chart controls, script disclosure and playback.
+With the preview running at http://127.0.0.1:4321, run `node tests/verify.mjs` inside site to check both viewport sizes, chart controls, script disclosure and playback.
 
 ## Single-file builds
 
@@ -131,4 +131,4 @@ non-ASCII characters whose low bytes equal HTML metacharacters.
 
 The long-input control uses `bun bench/escape.ts /path/to/v0.6.6/bbun --plain`.
 It repeats both long plain fixtures in fresh processes, first with 24
-calls per batch and then with 256. The results go to `bench/escape-plain.json`.
+calls per batch and then with 256. The results go to `bench/results/escape-plain.json`.

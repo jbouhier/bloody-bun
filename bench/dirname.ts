@@ -74,7 +74,7 @@ for(const name of graphs){
     }))
   }finally{rmSync(root,{recursive:true,force:true})}
 }
-await Bun.write(process.argv[3]??"bench/dirname.json",JSON.stringify({
+await Bun.write(process.argv[3]??"bench/results/dirname.json",JSON.stringify({
   date:new Date().toISOString(),cpu:cpus()[0].model,versions,runs,warmups,iterations,unit:"ns per call",
   order:["Bun","bbun baseline","bbun candidate"],results,graphUnit:"ms per process",graphResults
 },null,2)+"\n")

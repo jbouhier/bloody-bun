@@ -16,7 +16,7 @@ for(const revision of ["v0.6.3","working-tree"]){
       assert.equal(old.exitCode,0);
       await Bun.write(join(dir,"src/main.blood"),old.stdout);
     }
-    const file=join(dir,"src/jsc.c");
+    const file=join(dir,"native/src/jsc.c");
     const source=await Bun.file(file).text();
     const anchor="JSValueRef result = JSValueMakeFromJSONString(ctx, json);";
     assert.ok(source.includes(anchor));
@@ -45,4 +45,4 @@ for(const revision of ["v0.6.3","working-tree"]){
   } finally {rmSync(dir,{recursive:true,force:true})}
 }
 console.table(results);
-await Bun.write("bench/module-probe.json",JSON.stringify(results,null,2)+"\n");
+await Bun.write("bench/results/module-probe.json",JSON.stringify(results,null,2)+"\n");

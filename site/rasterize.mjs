@@ -12,7 +12,7 @@ try {
     body{margin:0}
     svg{display:block}
   </style><main></main>`)
-  const logo = 'data:image/png;base64,' + encoded('../docs/bloody-bun/stills/05.png')
+  const logo = 'data:image/png;base64,' + encoded('../docs/assets/mascot/stills/05.png')
   for (const name of readdirSync(dir).filter(f => f.endsWith('.svg'))) {
     const svg = readFileSync(dir+'/'+name, 'utf8')
     const size = await page.evaluate(async markup => {

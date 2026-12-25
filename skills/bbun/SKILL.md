@@ -51,4 +51,4 @@ Run trusted code only. The runtime has filesystem access. TypeScript uses type e
 
 ## Change the runtime
 
-In the bloody-bun checkout, read [runtime coverage](https://github.com/jbouhier/bloody-bun/blob/main/docs/runtime.md) and the Blood skill from anomalyco/blood. Run `(cd native && bun install --ignore-scripts --frozen-lockfile)` and `blood pkg fetch`. Use Blood 0.0.22. Run `blood test` during development, then `blood check`, `blood lint` and `bash tools/build.sh`. Run `bun test bench/cli.test.ts bench/packages.test.ts bench/web.test.ts bench/build.test.ts` against the build. The package tests use an ephemeral loopback registry.
+In the bloody-bun checkout, read [runtime coverage](https://github.com/jbouhier/bloody-bun/blob/main/docs/runtime.md) and the Blood skill from anomalyco/blood. Run `(cd native && bun install --ignore-scripts --frozen-lockfile)` and `blood pkg fetch`. Use Blood 0.0.22. Run `blood test` during development, then `blood check`, `blood lint` and `bash tools/build.sh`. Run `bun test ./tests` against the build. The package tests use an ephemeral loopback registry.

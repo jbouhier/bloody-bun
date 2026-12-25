@@ -4,7 +4,7 @@ On Apple M3 Pro, bbun 0.6.2 lost every one of the 100 pairs on each of
 these five inputs. All 13 process-level cases still had lower median, mean
 and p95 times than Bun. The two harnesses time different work.
 See the [original comparison](https://github.com/jbouhier/bloody-bun/blob/861779c/site/public/escape.json)
-and [instrumented samples](../bench/stages.json).
+and [instrumented samples](../bench/results/stages.json).
 
 ## Where the time goes
 
@@ -48,7 +48,7 @@ native code.
 
 [Bun binding and scalar paths](https://github.com/oven-sh/bun/blob/bun-v1.5.0/src/jsc/bindings/escapeHTML.cpp)
 · [Bun SIMD kernels](https://github.com/oven-sh/bun/blob/bun-v1.5.0/src/jsc/bindings/highway_strings.cpp)
-· [bbun adapter](../src/jsc.c) · [Blood scanner](../src/html.blood)
+· [bbun adapter](../native/src/jsc.c) · [Blood scanner](../src/html.blood)
 
 ## Reproduction
 
@@ -121,7 +121,7 @@ output size.
 
 Run `bun bench/escape.ts /path/to/v0.6.2/bbun --warmup` with 0.6.3 built
 locally. Each input gets its own process. Every batch contains 3,000 calls.
-These [100 trials per setting](../bench/markup-warmup.json) keep the timed
+These [100 trials per setting](../bench/results/markup-warmup.json) keep the timed
 batch fixed and vary only the number of warm batches inside the process.
 
 | Warm calls | Bun 1.5 | bbun 0.6.2 | bbun 0.6.3 |
@@ -161,7 +161,7 @@ The two 15-unit wide fixtures improved in every pair against 0.6.6.
 A match in the final position of a 31-unit string measured 0.1% slower
 on the unchanged native path. Bun led on all 14 diagnostic medians.
 
-A [32-unit prototype](../bench/escape-trial32.json) lowered the 31-unit plain
+A [32-unit prototype](../bench/results/escape-trial32.json) lowered the 31-unit plain
 ASCII median from 107.4 to 51.2 ns. It raised the 31-unit final-match
 median from 204.7 to 242.7 ns because the binding and native scanner
 both traversed the prefix. We retained 16. To reproduce the prototype,
@@ -171,7 +171,7 @@ change the short guard in src/main.blood to 32, rebuild, then run the
 The first version combined the length and intrinsic checks into a single
 branch. Its 24-call UTF-16 plain batch took 6.38 µs versus 6.08 µs in 0.6.6.
 Separating the length check keeps the native path independent of the
-short scanner. In a [separate control](../bench/escape-plain.json), 24 calls
+short scanner. In a [separate control](../bench/results/escape-plain.json), 24 calls
 per batch measured 5.75 versus 6.17 µs per call. With 256 calls the same
 versions measured 5.08 versus 5.01 µs, a 1.4% increase. The change in
 direction with batch length rules out claiming a general speedup for long
@@ -218,9 +218,9 @@ slowdowns and kept inline entity stores.
 ## Returning a JS string in 0.6.8
 
 How much time could a faster Blood writer recover? Run
-`bun bench/bridge.ts bench/output-068.json --output` on the 0.6.8 sources.
+`bun bench/bridge.ts bench/results/output-068.json --output` on the 0.6.8 sources.
 Each fixture has 100 fresh processes after five discarded trials. Within
-a process the eight probe stages rotate order. [Raw samples](../bench/output-068.json).
+a process the eight probe stages rotate order. [Raw samples](../bench/results/output-068.json).
 
 Median ns per call. Each column runs from the JS caller through the named
 operation and back. The first three columns return the original input.
@@ -249,7 +249,7 @@ a character or entity per unit. The other slices clean spans between matches.
 Both receive strings directly and skip coercion. Each row has 100 paired
 trials with four fresh processes per trial, rotating execution order.
 Each process checks exact output, warms one batch, then times another
-with a length and character read. [Raw samples](../bench/short-writer.json).
+with a length and character read. [Raw samples](../bench/results/short-writer.json).
 
 | Input, ns per call | Bun 1.5 | bbun | JS per unit | JS spans |
 |---|---:|---:|---:|---:|
@@ -268,14 +268,14 @@ within each harness. The effect of the call site deserves its own control.
 
 ## Short markup call sites
 
-In a separate checkout at c35ef48, apply the [experimental patch](../bench/markup-descriptors.patch)
+In a separate checkout at c35ef48, apply the [experimental patch](../bench/patches/markup-descriptors.patch)
 with `git apply --unidiff-zero /path/to/markup-descriptors.patch`. Build
 with `bash tools/build.sh` and run the [runner](../bench/markup-call.ts)
 from that checkout using `bun /path/to/markup-call.ts /path/to/v0.6.8/bbun`.
 Both binaries report 0.6.8. The baseline is the release. The candidate
 matches Bun's namespace and escapeHTML descriptors and checks the length
 of string inputs before entering the coercion path. Times are ns per call.
-[Raw samples and exact scripts](../bench/markup-call.json).
+[Raw samples and exact scripts](../bench/results/markup-call.json).
 
 Each of 100 trials rotates the ten callers. For each caller, rotate the
 three executables through all six orders. Start a fresh process, verify
@@ -370,7 +370,7 @@ dense Latin-1 by 8.2% in the isolated suite and was discarded.
 Both bbun builds identify as 0.6.9. Compare the tagged release at 55aae86
 with source at 82e91f2. With the new binary built locally and the runner
 from this checkout, use `bun bench/escape.ts /path/to/release/bbun --filter`.
-The [20 diagnostics](../bench/escape-filter.json) use 16,384 copies of
+The [20 diagnostics](../bench/results/escape-filter.json) use 16,384 copies of
 ASCII a or wide 東 with selected units replaced by a digit or equals sign.
 None requires escaping. Each cell is a median in ns per call over 100
 paired trials, one fresh process per binary and fixture, 96 warm calls
@@ -392,10 +392,10 @@ by 39.3% to 40.7% on ASCII and 49.0% to 51.8% on wide strings. Bun still
 leads every ASCII case and both wide inputs with repeated digits. Clean
 controls rose 1.5% on ASCII and 1.0% on wide text.
 
-Keep these diagnostics separate from the [eight isolated controls](../bench/escape-filter-control.json).
+Keep these diagnostics separate from the [eight isolated controls](../bench/results/escape-filter-control.json).
 The latter still show two bbun wins against Bun. Sparse and dense Latin-1
 rose 0.6% and 0.9% against the release. The other six medians fell by
-0.2% to 1.6%. In the [long plain control](../bench/escape-filter-plain.json)
+0.2% to 1.6%. In the [long plain control](../bench/results/escape-filter-plain.json)
 Latin-1 moved from +0.8% at 24 calls to −0.5% at 256 calls. These small
 shifts do not establish a consistent gain on clean strings.
 
@@ -418,10 +418,10 @@ sparse Latin-1 time in two runs. The writer keeps the old wide comparisons.
 
 Build e422def and 8707afc separately with Blood 0.0.22. Both identify as
 0.6.9. With the candidate in the current directory run
-`bun bench/escape.ts /path/to/baseline --filter bench/escape-packed.json`
+`bun bench/escape.ts /path/to/baseline --filter bench/results/escape-packed.json`
 and `bun bench/escape.ts /path/to/baseline /tmp/control`. See the
-[20 diagnostics](../bench/escape-packed.json) and
-[eight isolated controls](../bench/escape-packed-control.json).
+[20 diagnostics](../bench/results/escape-packed.json) and
+[eight isolated controls](../bench/results/escape-packed-control.json).
 Medians in ns per call over 100 paired trials on Apple M3 Pro.
 Wins count pairs faster than e422def.
 

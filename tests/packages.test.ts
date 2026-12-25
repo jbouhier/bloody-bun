@@ -2,7 +2,7 @@ import {test,expect} from "bun:test";
 import {mkdtempSync,rmSync,readFileSync,statSync,existsSync,writeFileSync,mkdirSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
-import {registry,invoke} from "./registry";
+import {registry,invoke} from "../bench/registry";
 
 test("locked installs, update, scoped dev deps, conflict nesting and rollback",async()=>{
   const r=registry(),cwd=mkdtempSync(join(tmpdir(),"bbun-ci-"));
