@@ -186,7 +186,7 @@ fn Parser.primary(mut p: Parser) -> u64 fails { Fault } {
         }
         return p.add(Node {op:"regex",text:move pattern})
     }
-    if p.take("async") { return p.primary()? }
+    if p.take("async") { if p.peek()=="async" {fail Fault {message:"Duplicate async"}}; return p.primary()? }
     if p.take("new") {
         let name = p.name()?
         return p.add(Node { op: "id", text: "new $name" })
@@ -251,7 +251,7 @@ fn Parser.primary(mut p: Parser) -> u64 fails { Fault } {
     }
     if digit(word.byte(0)) || word.starts_with(".") {
         p.pos += 1
-        let _ = p.take("n")
+        if p.tokens[p.pos].offset==p.tokens[p.pos-1].offset+word.len() { let _ = p.take("n") }
         return p.add(Node { op: "num", text: move word })
     }
     let name = p.name()?
@@ -443,6 +443,7 @@ fn Parser.skip_type(mut p: Parser, interface_decl: bool) fails { Fault } {
             if level == 0 && interface_decl { break }
         } else { p.pos += 1 }
     }
+    if level!=0 { fail Fault {message:"Unclosed type declaration"} }
 }
 
 fn Parser.imports(mut p: Parser, reexport: bool) -> u64 fails { Fault } {

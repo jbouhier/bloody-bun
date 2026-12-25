@@ -197,6 +197,7 @@ fn cleanup_install() needs { std.sys.Fs } {
 }
 
 // A failed restoration is distinct from an ordinary publish failure.
+@derive(Copy)
 struct Recovery {}
 fn move_entry(from:str,to:str,swap:bool) -> bool needs {std.sys.Fs} fails {Recovery} {
     if !swap {
