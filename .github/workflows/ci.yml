@@ -64,7 +64,7 @@ jobs:
           cp "$HOME/.blood/default/UNICODE-LICENSE.txt" .
           cp native/node_modules/tree-sitter/LICENSE TREE-SITTER-LICENSE
           cp native/node_modules/tree-sitter-typescript/LICENSE TYPESCRIPT-GRAMMAR-LICENSE
-          COPYFILE_DISABLE=1 tar -czf bbun-macos-arm64.tar.gz bbun README.md docs bench/fixtures skills/bbun TREE-SITTER-LICENSE TYPESCRIPT-GRAMMAR-LICENSE BLOOD-LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt
+          COPYFILE_DISABLE=1 tar -czf bbun-macos-arm64.tar.gz bbun README.md docs engine/README.md bench/fixtures skills/bbun TREE-SITTER-LICENSE TYPESCRIPT-GRAMMAR-LICENSE BLOOD-LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt
           shasum -a 256 bbun-macos-arm64.tar.gz > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v')

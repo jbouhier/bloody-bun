@@ -17,7 +17,7 @@ const base=import.meta.env.BASE_URL
 <script>
 import '../blood'
 </script>
-<header><a href={base} class="logo"><img src={base+'buns/6.svg'} alt=""/>BLOODY BUN</a><a href={base+'#bench'}>Back to overview</a></header>
+<header><a href={base} class="logo"><img src={base+'buns/6.svg'} alt=""/>BLOODY BUN</a><nav><a href={base+'docs/'}>docs</a><a href={base+'results/methodology/'}>methodology</a></nav></header>
 <main>
 <h1>Benchmark results</h1>
 {groups.map((rows,g)=><section class="compare" id={g?'package-bench':'bench'}>
@@ -53,7 +53,7 @@ import '../blood'
 {comparisons.map(item=><section class="compare warm" id={item.id+'-bench'}>
 <aside><h2>{item.title}</h2>
 <p>Median {item.unit} across {item.source.runs} trials. Lower is faster.</p>
-<a href={repo+'/blob/main/docs/performance.md#'+item.anchor}>{item.link} ↗</a></aside>
+<a href={base+'engineering/performance/#'+item.anchor}>{item.link}</a></aside>
 <div class="results">
 <p>bbun beat Bun on <mark>{item.rows.filter(r=>r.times[2]<r.times[0]).length} of {item.rows.length}</mark> {item.caseName}.</p>
 <table><thead><tr><th>{item.label}</th>{item.source.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
@@ -65,7 +65,7 @@ import '../blood'
 <aside><h2>Warm HTML calls</h2>
 <p>Median nanoseconds per call across {html.runs} trials. Lower is faster.</p>
 <p>Change the order to see how earlier calls affect the result.</p>
-<a href={repo+'/blob/main/docs/html-profile.md'}>HTML performance analysis ↗</a></aside>
+<a href={base+'engineering/html-escaping/'}>HTML performance analysis</a></aside>
 <div class="results">
 <div role="group" aria-label="HTML benchmark suite" class="orders">{profiles.map((p,i)=><button data-order={i} aria-pressed={i===0}>{p.label}</button>)}</div>
 {profiles.map((p,i)=><div data-profile={i} hidden={i!==0}>
