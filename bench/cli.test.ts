@@ -382,6 +382,14 @@ test("HTML escaping matches a scalar reference for every UTF-16 unit and SIMD bo
         check("a".repeat(64+lane)+String.fromCharCode(c)+"東".repeat(65-lane)+"&");
       }
     }
+    // Digits and equals signs trigger the range filter without escaping.
+    for(const start of [0,16,32,48,63,64,127]){
+      const prefix="a".repeat(start)+"7"+"東".repeat(127-start);
+      for(const suffix of ["","=","=".repeat(64),"0".repeat(129)]){
+        check(prefix+suffix);
+        for(const c of entities.keys())check(prefix+suffix+String.fromCharCode(c));
+      }
+    }
     // Compare the fixed buffer and growing vector paths across both cutoffs.
     for(const size of [15,16,17,31,32,33]){
       for(let pos=0;pos<size;pos++){

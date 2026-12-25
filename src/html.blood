@@ -103,7 +103,8 @@ priv fn min_lanes(a: simd<u16,16>, b: simd<u16,16>) -> simd<u16,16> {
     std.simd.u16x16.select(a<b,a,b)
 }
 
-fn first_block(input: [u16], start: u64) -> u64 {
+@inline(always)
+priv fn skip_groups(input: [u16], start: u64) -> u64 {
     let i=start
     // Fold four vectors into a single branch. An in-range digit or punctuation
     // falls through to the exact scanner at the start of this group.
@@ -116,6 +117,12 @@ fn first_block(input: [u16], start: u64) -> u64 {
         if (mins<=std.simd.u16x16.splat(28)).any() { break }
         i+=64
     }
+    i
+}
+
+@inline(always)
+priv fn exact_block(input: [u16], start: u64) -> u64 {
+    let i=start
     while i+16<=input.len() {
         if entity_lanes(std.simd.u16x16.load_slice(input,i)).any() { return i }
         i+=16
@@ -126,6 +133,27 @@ fn first_block(input: [u16], start: u64) -> u64 {
         i+=1
     }
     input.len()
+}
+
+fn first_block(input: [u16], start: u64) -> u64 {
+    exact_block(input,skip_groups(input,start))
+}
+
+// A digit near the beginning should not force an exact scan of the tail.
+// Retry the range filter once per string, before entering the writer.
+@inline(always)
+priv fn first_escape(input: [u16]) -> u64 {
+    let i=skip_groups(input,0)
+    if input.len()-i<64 { return exact_block(input,i) }
+    check_group(input,i)
+}
+
+@inline(never)
+priv fn check_group(input: [u16], i: u64) -> u64 {
+    let end=i+64
+    let found=exact_block(input[0..end],i)
+    if found<end { return found }
+    first_block(input,end)
 }
 
 // Keep the fixed buffer off the stack of the long-string path.
@@ -141,7 +169,7 @@ priv fn small_string(input: [u16], first: u64) -> u64 needs { Engine } {
     provide { Engine } {
         // Zero asks the adapter to return the original JS string.
         // For sub-block strings the writer detects unchanged input by length.
-        let first=if input.len()<16 { 0u64 } else { first_block(input,0) }
+        let first=if input.len()<16 { 0u64 } else { first_escape(input) }
         if first==input.len() { return 0 }
         if input.len()<=32 { return small_string(input,first) }
         Engine.string(escape_from(input,first))
@@ -185,4 +213,23 @@ test "range filter checks each lane and resumes at exact blocks" {
     units[210]=62
     assert first_block(units,3)==195
     assert first_block(units,4)==210
+}
+
+test "first candidate group can be a false positive before markup" {
+    let units: [u16; 263]=[65; 263]
+    for lane in 0u64..64 {
+        units[lane]=55
+        assert first_escape(units)==263
+        units[128+lane]=61
+        assert first_escape(units)==263
+        units[256]=60
+        assert first_escape(units)==256
+        units[256]=65
+        units[128+lane]=38
+        assert first_escape(units)==128+lane/16*16
+        units[128+lane]=65
+        units[lane]=34
+        assert first_escape(units)==lane/16*16
+        units[lane]=65
+    }
 }
