@@ -1,6 +1,6 @@
 # Runtime coverage
 
-bun-blood 0.6.1 targets macOS 15+ on Apple Silicon. Run trusted scripts only. Scripts can read files accessible to the current user. The runtime has no sandbox.
+bun-blood 0.6.2 targets macOS 15+ on Apple Silicon. Run trusted scripts only. Scripts can read files accessible to the current user. The runtime has no sandbox.
 
 Build with `bash tools/build.sh` to match the release. The script builds the Blood executable and applies an ad hoc macOS signature with the JIT entitlement. Apple has not notarized this build. JavaScriptCore uses its small VM profile and an optimization warmup threshold of 100 for short CLI jobs. Override the threshold with `JSC_thresholdForOptimizeAfterWarmUp`. Web, module and timer globals initialize on first use. For long-running scripts, compare with `JSC_forceMiniVMMode=false bbun app.js`. The option is specific to the system JavaScriptCore version. macOS policies may restrict JIT execution.
 

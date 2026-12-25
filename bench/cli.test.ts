@@ -372,6 +372,7 @@ test("HTML escaping matches a scalar reference for every UTF-16 unit and SIMD bo
     check(all.slice(128));
     for(const span of [1023,1024,1025,131073]){
       check("東".repeat(span)+"&".repeat(span));
+      check("x".repeat(31)+"'".repeat(span));
       check("<>&"+"x".repeat(span)+"'".repeat(span));
       check("&"+"x".repeat(span)+"<".repeat(span));
     }
@@ -389,4 +390,29 @@ test("HTML escaping matches a scalar reference for every UTF-16 unit and SIMD bo
   `);
   expect(p.stderr.toString()).toBe("");
   expect(p.stdout.toString()).toBe("ok\n");
+});
+
+test("HTML coercion and short scans match Bun across the native boundary",()=>{
+  const script=String.raw`
+    const escape=Bun.escapeHTML;
+    const values=[undefined,null,0,-0,NaN,Infinity,123n,true,false,Symbol("x"),Object(Symbol("y")),
+      {toString(){return "<&>"}},{[Symbol.toPrimitive](hint){return hint+"'" }},
+      {toString(){throw new RangeError("custom")}}];
+    for(const x of values){
+      try {const y=escape(x);console.log(typeof y,y)}
+      catch(e){console.log(e.name)}
+    }
+    const original=String.prototype.charCodeAt;
+    let result;
+    try {
+      String.prototype.charCodeAt=()=>0;
+      result=escape("x&");
+    } finally {String.prototype.charCodeAt=original}
+    console.log(result);
+  `;
+  const actual=run("-e",script);
+  const expected=Bun.spawnSync(["bun","-e",script]);
+  expect(expected.exitCode).toBe(0);
+  expect(actual.exitCode).toBe(0);
+  expect(actual.stdout.toString()).toBe(expected.stdout.toString());
 });

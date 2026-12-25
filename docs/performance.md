@@ -25,12 +25,12 @@ On the M3 Pro, scanning 64 units per step added little over 16. An exact count
 with a prefilled vector penalized dense input. Blood's initialized vector and
 the final JSC string copy have different costs from Bun's uninitialized output.
 A scalar loop over the entire dense suffix nearly doubled UTF-16 time in a
-trial. We dropped all three variants. See [raw measurements](../site/public/escape.json)
+trial. We dropped all three variants. See [v0.6.1 measurements](https://github.com/jbouhier/bun-blood/blob/a42913f/site/public/escape.json)
 for the retained code against 2e3f5f4 and Bun.
 
 ## JavaScriptCore binding cost
 
-Run `bun bench/bridge.ts` at v0.6.1 with the probe script from this branch.
+Run `bun bench/bridge.ts` at commit 161b6f3 to reproduce the v0.6.1 profile.
 The script copies the sources into a temporary directory, adds three callbacks
 and removes the build after measurement. Each fresh process times all five
 paths in rotating order with 5,000 calls per batch and one warm batch per path.
@@ -49,26 +49,40 @@ rough estimate of individual costs. By the time Blood receives the input, the
 adapter has already incurred most of the cost. A bound charCodeAt call per
 unit took 226 ns for the same short input in a separate 100-trial experiment.
 
+In 0.6.2 the JS binding checks strings shorter than one SIMD block by index.
+If clean, it returns the input before crossing into native code. Escaping stays
+in Blood. The scanner reserves six units per input character once per scalar
+chunk to cover the longest possible entity. For strings up to 32 units, reserve
+the worst case immediately and skip the density estimate. The largest dense
+chunk needs 6,144 free units. Sparse scans still copy clean spans directly.
+Compare [100 trials per version](../site/public/escape.json).
+
+Against 0.6.1, the short plain median fell from 93.6 to 33.0 ns. Dense
+Latin-1 and UTF-16 improved by 8.1% and 10.5%. Short markup measured 0.1 ns
+slower and sparse Latin-1 measured 62.5 ns slower (both under 0.3%). Treat
+those two as unresolved given the variation across runs. Bun still leads on
+five of eight warm cases.
+
 ## Next experiments
 
-2. **Repeated imports.** [Jarred Sumner's postMessage analysis](https://bun.com/blog/how-we-made-postMessage-string-500x-faster)
+1. **Repeated imports.** [Jarred Sumner's postMessage analysis](https://bun.com/blog/how-we-made-postMessage-string-500x-faster)
    shows when immutable data can skip serialization and which string lifetimes
    complicate sharing. In bbun trace repeated require calls through
    [the bootstrap](../src/main.blood), [loader](../src/loader.blood) and JSC JSON
    decoding. Count loader calls and bytes before caching successful resolutions.
    Test cycles, failed evaluation, mode and parent path.
-3. **Resolution and bundling.** [Bun 1.4](https://bun.com/blog/bun-v1.4)
+2. **Resolution and bundling.** [Bun 1.4](https://bun.com/blog/bun-v1.4)
    covers negative filesystem lookups, cloning trees, allocation and GC.
    Count filesystem calls on a deep import graph. Scope misses to a build.
    [Sumner on barrel files](https://x.com/jarredsumner/status/2021778115312464248)
    and [the 1.3.10 notes](https://bun.com/blog/release-notes/bun-v1.3.10)
    describe skipping unused re-exports. Require side-effect metadata and check
    wildcard, namespace and local export cases first.
-4. **Packages.** Separate local executable lookup, metadata reads, extraction
+3. **Packages.** Separate local executable lookup, metadata reads, extraction
    and linking. [Sumner's bunx comparison](https://x.com/jarredsumner/status/1606163655527059458)
    linked from [bunx docs](https://bun.com/docs/pm/bunx) is useful for installed
    executables. Measure cold downloads separately from local cache hits.
-5. **VM work.** [Bun on async/await](https://x.com/bunjavascript/status/2011901977631064495)
+4. **VM work.** [Bun on async/await](https://x.com/bunjavascript/status/2011901977631064495)
    and [Array.from](https://x.com/bunjavascript/status/2011898707537772593)
    appear in [1.3.7](https://bun.com/blog/bun-v1.3.7). Array-like objects differ
    from Set and Map iterators. [Bun 1.5](https://bun.com/blog/bun-v1.5)

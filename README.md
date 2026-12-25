@@ -86,28 +86,28 @@ Commit `package.json` and `bbun.lock`. bbun checks SHA-512 integrity before extr
 
 ## Benchmarks
 
-bbun 0.6.1 recorded lower median times than Bun 1.5.0 in **8 of 8 runtime tests** and **5 of 5 package tests** on an Apple M3 Pro. Each row covers 100 runs per CLI with alternating execution order.
+bbun 0.6.2 recorded lower median times than Bun 1.5.0 in **8 of 8 runtime tests** and **5 of 5 package tests** on an Apple M3 Pro. Each row covers 100 runs per CLI with alternating execution order.
 
-| Runtime | bbun 0.6.1 | Bun 1.5.0 | Time saved |
+| Runtime | bbun 0.6.2 | Bun 1.5.0 | Time saved |
 | --- | ---: | ---: | ---: |
-| Startup | **5.71 ms** | 7.05 ms | 19.0% |
-| HTML escaping | **7.27 ms** | 7.98 ms | 8.9% |
-| JSON round trip | **9.26 ms** | 9.76 ms | 5.1% |
-| Numeric sort | **10.22 ms** | 11.98 ms | 14.8% |
-| Regular expressions | **7.87 ms** | 8.83 ms | 10.9% |
-| Map lookups | **10.60 ms** | 11.17 ms | 5.1% |
-| ES modules | **6.68 ms** | 8.15 ms | 18.1% |
-| TypeScript | **6.48 ms** | 8.09 ms | 19.9% |
+| Startup | **5.70 ms** | 6.98 ms | 18.3% |
+| HTML escaping | **7.14 ms** | 7.95 ms | 10.2% |
+| JSON round trip | **9.27 ms** | 9.70 ms | 4.4% |
+| Numeric sort | **10.29 ms** | 12.01 ms | 14.3% |
+| Regular expressions | **7.82 ms** | 8.74 ms | 10.5% |
+| Map lookups | **10.57 ms** | 11.18 ms | 5.4% |
+| ES modules | **6.69 ms** | 8.18 ms | 18.1% |
+| TypeScript | **6.50 ms** | 8.07 ms | 19.4% |
 
 Each runtime sample starts a fresh process and checks stdout. Times include startup, execution and exit. bbun uses the system JavaScriptCore with JIT and its small VM profile. These short scripts measure CLI latency. Long-running applications may behave differently.
 
-| Package operation | bbun 0.6.1 | Bun 1.5.0 | Time saved |
+| Package operation | bbun 0.6.2 | Bun 1.5.0 | Time saved |
 | --- | ---: | ---: | ---: |
-| Install, empty cache | **5.84 ms** | 8.54 ms | 31.7% |
-| Restore from lock and cache | **4.10 ms** | 6.83 ms | 40.0% |
-| Add | **7.54 ms** | 8.67 ms | 12.9% |
-| Remove | **6.07 ms** | 6.84 ms | 11.1% |
-| Update | **5.55 ms** | 8.62 ms | 35.7% |
+| Install, empty cache | **5.79 ms** | 8.64 ms | 33.0% |
+| Restore from lock and cache | **4.13 ms** | 6.81 ms | 39.4% |
+| Add | **7.37 ms** | 8.63 ms | 14.6% |
+| Remove | **5.93 ms** | 6.72 ms | 11.8% |
+| Update | **5.52 ms** | 8.61 ms | 35.9% |
 
 Both CLIs used a local HTTP registry with one direct package and one transitive dependency. The harness verified versions or removal after each command. Public npm uses HTTPS and has different network costs. These runs used [default write settings](docs/runtime.md).
 
@@ -115,18 +115,18 @@ Both CLIs used a local HTTP registry with one direct package and one transitive 
 
 ### Warm HTML escaping
 
-Median nanoseconds per call across 100 trials on the same machine. Lower is faster. The timer excludes process startup. Short plain strings regressed slightly in this run.
+Median nanoseconds per call across 100 trials on the same machine. Lower is faster. The timer excludes process startup. The [JavaScriptCore measurements](docs/performance.md#javascriptcore-binding-cost) explain why bbun checks short strings before calling native code.
 
-| Input | Bun 1.5.0 | bbun 0.6.0 | bbun 0.6.1 |
+| Input | Bun 1.5.0 | bbun 0.6.1 | bbun 0.6.2 |
 | --- | ---: | ---: | ---: |
-| short plain | **23.2** | 92.1 | 93.9 |
-| short markup | **29.0** | 229.8 | 200.3 |
-| Latin-1 plain | **2144.1** | 22666.7 | 6958.3 |
-| Latin-1 sparse | 28479.2 | 64437.5 | **22062.5** |
-| Latin-1 dense | **51102.1** | 99750.0 | 95850.0 |
-| UTF-16 plain | **4713.5** | 21791.7 | 7125.0 |
-| UTF-16 sparse | 33653.6 | 63312.5 | **22125.0** |
-| UTF-16 dense | 75691.6 | 64100.0 | **63000.0** |
+| short plain | **23.2** | 93.6 | 33.0 |
+| short markup | **28.9** | 202.7 | 202.8 |
+| Latin-1 plain | **2142.4** | 6916.7 | 6875.0 |
+| Latin-1 sparse | 28855.5 | **22000.0** | 22062.5 |
+| Latin-1 dense | **51533.3** | 95850.0 | 88100.0 |
+| UTF-16 plain | **4706.6** | 7166.7 | 7166.7 |
+| UTF-16 sparse | 34003.9 | 21937.5 | **19437.5** |
+| UTF-16 dense | 75866.6 | 63000.0 | **56400.0** |
 
 [Optimization notes](docs/performance.md) · [Raw samples](site/public/escape.json) · [Runner](bench/escape.ts)
 

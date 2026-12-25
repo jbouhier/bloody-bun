@@ -8,6 +8,7 @@ blood pkg fetch
 bash tools/build.sh
 bun bench/run.ts
 bun bench/packages.ts
+bun bench/escape.ts /path/to/v0.6.1/bbun
 bun bench/report.ts
 cd site
 bun install --frozen-lockfile
@@ -51,7 +52,7 @@ Run `bun run media` inside site before rebuilding to update the trailer and card
 
 ## Warm HTML calls
 
-Build bbun in the current checkout and a separate checkout of 2e3f5f4 (v0.6.0)
+Build bbun in the current checkout and a separate checkout of a42913f (v0.6.1)
 with the same Blood compiler and build settings. From the current checkout run
 `bun bench/escape.ts /path/to/old/checkout/bbun` followed by `bun bench/report.ts`.
 See [optimization notes](performance.md).

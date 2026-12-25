@@ -16,8 +16,21 @@ fn bootstrap(args: Vec<str>) -> str {
     };
     globalThis.process = {argv: $argv, exitCode: 0};
     globalThis.Bun = {
-      argv: process.argv, version: '0.6.1',
-      escapeHTML: value => __escape(String(value)),
+      argv: process.argv, version: '0.6.2',
+      escapeHTML: ((escape, stringify) => text => {
+        if (typeof text !== 'string') {
+          if (typeof text === 'symbol') return escape(text);
+          if (text == null || typeof text === 'number' || typeof text === 'boolean') return stringify(text);
+          text = stringify(text);
+        }
+        // Below one SIMD block, skip the native copy for clean strings.
+        if (text.length >= 16) return escape(text);
+        for (let i = 0; i < text.length; i++) {
+          const c = text[i];
+          if (c === '&' || c === '<' || c === '>' || c === '"' || c === "'") return escape(text);
+        }
+        return text;
+      })(__escape, String),
       nanoseconds: __now,
       sleepSync(ms) {
         ms = Math.trunc(Number(ms));
@@ -81,7 +94,7 @@ fn cli(args: Vec<str>) -> u8 needs { http.Client, Registry, Syntax, Engine, std.
     let cmd = args.get_cloned(0) ?? "--help"
     if cmd == "install" || cmd == "add" || cmd == "remove" || cmd == "update" { return manage(args)? }
     if cmd == "--version" || cmd == "-v" {
-        std.sys.Stdio.write_out("0.6.1\n")?
+        std.sys.Stdio.write_out("0.6.2\n")?
         return 0
     }
     if cmd == "--help" || cmd == "-h" {

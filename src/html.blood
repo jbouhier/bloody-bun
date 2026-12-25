@@ -3,7 +3,6 @@ namespace bbun
 @inline
 fn append_entity(mut out: Vec<u16>, entity: [u16]) {
     let used=out.len()
-    out.reserve(entity.len())
     std.buf.copy_from_slice<u16>(mut out.items,used,entity,0,entity.len())
 }
 
@@ -11,13 +10,14 @@ fn append_entity(mut out: Vec<u16>, entity: [u16]) {
 fn escape_from(input: [u16], first: u64) -> Vec<u16> {
     // Sample one block to estimate headroom. Each entity grows by 3..5 units.
     // Cap speculative memory even when a dense prefix precedes mostly plain text.
-    let hits=if first+16<=input.len() {
+    let small=input.len()<=32
+    let hits=if !small && first+16<=input.len() {
         entity_lanes(std.simd.u16x16.load_slice(input,first)).bitmask().popcount().to_u64()
     } else { 0u64 }
     let extra=std.num.min((input.len()-first)*hits/4,131072)
-    let out=Vec.with_capacity<u16>(input.len()+extra+6)
+    let out=Vec.with_capacity<u16>(if small { input.len()*6 } else { input.len()+extra+6 })
     // Amortize the scan over a larger chunk when the first block has many matches.
-    let chunk=if hits>=3 { 1024u64 } else { 16u64 }
+    let chunk=if small || hits>=3 { 1024u64 } else { 16u64 }
     let pos=0u64
     let block=first
     while pos<input.len() {
@@ -28,6 +28,8 @@ fn escape_from(input: [u16], first: u64) -> Vec<u16> {
             pos=block
         }
         let end=std.num.min(pos+chunk,input.len())
+        // One reservation covers every append in this chunk, even all quotes.
+        out.reserve((end-pos)*6)
         while pos<end {
             let c=input[pos]
             pos+=1

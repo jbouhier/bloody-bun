@@ -64,7 +64,7 @@ Both CLIs used a local HTTP registry with one direct package and one transitive 
 
 ### Warm HTML escaping
 
-Median nanoseconds per call across 100 trials on the same machine. Lower is faster. The timer excludes process startup. Short plain strings regressed slightly in this run.
+Median nanoseconds per call across 100 trials on the same machine. Lower is faster. The timer excludes process startup. The [JavaScriptCore measurements](docs/performance.md#javascriptcore-binding-cost) explain why bbun checks short strings before calling native code.
 
 | Input | Bun ${bun} | bbun ${html.versions[1]} | bbun ${bbun} |
 | --- | ---: | ---: | ---: |
