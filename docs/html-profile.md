@@ -3,7 +3,7 @@
 On Apple M3 Pro, bbun 0.6.2 lost every one of the 100 pairs on each of
 these five inputs. All 13 process-level cases still had lower median, mean
 and p95 times than Bun. The two harnesses time different work.
-See the [original comparison](https://github.com/jbouhier/bun-blood/blob/861779c/site/public/escape.json)
+See the [original comparison](https://github.com/jbouhier/bloody-bun/blob/861779c/site/public/escape.json)
 and [instrumented samples](../bench/stages.json).
 
 ## Where the time goes
@@ -112,9 +112,9 @@ output size.
 * Short markup is still the largest relative gap. Bun's own median changes
   from 28.9 ns in the original sequence to 57.5 ns alone. Longer warmup alone does not reproduce this change.
 
-[Isolated samples](https://github.com/jbouhier/bun-blood/blob/afdbd09/site/public/escape-isolated.json) ·
-[Original order](https://github.com/jbouhier/bun-blood/blob/afdbd09/site/public/escape.json) ·
-[Reverse order](https://github.com/jbouhier/bun-blood/blob/afdbd09/site/public/escape-reverse.json) ·
+[Isolated samples](https://github.com/jbouhier/bloody-bun/blob/afdbd09/site/public/escape-isolated.json) ·
+[Original order](https://github.com/jbouhier/bloody-bun/blob/afdbd09/site/public/escape.json) ·
+[Reverse order](https://github.com/jbouhier/bloody-bun/blob/afdbd09/site/public/escape-reverse.json) ·
 [Runner](../bench/escape.ts)
 
 ### Does short markup just need more warmup?
@@ -143,7 +143,7 @@ can match. Subtract 32 and test a bit for each of 34, 38, 39, 60 and 62.
 The range check prevents higher Unicode characters from aliasing those
 bits. Blood still handles all escaping and inputs of at least 16 units.
 
-The [short suite](https://github.com/jbouhier/bun-blood/blob/2c5a5d8/site/public/escape-boundary.json) measures 100 isolated
+The [short suite](https://github.com/jbouhier/bloody-bun/blob/2c5a5d8/site/public/escape-boundary.json) measures 100 isolated
 trials per case with a 5,000-call batch. Wide 15 is 15 copies of 東. The
 lookalike fixture is ĢĦħļľ repeated three times. Every code unit gets a
 separate correctness check both alone and within a short string.
@@ -196,8 +196,8 @@ The writer skips a second scan. For 16 to 32 units it copies the clean
 prefix and starts escaping at the first matching block.
 
 Median ns per call across 100 paired trials. Wins count pairs faster than
-0.6.7. See the [isolated suite](https://github.com/jbouhier/bun-blood/blob/9331b27/site/public/escape-isolated.json) and
-[boundary suite](https://github.com/jbouhier/bun-blood/blob/9331b27/site/public/escape-boundary.json).
+0.6.7. See the [isolated suite](https://github.com/jbouhier/bloody-bun/blob/9331b27/site/public/escape-isolated.json) and
+[boundary suite](https://github.com/jbouhier/bloody-bun/blob/9331b27/site/public/escape-boundary.json).
 
 | Input | Bun | 0.6.7 | 0.6.8 | Wins |
 |---|---:|---:|---:|---:|
@@ -359,7 +359,7 @@ each group. Both plain fixtures avoid the filter's false positives.
 ## One false positive in a long string
 
 A leading digit made 0.6.9 scan the entire string with five comparisons
-per vector. [82e91f2](https://github.com/jbouhier/bun-blood/commit/82e91f2)
+per vector. [82e91f2](https://github.com/jbouhier/bloody-bun/commit/82e91f2)
 checks the first suspect group of 64 units exactly. If it contains no
 entity, the fast filter resumes at the next group. A second suspect group
 switches to the exact scanner for the remainder. This bounds the extra
@@ -407,7 +407,7 @@ two pairs in the bbun scanner. The disassembly of e422def shows three
 `cmeq.8h` instructions per eight units. Writing out the bit masks by hand
 gave the same instruction count.
 
-[8707afc](https://github.com/jbouhier/bun-blood/commit/8707afc) changes the
+[8707afc](https://github.com/jbouhier/bloody-bun/commit/8707afc) changes the
 exact scan after a second candidate group. Clamp each UTF-16 lane at 255
 before selecting its low byte. All five targets are below 255. This keeps
 the low byte of a wide code unit from falsely matching an ASCII entity.

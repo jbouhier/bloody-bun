@@ -1,8 +1,51 @@
-// Short synthesized effects. No audio context until a user opts in.
+// Mono foley and synthesized effects. No audio context until a user opts in.
 let ctx: AudioContext | undefined
 let master: GainNode
 let buffer: AudioBuffer
 let enabled=false
+// Two faded liquid tails, with the impact transients trimmed out.
+const cuts={trickle:0,drops:.6} as const
+let reel:AudioBuffer|undefined
+let loading:Promise<void>|undefined
+let nextHit:keyof typeof cuts=Math.random()<.5?'trickle':'drops'
+let lastChop=-1
+const voices=new Set<AudioBufferSourceNode>()
+function loadReel(context:AudioContext){
+ if(!loading)loading=fetch(import.meta.env.BASE_URL+'drips.wav').then(async response=>{
+   if(!response.ok)throw new Error('Foley unavailable')
+   reel=await context.decodeAudioData(await response.arrayBuffer())
+ }).catch(()=>{loading=undefined})
+ return loading
+}
+function play(cut:keyof typeof cuts,level:number,pitch:number){
+ if(!ctx||!enabled||!reel)return
+ const source=ctx.createBufferSource(),gain=ctx.createGain()
+ source.buffer=reel
+ source.playbackRate.value=pitch*(.94+.12*Math.random())
+ gain.gain.value=level
+ source.connect(gain).connect(master)
+ if(voices.size>=10)voices.values().next().value?.stop()
+ voices.add(source)
+ source.onended=()=>voices.delete(source)
+ source.start(ctx.currentTime,cuts[cut],.6)
+}
+export function grab(){
+ play('trickle',.25,1.28)
+}
+export function chop(){
+ if(!ctx||!enabled)return
+ lastChop=ctx.currentTime
+ splash(.85)
+}
+function splash(level:number){
+ if(!enabled||!reel)return
+ play(nextHit,level,.8+Math.random()*.42)
+ nextHit=nextHit==='trickle'?'drops':'trickle'
+}
+export function bounce(strength:number){
+ if(!ctx||ctx.currentTime-lastChop<.38)return
+ play('drops',.65*strength,1.1+Math.random()*.55)
+}
 export function tone(from:number,to:number,seconds:number,level=.09,type:OscillatorType='sine',delay=0,pan=0){
  if(!enabled||!ctx)return
  const start=ctx.currentTime+delay,osc=ctx.createOscillator(),gain=ctx.createGain(),pos=ctx.createStereoPanner()
@@ -28,8 +71,7 @@ export function rush(duration:number,level=.12){
  src.connect(filter).connect(gain).connect(master);src.start();src.stop(t+duration)
 }
 export function impact(strength=1){
- tone(210+strength*110,47,.22,.19*strength)
- tone(780,350,.07,.05*strength,'triangle')
+ splash(.6*strength)
 }
 export function soundControls(){
  const toggles=document.querySelectorAll<HTMLButtonElement>('[data-sound],#sound')
@@ -42,18 +84,24 @@ export function soundControls(){
      for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1
    }
    enabled=!enabled
-   if(enabled)void ctx.resume()
+   if(enabled){
+     void ctx.resume()
+     void loadReel(ctx).then(()=>{if(enabled&&reel)splash(.58)})
+   }else{
+     for(const source of voices)source.stop(ctx.currentTime+.04)
+     voices.clear()
+   }
    master.gain.setTargetAtTime(enabled?.7:0,ctx.currentTime,.008)
    for(const button of toggles){
      button.setAttribute('aria-pressed',String(enabled))
      button.querySelector('span')!.textContent=enabled?'on':'off'
      button.querySelector('#waves')?.setAttribute('d',enabled?'M14 7q3 3 0 6M17 4q5 6 0 12':'m14 8 4 4m0-4-4 4')
    }
-   tone(380,920,.18)
+
  }
  document.addEventListener('click',e=>{
    if(!(e.target instanceof Element))return
    const b=e.target.closest('button,summary')
-   if(b&&!b.matches('#mascot,#sound,[data-sound],[data-fx]'))tone(b.hasAttribute('data-copy')?1320:760,370,.065,.07,'triangle')
+   if(b&&!b.matches('#mascot,#sound,[data-sound],[data-fx]'))splash(.24)
  })
 }

@@ -1,18 +1,53 @@
-import {impact,rush,tone} from './sound'
-// Perspective rings and a click-triggered starburst.
+import {grab,chop,bounce} from './sound'
+// Paint the ink once per size. Draw the drips on top.
 const canvas=document.querySelector<HTMLCanvasElement>('#sky')!
 const ctx=canvas.getContext('2d')!
 const stage=canvas.parentElement!
 const reduce=matchMedia('(prefers-reduced-motion: reduce)')
 let w=0,h=0,phase=0,hoverX=0,hoverY=0,x=0,y=0,visible=false,frame=0
-let seed=84
+const pattern=1+Math.floor(Math.random()*2147483645)
+let seed=pattern
 const random=()=> (seed=seed*16807%2147483647)/2147483647
-const stars=Array.from({length:480},()=>[random(),random(),random(),random()])
+const ink=document.createElement('canvas')
+const poster=stage.closest<HTMLElement>('.poster')!
+const rivulets:{x:number,y:number,r:number,length:number,period:number}[]=[]
+function splatter(){
+ seed=pattern
+ rivulets.length=0
+ ink.width=canvas.width;ink.height=canvas.height
+ const c=ink.getContext('2d')!
+ c.translate(ink.width/2,ink.height/2)
+ c.scale(ink.width/560,ink.width/560)
+ c.fillStyle='#df0521'
+ // Long tapering streaks with pools at their tips.
+ for(let i=0;i<32;i++){
+   c.save()
+   const angle=random()*tau
+   c.rotate(angle)
+   const r=158+random()*94, d=2+random()**3*14
+   c.beginPath()
+   if(d>5&&Math.abs(Math.cos(angle)*r)>145){
+     rivulets.push({x:Math.cos(angle)*r,y:Math.sin(angle)*r,r:d*.54,length:35+d*4,period:3+d*.37})
+   }
+   c.moveTo(70,-36)
+   c.quadraticCurveTo(r-40,2,r,-d)
+   c.arc(r,0,d,-Math.PI/2,Math.PI/2)
+   c.quadraticCurveTo(r-40,-2,70,36)
+   c.fill()
+   c.restore()
+ }
+ for(let i=0;i<245;i++){
+   const a=random()*tau,r=160+random()*110,d=.6+random()**5*7
+   c.beginPath()
+   c.ellipse(Math.cos(a)*r,Math.sin(a)*r,d*(1+random()),d,a,0,tau)
+   c.fill()
+ }
+}
 const tau=Math.PI*2
 const accent='#fe2a47'
-const bursts:{angle:number,time:number,x:number,y:number,power:number}[]=[]
 const mascot=stage.querySelector<HTMLButtonElement>('#mascot')!
 const img=mascot.querySelector('img')!
+const gear=mascot.querySelector<SVGElement>('.gear')!
 mascot.setAttribute('aria-label','Toss the mascot. Drag to throw, arrow keys to launch, Enter to bounce.')
 mascot.title='Drag and throw'
 mascot.style.touchAction='none'
@@ -23,16 +58,11 @@ let px=0,py=0,vx=0,vy=0,previous=0,contact=0
 let hold:{id:number,x:number,y:number,time:number,moved:boolean}|null=null
 const trail:{x:number,y:number,time:number}[]=[]
 const clamp=(v:number,k:number)=>Math.min(k,Math.max(-k,v))
-function burst(power:number){
- if(!reduce.matches)bursts.push({angle:phase,time:performance.now(),x:px,y:py,power})
- if(bursts.length>12)bursts.shift()
- impact(power)
-}
 function step(t:number){
  let dt=Math.min(.05,(t-previous)/1000)
  previous=t
  if(reduce.matches){
-   px=py=vx=vy=0;trail.length=bursts.length=0
+   px=py=vx=vy=0;trail.length=0
  }else if(!hold){
    // Integrate in short steps so throws stay inside the stage on slow frames.
    const mx=w*.29,my=Math.max(0,h/2-w*.21)
@@ -46,69 +76,56 @@ function step(t:number){
      if(Math.abs(py)>my){py=clamp(py,my);hit=Math.max(hit,Math.abs(vy));vy*=-.72}
      dt-=d
    }
-   if(hit>w*.35){contact=t;burst(Math.min(1,hit/w*.5))}
+   if(hit>w*.35){
+     contact=t
+     const force=Math.min(1,hit/w*.5)
+     bounce(force)
+   }
    if(Math.hypot(px,py,vx,vy)<.25)px=py=vx=vy=0
  }
  if(Math.hypot(vx,vy)>w*.35)trail.push({x:px,y:py,time:t})
  while(trail.length&&t-trail[0].time>230)trail.shift()
  mascot.style.transform='translate(-50%,-50%) translate('+px+'px,'+py+'px)'
  const squash=Math.max(0,1-(t-contact)/155)*.16
- img.style.scale=(1+squash)+' '+(1-squash)
-}
-function ellipse(a:number,r:number){
- const u=Math.cos(a)*r,v=Math.sin(a)*r*.51
- return [u*.91+v*.41,v*.91-u*.41]
+ gear.style.scale=img.style.scale=(1+squash)+' '+(1-squash)
 }
 function paint(t:number){
  if(!w)return
  step(t)
  const scale=w/560
  ctx.clearRect(0,0,w,h)
+ ctx.drawImage(ink,0,0,w,h)
  ctx.save()
  ctx.translate(w/2,h/2)
  ctx.scale(scale,scale)
  x+=(hoverX-x)*.06;y+=(hoverY-y)*.06
- for(const [a,b,size,offset] of stars){
-   const px=(a-.5)*560+x*14*size,py=(b-.5)*500+y*14*size
-   const d=Math.hypot(px,py)
-   ctx.globalAlpha=Math.max(0,Math.min(1,(263-d)/75))*(.5+.25*Math.sin(phase*3+offset*50))
-   ctx.fillStyle=offset>.52?'#ff3952':'#f5d5cf'
-   ctx.fillRect(px,py,size*2,size*2)
-   if(size>.965){
-     ctx.fillRect(px-4,py,10,1.2);ctx.fillRect(px,py-4,1.2,10)
+ // Gravity stretches the large spots before the neck snaps.
+ for(const spot of rivulets){
+   const {x,y,r,length,period}=spot
+   const p=(phase/period+r)%1
+   const end=y+length*(.08+.92*Math.min(1,p/.78)**2)
+   const neck=r*(.85-.71*Math.min(1,p/.78))
+   const fall=Math.max(0,(p-.78)/.22)
+   ctx.fillStyle='#df0521'
+   ctx.globalAlpha=1-fall
+   ctx.beginPath()
+   ctx.moveTo(x-r,y)
+   ctx.bezierCurveTo(x-neck,y+r,x-neck,end-r,x-r,end)
+   ctx.arc(x,end,r,Math.PI,0,true)
+   ctx.bezierCurveTo(x+neck,end-r,x+neck,y+r,x+r,y)
+   ctx.fill()
+   if(fall){
+     ctx.beginPath()
+     ctx.ellipse(x,end+fall*fall*154,r,r*(1+fall),0,0,tau)
+     ctx.fill()
    }
  }
  ctx.globalAlpha=1
- for(let j=0;j<3;j++){
-   const radius=[168,218,270][j]
-   ctx.beginPath()
-   for(let k=0;k<=220;k++){
-     const [px,py]=ellipse(k*tau/220,radius)
-     ctx.lineTo(px,py)
-   }
-   ctx.setLineDash(j%2?[1,4]:[])
-   ctx.strokeStyle=['#842331','#d14152','#a62c40'][j];ctx.lineWidth=1;ctx.stroke()
-   for(let k=0;k<3;k++){
-     const [px,py]=ellipse(phase*(.33-j*.051)+k*tau/3+j*3,radius)
-     ctx.fillStyle=k?accent:'#ffd2cd'
-     ctx.beginPath();ctx.arc(px,py,k?2:3,0,tau);ctx.fill()
-   }
- }
  for(const point of trail){
    const life=1-(t-point.time)/230
    ctx.globalAlpha=life*.42
    ctx.strokeStyle=accent;ctx.lineWidth=3
    ctx.beginPath();ctx.arc(point.x/scale,point.y/scale,68*life+10,0,tau);ctx.stroke()
- }
- for(let i=bursts.length-1;i>=0;i--){
-   const b=bursts[i],p=(t-b.time)/750
-   if(p>1){bursts.splice(i,1);continue}
-   ctx.globalAlpha=(1-p)*b.power
-   for(let k=0;k<34;k++){
-     const a=b.angle+k*2.4,r=96+(1-(1-p)**3)*(70+85*Math.sin(k*7)**2)
-     ctx.fillStyle=k%4?accent:'#fff'
-     ctx.fillRect(b.x/scale+Math.cos(a)*r*b.power,b.y/scale+Math.sin(a)*r*b.power,4-p*3,4-p*3)
-   }
  }
  ctx.restore()
  stage.style.setProperty('--tilt',(x*9+clamp(vx/w*11,27))+'deg')
@@ -126,6 +143,7 @@ new ResizeObserver(()=>{
  w=canvas.clientWidth;h=canvas.clientHeight
  const d=Math.min(devicePixelRatio,2)
  canvas.width=w*d;canvas.height=h*d;ctx.setTransform(d,0,0,d,0,0)
+ splatter()
  start()
 }).observe(stage)
 new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;start()}).observe(stage)
@@ -136,11 +154,17 @@ stage.onpointermove=e=>{
  hoverX=(e.clientX-r.left)/w*2-1;hoverY=(e.clientY-r.top)/h*2-1
 }
 stage.onpointerleave=()=>{hoverX=0;hoverY=0}
+function react(){
+ chop()
+ poster.dispatchEvent(new Event('splat'))
+}
 function launch(dx:number,dy:number){
- if(reduce.matches){tone(360,740,.13);return}
+ react()
+ if(reduce.matches)return
  vx=dx*w;vy=dy*w
- burst(.8);rush(.37)
- img.animate([{scale:'1'},{scale:'.87'},{scale:'1.08'},{scale:'1'}],{duration:390})
+ for(const part of [img,gear]){
+   part.animate([{scale:'1'},{scale:'.87'},{scale:'1.08'},{scale:'1'}],{duration:390})
+ }
 }
 mascot.onpointerdown=e=>{
  if(!e.isPrimary||e.button!==0||hold||reduce.matches)return
@@ -148,7 +172,7 @@ mascot.onpointerdown=e=>{
  hold={id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp,moved:false}
  vx=vy=0
  mascot.style.cursor='grabbing'
- tone(240,530,.12,.07)
+ grab()
 }
 mascot.onpointermove=e=>{
  if(!hold||e.pointerId!==hold.id)return
@@ -160,6 +184,9 @@ mascot.onpointermove=e=>{
  px=clamp(px+dx,w*.29);py=clamp(py+dy,Math.max(0,h/2-w*.21))
  hold.x=e.clientX;hold.y=e.clientY;hold.time=e.timeStamp
 }
+function tap(){
+ launch((Math.random()-.5)*2.5,-1.9)
+}
 mascot.onlostpointercapture=mascot.onpointercancel=mascot.onpointerup=e=>{
  if(!hold||e.pointerId!==hold.id)return
  const drag=hold.moved
@@ -167,10 +194,10 @@ mascot.onlostpointercapture=mascot.onpointercancel=mascot.onpointerup=e=>{
  hold=null
  mascot.style.cursor='grab'
  if(e.type!=='pointerup')return
- if(drag){rush(.3);burst(.55)}
- else launch((Math.random()-.5)*2.5,-1.9)
+ if(drag)react()
+ else tap()
 }
-mascot.onclick=e=>{if(!e.detail||reduce.matches)launch(.8,-1.9)}
+mascot.onclick=e=>{if(!e.detail||reduce.matches)tap()}
 mascot.onkeydown=e=>{
  const direction=({ArrowLeft:[-2.3,0],ArrowRight:[2.3,0],ArrowUp:[0,-2.3],ArrowDown:[0,2.3]} as Record<string,number[]>)[e.key]
  if(!direction||hold)return

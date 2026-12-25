@@ -1,16 +1,17 @@
 import { launch } from './browser.mjs'
 import assert from 'node:assert/strict'
+const base=process.env.SITE_URL||'http://127.0.0.1:4321/'
 const browser=await launch()
 try {
 for(const width of [1300,375]){
  const page=await browser.newPage({viewport:{width,height:900}})
- await page.goto('http://127.0.0.1:4321/')
+ await page.goto(base)
  await page.evaluate(()=>document.fonts.ready)
  await page.waitForTimeout(850)
  await page.screenshot({path:'/tmp/bun-page-'+width+'.png',fullPage:true})
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
  assert.equal(await page.locator('.hero .commands,.hero .snippet,[data-orbit]').count(),0)
- assert.equal(await page.locator('.intro h1').innerText(),'Bun in Blood.\nA fast JavaScript\nruntime & toolkit.')
+ assert.equal(await page.locator('.intro h1').innerText(),'BLOODY BUN')
  assert.ok(await page.locator('#agent').isVisible())
  assert.match(await page.locator('#prompt').innerText(),/skills\/bbun\/SKILL.md/)
  await page.locator('#install').evaluate(el=>el.scrollIntoView({behavior:'instant'}))
@@ -35,8 +36,41 @@ for(const width of [1300,375]){
  await page.locator('#mascot').click()
  assert.ok(await page.locator('#mascot img').evaluate(el=>matchMedia('(prefers-reduced-motion: reduce)').matches || el.getAnimations().length>0))
  await page.locator('#sound').click()
+ await page.locator('[data-operation="1"]').click()
+ assert.equal(await page.locator('#operation').innerText(),'bbun add is-odd@3.0.1')
+ await page.locator('#watch').click()
+ await page.waitForFunction(()=>document.querySelector('video').currentTime>0,null,{timeout:3000})
+ await page.keyboard.press('Escape')
+ const tabs=page.getByRole('tab')
+ assert.equal(await tabs.count(),5)
+ for(const [i,file] of ['results','packages','bundles','modules','escape-isolated'].entries()){
+   await tabs.nth(i).click()
+   const panel=page.getByRole('tabpanel')
+   assert.equal(await panel.count(),1)
+   const data=await (await page.request.get(base+file+'.json')).json()
+   const rows=panel.locator('.row')
+   assert.equal(await rows.count(),data.results.length)
+   let wins=0
+   for(const [j,row] of data.results.entries()){
+     const times=[row.samples.at(-1),row.samples[0]].map(samples=>{
+       const sorted=samples.toSorted((a,b)=>a-b)
+       return (sorted[49]+sorted[50])/2
+     })
+     if(times[0]<times[1]) wins++
+     assert.deepEqual(await rows.nth(j).locator('.reading > span').allTextContents(),
+       times.map((v,k)=>(k?'Bun ':'bbun ')+(i<3?v.toFixed(2)+' ms':v.toFixed(1)+' ns')))
+   }
+   assert.equal(await panel.locator('mark').innerText(),wins+' of '+data.results.length)
+   assert.equal(await panel.locator('[download]').getAttribute('href'),'/'+file+'.json')
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+   if(i===0 || i===4)await page.locator('#bench').screenshot({path:'/tmp/bbun-'+width+'-'+i+'.png'})
+ }
+ await tabs.last().press('ArrowRight')
+ assert.equal(await tabs.first().getAttribute('aria-selected'),'true')
+ await page.getByRole('link',{name:/Results & methodology/}).click()
+ await page.waitForURL('**/results/#bench')
  for (const [id,source] of [['bench','results'],['package-bench','packages']]) {
-   const data=await (await page.request.get('http://127.0.0.1:4321/'+source+'.json')).json()
+   const data=await (await page.request.get(base+source+'.json')).json()
    const rows=page.locator('#'+id+' summary')
    assert.equal(await rows.count(),data.results.length)
    let wins=0
@@ -52,7 +86,7 @@ for(const width of [1300,375]){
    assert.equal(await page.locator('#'+id+' aside mark').innerText(),wins+' of '+data.results.length)
  }
  for(const [id,precision] of [['module',1],['bundle',2]]){
-   const data=await (await page.request.get('http://127.0.0.1:4321/'+id+'s.json')).json()
+   const data=await (await page.request.get(base+id+'s.json')).json()
    const rows=page.locator('#'+id+'-bench tbody tr')
    assert.equal(await rows.count(),data.results.length)
    for(const [i,row] of data.results.entries()){
@@ -70,7 +104,7 @@ for(const width of [1300,375]){
    const panel=page.locator('[data-profile="'+order+'"]')
    assert.ok(await panel.isVisible())
    assert.equal(await page.locator('[data-profile]:visible').count(),1)
-   const html=await (await page.request.get('http://127.0.0.1:4321/escape'+suffix+'.json')).json()
+   const html=await (await page.request.get(base+'escape'+suffix+'.json')).json()
    for(const row of html.results){
      const cells=panel.locator('tbody tr').filter({has:page.getByText(row.name,{exact:true})}).locator('td')
      assert.deepEqual(await cells.allTextContents(),row.samples.map(a=>{
@@ -81,8 +115,6 @@ for(const width of [1300,375]){
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
  }
  await page.locator('#bench').getByText('P95').click()
- await page.locator('[data-operation="1"]').click()
- assert.equal(await page.locator('#operation').innerText(),'bbun add is-odd@3.0.1')
  assert.equal(await page.locator('#package-bench summary').count(),5)
  await page.locator('#package-bench').getByText('MEAN').click()
  assert.notEqual(initial,await out.textContent())
@@ -90,9 +122,6 @@ for(const width of [1300,375]){
  assert.ok(await page.locator('pre').first().isVisible())
  await page.locator('input').first().fill('80')
  assert.match(await page.locator('.trace-label output').first().innerText(),/Run 80/)
- await page.locator('#watch').click()
- await page.waitForFunction(()=>document.querySelector('video').currentTime>0,null,{timeout:3000})
- await page.keyboard.press('Escape')
  console.log(width,'passed')
 }
 } finally { await browser.close() }

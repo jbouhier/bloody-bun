@@ -51,7 +51,14 @@ Both CLIs use their default write settings. bbun buffers the lockfile and owners
 
 ## Media and browser checks
 
-Run `bun run media` inside site before rebuilding to update the trailer and cards. This requires FFmpeg with libx264 and Brave on macOS. Set CHROME_PATH for another Chromium executable. With the preview running at http://127.0.0.1:4321, run `node verify.mjs` inside site to check both viewport sizes, chart controls, script disclosure and playback.
+Build `./bbun` first, then run `bun run media` in `site/` before rebuilding the site.
+[media.blood](../site/media.blood) generates the logo, social cards, sound effect,
+trailer, README preview GIF and terminal screenshot. It uses the original mascot
+and mono PCM samples in `site/assets/`, the benchmark results and live CLI output.
+Node and Playwright rasterize Blood's SVGs in Brave on macOS. Set `CHROME_PATH`
+for another Chromium executable. FFmpeg with libx264 encodes the video and GIF.
+
+With the preview running at http://127.0.0.1:4321, run `node verify.mjs` inside site to check both viewport sizes, chart controls, script disclosure and playback.
 
 ## Single-file builds
 

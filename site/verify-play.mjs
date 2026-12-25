@@ -7,13 +7,14 @@ try{
  page.setDefaultTimeout(5500)
  page.on('pageerror',e=>console.error(e.message))
  const base=process.env.SITE_URL||'http://127.0.0.1:4321/'
- await page.goto(new URL('play/',base).href)
+ await page.goto(new URL(process.argv.includes('--landing')?'#playground':'play/',base).href)
  const editor=page.locator('.cm-content'),run=page.locator('#run'),out=page.locator('pre')
  const submit=async()=>{
    await run.click()
    await page.waitForFunction(()=>!document.querySelector('#idle').offsetWidth)
    return await out.innerText()
  }
+ await editor.waitFor()
  const first=await submit()
  console.log(first.slice(0,180))
  assert.match(first,/Hello, &lt;world&gt;!/)

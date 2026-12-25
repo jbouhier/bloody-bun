@@ -1,0 +1,31 @@
+import {launch} from './browser.mjs'
+import assert from 'node:assert/strict'
+const browser=await launch()
+const base=process.env.SITE_URL||'http://127.0.0.1:4321/'
+try{
+ const page=await browser.newPage({reducedMotion:'reduce'})
+ const errors=[]
+ page.on('pageerror',e=>errors.push(e.message))
+ for(const width of [1280,375]){
+  await page.setViewportSize({width,height:950})
+  for(let i=1;i<=6;i++){
+   await page.goto(base+'?bun='+i)
+   await page.evaluate(()=>document.fonts.ready)
+   assert.equal(await page.locator('.switcher,[data-variant]').count(),0)
+   assert.equal(await page.locator('#mascot img').getAttribute('src'),'/buns/'+i+'.svg')
+   await page.locator('#mascot img').evaluate(el=>el.decode())
+   await page.locator('.orbit').screenshot({path:'/tmp/thick-'+width+'-'+i+'.png'})
+   await page.locator('#mascot').click()
+   assert.ok(await page.locator('.ouch').textContent())
+  }
+  console.log(width,'checked')
+ }
+ await page.emulateMedia({reducedMotion:'no-preference'})
+ await page.goto(base)
+ assert.equal(await page.locator('#mascot img').getAttribute('src'),'/buns/6.svg')
+ await page.locator('#mascot').click()
+ assert.equal(await page.locator('.spray').count(),0)
+ assert.equal(await page.locator('.ink').evaluate(el=>el.getAnimations({subtree:true}).length),0)
+ assert.ok(await page.locator('.gear').evaluate(el=>el.getAnimations().length>0))
+ assert.deepEqual(errors,[])
+}finally{await browser.close()}

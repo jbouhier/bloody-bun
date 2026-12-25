@@ -4,9 +4,9 @@ import {defaultKeymap,history,historyKeymap,indentWithTab} from '@codemirror/com
 import {javascript} from '@codemirror/lang-javascript'
 import {syntaxHighlighting,HighlightStyle,bracketMatching} from '@codemirror/language'
 import {tags} from '@lezer/highlight'
-import {tone,rush,soundControls} from './sound'
+import {tone,rush} from './sound'
 
-soundControls()
+const panel=document.getElementById('playground')!
 const examples=[
  {lang:'js',source:`const messages = [
   "Hello, <world>!",
@@ -35,7 +35,7 @@ console.log("Fastest", runs.reduce(fastest).name)`},
  {lang:'js',source:''}
 ]
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T
-const run=$<HTMLButtonElement>('run'),status=$('status'),out=document.querySelector('pre')!
+const run=$<HTMLButtonElement>('run'),status=$('status'),out=panel.querySelector('pre')!
 const monitor=document.querySelector('.monitor')!,example=$<HTMLSelectElement>('example')
 const language=new Compartment()
 let lang='js',native=false,active=false,serial=0
@@ -105,6 +105,7 @@ $('share').onclick=async()=>{
 function restore(){
  const params=new URLSearchParams(location.hash.slice(1)),source=params.get('source')
  if(source===null||!fits(source))return
+ if(panel.classList.contains('embedded'))panel.scrollIntoView()
  example.selectedIndex=3
  change(params.get('lang')==='ts'?'ts':'js',source)
  status.innerText='Shared code. Review before running.'
@@ -146,6 +147,7 @@ function execute(){
 }
 run.onclick=execute
 document.addEventListener('keydown',e=>{
+ if(panel.classList.contains('embedded')&&!panel.contains(document.activeElement))return
  if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();if(!active)execute()}
 })
 async function initialize(){

@@ -1,0 +1,109 @@
+---
+const {embedded=false}=Astro.props
+const base=import.meta.env.BASE_URL
+---
+<section id="playground" class:list={{embedded}} aria-label="JavaScript and TypeScript playground">
+<div class="toolbar">
+ {embedded&&<h2>Playground</h2>}
+<select id="example" aria-label="Load example">
+<option>HTML escaper</option><option>TypeScript scores</option><option>Orbit sketch</option><option>Blank file</option>
+</select>
+<button id="share">Share ↗</button>
+<button id="run" data-fx disabled>Run ▶</button>
+</div>
+<section class="studio">
+<div class="pane">
+<div class="bar"><div class="langs">
+<button data-lang="js" aria-pressed="true">main.js</button><button data-lang="ts" aria-pressed="false">main.ts</button></div>
+<button id="reset">Reset</button></div>
+<div id="editor"></div>
+</div>
+<div class="pane monitor">
+<div class="bar"><strong>Output</strong><button id="clear">Clear</button></div>
+<div id="screen" role="log" aria-label="Program output">
+<div id="idle"><img src={base+'buns/6.svg'} alt=""/><span>Press Run to see output</span></div>
+<pre></pre>
+</div>
+<div class="signal" aria-hidden="true">{Array.from({length:57},(_,i)=><i style={'--i:'+i}></i>)}</div>
+</div>
+</section>
+<div class="status"><span role="status" id="status">Ready</span><span>⌘ / Ctrl + Enter to run</span></div>
+{embedded&&<p class="engine"><b id="engine">QuickJS · browser</b> <span id="scope">Single-file JS and TS with a Bun.escapeHTML shim.</span></p>}
+<details><summary>Which engine runs my code?</summary>
+<p>The browser runs QuickJS in a temporary worker. Sucrase strips TypeScript types. Use console.log for output. Imports, network requests and filesystem APIs are unavailable in browser mode.</p>
+<p>For native bbun on Apple Silicon, build the repository and run <code>python3 site/play/serve.py</code>. Open the localhost URL it prints. Native mode runs the local binary under a macOS sandbox. Use trusted code only.</p>
+<p>Share puts the source in the URL fragment. Anyone with the link can read it. Shared snippets only run when you press Run.</p></details>
+</section>
+<script>
+ const panel=document.getElementById('playground')!
+ const shared=()=>new URLSearchParams(location.hash.slice(1)).has('source')
+ const load=()=>import('./play')
+ if(!panel.classList.contains('embedded')||shared())void load()
+ else{
+   const observer=new IntersectionObserver(([entry])=>{
+     if(entry.isIntersecting){observer.disconnect();void load()}
+   },{rootMargin:'240px'})
+   observer.observe(panel)
+   window.addEventListener('hashchange',()=>{if(shared())void load()})
+ }
+</script>
+<style>
+.toolbar,.bar,.status,.langs{display:flex;align-items:center;gap:1.3em}
+.bar,.status{justify-content:space-between}
+button,summary,select{color:#ff485f;cursor:pointer;font:inherit;text-decoration:none}
+button:hover,summary:hover{color:#fff}
+button{background:none;border:0;padding:0}
+p{color:#bfb5b7;margin:.35em 0;max-width:74ch}
+.toolbar{margin-bottom:1em}select{margin-right:auto;min-width:0;background:#1c1517;color:#fff;border:1px solid #60323a;padding:.58em}
+#run{font-weight:bold;background:#ff2846;color:#10090a;min-width:8em;padding:.7em}
+#run:hover{background:#ffe6d0}#run:disabled{opacity:.6}
+.studio{display:grid;grid-template-columns:minmax(0,58fr) minmax(0,42fr);border:1px solid #623038;background:#100e0f}
+.pane{min-width:0;display:flex;flex-direction:column}
+.bar{height:3.5em;padding:0 1.2em;border-bottom:1px solid #46282e;background:#1a1416}
+.bar button{color:#b9aeb0}.bar button:hover,.bar button[aria-pressed=true]{color:#fff}
+.langs button{line-height:3.3em;border-bottom:2px solid transparent}
+.langs [aria-pressed=true]{border-color:#ff2846}
+#editor,#screen{height:clamp(310px,43vh,660px)}
+.monitor{border-left:1px solid #623038;position:relative;background:radial-gradient(ellipse at bottom right,#310c1344,transparent 67%),#0b0a0a}
+#screen{overflow:auto;padding:1.3em 1.35em 3em;position:relative}
+#idle{position:absolute;inset:0;display:grid;justify-items:center;align-content:center;color:#a7979a;gap:1em}
+#idle img{width:5.6em;transform:rotate(-9deg)}
+[hidden]{display:none!important}
+pre,code{font:inherit;color:#ffe8ce}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;line-height:1.75}
+.status{color:#bcaeb1;margin:1em 0;font-size:.86em;min-height:2em}
+details{border-top:1px dashed #60323a;padding:1.4em 0 4em}
+details p{margin-top:1em}
+.signal{display:flex;align-items:end;gap:3px;position:absolute;bottom:0;left:0;right:0;height:2.5em;pointer-events:none}
+.signal i{flex:1;height:2px;background:#ed2444}
+@media(prefers-reduced-motion:no-preference){
+ .running i{animation:meter .55s alternate infinite ease-in-out;animation-delay:calc(-.136s * var(--i))}
+ .running #idle img{animation:float .43s alternate infinite}
+ .done i{animation:pulse .39s ease-out both;animation-delay:calc(.006s * var(--i))}
+ @keyframes meter{to{height:78%;background:#ffcb9a}}
+ @keyframes pulse{50%{height:52%;box-shadow:0 0 14px #ff263b}}
+ @keyframes float{to{transform:translateY(-8px) rotate(8deg)}}
+}
+@media(max-width:760px){
+ .studio{grid-template-columns:minmax(0,1fr)}.monitor{border-left:0;border-top:1px solid #623038}
+ #editor{height:35vh;min-height:210px}#screen{height:23vh;min-height:145px}
+ .toolbar{gap:.85em}
+ #run{min-width:5em}#share{white-space:nowrap}.toolbar{font-size:12px}
+ .status{flex-wrap:wrap;gap:.4em}#idle img{width:3.5em}
+}
+
+#playground{scroll-margin:1.5rem}
+#playground.embedded{padding-block:clamp(34px,4vw,68px);border-top:1px solid #75323b;font-size:clamp(13px,1.08vw,16px)}
+.embedded .toolbar h2{margin:0 auto 0 0}
+.embedded .toolbar{margin-bottom:1.65em}
+.embedded .toolbar select{margin:0}
+.embedded details{padding:1em 0 0;margin-top:1.4em}
+.engine{font-size:.9em}.engine b{color:#ff5064;margin-right:1em}
+.error{color:#ff3753}
+.langs button{letter-spacing:normal;transform:none}
+@media(max-width:760px){
+ .embedded .toolbar{flex-wrap:wrap}
+ .embedded .toolbar h2{width:100%;margin-bottom:.5em}
+ .embedded .toolbar select{flex:1}
+}
+</style>

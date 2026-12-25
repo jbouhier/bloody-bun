@@ -25,7 +25,7 @@ On the M3 Pro, scanning 64 units per step added little over 16. An exact count
 with a prefilled vector penalized dense input. Blood's initialized vector and
 the final JSC string copy have different costs from Bun's uninitialized output.
 A scalar loop over the entire dense suffix nearly doubled UTF-16 time in a
-trial. We dropped all three variants. See [v0.6.1 measurements](https://github.com/jbouhier/bun-blood/blob/a42913f/site/public/escape.json)
+trial. We dropped all three variants. See [v0.6.1 measurements](https://github.com/jbouhier/bloody-bun/blob/a42913f/site/public/escape.json)
 for the retained code against 2e3f5f4 and Bun.
 
 ## JavaScriptCore binding cost
@@ -55,7 +55,7 @@ in Blood. The scanner reserves six units per input character once per scalar
 chunk to cover the longest possible entity. For strings up to 32 units, reserve
 the worst case immediately and skip the density estimate. The largest dense
 chunk needs 6,144 free units. Sparse scans still copy clean spans directly.
-Compare [100 trials per version](https://github.com/jbouhier/bun-blood/blob/861779c/site/public/escape.json).
+Compare [100 trials per version](https://github.com/jbouhier/bloody-bun/blob/861779c/site/public/escape.json).
 
 Against 0.6.1, the short plain median fell from 93.6 to 33.0 ns. Dense
 Latin-1 and UTF-16 improved by 8.1% and 10.5%. Short markup measured 0.1 ns
@@ -89,7 +89,7 @@ context after filesystem or package changes.
 The [independent probe](../bench/module-probe.json) recorded 128 native
 loader calls per fixture after priming on 0.6.3 and zero on 0.6.4. Across
 four fixtures this removed 65,920 UTF-16 code units of JSON traffic.
-[Timing samples](https://github.com/jbouhier/bun-blood/blob/aace37a/site/public/modules.json) exclude the initial load and
+[Timing samples](https://github.com/jbouhier/bloody-bun/blob/aace37a/site/public/modules.json) exclude the initial load and
 use uninstrumented binaries. See [the procedure](benchmarks.md#repeated-module-loads).
 
 The 0.6.4 rerun also covered unchanged HTML code. Isolated medians rose
@@ -121,13 +121,13 @@ index. An unseen spelling can still cause a read. The cache lasts one build.
 | Shared package | 99 | 68 | 37,802 | 10,646 |
 | Mixed aliases | 99 | 68 | 38,058 | 10,902 |
 
-The [0.6.5 parser probe](https://github.com/jbouhier/bun-blood/blob/1dbd7d1/bench/bundle-probe.json) counts both the initial
+The [0.6.5 parser probe](https://github.com/jbouhier/bloody-bun/blob/1dbd7d1/bench/bundle-probe.json) counts both the initial
 transform and the dependency scan of transformed code. Each shared fixture
 has 34 files. Removing 31 redundant transforms cut input bytes by about 71%.
 The chain has 33 files and no shared dependencies. See the
 [benchmark procedure](benchmarks.md#single-file-builds).
 
-Across [100 matched trials](https://github.com/jbouhier/bun-blood/blob/1dbd7d1/site/public/bundles.json), the three shared
+Across [100 matched trials](https://github.com/jbouhier/bloody-bun/blob/1dbd7d1/site/public/bundles.json), the three shared
 graphs saved 39.3–41.6% versus 0.6.4. The chain median rose 0.2%, with
 each version faster in 50 pairs. All four 0.6.5 medians were lower than
 Bun 1.5.0 on these fixtures. Both bbun versions emitted identical bytes.
@@ -161,7 +161,7 @@ for mixed CommonJS and ESM projects can differ. The timed
 [runner](../bench/bundles.ts) also compares output bytes to the previous
 version and executes every generated file on Bun.
 
-Across [100 paired trials per graph](https://github.com/jbouhier/bun-blood/blob/04d31da/site/public/bundles.json), median
+Across [100 paired trials per graph](https://github.com/jbouhier/bloody-bun/blob/04d31da/site/public/bundles.json), median
 build time fell 11.3% on the chain, 17.0% on shared TypeScript and the
 shared package, and 16.7% on mixed aliases. The candidate was faster
 than 0.6.5 in 399 of 400 pairs. One shared TypeScript run was slower.
@@ -240,7 +240,7 @@ The bridge copied two arguments to UTF-8, Blood built all five path
 components, and JavaScriptCore decoded a JSON array to extract one field.
 
 [Bun's Latin-1 path](https://github.com/oven-sh/bun/blob/f4d77acea0cafb126149762d7b155707ac7d99ec/src/runtime/node/path.rs#L217-L249)
-can return a prefix of the input. [9fba849](https://github.com/jbouhier/bun-blood/commit/9fba849)
+can return a prefix of the input. [9fba849](https://github.com/jbouhier/bloody-bun/commit/9fba849)
 borrows UTF-16 units from JavaScriptCore and scans backwards in Blood.
 Skip trailing slashes, then find the separator before the last component.
 Return its position to the binding, preserving the special double slash

@@ -1,0 +1,18 @@
+---
+// Stable spray patterns keep the artwork in place between page loads.
+let seed=193
+const rand=()=> (seed=seed*16807%2147483647)/2147483647
+---
+<svg class="ink" viewBox="0 0 1440 650" preserveAspectRatio="none" aria-hidden="true">
+ <defs><g id="spritz">
+   {Array.from({length:125},()=>{
+    const r=Math.round(rand()*200),d=(.55+rand()**6*9)*(1-r/260)
+    return <ellipse transform={'rotate('+Math.round(rand()*360)+')'} cx={r} rx={(d*(1+rand()*1.4)).toFixed(1)} ry={d.toFixed(1)} fill={rand()>.5?'#a40720':'#f40725'}/>
+   })}
+ </g></defs>
+ <use href="#spritz" transform="translate(0 165)"/>
+ <use href="#spritz" transform="translate(678 145) rotate(55) scale(.61)"/>
+ <use href="#spritz" transform="translate(1420 550) rotate(115) scale(1.4)"/>
+ <use href="#spritz" transform="translate(1010 610) rotate(190) scale(.4)"/>
+ <use href="#spritz" transform="translate(1350 12) rotate(210) scale(.65)"/>
+</svg>

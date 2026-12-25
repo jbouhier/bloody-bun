@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 470">
+ <defs>
+  <path id="bun" d="M250 78C140-72 16 123 16 232C16 350 110 419 197 383Q237 366 249 326Q261 366 302 384C388 421 484 350 484 232C484 123 360-72 250 78Z"/>
+  <clipPath id="edge"><use href="#bun"/></clipPath>
+  <g id="strip" fill="#fff1d9" stroke="#1c0e0c" stroke-width="7">
+   <rect x="-64" y="-18" width="128" height="36" rx="12"/>
+   <path stroke-width="3.8" stroke-linecap="round" d="M-51-6h.1m0 12h.1M-40 0h.1M-29-6h.1m0 12h.1M51-6h.1m0 12h.1M40 0h.1M29-6h.1m0 12h.1"/>
+  </g>
+ </defs>
+ <use href="#bun" paint-order="stroke" fill="#fa1229" stroke="#fff8e8" stroke-width="30" stroke-linejoin="round"/>
+ <g clip-path="url(#edge)">
+  <path fill="#ab001b" d="M0 176Q83 448 250 302Q412 448 500 176V405L291 391L250 349L204 390L0 417Z"/>
+  <path fill="#1c0e0c" d="M197 383Q252 329 241 229L249 247L256 234Q248 325 302 384L287 385Q258 367 249 332Q243 364 212 385Z"/>
+ </g>
+ <use href="#bun" fill="none" stroke="#1c0e0c" stroke-width="15" stroke-linejoin="round"/>
+ <g fill="#1c0e0c">
+  <circle cx="151" cy="111" r="10"/><circle cx="349" cy="111" r="10"/>
+  <rect x="225" y="121" width="50" height="8" rx="4"/>
+ </g>
+ <path d="M84 121Q103 84 133 70M71 151l2-6" stroke="#ff8082" fill="none" stroke-width="12" stroke-linecap="round"/>
+ <g transform="translate(375 235)"><use href="#strip" transform="rotate(36)"/><use href="#strip" transform="rotate(-52)"/></g>
+</svg>

@@ -1,19 +1,19 @@
 <div align="center">
-  <a href="https://github.com/jbouhier/bun-blood/releases/latest"><img src="site/public/linkedin.png" width="900" alt="bun-blood · JavaScript and TypeScript in Blood"></a>
+  <a href="https://github.com/jbouhier/bloody-bun/releases/latest"><img src="docs/assets/banner.png" width="900" alt="Bloody Bun. Bun, rewritten in Blood."></a>
 
-  **Run JavaScript, load TypeScript, install npm packages and test your code in one binary.**
+  **Run JavaScript and TypeScript, install npm packages and test your code in one binary.**
 
-  [Latest release](https://github.com/jbouhier/bun-blood/releases/latest) · [Install](#install-bbun) · [Agent skill](skills/bbun/SKILL.md) · [Benchmarks](#benchmarks) · [Runtime docs](docs/runtime.md) · [Media kit](#media-kit)
+  [Website](https://jbouhier.github.io/bloody-bun/) · [Install bbun](#install-bbun) · [Latest release](https://github.com/jbouhier/bloody-bun/releases/latest) · [Agent skill](skills/bbun/SKILL.md) · [Benchmarks](#benchmarks) · [Runtime docs](docs/runtime.md) · [Media kit](#media-kit)
 </div>
 
-`bbun` is an experimental rewrite of [Bun](https://github.com/oven-sh/bun) in [Blood](https://blood-lang.org/) for Apple Silicon. It embeds JavaScriptCore and runs independently of Bun and Node.js.
+**Bloody Bun** (`bbun`) is an experimental rewrite of [Bun](https://github.com/oven-sh/bun) in [Blood](https://blood-lang.org/) for Apple Silicon. It embeds JavaScriptCore and runs independently of Bun and Node.js.
 
 ## Install bbun
 
-Use macOS 15+ and an authenticated GitHub CLI with access to this repository. The [installer](site/public/install) checks the release archive against its SHA-256 checksum and installs the ad hoc signed binary in `~/.local/bin`.
+Requires macOS 15+ on Apple Silicon. The [installer](https://jbouhier.github.io/bloody-bun/install) checks the release archive against its SHA-256 checksum and installs the ad hoc signed binary in `~/.local/bin`.
 
 ```sh
-gh api repos/jbouhier/bun-blood/contents/site/public/install -H 'Accept: application/vnd.github.raw+json' | bash
+curl -fsSL https://jbouhier.github.io/bloody-bun/install | bash
 export PATH="$HOME/.local/bin:$PATH"
 bbun --version
 bbun -p '6 * 7'
@@ -21,7 +21,7 @@ bbun -p '6 * 7'
 
 **Using a coding agent?** Paste this into your agent.
 
-> Set up bbun from https://github.com/jbouhier/bun-blood and read skills/bbun/SKILL.md. Verify the installed version and run a TypeScript smoke test.
+> Set up bbun from https://github.com/jbouhier/bloody-bun and read skills/bbun/SKILL.md. Verify the installed version and run a TypeScript smoke test.
 
 ## Run and test
 
@@ -172,8 +172,8 @@ The port is partial. Type checking, full Node compatibility, code splitting and 
 Install Xcode Command Line Tools, [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22), Bun and Node.js 24.
 
 ```sh
-git clone https://github.com/jbouhier/bun-blood.git
-cd bun-blood
+git clone https://github.com/jbouhier/bloody-bun.git
+cd bloody-bun
 (cd native && bun install --ignore-scripts --frozen-lockfile)
 blood pkg fetch
 blood test

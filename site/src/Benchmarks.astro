@@ -1,0 +1,105 @@
+---
+import {suites} from './benchmarks'
+const base=import.meta.env.BASE_URL
+---
+<section id="bench" aria-labelledby="bench-title">
+  <h2 id="bench-title">Benchmarks</h2>
+  <div role="tablist" aria-label="Benchmark category">
+    {suites.map(({label,id},i)=>
+      <button role="tab" id={'tab-'+id} aria-controls={'panel-'+id}
+        aria-selected={i===0} tabindex={i===0?0:-1}>{label}</button>
+    )}
+  </div>
+  {suites.map(({id,file,context,unit,rows,wins,source},i)=>
+    <div role="tabpanel" id={'panel-'+id} aria-labelledby={'tab-'+id} tabindex="0" hidden={i!==0}>
+      <aside>
+        <p>bbun was faster in <mark>{wins} of {rows.length}</mark> {context}.</p>
+        <p>Median of {source.runs} runs<br/><span>{source.cpu}</span></p>
+      </aside>
+      <div class="chart">
+        <div class="key">
+          <small>Lower is faster</small>
+          <span>bbun {source.versions.at(-1)}</span><span>Bun {source.versions[0]}</span>
+        </div>
+        {rows.map(({name,values})=>
+          <div class="row">
+            <div class="name">{name}</div>
+            {values.map((value,j)=><div class="reading">
+              <div class="fill" style={{width:100*value/Math.max(...values)+'%'}}></div>
+              <span><span class="sr">{j?'Bun':'bbun'} </span>{value.toFixed(unit==='ms'?2:1)} {unit}</span>
+            </div>)}
+          </div>
+        )}
+      </div>
+      <div class="sources">
+        <a href={base+'results/#'+id}>Results &amp; methodology ↗</a>
+        <a href={base+file+'.json'} download>Raw data ↓</a>
+      </div>
+    </div>
+  )}
+</section>
+<script>
+const tabs=[...document.querySelectorAll<HTMLButtonElement>('#bench [role=tab]')]
+function select(tab:HTMLButtonElement){
+  for(const button of tabs){
+    const active=button===tab
+    button.setAttribute('aria-selected',String(active))
+    button.tabIndex=active?0:-1
+    document.getElementById(button.getAttribute('aria-controls')!)!.hidden=!active
+  }
+}
+tabs.forEach((tab,i)=>{
+  tab.onclick=()=>select(tab)
+  tab.onkeydown=e=>{
+    const next=({ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:tabs.length-1} as Record<string,number>)[e.key]
+    if(next===undefined)return
+    e.preventDefault()
+    const target=tabs[(next+tabs.length)%tabs.length]
+    select(target)
+    target.focus()
+  }
+})
+</script>
+<style>
+section{display:grid;grid-template-columns:30% minmax(0,1fr);align-items:center;scroll-margin:3em;padding-bottom:4em}
+[role=tablist]{display:flex;gap:1.45em;font-size:.95em}
+button{text-transform:uppercase;letter-spacing:.045em;color:var(--muted);border-bottom:1px solid #60585a;padding:.45em 0}
+button[aria-selected=true]{color:white;border-color:var(--red);box-shadow:0 2px var(--red)}
+[role=tabpanel]{grid-area:2/1/3/3;display:grid;grid-template-columns:inherit;align-self:stretch;grid-template-rows:auto 1fr;align-items:start}
+[hidden]{visibility:hidden}
+aside{padding-right:2em;max-width:19em}
+p{margin:1em 0;color:var(--muted)}
+p:first-child{color:#f0eced}
+.sources{display:grid;gap:.6em;font-size:.88em;justify-items:start}
+.chart{grid-area:1/2/3/3}
+.key{display:flex;gap:1.65em;justify-content:flex-end;font-size:.84em;color:#c0babc;margin:1.65em 0 .8em}
+small{margin-right:auto;color:var(--muted);font-size:inherit}
+.key span:before{content:'';display:inline-block;width:1.3em;height:.52em;background:currentColor;margin-right:.6em;vertical-align:middle}
+.row{display:grid;grid-template-columns:28% 1fr;border-top:1px solid #ffffff19;align-items:center;padding:.65em 0;font-size:.92em}
+.name{grid-row:span 2;padding-right:.6em}
+.reading{display:grid;grid-template-columns:1fr 9em;align-items:center;text-align:right;color:#b6afb0;font-size:.94em;line-height:1.48}
+.key span:first-child{color:var(--red)}
+.name+.reading{color:#ff4159}
+.fill{height:.54em;background:#978f91}
+.name+.reading .fill{background:var(--red)}
+.sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+@media(max-width:800px){
+ section{grid-template-columns:100%;padding-bottom:2em}
+ [role=tablist]{margin:1em 0;justify-content:space-between;font-size:clamp(11px,3vw,14px);gap:0}
+ [role=tabpanel]{grid-area:3/1;grid-template-rows:auto 1fr auto}
+ .chart{grid-area:auto}
+ br{display:none}
+ aside p:last-child{display:flex;justify-content:space-between;font-size:.9em}
+ aside{max-width:none;padding:0}
+ p{margin:.35em 0}
+ .key{justify-content:start;margin-top:1.3em;gap:1em;flex-wrap:wrap}
+ .row{grid-template-columns:32% 1fr;font-size:.88em}
+ .sources{display:flex;justify-content:space-between;margin-top:1em;font-size:.8em}
+}
+@media(max-width:480px){
+ .key{font-size:clamp(10px,2.9vw,12px)}
+ .row{grid-template-columns:1fr;padding:.55em 0}
+ .name{grid-row:auto}
+ .reading{line-height:1.3}
+}
+</style>
