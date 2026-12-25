@@ -71,7 +71,7 @@ const maxima=groups.map(rows=>Math.max(...rows.flatMap(r=>r.values.map(v=>v[0]))
 <meta property="og:image" content="/linkedin.png"/>
 </head>
 <body>
-<header><a href="/" class="logo"><img src="/logo.png" alt=""/>BUN-BLOOD</a><nav><a href="#install">install</a><a href="#bench">benchmarks</a><a href={repo+'/blob/main/docs/runtime.md'}>docs ↗</a><button id="watch">▶ trailer</button><button id="sound" aria-pressed="false" aria-label="Sound effects"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 7h4l5-4v14l-5-4H2Z"/><path id="waves" d="m14 8 4 4m0-4-4 4"/></svg><span>off</span></button></nav></header>
+<header><a href="/" class="logo"><img src="/logo.png" alt=""/>BUN-BLOOD</a><nav><a href="/play/">play</a><a href="#install">install</a><a href="#bench">benchmarks</a><a href={repo+'/blob/main/docs/runtime.md'}>docs ↗</a><button id="watch">▶ trailer</button><button id="sound" aria-pressed="false" aria-label="Sound effects"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 7h4l5-4v14l-5-4H2Z"/><path id="waves" d="m14 8 4 4m0-4-4 4"/></svg><span>off</span></button></nav></header>
 <main>
 <section class="hero">
 <div class="intro">
@@ -323,6 +323,7 @@ h1 mark{font-weight:400;line-height:1.07;padding:0 .09em .04em;transform:rotate(
 .guide p{color:var(--muted);margin-top:0;max-width:52em}.guide aside p{margin-top:1em}
 .guide .snippet{max-width:100%}.guide code{min-width:0}
 @media(max-width:800px){.guide{display:block}.guide aside{margin-bottom:1em}}
+@media(max-width:520px){nav a[href="#bench"]{display:none}}
 @media(max-width:440px){nav{gap:.7em;font-size:11px}.logo{font-size:18px}}
 .choices{display:flex;align-items:center;gap:1.35em;font-size:.95em;margin-bottom:1em}
 .guide .snippet{border-left:2px solid var(--red)}

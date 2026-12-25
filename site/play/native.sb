@@ -1,0 +1,10 @@
+(version 1)
+(deny default)
+(import "dyld-support.sb")
+(allow process-exec (literal (param "BIN")))
+(allow file-read* file-map-executable
+    (literal (param "BIN")) (literal (param "FILE"))
+    (subpath "/System/Library") (subpath "/usr/lib")
+    (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random"))
+(allow sysctl-read)
+(allow file-read-metadata (literal "/") (literal "/System") (literal "/usr") (literal "/private") (literal "/private/tmp"))
