@@ -370,6 +370,11 @@ test("HTML escaping matches a scalar reference for every UTF-16 unit and SIMD bo
     for(let c=0;c<65536;c++)all+=String.fromCharCode(c);
     check(all);
     check(all.slice(128));
+    for(const span of [1023,1024,1025,131073]){
+      check("東".repeat(span)+"&".repeat(span));
+      check("<>&"+"x".repeat(span)+"'".repeat(span));
+      check("&"+"x".repeat(span)+"<".repeat(span));
+    }
     for(let i=0;i<=129;i++){
       const prefix="x".repeat(i);
       check(prefix);
