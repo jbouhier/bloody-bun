@@ -382,6 +382,17 @@ test("HTML escaping matches a scalar reference for every UTF-16 unit and SIMD bo
         check("a".repeat(64+lane)+String.fromCharCode(c)+"東".repeat(65-lane)+"&");
       }
     }
+    // Compare the fixed buffer and growing vector paths across both cutoffs.
+    for(const size of [15,16,17,31,32,33]){
+      for(let pos=0;pos<size;pos++){
+        for(const unit of entities.keys()){
+          const prefix="東".repeat(pos);
+          const suffix=String.fromCharCode(0xd800).repeat(size-pos-1);
+          check(prefix+String.fromCharCode(unit)+suffix);
+        }
+      }
+      check('"'.repeat(size));
+    }
     for(const span of [1023,1024,1025,131073]){
       check("東".repeat(span)+"&".repeat(span));
       check("x".repeat(31)+"'".repeat(span));

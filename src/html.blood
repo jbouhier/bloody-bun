@@ -1,5 +1,43 @@
 namespace bbun
 
+// Return fixed arrays by value so both writers can inline the entity stores.
+
+@inline(always)
+priv fn html_amp() -> [u16; 5] { [38, 97, 109, 112, 59] }
+@inline(always)
+priv fn html_lt() -> [u16; 4] { [38, 108, 116, 59] }
+@inline(always)
+priv fn html_gt() -> [u16; 4] { [38, 103, 116, 59] }
+@inline(always)
+priv fn html_quot() -> [u16; 6] { [38, 113, 117, 111, 116, 59] }
+@inline(always)
+priv fn html_apos() -> [u16; 6] { [38, 35, 120, 50, 55, 59] }
+
+@inline(always)
+priv fn store_entity(mut dst: [u16; 192], at: u64, entity: [u16]) -> u64 {
+    for j in 0..entity.len() { dst[at+j]=entity[j] }
+    at+entity.len()
+}
+
+// 32 code units times the longest entity. Engine.string copies before return.
+@inline(always)
+priv fn escape_small(input: [u16], first: u64, mut dst: [u16; 192]) -> u64 {
+    for j in 0u64..first { dst[j]=input[j] }
+    let used=first
+    for j in first..input.len() {
+        let c=input[j]
+        match c {
+            38 => used=store_entity(mut dst,used,html_amp())
+            60 => used=store_entity(mut dst,used,html_lt())
+            62 => used=store_entity(mut dst,used,html_gt())
+            34 => used=store_entity(mut dst,used,html_quot())
+            39 => used=store_entity(mut dst,used,html_apos())
+            _ => { dst[used]=c; used+=1 }
+        }
+    }
+    used
+}
+
 @inline
 fn append_entity(mut out: Vec<u16>, entity: [u16]) {
     let used=out.len()
@@ -10,14 +48,13 @@ fn append_entity(mut out: Vec<u16>, entity: [u16]) {
 fn escape_from(input: [u16], first: u64) -> Vec<u16> {
     // Sample one block to estimate headroom. Each entity grows by 3..5 units.
     // Cap speculative memory even when a dense prefix precedes mostly plain text.
-    let small=input.len()<=32
-    let hits=if !small && first+16<=input.len() {
+    let hits=if first+16<=input.len() {
         entity_lanes(std.simd.u16x16.load_slice(input,first)).bitmask().popcount().to_u64()
     } else { 0u64 }
     let extra=std.num.min((input.len()-first)*hits/4,131072)
-    let out=Vec.with_capacity<u16>(if small { input.len()*6 } else { input.len()+extra+6 })
+    let out=Vec.with_capacity<u16>(input.len()+extra+6)
     // Amortize the scan over a larger chunk when the first block has many matches.
-    let chunk=if small || hits>=3 { 1024u64 } else { 16u64 }
+    let chunk=if hits>=3 { 1024u64 } else { 16u64 }
     let pos=0u64
     let block=first
     while pos<input.len() {
@@ -34,11 +71,11 @@ fn escape_from(input: [u16], first: u64) -> Vec<u16> {
             let c=input[pos]
             pos+=1
             match c {
-                38 => append_entity(mut out,[38, 97, 109, 112, 59]) // &amp;
-                60 => append_entity(mut out,[38, 108, 116, 59]) // &lt;
-                62 => append_entity(mut out,[38, 103, 116, 59]) // &gt;
-                34 => append_entity(mut out,[38, 113, 117, 111, 116, 59]) // &quot;
-                39 => append_entity(mut out,[38, 35, 120, 50, 55, 59]) // &#x27;
+                38 => append_entity(mut out,html_amp()) // &amp;
+                60 => append_entity(mut out,html_lt()) // &lt;
+                62 => append_entity(mut out,html_gt()) // &gt;
+                34 => append_entity(mut out,html_quot()) // &quot;
+                39 => append_entity(mut out,html_apos()) // &#x27;
                 _ => out.push(c)
             }
         }
@@ -75,11 +112,22 @@ fn first_block(input: [u16], start: u64) -> u64 {
     input.len()
 }
 
+// Keep the fixed buffer off the stack of the long-string path.
+@inline(never)
+priv fn small_string(input: [u16], first: u64) -> u64 needs { Engine } {
+    let dst: [u16; 192]=[0; 192]
+    let used=escape_small(input,first,mut dst)
+    if used==input.len() { return 0 }
+    Engine.string(dst[0..used])
+}
+
 @export("bb_escape") pub fn escape(input: [u16]) -> u64 {
     provide { Engine } {
         // Zero asks the adapter to return the original JS string.
-        let first=first_block(input,0)
+        // For sub-block strings the writer detects unchanged input by length.
+        let first=if input.len()<16 { 0u64 } else { first_block(input,0) }
         if first==input.len() { return 0 }
+        if input.len()<=32 { return small_string(input,first) }
         Engine.string(escape_from(input,first))
     }
 }
@@ -87,4 +135,21 @@ fn first_block(input: [u16], start: u64) -> u64 {
 test "HTML entities and surrogate pair" {
     assert escape_from([38, 60, 62, 34, 39],0) == [38,97,109,112,59,38,108,116,59,38,103,116,59,38,113,117,111,116,59,38,35,120,50,55,59]
     assert escape_from([55357, 56832],2) == [55357, 56832]
+}
+
+test "short HTML output fits six units per input and preserves clean prefixes" {
+    let quotes: [u16; 32]=[34; 32]
+    let dst: [u16; 192]=[0; 192]
+    assert escape_small(quotes,0,mut dst)==192
+    for i in 0u64..32 {
+        for j in 0u64..6 { assert dst[i*6+j]==html_quot()[j] }
+    }
+    let input: [u16; 32]=[55357; 32]
+    input[31]=60
+    let first=first_block(input,0)
+    assert first==16
+    let used=escape_small(input,first,mut dst)
+    assert used==35
+    for i in 0u64..31 { assert dst[i]==55357 }
+    for j in 0u64..4 { assert dst[31+j]==html_lt()[j] }
 }
