@@ -20,6 +20,25 @@ fn path_parts(input: str) -> Vec<str> {
     [root.clone(),dir.clone(),base.clone(),input[split..end].clone(),input[start..split].clone()]
 }
 
+// Return a UTF-16 prefix length into the original JS string. Zero means ".".
+@export("bb_dirname_end") pub fn dirname_end(path: [u16]) -> u64 {
+    let end=path.len()
+    while end>0 && path[end-1]==47 { end-=1 }
+    while end>0 && path[end-1]!=47 { end-=1 }
+    if end<=1 { return if path.len()>0 && path[0]==47 { 1u64 } else { 0u64 } }
+    if end==2 && path[0]==47 { return 2 }
+    end-1
+}
+
+test "POSIX dirname keeps the prefix and ignores trailing separators" {
+    assert dirname_end([])==0
+    assert dirname_end([97])==0
+    assert dirname_end([47,47,47])==1
+    assert dirname_end([47,47,97,47])==2
+    assert dirname_end([97,47,47,98,47])==2
+    assert dirname_end([55357,56832,47,98])==2
+}
+
 fn builtins() -> str {
     """
     const core=new Map();
@@ -30,6 +49,16 @@ fn builtins() -> str {
     function stringPath(p) {
       if(typeof p!=='string'||p.includes('\\0'))throw TypeError('Expected a path string');
       return p;
+    }
+    function boxedPath(p) {
+      // Only boxed strings may supply custom string coercion.
+      try { String.prototype.valueOf.call(p); }
+      catch {
+        const error=new TypeError('Expected a path string');
+        error.code='ERR_INVALID_ARG_TYPE';
+        throw error;
+      }
+      return String(p);
     }
     function parsePath(p) {
       const [root,dir,base,ext,name]=__load(stringPath(p),'',7);
@@ -52,7 +81,11 @@ fn builtins() -> str {
         const a=paths.resolve(from),b=paths.resolve(to);
         return a===b?'':__load(a,b,6);
       },
-      dirname(p){const {dir,root}=parsePath(p);return dir==='/'&&p.length>2&&p.startsWith('//')?'//':dir||root||'.'},
+      dirname(p){
+        if(typeof p!=='string')p=boxedPath(p);
+        const end=__dirnameEnd(p);
+        return end?p.slice(0,end).toWellFormed():'.';
+      },
       basename(p,suffix=''){
         const {base}=parsePath(p);
         return suffix&&base.endsWith(suffix)?base.slice(0,-suffix.length):base;

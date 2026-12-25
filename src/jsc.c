@@ -128,6 +128,16 @@ CALLBACK(log_line) {
     return JSValueMakeUndefined(ctx);
 }
 
+extern uint64_t bb_dirname_end(const JSChar *, size_t);
+CALLBACK(dirname_end) {
+    if (!n || !JSValueIsString(ctx, args[0])) return JSValueMakeUndefined(ctx);
+    JSStringRef path = JSValueToStringCopy(ctx, args[0], error);
+    if (!path) return JSValueMakeUndefined(ctx);
+    uint64_t end = bb_dirname_end(JSStringGetCharactersPtr(path), JSStringGetLength(path));
+    JSStringRelease(path);
+    return JSValueMakeNumber(ctx, (double)end);
+}
+
 CALLBACK(escape) {
     if (!n) return JSValueMakeUndefined(ctx);
     JSStringRef s = JSValueToStringCopy(ctx, args[0], error);
@@ -211,6 +221,7 @@ uint16_t bb_run(const char *init, const char *src, const char *name, uint8_t mod
     bind_fn(ctx, "__out", log_line);
     err_fn = bind_fn(ctx, "__err", log_line);
     bind_fn(ctx, "__escape", escape);
+    bind_fn(ctx, "__dirnameEnd", dirname_end);
     bind_fn(ctx, "__load", load);
     bind_fn(ctx, "__disk", disk);
     bind_fn(ctx, "__now", now);

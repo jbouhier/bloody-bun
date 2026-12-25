@@ -505,3 +505,26 @@ test("dynamic imports reuse live exports on repeated requests",()=>{
   expect(p.stderr.toString()).toBe("");
   expect(p.stdout.toString()).toBe("true 1\n");
 });
+
+test("POSIX dirname handles slash runs, embedded NULs and UTF-16 like Bun",()=>{
+  const script=String.raw`
+    const {dirname}=require("node:path/posix");
+    const out=[];
+    for(const prefix of ["","/","//","///","////","./","../","a/","a//","a///","東京/","🙂/","a\0/","\ud800/","\udfff/"]){
+      for(const file of ["",".","..",".env","a.ts","a/b","東","\0"]){
+        for(const end of ["","/","///"])out.push(dirname(prefix+file+end));
+      }
+    }
+    for(const invalid of [undefined,null,0,false,{},[],Symbol(),new String("file"),
+        new String("a/b"),new Proxy(new String("a/b"),{}),
+        Object.assign(new String("a/b"),{toString(){return "z/q"}})]){
+      try {out.push(dirname(invalid))} catch(e) {out.push([e.name,e.code])}
+    }
+    console.log(JSON.stringify(out));
+  `;
+  const expected=Bun.spawnSync(["bun","-e",script]);
+  const actual=run("-e",script);
+  expect(expected.exitCode).toBe(0);
+  expect(actual.exitCode).toBe(0);
+  expect(JSON.parse(actual.stdout.toString())).toEqual(JSON.parse(expected.stdout.toString()));
+});
