@@ -1,31 +1,46 @@
 namespace bbun
 
+struct ModuleSource {
+    path: str
+    source: str
+}
+
+fn local_request(request: str) -> bool {
+    request.starts_with("./") || request.starts_with("../") || request.starts_with("/")
+}
+
 fn resolve(request: str, parent: str, importing: bool) -> Vec<str> needs { std.sys.Fs, Syntax } {
-    if !(request.starts_with("./") || request.starts_with("../") || request.starts_with("/")) {
-        return package_file(request,std.path.parent(parent) ?? ".",importing)
-    }
     let dir = std.path.parent(parent) ?? "."
-    let base = std.path.normalize(std.path.join(dir, request))
+    let found = if local_request(request) {
+        resolve_local(std.path.normalize(std.path.join(dir, request)))
+    } else { package_file(request,dir,importing) }
+    let .Some(file) = move found else { return [] }
+    let code = transform(file.source,file.path)
+    [move file.path,move code]
+}
+
+// Return raw source so the bundler can deduplicate paths before transforming.
+fn resolve_local(base: str) -> Option<ModuleSource> needs { std.sys.Fs } {
     let found = read_module(base)
-    if !found.is_empty() { return found }
+    if found is .Some(_) { return move found }
     if base.ends_with(".js") {
         return read_module("${base[0..base.len()-3]}.ts")
     }
-    []
+    .None
 }
 
-fn read_module(base: str) -> Vec<str> needs { std.sys.Fs, Syntax } {
+fn read_module(base: str) -> Option<ModuleSource> needs { std.sys.Fs } {
     for suffix in ["", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx", ".json", "/index.ts", "/index.js", "/index.tsx", "/index.jsx", "/index.json"] {
         let path = "$base$suffix"
         if std.sys.Fs.exists(path) ?? false {
             let source = std.sys.Fs.read_text(path) catch {
                 std.sys.IoError { .. } => { continue }
-                std.Malformed { .. } => { return [] }
+                std.Malformed { .. } => { return .None }
             }
-            return [path.clone(), transform(source, path)]
+            return .Some(ModuleSource { path: move path, source: move source })
         }
     }
-    []
+    .None
 }
 
 fn read_request(request: str, parent: str, mode: u8) -> str needs { std.sys.Fs, Syntax } {

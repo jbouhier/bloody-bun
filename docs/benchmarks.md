@@ -8,8 +8,9 @@ blood pkg fetch
 bash tools/build.sh
 bun bench/run.ts
 bun bench/packages.ts
-bun bench/escape.ts /path/to/v0.6.3/bbun
-bun bench/modules.ts /path/to/v0.6.3/bbun
+bun bench/escape.ts /path/to/v0.6.4/bbun
+bun bench/modules.ts /path/to/v0.6.4/bbun
+bun bench/bundles.ts /path/to/v0.6.4/bbun
 bun bench/report.ts
 cd site
 bun install --frozen-lockfile
@@ -51,10 +52,30 @@ Both CLIs use their default write settings. bbun buffers the lockfile and owners
 
 Run `bun run media` inside site before rebuilding to update the trailer and cards. This requires FFmpeg with libx264 and Brave on macOS. Set CHROME_PATH for another Chromium executable. With the preview running at http://127.0.0.1:4321, run `node verify.mjs` inside site to check both viewport sizes, chart controls, script disclosure and playback.
 
+## Single-file builds
+
+Run `bun bench/bundles.ts /path/to/v0.6.4/bbun` after building both versions
+with identical toolchain settings. Each [graph](../bench/bundle-graphs.ts)
+uses a fresh directory. The linear control contains 32 TypeScript files
+and an entry. The other fixtures add one shared file imported by all 32
+branches via a local request, a package export or a mix of spellings.
+
+The timer covers process startup, bundling to a new app.js and exit. After
+timing, execute every bundle on Bun and check the numeric result. Also
+compare both bbun versions byte for byte. Delete the output before the next
+trial. The binaries cycle through six orders, discarding five rounds and
+retaining 100 per CLI per graph. Filesystem caches can be warm. These small
+graphs measure single-file CLI latency. Bun and bbun emit different code
+and support different sets of optimizations.
+
+Run `bun bench/bundle-probe.ts` with the v0.6.4 tag available locally to
+count parser calls and input bytes in temporary instrumented builds.
+The timed binaries have no counters.
+
 ## Repeated module loads
 
-Build v0.6.3 in a separate checkout using the same Blood version and build
-settings. Run `bun bench/modules.ts /path/to/v0.6.3/bbun`. Each case runs in
+Build v0.6.4 in a separate checkout using the same Blood version and build
+settings. Run `bun bench/modules.ts /path/to/v0.6.4/bbun`. Each case runs in
 its own process. Bun, the previous bbun and the candidate rotate through all
 six orders. Discard five rounds and keep 100 matched trials. Resolve and
 check the module's value once, then time 128 requests for the same specifier
@@ -72,7 +93,7 @@ in the timed builds.
 
 ## Warm HTML calls
 
-Build bbun in the current checkout and a separate checkout of afdbd09 (v0.6.3)
+Build bbun in the current checkout and a separate checkout of aace37a (v0.6.4)
 with the same Blood compiler and build settings. From the current checkout run
 `bun bench/escape.ts /path/to/old/checkout/bbun` followed by `bun bench/report.ts`.
 See [optimization notes](performance.md).

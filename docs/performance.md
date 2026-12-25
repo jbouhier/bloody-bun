@@ -89,13 +89,43 @@ context after filesystem or package changes.
 The [independent probe](../bench/module-probe.json) recorded 128 native
 loader calls per fixture after priming on 0.6.3 and zero on 0.6.4. Across
 four fixtures this removed 65,920 UTF-16 code units of JSON traffic.
-[Timing samples](../site/public/modules.json) exclude the initial load and
+[Timing samples](https://github.com/jbouhier/bun-blood/blob/aace37a/site/public/modules.json) exclude the initial load and
 use uninstrumented binaries. See [the procedure](benchmarks.md#repeated-module-loads).
 
 The 0.6.4 rerun also covered unchanged HTML code. Isolated medians rose
 1.6% for short markup, 0.8% for dense Latin-1 and under 0.5% for each sparse
 case against the paired 0.6.3 build. The cache does not run during these
 calls. Repeat before attributing these differences to the cache.
+
+## Shared bundle dependencies
+
+[Bun 1.4](https://bun.com/blog/bun-v1.4) discusses avoiding redundant
+filesystem lookups. One concrete example is the upstream
+[path-to-source index check](https://github.com/oven-sh/bun/blob/f4d77acea0cafb126149762d7b155707ac7d99ec/src/bundler/bundle_v2.rs#L2684-L2721)
+before enqueueing a file from an incremental dev-server graph. bbun 0.6.4
+also had a file index, but consulted it only after reading and transforming
+each dependency. With 32 parents importing one TypeScript file, the same
+code was transformed 32 times.
+
+The 0.6.5 [graph builder](../src/bundle.blood) checks the index before
+resolution. Local requests use normalized absolute paths. Package requests
+use the parent directory, import mode and specifier to preserve nested
+package versions and conditional exports. On misses the loader returns
+raw source. The graph transforms a file only when visiting its unique
+index. An unseen spelling can still cause a read. The cache lasts one build.
+
+| Fixture | Parser calls before | After | Bytes parsed before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Linear chain | 66 | 66 | 5,503 | 5,503 |
+| Shared TypeScript | 99 | 68 | 37,930 | 10,774 |
+| Shared package | 99 | 68 | 37,802 | 10,646 |
+| Mixed aliases | 99 | 68 | 38,058 | 10,902 |
+
+The [parser probe](../bench/bundle-probe.json) counts both the initial
+transform and the dependency scan of transformed code. Each shared fixture
+has 34 files. Removing 31 redundant transforms cut input bytes by about 71%.
+The chain has 33 files and no shared dependencies. See the
+[benchmark procedure](benchmarks.md#single-file-builds).
 
 ## Next experiments
 

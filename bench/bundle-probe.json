@@ -1,0 +1,50 @@
+[
+  {
+    "revision": "v0.6.4",
+    "name": "Linear chain",
+    "calls": 66,
+    "bytes": 5503
+  },
+  {
+    "revision": "v0.6.4",
+    "name": "Shared TypeScript",
+    "calls": 99,
+    "bytes": 37930
+  },
+  {
+    "revision": "v0.6.4",
+    "name": "Shared package",
+    "calls": 99,
+    "bytes": 37802
+  },
+  {
+    "revision": "v0.6.4",
+    "name": "Mixed aliases",
+    "calls": 99,
+    "bytes": 38058
+  },
+  {
+    "revision": "working-tree",
+    "name": "Linear chain",
+    "calls": 66,
+    "bytes": 5503
+  },
+  {
+    "revision": "working-tree",
+    "name": "Shared TypeScript",
+    "calls": 68,
+    "bytes": 10774
+  },
+  {
+    "revision": "working-tree",
+    "name": "Shared package",
+    "calls": 68,
+    "bytes": 10646
+  },
+  {
+    "revision": "working-tree",
+    "name": "Mixed aliases",
+    "calls": 68,
+    "bytes": 10902
+  }
+]

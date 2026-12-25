@@ -39,13 +39,13 @@ fn entry(manifest: str, subpath: str, importing: bool) -> str {
     ""
 }
 
-fn package_file(request: str, directory: str, importing: bool) -> Vec<str> needs { std.sys.Fs, Syntax } {
+fn package_file(request: str, directory: str, importing: bool) -> Option<ModuleSource> needs { std.sys.Fs } {
     let parts = request.split("/")
     for part in parts {
-        if part.is_empty() || part == ".." || part == "." { return [] }
+        if part.is_empty() || part == ".." || part == "." { return .None }
     }
     let offset: u64 = if request.starts_with("@") { 2 } else { 1 }
-    if parts.len() < offset { return [] }
+    if parts.len() < offset { return .None }
     let pkg = std.text.join(parts.slice(0,offset),"/")
     let key = "."
     for i in offset..parts.len() { key.push("/${parts[i]}") }
@@ -55,7 +55,7 @@ fn package_file(request: str, directory: str, importing: bool) -> Vec<str> needs
         if std.sys.Fs.exists(base) ?? false {
             let manifest = std.sys.Fs.read_text("$base/package.json") ?? "{}"
             let path = entry(manifest,key,importing)
-            if path.is_empty() || path.starts_with("/") || path.split("/").contains("..") { return [] }
+            if path.is_empty() || path.starts_with("/") || path.split("/").contains("..") { return .None }
             return read_module(std.path.normalize(std.path.join(base,path)))
         }
         if dir.is_empty() || dir == "." || dir == "/" { break }
@@ -63,7 +63,7 @@ fn package_file(request: str, directory: str, importing: bool) -> Vec<str> needs
         if parent == dir { break }
         dir = parent.clone()
     }
-    []
+    .None
 }
 
 test "package exports select import, require and exact subpaths" {

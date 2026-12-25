@@ -97,3 +97,43 @@ test("build failures preserve prior output and reject aliases of inputs",()=>{
     expect(existsSync(join(cwd,"oops.js"))).toBe(false);
   }finally{rmSync(cwd,{recursive:true,force:true})}
 });
+
+test("bundle resolution separates package roots, conditions and rebuilds",()=>{
+  const cwd=tmp();
+  try {
+    for(const dir of ["east","west"]){
+      const pkg=join(cwd,dir,"node_modules/pkg");
+      mkdirSync(pkg,{recursive:true});
+      writeFileSync(join(pkg,"package.json"),JSON.stringify({exports:{import:"./i.ts",require:"./r.js"}}));
+      writeFileSync(join(pkg,"i.ts"),`export default "${dir}-i";`);
+      writeFileSync(join(pkg,"r.js"),`module.exports="${dir}-r";`);
+      writeFileSync(join(cwd,dir,"a.ts"),'import v from "pkg";export default v+require("pkg")');
+      writeFileSync(join(cwd,dir,"b.ts"),'import v from "pkg";export default require("pkg")+v');
+    }
+    writeFileSync(join(cwd,"index.ts"),`
+      import a from "./east/a"; import b from "./east/b";
+      import c from "./west/a"; import d from "./west/b";
+      console.log(a,b,c,d);
+    `);
+    const build=()=>{
+      ok(run(cwd,"build","index.ts","--outfile","out.js"));
+      return ok(run(cwd,"out.js"));
+    };
+    expect(build()).toBe("east-ieast-r east-reast-i west-iwest-r west-rwest-i\n");
+    writeFileSync(join(cwd,"east/node_modules/pkg/i.ts"),'export default "new";');
+    expect(build()).toBe("neweast-r east-rnew west-iwest-r west-rwest-i\n");
+  } finally {rmSync(cwd,{recursive:true,force:true})}
+});
+
+test("shared paths, extension aliases and cycles evaluate a single module record",()=>{
+  const cwd=tmp();
+  try {
+    writeFileSync(join(cwd,"entry.js"),`
+      const first=require("./lib");
+      console.log(first===require("./lib.ts"),first===require("./lib.js"),first===require("././lib"),first.self);
+    `);
+    writeFileSync(join(cwd,"lib.ts"),'exports.self=require("./lib")===exports;');
+    ok(run(cwd,"build","entry.js","--outfile","out.js"));
+    expect(ok(run(cwd,"out.js"))).toBe("true true true true\n");
+  } finally {rmSync(cwd,{recursive:true,force:true})}
+});
