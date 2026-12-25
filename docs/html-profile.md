@@ -355,3 +355,46 @@ first match failed to recover the sparse Latin-1 loss.
 
 The next scan test should move the first digit or punctuation across
 each group. Both plain fixtures avoid the filter's false positives.
+
+## One false positive in a long string
+
+A leading digit made 0.6.9 scan the entire string with five comparisons
+per vector. [82e91f2](https://github.com/jbouhier/bun-blood/commit/82e91f2)
+checks the first suspect group of 64 units exactly. If it contains no
+entity, the fast filter resumes at the next group. A second suspect group
+switches to the exact scanner for the remainder. This bounds the extra
+work on punctuation-heavy text. Once the writer starts, it uses the
+original scanner. A prototype that retried inside the writer slowed
+dense Latin-1 by 8.2% in the isolated suite and was discarded.
+
+Both bbun builds identify as 0.6.9. Compare the tagged release at 55aae86
+with source at 82e91f2. With the new binary built locally and the runner
+from this checkout, use `bun bench/escape.ts /path/to/release/bbun --filter`.
+The [20 diagnostics](../bench/escape-filter.json) use 16,384 copies of
+ASCII a or wide 東 with selected units replaced by a digit or equals sign.
+None requires escaping. Each cell is a median in ns per call over 100
+paired trials, one fresh process per binary and fixture, 96 warm calls
+and 96 timed calls. Wins count pairs faster than the release.
+
+| Input | Bun 1.5 | Release | 82e91f2 | Wins |
+|---|---:|---:|---:|---:|
+| ASCII clean | 644.7 | 1416.7 | 1437.5 | 57 |
+| ASCII digit at 0 | 641.1 | 2406.3 | 1427.1 | 97 |
+| ASCII equals halfway | 683.6 | 1984.4 | 1541.7 | 97 |
+| ASCII digit every 64 | 670.4 | 2401.0 | 2255.2 | 78 |
+| Wide clean | 1399.7 | 1020.8 | 1031.3 | 43 |
+| Wide digit at 0 | 1400.0 | 2062.5 | 1052.1 | 100 |
+| Wide equals halfway | 1451.0 | 1630.2 | 1020.8 | 98 |
+| Wide digit every 64 | 1398.7 | 2020.8 | 1802.1 | 91 |
+
+Moving a single digit across offsets 0, 16, 32, 48 and 64 cut the median
+by 39.3% to 40.7% on ASCII and 49.0% to 51.8% on wide strings. Bun still
+leads every ASCII case and both wide inputs with repeated digits. Clean
+controls rose 1.5% on ASCII and 1.0% on wide text.
+
+Keep these diagnostics separate from the [eight isolated controls](../bench/escape-filter-control.json).
+The latter still show two bbun wins against Bun. Sparse and dense Latin-1
+rose 0.6% and 0.9% against the release. The other six medians fell by
+0.2% to 1.6%. In the [long plain control](../bench/escape-filter-plain.json)
+Latin-1 moved from +0.8% at 24 calls to −0.5% at 256 calls. These small
+shifts do not establish a consistent gain on clean strings.

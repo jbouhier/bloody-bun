@@ -218,3 +218,10 @@ and barely changed bbun's on this fixture.
 The [64-unit filter](html-profile.md#long-plain-scans-in-069) reduces
 unsigned distances before comparing. It makes one decision per four
 vectors. Earlier experiments widened the scan without this reduction.
+
+## False positives after 0.6.9
+
+[Twenty additional cases](html-profile.md#one-false-positive-in-a-long-string)
+move a digit or equals sign through otherwise clean text. Retry the fast
+filter once before entering the writer. Repeated punctuation still forces
+a full exact scan, an opportunity for a cheaper exact mask.

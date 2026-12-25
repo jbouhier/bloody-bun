@@ -51,7 +51,30 @@ console.log(JSON.stringify(results));`;
   }
   return results;
 }
-if(process.argv[3]==="--plain"){
+if(process.argv[3]==="--filter"){
+  // 16K code units keep the inline test script below the OS argument limit.
+  // Move a single non-entity through all four vectors and across groups.
+  const size=16384;
+  const results=[];
+  for(const unit of ["a","東"]){
+    const label=unit==="a"?"ASCII":"Wide";
+    for(const [name,pos,mark,stride=size] of [
+      ["clean",-1,""],["digit 0",0,"7"],["digit 16",16,"7"],
+      ["digit 32",32,"7"],["digit 48",48,"7"],["digit 64",64,"7"],
+      ["equals halfway",size/2,"="],["digit last",size-1,"7"],
+      ["digit every 64",0,"7",64],["digit every 256",0,"7",256]
+    ] as const){
+      const repeats=size/stride;
+      const chunk=pos<0?unit.repeat(size):unit.repeat(pos)+mark+unit.repeat(stride-pos-1);
+      assert.equal(chunk.length*repeats,size);
+      results.push(...measure([{name:label+" "+name,chunk,repeats,iterations:96,escaped:chunk}]));
+    }
+  }
+  await Bun.write(process.argv[4]??"bench/escape-filter.json",JSON.stringify({
+    date:new Date().toISOString(),cpu:cpus()[0].model,versions,runs,warmups,unit:"ns per call",
+    order:["Bun","bbun baseline","bbun candidate"],results
+  },null,2)+"\n");
+} else if(process.argv[3]==="--plain"){
   const plain=all.filter(f=>f.name.endsWith(" plain") && f.repeats>1);
   const trials=[24,256].map(iterations=>({
     iterations,results:plain.flatMap(f=>measure([{...f,iterations}]))
