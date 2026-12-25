@@ -205,3 +205,10 @@ split JSString creation from wrapping the result. Both JS writers lost all six c
 
 X links were identified through Bun's embeds and docs. Technical details above
 come from the linked articles and code. Direct X pages were unreadable here.
+
+## Short markup callers
+
+The [call-site control](html-profile.md#short-markup-call-sites) compares
+the Bun namespace, a plain wrapper and a detached function. Use the same
+receiver for both engines. A detached call roughly halved Bun's median
+and barely changed bbun's on this fixture.

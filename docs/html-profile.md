@@ -265,3 +265,53 @@ This harness calls a local function reference directly. The site suite
 looks up Bun.escapeHTML inside a parameterized loop. Bun measured 28.5 ns
 here and 57.8 ns in the site's isolated short markup test. Compare timings
 within each harness. The effect of the call site deserves its own control.
+
+## Short markup call sites
+
+In a separate checkout at c35ef48, apply the [experimental patch](../bench/markup-descriptors.patch)
+with `git apply --unidiff-zero /path/to/markup-descriptors.patch`. Build
+with `bash tools/build.sh` and run the [runner](../bench/markup-call.ts)
+from that checkout using `bun /path/to/markup-call.ts /path/to/v0.6.8/bbun`.
+Both binaries report 0.6.8. The baseline is the release. The candidate
+matches Bun's namespace and escapeHTML descriptors and checks the length
+of string inputs before entering the coercion path. Times are ns per call.
+[Raw samples and exact scripts](../bench/markup-call.json).
+
+Each of 100 trials rotates the ten callers. For each caller, rotate the
+three executables through all six orders. Start a fresh process, verify
+the escaped result, warm 3,000 calls and time 3,000 more. Each iteration
+reads the length and one character. Five initial trials are discarded.
+
+The first four rows pass both input and iteration count into the loop.
+The namespace alias holds Bun itself. The wrapper is a plain object with
+the same function. The remaining rows change whether the loop closes over
+its input and whether it has a literal iteration count.
+
+| Caller | Input | Count | Bun 1.5 | bbun release | bbun candidate |
+|---|---|---|---:|---:|---:|
+| `Bun.escapeHTML` | Argument | Argument | 59.1 | 196.8 | 197.5 |
+| `namespace.escapeHTML` | Argument | Argument | 59.8 | 195.7 | 198.0 |
+| `wrapper.escapeHTML` | Argument | Argument | 29.5 | 196.3 | 197.3 |
+| `write` | Argument | Argument | 29.7 | 195.0 | 196.7 |
+| `Bun.escapeHTML` | Argument | Literal | 59.1 | 195.5 | 197.3 |
+| `Bun.escapeHTML` | Captured | Argument | 59.1 | 195.5 | 196.0 |
+| `Bun.escapeHTML` | Captured | Literal | 57.8 | 196.3 | 197.7 |
+| `write` | Argument | Literal | 29.7 | 196.2 | 196.3 |
+| `write` | Captured | Argument | 30.1 | 195.8 | 196.8 |
+| `write` | Captured | Literal | 28.8 | 197.7 | 197.5 |
+
+Bun took 59.1 ns through the global and 59.8 ns through a local reference
+to the same namespace. A plain object holding the function took 29.5 ns.
+Calling the function directly took 29.7 ns. Capturing the input and fixing
+the trip count together changed the global result by just 1.3 ns.
+
+[Bun registers escapeHTML](https://github.com/oven-sh/bun/blob/f4d77acea0cafb126149762d7b155707ac7d99ec/src/jsc/bindings/BunObject.cpp#L968)
+as a function of length two on a [custom object with a static property table](https://github.com/oven-sh/bun/blob/f4d77acea0cafb126149762d7b155707ac7d99ec/src/jsc/bindings/BunObject.cpp#L1042-L1054).
+The measurements isolate the receiver as the important difference here.
+They cannot distinguish a property lookup from changes to JIT code generation.
+Keep the public method call in the site benchmark.
+
+The bbun release stayed within 195.0 to 197.7 ns across all ten callers.
+The candidate passed 63 tests including the new descriptor check. Nine
+medians rose by 0.1 to 2.3 ns, so the patch stays experimental. The two
+changes need separate trials before attributing the slowdown to either.

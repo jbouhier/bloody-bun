@@ -1,0 +1,46 @@
+diff --git a/bench/cli.test.ts b/bench/cli.test.ts
+index 6e042b2..58e30fb 100644
+--- a/bench/cli.test.ts
++++ b/bench/cli.test.ts
+@@ -499,0 +500,19 @@ test("dynamic imports reuse live exports on repeated requests",()=>{
++
++test("Bun namespace and escapeHTML descriptors match Bun, including detached calls",()=>{
++  const script=`
++    const detached=Bun.escapeHTML;
++    for(const [obj,key] of [[globalThis,'Bun'],[Bun,'escapeHTML'],[detached,'name'],[detached,'length']]){
++      const d=Object.getOwnPropertyDescriptor(obj,key);
++      console.log(d.enumerable,d.configurable,d.writable,typeof d.value);
++    }
++    console.log(detached.name,detached.length,detached('<',1),detached());
++    console.log(Reflect.deleteProperty(Bun,'escapeHTML'),Reflect.set(globalThis,'Bun',{}));
++    console.log(Reflect.set(Bun,'escapeHTML',()=>42),Bun.escapeHTML('&'),detached('&'));
++    try {new detached('x')} catch(e) {console.log(e.name)}
++  `;
++  const actual=run("-e",script);
++  const expected=Bun.spawnSync(["bun","-e",script]);
++  expect(expected.exitCode).toBe(0);
++  expect(actual.exitCode).toBe(0);
++  expect(actual.stdout.toString()).toBe(expected.stdout.toString());
++});
+diff --git a/src/main.blood b/src/main.blood
+index bb8258d..3896189 100644
+--- a/src/main.blood
++++ b/src/main.blood
+@@ -18 +18 @@ fn bootstrap(args: Vec<str>) -> str {
+-    globalThis.Bun = {
++    Object.defineProperty(globalThis, "Bun", {enumerable:true, value:{
+@@ -21 +21,3 @@ fn bootstrap(args: Vec<str>) -> str {
+-        if (typeof text !== 'string') {
++        if (typeof text === 'string') {
++          if (text.length >= 16) return escape(text);
++        } else {
+@@ -24,0 +27 @@ fn bootstrap(args: Vec<str>) -> str {
++          if (text.length >= 16) return escape(text);
+@@ -27 +29,0 @@ fn bootstrap(args: Vec<str>) -> str {
+-        if (text.length >= 16) return escape(text);
+@@ -42 +44,4 @@ fn bootstrap(args: Vec<str>) -> str {
+-    };
++    }});
++    // Match the host function metadata while keeping one string parameter.
++    Object.defineProperties(Bun.escapeHTML, {name:{value:"escapeHTML"}, length:{value:2}});
++    Object.defineProperty(Bun, "escapeHTML", {configurable:false});
