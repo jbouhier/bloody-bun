@@ -1,4 +1,4 @@
-import {launch} from './browser.mjs'
+import {launch} from '../browser.mjs'
 import assert from 'node:assert/strict'
 import {writeFileSync} from 'node:fs'
 const browser=await launch()

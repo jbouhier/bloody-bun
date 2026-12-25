@@ -3,7 +3,7 @@ import { getCollection } from 'astro:content'
 import { pages, siteLinks, source } from '../manual'
 import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
-import '../base.css'
+import '../styles/base.css'
 
 export async function getStaticPaths() {
   const entries = await getCollection('manual')

@@ -77,7 +77,7 @@ for(const {name,chunk,iterations,escaped} of [fixtures[1],...boundaryFixtures.fi
     return ((b[49]+b[50])/2).toFixed(1);
   }));
 }
-await Bun.write(process.argv[2]??"bench/short-writer.json",JSON.stringify({
+await Bun.write(process.argv[2]??"bench/results/short-writer.json",JSON.stringify({
   date:new Date().toISOString(),cpu:cpus()[0].model,versions,runs,warmups,unit:"ns per call",
   order:["Bun","bbun","JS per unit","JS spans"],results
 },null,2)+"\n");

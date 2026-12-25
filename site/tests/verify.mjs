@@ -1,4 +1,4 @@
-import { launch } from './browser.mjs'
+import { launch } from '../browser.mjs'
 import assert from 'node:assert/strict'
 const base=process.env.SITE_URL||'http://127.0.0.1:4321/'
 const browser=await launch()

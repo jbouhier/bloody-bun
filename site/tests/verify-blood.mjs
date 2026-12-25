@@ -1,4 +1,4 @@
-import {launch} from './browser.mjs'
+import {launch} from '../browser.mjs'
 import assert from 'node:assert/strict'
 const browser=await launch()
 try{

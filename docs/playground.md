@@ -50,10 +50,10 @@ With the built site served at http://127.0.0.1:4321/ and a local Chromium
 browser, run from `site/`
 
 ```sh
-node verify-play.mjs
-node verify-race.mjs
-node verify-orbit.mjs
-SITE_URL=http://127.0.0.1:PORT/ node verify-play.mjs --native
+node tests/verify-play.mjs
+node tests/verify-race.mjs
+node tests/verify-orbit.mjs
+SITE_URL=http://127.0.0.1:PORT/ node tests/verify-play.mjs --native
 ```
 
 Replace PORT with the native server port. Set CHROME_PATH to override

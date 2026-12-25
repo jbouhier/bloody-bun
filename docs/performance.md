@@ -19,7 +19,7 @@ Bundled files already have a precomputed dependency graph and are unchanged.
 The cost is one retained mapping per distinct successful request. Restart the
 context after filesystem or package changes.
 
-The [independent probe](../bench/module-probe.json) recorded 128 native
+The [independent probe](../bench/results/module-probe.json) recorded 128 native
 loader calls per fixture after priming on 0.6.3 and zero on 0.6.4. Across
 four fixtures this removed 65,920 UTF-16 code units of JSON traffic.
 [Timing samples](https://github.com/jbouhier/bloody-bun/blob/aace37a/site/public/modules.json) exclude the initial load and
@@ -88,7 +88,7 @@ the slower path. This trades coverage for a conservative fallback.
 | Shared package | 68 | 34 | 10,646 | 3,686 |
 | Mixed aliases | 68 | 34 | 10,902 | 3,814 |
 
-The [instrumented builds](../bench/bundle-probe.json) counted one parse per
+The [instrumented builds](../bench/results/bundle-probe.json) counted one parse per
 file on these four graphs. All four are static TypeScript graphs. Results
 for mixed CommonJS and ESM projects can differ. The timed
 [runner](../bench/bundles.ts) also compares output bytes to the previous
@@ -122,7 +122,7 @@ validates paths separately.
 
 Build 455c6a6 separately and 9fba849 in the current directory. Both report
 0.6.9. Run `bun bench/dirname.ts /path/to/baseline/bbun` with the
-[runner](../bench/dirname.ts) from this checkout. The [raw samples](../bench/dirname.json)
+[runner](../bench/dirname.ts) from this checkout. The [raw samples](../bench/results/dirname.json)
 cover 100 paired trials on Apple M3 Pro after five discarded warmups.
 Each trial rotates the order of the three executables and starts fresh
 processes. Wins count pairs faster than the previous bbun.

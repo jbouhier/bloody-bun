@@ -120,4 +120,4 @@ non-ASCII characters whose low bytes equal HTML metacharacters.
 
 The long-input control uses `bun bench/escape.ts /path/to/v0.6.6/bbun --plain`.
 It repeats both long plain fixtures in fresh processes, first with 24
-calls per batch and then with 256. The results go to `bench/escape-plain.json`.
+calls per batch and then with 256. The results go to `bench/results/escape-plain.json`.

@@ -1,16 +1,16 @@
 ---
-import Playground from '../Playground.astro'
-import Race from '../Race.astro'
+import Playground from '../components/Playground.astro'
+import Race from '../components/Race.astro'
 import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
 import '@fontsource/permanent-marker/latin-400.css'
-import Scene from '../Scene.astro'
-import Costumes from '../Costumes.astro'
-import Ink from '../Ink.astro'
-import '../base.css'
-import '../poster.css'
+import Scene from '../components/Scene.astro'
+import Costumes from '../components/Costumes.astro'
+import Ink from '../components/Ink.astro'
+import '../styles/base.css'
+import '../styles/poster.css'
 import {repo} from '../benchmarks'
-import Benchmarks from '../Benchmarks.astro'
+import Benchmarks from '../components/Benchmarks.astro'
 const workflows=[
  ['INSTALL','bbun install','Restore dependencies from package.json and bbun.lock.'],
  ['ADD','bbun add is-odd@3.0.1','Pin a version from npm and install its dependencies.'],
@@ -31,7 +31,7 @@ const base=import.meta.env.BASE_URL
 </head>
 <body>
 <script>
-import '../blood'
+import '../scripts/blood'
 </script>
 <div class="poster">
 <header><a href={base} class="logo"><img src={base+'buns/6.svg'} alt=""/>BLOODY BUN</a><nav><a href="#playground">playground</a><a href="#install">install</a><a href="#bench">benchmarks</a><a href={base+'docs/'}>docs</a><a href={repo+'/releases/latest'}>releases ↗</a><button id="watch">▶ trailer</button><button id="sound" aria-pressed="false" aria-label="Sound effects"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 7h4l5-4v14l-5-4H2Z"/><path id="waves" d="m14 8 4 4m0-4-4 4"/></svg><span>off</span></button></nav></header>
@@ -90,7 +90,7 @@ import '../blood'
 </section>
 </main>
 <script>
-import '../orbit'
+import '../scripts/orbit'
 const poster=document.querySelector<HTMLElement>('.poster')!
 const ouch=poster.querySelector<HTMLElement>('.ouch')!
 let hits=0
@@ -125,7 +125,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach(button=>{
     setTimeout(()=>button.innerText='copy',1800)
   }
 })
-import {soundControls} from '../sound'
+import {soundControls} from '../scripts/sound'
 soundControls()
 
 const dialog=document.querySelector('dialog')!

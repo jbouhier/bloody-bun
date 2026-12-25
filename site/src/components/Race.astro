@@ -1,9 +1,9 @@
 ---
-import runtime from '../public/results.json'
-import packages from '../public/packages.json'
-import bundles from '../public/bundles.json'
-import modules from '../public/modules.json'
-import html from '../public/escape-isolated.json'
+import runtime from '../../public/results.json'
+import packages from '../../public/packages.json'
+import bundles from '../../public/bundles.json'
+import modules from '../../public/modules.json'
+import html from '../../public/escape-isolated.json'
 const median=(a:number[])=>{
  const sorted=a.toSorted((x,y)=>x-y)
  return (sorted[49]+sorted[50])/2
@@ -42,7 +42,7 @@ const base=import.meta.env.BASE_URL
  </div>
 </section>
 <script>
-import {tone,rush,impact} from './sound'
+import {tone,rush,impact} from '../scripts/sound'
 const root=document.querySelector('#race')!
 const select=root.querySelector('select')!
 const go=root.querySelector<HTMLButtonElement>('.go')!

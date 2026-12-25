@@ -70,7 +70,7 @@ if(process.argv[3]==="--filter"){
       results.push(...measure([{name:label+" "+name,chunk,repeats,iterations:96,escaped:chunk}]));
     }
   }
-  await Bun.write(process.argv[4]??"bench/escape-filter.json",JSON.stringify({
+  await Bun.write(process.argv[4]??"bench/results/escape-filter.json",JSON.stringify({
     date:new Date().toISOString(),cpu:cpus()[0].model,versions,runs,warmups,unit:"ns per call",
     order:["Bun","bbun baseline","bbun candidate"],results
   },null,2)+"\n");
@@ -79,7 +79,7 @@ if(process.argv[3]==="--filter"){
   const trials=[24,256].map(iterations=>({
     iterations,results:plain.flatMap(f=>measure([{...f,iterations}]))
   }));
-  await Bun.write("bench/escape-plain.json",JSON.stringify({
+  await Bun.write("bench/results/escape-plain.json",JSON.stringify({
     date:new Date().toISOString(),cpu:cpus()[0].model,versions,runs,warmups,unit:"ns per call",
     order:["Bun","bbun baseline","bbun candidate"],trials
   },null,2)+"\n");
@@ -92,7 +92,7 @@ if(process.argv[3]==="--filter"){
 } else if(process.argv[3]==="--warmup"){
   const markup=all.find(f=>f.name==="short markup")!;
   const trials=[1,4,16].map(warm=>({warm,results:measure([markup],warm)}));
-  await Bun.write("bench/markup-warmup.json",JSON.stringify({
+  await Bun.write("bench/results/markup-warmup.json",JSON.stringify({
     cpu:cpus()[0].model,versions,runs,warmups,unit:"ns per call",trials
   },null,2)+"\n");
 } else for(const mode of ["standard","reverse","isolated"]){
