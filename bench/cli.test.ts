@@ -370,6 +370,12 @@ test("HTML escaping matches a scalar reference for every UTF-16 unit and SIMD bo
     for(let c=0;c<65536;c++)all+=String.fromCharCode(c);
     check(all);
     check(all.slice(128));
+    // Test the short scanner independently, including all low-bit aliases.
+    for(let c=0;c<65536;c++){
+      const unit=String.fromCharCode(c);
+      check(unit);
+      check("abc"+unit+"東");
+    }
     // Exercise each possible match and false positive after clean SIMD blocks.
     for(const c of [33,34,35,38,39,40,48,60,61,62,63,0x122,0x13c,0xd800]){
       for(let lane=0;lane<16;lane++){
@@ -415,6 +421,10 @@ test("HTML coercion and short scans match Bun across the native boundary",()=>{
       result=escape("x&");
     } finally {String.prototype.charCodeAt=original}
     console.log(result);
+    try {
+      Object.defineProperty(original,"call",{get(){throw Error("hook")},configurable:true});
+      console.log(escape("\ud800<&") === "\ud800&lt;&amp;");
+    } finally {delete original.call}
   `;
   const actual=run("-e",script);
   const expected=Bun.spawnSync(["bun","-e",script]);

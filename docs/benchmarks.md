@@ -8,9 +8,10 @@ blood pkg fetch
 bash tools/build.sh
 bun bench/run.ts
 bun bench/packages.ts
-bun bench/escape.ts /path/to/v0.6.5/bbun
-bun bench/modules.ts /path/to/v0.6.5/bbun
-bun bench/bundles.ts /path/to/v0.6.5/bbun
+bun bench/escape.ts /path/to/v0.6.6/bbun
+bun bench/escape.ts /path/to/v0.6.6/bbun --boundary
+bun bench/modules.ts /path/to/v0.6.6/bbun
+bun bench/bundles.ts /path/to/v0.6.6/bbun
 bun bench/report.ts
 cd site
 bun install --frozen-lockfile
@@ -54,7 +55,7 @@ Run `bun run media` inside site before rebuilding to update the trailer and card
 
 ## Single-file builds
 
-Run `bun bench/bundles.ts /path/to/v0.6.5/bbun` after building both versions
+Run `bun bench/bundles.ts /path/to/v0.6.6/bbun` after building both versions
 with identical toolchain settings. Each [graph](../bench/bundle-graphs.ts)
 uses a fresh directory. The linear control contains 32 TypeScript files
 and an entry. The other fixtures add one shared file imported by all 32
@@ -74,8 +75,8 @@ The timed binaries have no counters.
 
 ## Repeated module loads
 
-Build v0.6.5 in a separate checkout using the same Blood version and build
-settings. Run `bun bench/modules.ts /path/to/v0.6.5/bbun`. Each case runs in
+Build v0.6.6 in a separate checkout using the same Blood version and build
+settings. Run `bun bench/modules.ts /path/to/v0.6.6/bbun`. Each case runs in
 its own process. Bun, the previous bbun and the candidate rotate through all
 six orders. Discard five rounds and keep 100 matched trials. Resolve and
 check the module's value once, then time 128 requests for the same specifier
@@ -93,7 +94,7 @@ in the timed builds.
 
 ## Warm HTML calls
 
-Build bbun in the current checkout and a separate checkout of 1dbd7d1 (v0.6.5)
+Build bbun in the current checkout and a separate checkout of 04d31da (v0.6.6)
 with the same Blood compiler and build settings. From the current checkout run
 `bun bench/escape.ts /path/to/old/checkout/bbun` followed by `bun bench/report.ts`.
 See [optimization notes](performance.md).
@@ -110,3 +111,13 @@ length and a sampled character read. Divide by the batch count. Each median
 uses 100 batch averages. The measurements exclude process startup and include
 the JS binding. Latin-1 fixtures use ASCII. UTF-16 fixtures include non-Latin
 characters. See [the runner](../bench/escape.ts) for exact inputs and counts.
+
+
+## Short strings
+
+Run `bun bench/escape.ts /path/to/v0.6.6/bbun --boundary`. Each of 14
+additional fixtures gets a fresh process, an output check, a warm batch and
+a timed batch of 5,000 calls. Results are separate from the eight original
+inputs. Counts are UTF-16 code units. ASCII and wide strings use the same
+lengths on each side of the 16 and 32 unit cutoffs. The last fixture uses
+non-ASCII characters whose low bytes equal HTML metacharacters.

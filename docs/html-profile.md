@@ -133,3 +133,37 @@ batch fixed and vary only the number of warm batches inside the process.
 Even after 48,000 warm calls bbun took 3.18 times as long. The settings
 ran sequentially, so small differences across rows could reflect system
 load. The next useful measurement is allocation during output conversion.
+
+## Short UTF-16 scans in 0.6.7
+
+Below 16 UTF-16 units, 0.6.6 read one-character strings with indexed JS
+access. Wide characters made this path particularly expensive. The binding
+now reads numeric units with a captured charCodeAt. Only units 32 to 63
+can match. Subtract 32 and test a bit for each of 34, 38, 39, 60 and 62.
+The range check prevents higher Unicode characters from aliasing those
+bits. Blood still handles all escaping and inputs of at least 16 units.
+
+The [short suite](../site/public/escape-boundary.json) measures 100 isolated
+trials per case with a 5,000-call batch. Wide 15 is 15 copies of 東. The
+lookalike fixture is ĢĦħļľ repeated three times. Every code unit gets a
+separate correctness check both alone and within a short string.
+
+| Input | Bun 1.5.0 | bbun 0.6.6 | bbun 0.6.7 |
+| --- | ---: | ---: | ---: |
+| ASCII 15 | 24.7 ns | 32.6 ns | 29.1 ns |
+| Wide 15 | 26.6 ns | 455.0 ns | 29.4 ns |
+| Wide 16 | 27.1 ns | 79.2 ns | 78.6 ns |
+| Entity lookalikes | 26.7 ns | 455.9 ns | 27.4 ns |
+| Astral characters and markup | 35.9 ns | 643.3 ns | 181.8 ns |
+| Match at unit 15 | 38.2 ns | 224.5 ns | 226.0 ns |
+
+The two 15-unit wide fixtures improved in every pair against 0.6.6.
+A match in the last position of a 15-unit string measured 0.7% slower,
+with 50 pairs won by each version. Bun led on all 14 diagnostic medians.
+
+A [32-unit prototype](../bench/escape-trial32.json) lowered the 31-unit plain
+ASCII median from 107.4 to 51.2 ns. It raised the 31-unit final-match
+median from 204.7 to 242.7 ns because the binding and native scanner
+both traversed the prefix. We retained 16. To reproduce the prototype,
+change the short guard in src/main.blood to 32, rebuild, then run the
+[boundary suite](benchmarks.md#short-strings) with a separate output copy.

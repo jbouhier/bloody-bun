@@ -1,6 +1,6 @@
 // Keep VM startup outside the timer. Each trial uses fresh processes and
 // rotates execution order. Verify exact output before timing a batch.
-import {fixtures as all} from "./html-fixtures";
+import {fixtures as all,boundaryFixtures} from "./html-fixtures";
 import assert from "node:assert/strict";
 import {cpus} from "node:os";
 import {resolve} from "node:path";
@@ -10,7 +10,7 @@ const bins=[Bun.which("bun")!,resolve(process.argv[2]),resolve("bbun")];
 const runs=100,warmups=5;
 const versions=bins.map(bin=>Bun.spawnSync([bin,"--version"]).stdout.toString().trim());
 const orders=[[0,1,2],[2,1,0],[1,2,0],[0,2,1],[2,0,1],[1,0,2]];
-function measure(fixtures:typeof all,warm?:number){
+function measure(fixtures:{name:string,chunk:string,repeats:number,iterations:number,escaped:string}[],warm?:number){
   const script=`
 const fixtures=${JSON.stringify(fixtures)};
 const results=[];
@@ -51,7 +51,13 @@ console.log(JSON.stringify(results));`;
   }
   return results;
 }
-if(process.argv[3]==="--warmup"){
+if(process.argv[3]==="--boundary"){
+  const results=boundaryFixtures.flatMap(f=>measure([f]));
+  await Bun.write("site/public/escape-boundary.json",JSON.stringify({
+    date:new Date().toISOString(),cpu:cpus()[0].model,versions,runs,warmups,unit:"ns per call",
+    order:["Bun","bbun baseline","bbun candidate"],results
+  },null,2)+"\n");
+} else if(process.argv[3]==="--warmup"){
   const markup=all.find(f=>f.name==="short markup")!;
   const trials=[1,4,16].map(warm=>({warm,results:measure([markup],warm)}));
   await Bun.write("bench/markup-warmup.json",JSON.stringify({
