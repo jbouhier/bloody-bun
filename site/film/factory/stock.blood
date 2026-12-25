@@ -1,0 +1,51 @@
+namespace shot
+
+// Scatter warm highlights on a low-resolution light map. Interpolate at film resolution.
+fn channel(x:i64)->u8 {
+ if x<0 {0} else if x>255 {255} else {x.to_u8()}
+}
+fn develop(mut p:Vec<u8>,w:u64,n:u64) {
+ let h=p.len()/4/w
+ let stride=w/16+3
+ let glow=Vec.filled<i64>(stride*(h/16+3),0)
+ for y in 0..h/16 {
+  for x in 0..w/16 {
+   let l:i64=0
+   for dy in 0..8 {
+    for dx in 0..8 {
+     let j=((y*16+dy*2)*w+x*16+dx*2)*4
+     let r=p[j].to_i64()
+     if r>150 {l=l+r-150}
+    }
+   }
+   let q=(y+1)*stride+x+1
+   glow[q]=glow[q]+l*4
+   glow[q+1]=glow[q+1]+l*2
+   glow[q-1]=glow[q-1]+l*2
+   glow[q+stride]=glow[q+stride]+l*2
+   glow[q-stride]=glow[q-stride]+l*2
+   glow[q+stride+1]=glow[q+stride+1]+l
+   glow[q-stride-1]=glow[q-stride-1]+l
+   glow[q+stride-1]=glow[q+stride-1]+l
+   glow[q-stride+1]=glow[q-stride+1]+l
+  }
+ }
+ let seed=n*37591+1777
+ let fade=(256.0*sat(n.to_f64()/36.0)*sat((3600.0-n.to_f64())/18.0)).to_i64()
+ for y in w/32..h-w/32 {
+  let b=((y+8)%16).to_i64()
+  for x in 0..w {
+   let q=((y+8)/16)*stride+(x+8)/16
+   let a=((x+8)%16).to_i64()
+   let hi=glow[q]*(16-a)+glow[q+1]*a
+   let lo=glow[q+stride]*(16-a)+glow[q+stride+1]*a
+   let l=(hi*(16-b)+lo*b)/1048576
+   let j=(y*w+x)*4
+   seed=(seed*1664525+1013904223)%4294967296
+   let g=(seed>>29u64).to_i64()-3
+   p[j]=channel((p[j].to_i64()+g+l)*fade/256)
+   p[j+1]=channel((p[j+1].to_i64()+g+l/3)*fade/256)
+   p[j+2]=channel((p[j+2].to_i64()+g+l/5)*fade/256)
+  }
+ }
+}

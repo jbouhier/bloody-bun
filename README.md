@@ -155,7 +155,7 @@ bun run dev
 ## Media kit
 
 <div align="center">
-  <a href="site/public/trailer.mp4"><img src="docs/assets/preview.gif" width="640" alt="Animated trailer preview showing the bbun mascot and CLI"></a>
+  <a href="site/public/trailer.mp4"><img src="docs/assets/preview.gif" width="640" alt="Bloody Bun factory workers running JavaScript and TypeScript"></a>
 
-  [Watch the 54-second trailer](site/public/trailer.mp4) · [Logo](site/public/logo.png) · [X](site/public/x.png) · [LinkedIn](site/public/linkedin.png)
+  [Watch The Factory (60 seconds)](site/public/trailer.mp4) · [Logo](site/public/logo.png) · [X](site/public/x.png) · [LinkedIn](site/public/linkedin.png)
 </div>

@@ -1,0 +1,18 @@
+namespace shot
+fn scene(t:f64)->str {
+ let r=if t<6.5 {hall(t)}
+ else if t<11.25 {run_line(t)}
+ else if t<19.81 {bundle(t)}
+ else if t<23.0 {results(t)}
+ else if t<25.21 {install(t)} else if t<27.18 {chute(t)}
+ else if t<32.77 {overhead(t)}
+ else if t<36.98 {console(t)}
+ else if t<38.22 {stop(t)}
+ else if t<40.75 {grinder(t)}
+ else if t<43.09 {record(t)}
+ else if t<46.85 {share(t)}
+ else if t<51.65 {office(t)}
+ else {endcard(t)}
+ if t<51.65 {r.push(lens(t))}
+ r
+}

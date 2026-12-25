@@ -22,6 +22,7 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "media": "blood run media.blood"
+    "film": "bash film/factory/render.sh",
+    "media": "blood run media.blood && bun run film"
   }
 }

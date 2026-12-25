@@ -1,0 +1,108 @@
+namespace shot
+
+// Helmet, eyes and hands have independent action. Origin is the centre of the body.
+fn helmet()->str {
+ "<path d='M-128 -131Q-127 -244 -15 -250Q112 -254 130 -131Z' fill='url(#gold)' stroke='#120e14' stroke-width='11'/>
+ <path d='M-98 -157Q-93 -197 -58 -213' fill='none' stroke='#fff6bb' stroke-width='12' stroke-linecap='round'/>
+ <path d='M-27 -149L-21 -252Q-4 -262 20 -252L30 -149' fill='#ffa322' stroke='#291018' stroke-width='9'/>
+ <path d='M-148 -147Q0 -165 148 -147L156 -124Q0 -110 -156 -124Z' fill='url(#gold)' stroke='#160e10' stroke-width='9'/>
+ <circle cy='-189' r='34' fill='#23151a'/><path d='M0 -214Q-35 -173 0 -170Q35 -173 0 -214' fill='#ffe09a'/>"
+}
+fn glove()->str {
+ "<path d='M-29 16Q-70 -22 -41 -31L-29 -25Q-46 -63 -15 -52Q-3 -75 12 -49Q37 -60 38 -28Q64 -19 30 20Z' fill='#ffdfac' stroke='#1a0d16' stroke-width='9'/>
+ <path d='M-25 -29Q4 -31 -1 -10M-12 -46L-8 -33M14 -46L14 -26M37 -28L31 -18' stroke='#532a24' stroke-width='6' fill='none'/>
+ <rect x='-35' y='9' width='70' height='26' rx='10' fill='#b47559' stroke='#120d13' stroke-width='8'/>"
+}
+fn bun(x:f64,y:f64,s:f64,a:f64,t:f64,role:str,mood:str)->str {
+ let r=group(x,y,s,a)
+ let panic=mood=="panic"
+ let ceo=role=="ceo"
+ let z=sin(t*9.0)*0.022
+ if role!="logo" && !ceo {
+  for j in 0..2 {
+   let sign:f64=if j==0 {-1.0} else {1.0}
+   r.push("<g transform='scale($sign 1)'><path d='M113 157L125 220M225 12Q290 16 304 ${if panic {-126.0+24.0*sin(t*29.0)} else {77.0+12.0*sin(t*6.0)}}' stroke='#140c13' stroke-width='32' fill='none'/>
+   <path d='M84 191H151L157 209Q209 209 195 242H80Z' stroke='#0a090f' stroke-width='9' fill='url(#rim)'/>")
+   let hand=if panic {-132.0+24.0*sin(t*29.0)} else {89.0+12.0*sin(t*6.0)}
+   r.push(group(304.0,hand,1.0,if panic {20.0} else {150.0}))
+   r.push(glove());r.push("</g></g>")
+  }
+ }
+ r.push("<g transform='scale(${1.0-z} ${1.0+z}) translate(-250 -219)'>")
+ let shape="M250 79C160 -34 29 45 20 125C-146 301 39 523 218 376Q243 357 250 326Q257 357 282 376C461 523 646 301 480 125C471 45 340 -34 250 79Z"
+ if ceo || role=="logo" {r.push(ink(shape,"#fa1229","#fff1df",32.0))}
+ r.push(ink(shape,"url(#red)","#120c11",15.0))
+ r.push("<path d='M-42 246C-6 385 183 413 244 286Q231 375 139 402Q-21 445 -42 246M542 246C506 385 317 413 256 286Q269 375 361 402Q521 445 542 246' fill='#730523'/>
+ <path d='M218 376C274 292 200 182 130 200Q190 170 250 245Q310 170 370 200C300 182 226 292 282 376L250 327Z' fill='#180d14'/>
+ <path d='M-2 242Q10 199 57 175M-5 275v6' fill='none' stroke='#ff8883' stroke-width='13' stroke-linecap='round'/>")
+ for j in 0..2 {
+  r.push(group(413.0,272.0,0.87,if j==0 {36.0} else {-52.0}))
+  r.push("<rect x='-64' y='-18' width='128' height='36' rx='12' fill='#fff0cd' stroke='#190e13' stroke-width='7'/><path d='M-53 -6h1m-1 12h1m10 -6h1m10 -6h1m-1 12h1M53 -6h1m-1 12h1m-12 -6h1m-12 -6h1m-1 12h1' stroke='#31161a' stroke-width='5' stroke-linecap='round'/></g>")
+ }
+ let blink=cyc(t*0.39)<0.036
+ for j in 0..2 {
+  let px=if j==0 {175.0} else {325.0}
+  if panic {
+   r.push(oval(px,123.0,35.0,40.0,"#fff1da"))
+   r.push(oval(px+3.0*sin(t*29.0),111.0,7.0,10.0,"#110a11"))
+  } else {
+   r.push(oval(px,120.0,if blink {17.0} else {11.0},if blink || (mood=="wink" && j==1) {3.0} else {12.0},"#150b11"))
+  }
+ }
+ if panic {r.push("<ellipse cx='250' cy='154' rx='23' ry='31' fill='#230816'/><path d='M233 170Q249 149 267 170Q250 193 233 170' fill='#ff7177'/>")}
+ else if mood=="wink" {r.push(ink("M219 132Q250 163 281 132","none","#180914",9.0))}
+ else {r.push(ink("M230 134H270","none","#160c10",9.0))}
+ r.push("</g>")
+ if ceo {
+  r.push("<path d='M-98 -31L-39 58L0 12L39 58L98 -31L0 -11Z' fill='#fff2cd' stroke='#27111a' stroke-width='8'/>
+  <path d='M-24 1H24L13 32L39 145L0 184L-39 145L-13 32Z' fill='#221e2c' stroke='#140b14' stroke-width='7'/><path d='M-27 99L19 61M-34 143L28 92' stroke='#eca02d' stroke-width='12'/>
+  <path d='M-133 -160L-101 -209L-63 -171L-8 -243L39 -179L89 -217L95 -154Z' fill='url(#gold)' stroke='#21101a' stroke-width='10'/>")
+ } else if role!="logo" {
+  r.push(group(0.0,-16.0,1.0,0.0));r.push(helmet());r.push("</g>")
+  if role=="frank" {
+   r.push(group(-132.0,65.0,1.0,12.0))
+   r.push(rect(-62.0,-30.0,124.0,60.0,"#ffebbe"))
+   r.push(text("FRANK",0.0,-1.0,32.0,"#1b1018",false));r.push("</g>")
+  }
+ }
+ r.push("</g>"); r
+}
+fn bone(x:f64,y:f64,s:f64,a:f64)->str {
+ "${group(x,y,s,a)}<path d='M-39 -8C-61 -40 -85 -9 -64 0C-84 14 -57 40 -39 8H39C56 39 82 13 64 0C85 -12 58 -37 39 -8Z' fill='#ffe4b7' stroke='#4a1020' stroke-width='5'/><path d='M-30 -8Q-15 29 -9 7L4 -9' fill='#c30028'/></g>"
+}
+fn eye(x:f64,y:f64,s:f64,a:f64)->str {
+ "${group(x,y,s,a)}<path d='M-25 7Q-60 30 -76 -3T-112 26' fill='none' stroke='#ff1231' stroke-width='11'/><circle r='32' fill='#ffdebb' stroke='#51091e' stroke-width='5'/><circle cx='12' r='17' fill='#220e17'/><circle cx='16' cy='-6' r='5' fill='white'/></g>"
+}
+fn gore(x:f64,y:f64,u:f64,force:f64)->str {
+ if u<0.0 {return ""}
+ let r=group(x,y,force,0.0)
+ let v=1.0-1.0/(1.0+u*3.0)
+ for i in 0..145 {
+  let a=noise(i)*6.283
+  let speed=190.0+noise(i+150)*1200.0
+  let dx=cos(a)*speed*v
+  let dy=sin(a)*speed*v*0.72-410.0*v+295.0*u*u
+  let b=noise(i+300)
+  let size=2.0+32.0*b*b*b
+  if i%25==0 {r.push(bone(dx,dy,0.84,u*480.0+a*56.0))}
+  else if i%31==0 {r.push(eye(dx,dy,1.13,u*316.0+a*54.0))}
+  else {
+   r.push(group(dx,dy,size,a*57.2958))
+   let f=if i%4==0 {"#a80528"} else {"#ff1232"}
+   r.push("<path d='M-4 0Q1 -1.9 1 0Q1 1.9 -4 0' fill='$f'/><ellipse cx='0' cy='-0.33' rx='.46' ry='.13' fill='#ff8c80'/></g>")
+  }
+ }
+ r.push("</g>");r
+}
+fn bloody(u:f64)->str {
+ let r=""
+ for i in 0..39 {
+  let x=noise(i+10)*1280.0
+  let h=40.0+(0.5+0.5*cos(x*0.0098))*(noise(i+51)*193.0+40.0)*sat(u*4.0)+u*12.0
+  let w=3.0+noise(i)*19.0
+  r.push("<path d='M${x-w*2.7} 39Q${x-w*0.5} 61 ${x-w} $h q$w ${w*2.7} ${w*2.0} 0Q${x+w*0.4} 55 ${x+w*3.2} 39Z' fill='#af0321'/>")
+  r.push(oval(x,h,w,w*1.35,"#fa0c2a"))
+  r.push(oval(x-w*0.4,h,w*0.18,w*0.6,"#ff9085"))
+ }
+ r
+}

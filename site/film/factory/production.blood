@@ -1,0 +1,188 @@
+namespace shot
+
+fn paper(x:f64,y:f64,s:f64,a:f64,js:bool)->str {
+ let fill=if js {"#ff233c"} else {"#ffedc9"}
+ let fg=if js {"#fff2cd"} else {"#1a111b"}
+ let r=group(x,y,s,a)
+ r.push(ink("M-54 -67H20L54 -33V67H-54Z",fill,"#160b16",6.0))
+ r.push(path("M20 -67V-33H54Z","#991c2a"))
+ r.push(text(if js {"JS"} else {"TS"},0.0,12.0,53.0,fg,false))
+ r.push("</g>");r
+}
+fn run_line(t:f64)->str {
+ let u=t-6.5
+ let r=cam(620.0+u*25.0,350.0,1.03+u*0.025,-3.0+u*0.7)
+ r.push(plant(t))
+ for i in 0..10 {
+  let x=cyc(i.to_f64()*0.1-u*0.055)*1940.0-340.0
+  r.push(bun(x,239.0,0.224,0.0,t+i.to_f64(),"worker",""))
+ }
+ r.push(belt(294.0,-t))
+ r.push(rect(-350.0,42.0,2020.0,365.0,"#120d1c77"))
+ r.push(belt(538.0,t))
+ for i in 0..4 {
+  let x=cyc(i.to_f64()*0.25+u*0.124)*1820.0-310.0
+  let hop=sin(u*14.0+i.to_f64())
+  r.push(bun(x,416.0-16.0*hop*hop,0.46,hop*6.0,t+i.to_f64(),if i==1 {"frank"} else {"worker"},""))
+  r.push(paper(x+195.0,456.0+hop*8.0,1.06,hop*7.0,i%2==0))
+ }
+ for i in 0..3 {r.push(lamp(240.0+i.to_f64()*470.0,124.0,1.14))}
+ r.push("</g>")
+ let x=cyc(u*0.31)*2090.0-420.0
+ r.push(pipes(x,1.6,t))
+ r.push(command(if t<9.14 {"bbun shift.js"} else {"bbun shift.ts"}))
+ r
+}
+fn press(x:f64,y:f64)->str {
+ let r=group(x,y,1.0,0.0)
+ for j in 0..3 {
+  let px=j.to_f64()*241.0-241.0
+  r.push(rect(px-55.0,-850.0,110.0,810.0,"url(#iron)"))
+  r.push(rect(px-44.0,-850.0,8.0,810.0,"#dda278"))
+ }
+ r.push("<path d='M-422 0V-112L-358 -178H358L422 -112V0Z' fill='url(#rim)' stroke='#0b0911' stroke-width='13'/><path d='M-361 -145H361V-58H-361Z' fill='#120e16'/>")
+ r.push(hazard(-420.0,-35.0,15))
+ for j in 0..2 {
+  let px=if j==0 {-326.0} else {326.0}
+  r.push(oval(px,-98.0,19.0,19.0,"#f63221"))
+  r.push(oval(px,-98.0,10.0,10.0,"#ffeb6d"))
+ }
+ r.push(title("BUNDLE",0.0,-101.0,59.0));r.push("</g>");r
+}
+fn bundle(t:f64)->str {
+ let u=t-11.25
+ let down=smooth((t-16.13)/0.21)
+ let up=smooth((t-16.81)/0.91)
+ let jolt=1.0-sat((t-16.34)*2.5)
+ let hit=if t>16.33 {jolt*22.0*sin(t*90.0)} else {0.0}
+ let r=if t>14.59 && t<16.14 {
+  cam(910.0,368.0,1.55+0.75*smooth((t-14.59)*0.85),-8.0)
+ } else {cam(640.0+hit,353.0+hit,1.0+0.028*u,1.6*sin(u))}
+ r.push(plant(t))
+ r.push(pipes(182.0,1.25,t))
+ r.push(pipes(1098.0,1.25,t))
+ r.push(belt(540.0,0.0))
+ if down<0.99 {
+  r.push(bun(906.0,402.0,0.544*(1.0-down),3.0,t,"frank",if t>15.12 {"panic"} else {""}))
+  for i in 0..33 {
+   let v=motion.snap_window(timeline.ms((u*1000.0).to_u64()),timeline.ms(i*64),timeline.ms(780)).to_f64()
+   let x=307.0+(i%11).to_f64()*43.0
+   let y=493.0-(i/11).to_f64()*89.0
+   if v>0.0 {r.push(paper(x-(1.0-v)*1400.0,540.0-(540.0-y)*(1.0-down),0.605*(1.0-down),-8.0-90.0*(1.0-v),false))}
+  }
+ } else {
+  r.push(oval(647.0,525.0,416.0,29.0,"#bb001e"))
+  r.push(oval(647.0,529.0,356.0,14.0,"#ff1334"))
+  r.push(group(885.0,506.0,0.44,18.0));r.push(helmet());r.push("</g>")
+  r.push(bone(379.0,501.0,0.82,-19.0))
+  r.push(eye(792.0,501.0,0.9,8.0))
+  r.push(paper(640.0,535.0-up*158.0,2.19*up,-12.0*up,true))
+ }
+ r.push(press(640.0,216.0+324.0*down-410.0*up))
+ r.push("</g>")
+ if t<14.59 {r.push(command("bbun build index.ts --outfile app.js"))}
+ if t>14.59 && t<16.14 {
+  for i in 0..80 {
+   r.push(group(640.0,328.0,1.0,i.to_f64()*4.5))
+   r.push(path("M${296.0+noise(i)*251.0+sin(t*39.0)*31.0} 0L960 -16V6Z","#0a0810d3"));r.push("</g>")
+  }
+ }
+ if t>16.32 {
+  let v=t-16.32
+  if v<0.07 {r.push(rect(0.0,0.0,1280.0,720.0,"#fff8dd"))}
+  else {r.push(gore(740.0,493.0,v,1.38)); r.push(bloody(v))}
+ }
+ r
+}
+fn results(t:f64)->str {
+ let u=t-19.81
+ let r=cam(640.0,360.0,0.99+u*0.023,-2.0+u*0.35)
+ r.push(plant(t))
+ r.push(rect(-400.0,-400.0,2000.0,1600.0,"#0c0a13b0"))
+ r.push(pipes(1060.0,1.75,t))
+ r.push(rect(120.0,119.0,1040.0,478.0,"url(#rim)"))
+ r.push(rect(137.0,136.0,1006.0,444.0,"#110e16"))
+ r.push(type("33 TS FILES  /  1 JS BUNDLE",640.0,202.0,26.0))
+ let v=pop(u*2.9)
+ if v>0.0 {
+  r.push(group(640.0,357.0,v,0.0))
+  r.push(text("4.98 MS",0.0,0.0,190.0,"#ff203b",false))
+  r.push("</g>")
+ }
+ r.push(type("MEDIAN OF 100 BUILDS  /  M3 PRO  /  bbun 0.6.9",640.0,518.0,18.0))
+ r.push("</g>")
+ r.push(group(0.0,-28.0,0.54,0.0)); r.push(bloody(u));r.push("</g>")
+ r
+}
+fn parcel(x:f64,y:f64,s:f64,a:f64)->str {
+ let r=group(x,y,s,a)
+ r.push("<path d='M-108 -76L44 -91L108 -60V83L-42 105L-108 75Z' fill='#d28948' stroke='#140d12' stroke-width='8'/><path d='M-108 -76L-42 -40V105L-108 75Z' fill='#8c3a2b'/><path d='M-108 -76L44 -91L108 -60L-42 -40Z' fill='#ffdc85'/><path d='M-49 -81L15 -47V-14L52 -18V-52L-9 -86Z' fill='#865036'/>")
+ r.push(group(33.0,29.0,1.0,-7.0));r.push(rect(-61.0,-34.0,122.0,79.0,"#bb0c27"))
+ r.push(title("npm",0.0,-7.0,45.0));r.push("</g></g>");r
+}
+fn hook(x:f64,y:f64,a:f64)->str {
+ let r=group(x,y,1.0,a)
+ r.push("<path d='M0 -900V-48' stroke='#0d0b14' stroke-width='28'/><path d='M-4 -900V-48' stroke='#865453' stroke-width='5'/><rect x='-33' y='-99' width='66' height='68' rx='11' fill='url(#iron)' stroke='#130910' stroke-width='7'/><path d='M0 -30V-9C0 26 -64 58 -19 87C9 104 51 87 41 35L25 58Q1 88 -10 62Q-14 52 9 30Q27 16 20 -30Z' fill='url(#rim)' stroke='#130910' stroke-width='7'/></g>")
+ r
+}
+fn install(t:f64)->str {
+ let u=t-23.0
+ let r=cam(640.0+sin(u)*37.0,344.0,1.07+u*0.023,5.0-2.5*u)
+ r.push(plant(t));r.push(belt(533.0,-u))
+ for i in 0..5 {
+  let v=cyc(i.to_f64()*0.2+u*0.105)
+  let x=1670.0-v*2060.0
+  let y=130.0+144.0*smooth((v-0.3)*5.0)
+  let a=sin(t*5.0+i.to_f64())*10.0
+  r.push(hook(x,y,a))
+  r.push(parcel(x,y+146.0+smooth((v-0.51)*14.0)*19.0,1.03,a*0.65))
+ }
+ r.push("</g>")
+ r.push(command("bbun install"))
+ r
+}
+
+// Reverse angle from inside the package chute.
+fn chute(t:f64)->str {
+ let u=t-25.21
+ let drop=smooth((u-0.39)/0.29)
+ let rise=smooth((u-0.76)/0.36)
+ let jolt=sin(t*138.0)*sat(1.0-(u-0.68)*4.0)*drop
+ let r=cam(640.0,357.0+16.0*jolt,1.015+0.09*u,0.0)
+ r.push(plant(t))
+ r.push(rect(-100.0,-100.0,1500.0,920.0,"#0b0710bf"))
+ for j in 0..2 {
+  let side:f64=if j==0 {-1.0} else {1.0}
+  let x=640.0+side*393.0
+  r.push(pipes(x,1.65,t))
+  r.push(gear(x,373.0,1.97,side*t*120.0,false))
+  r.push(gear(x+side*190.0,182.0,0.72,-side*t*310.0,false))
+ }
+ r.push("<path d='M0 720L405 443H875L1280 720Z' fill='url(#rim)' stroke='#0b0710' stroke-width='14'/><path d='M192 720L487 443H793L1088 720Z' fill='#231620'/>")
+ let h=67.0+drop*180.0
+ r.push(hook(640.0,h-rise*393.0,0.0))
+ r.push(parcel(640.0,169.0+drop*168.0,1.37+0.06*drop,6.0-6.0*drop))
+ for i in 0..2 {
+  let side:f64=if i==0 {-1.0} else {1.0}
+  r.push("<g transform='translate(640 349) scale($side 1) translate(${318.0-156.0*smooth((u-0.54)*7.0)} 0)'><path d='M0 -74H600V74H0Z' fill='url(#rim)' stroke='#1b0b15' stroke-width='12'/><rect y='-132' width='63' height='264' fill='url(#iron)' stroke='#0d0912' stroke-width='8'/>")
+  for j in 0..4 {r.push(rect(17.0,j.to_f64()*58.0-103.0,30.0,22.0,"#ffa82a"))}
+  r.push("</g>")
+ }
+ if u>0.66 {
+  for i in 0..50 {
+   let v=u-0.66
+   let x=if i%2==0 {487.0} else {793.0}
+   let a=noise(i)*6.28
+   let d=v*(noise(i)*863.0+260.0)
+   r.push(group(x+cos(a)*d,339.0+sin(a)*d+v*v*1000.0,1.0,a*57.3))
+   r.push(path("M-49 0L0 -4L24 0L0 4Z","#ffdf75"));r.push("</g>")
+  }
+ }
+ r.push("</g>")
+ if u>0.86 {
+  r.push(group(640.0,521.0,pop((u-0.86)*4.8),-5.0))
+  r.push(rect(-238.0,-54.0,476.0,108.0,"#ffbd38"))
+  r.push(text("INSTALLED",0.0,0.0,72.0,"#170e16",false));r.push("</g>")
+ }
+ r
+}

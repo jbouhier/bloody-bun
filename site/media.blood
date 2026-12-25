@@ -119,18 +119,13 @@ fn generate(dir: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails
     std.sys.write_text("$dir/banner.svg",frame(1440,540,0,true,stats))?
     std.sys.write_text("$dir/x.svg",frame(1600,900,0,true,stats))?
     std.sys.write_text("$dir/linkedin.svg",frame(1200,627,0,true,stats))?
-    for i in 0..360 {
-        std.sys.write_text("$dir/$i.svg",frame(1280,720,i,false,stats))?
-    }
-    std.sys.Stdio.eprintln("Rendering cards and trailer frames")
+    std.sys.Stdio.eprintln("Rendering cards")
     run("node",["rasterize.mjs",dir.clone()])?
-    run("ffmpeg",["-loglevel","error","-framerate","24","-i","$dir/%d.png","-c:v","libx264","-pix_fmt","yuv420p","-crf","17","-movflags","+faststart","$dir/trailer.mp4"])?
-    run("ffmpeg",["-loglevel","error","-t","6","-framerate","24","-i","$dir/%d.png","-filter_complex","fps=10,scale=576:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=bayer","-loop","0","$dir/preview.gif"])?
     std.sys.Fs.write("$dir/pop.wav",pop()?)?
-    for file in ["logo.png","linkedin.png","x.png","pop.wav","trailer.mp4"] {
+    for file in ["logo.png","linkedin.png","x.png","pop.wav"] {
         std.sys.Fs.rename("$dir/$file","public/$file")?
     }
-    for file in ["preview.gif","banner.png"] {
+    for file in ["banner.png"] {
         std.sys.Fs.rename("$dir/$file","../docs/assets/$file")?
     }
 }

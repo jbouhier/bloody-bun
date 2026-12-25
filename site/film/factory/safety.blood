@@ -1,0 +1,122 @@
+namespace shot
+fn overhead(t:f64)->str {
+ let u=t-27.18
+ let blade=1660.0-2290.0*smooth((u-0.58)/1.08)
+ let r=cam(640.0,350.0,1.08+0.045*u,5.0-2.2*u)
+ r.push(plant(t))
+ r.push(rect(-500.0,-400.0,2500.0,1500.0,"#17051177"))
+ r.push(hazard(-410.0,83.0,40))
+ for i in 0..5 {
+  let x=i.to_f64()*272.0+96.0
+  let v=std.f64.max(0.0,u-0.64-(1.0-x/1640.0)*0.81)
+  r.push(hook(x,171.0,sin(t*4.0+i.to_f64())*7.0))
+  if blade>x+83.0 {
+   r.push(bun(x,353.0+sin(t*4.0)*6.0,0.414,-3.0,t+i.to_f64(),"","panic"))
+  } else {
+   let y=356.0+530.0*v*v
+   r.push(group(x,335.0+10.0*sin(t*4.0),0.43,9.0*sin(t*5.0)))
+   r.push(helmet());r.push("</g>")
+   r.push(bun(x,y,0.4,170.0*v,t,"logo","panic"))
+   if v>0.0 && v<1.41 {r.push(gore(x,330.0,v*1.4,0.56))}
+   let drip=cyc(v*1.6+i.to_f64()*0.42)
+   r.push(oval(x+26.0,291.0+drip*drip*456.0,8.0,14.0,"#ff1237"))
+   r.push(path("M${x-52.0} 281q8 36 16 6q15 84 21 9q15 -12 21 5q21 30 21 -16Z","#e50b25"))
+  }
+ }
+ if u<1.72 {
+  r.push(gear(blade,375.0,2.35,t*1080.0,true))
+  r.push(ink("M$blade 375l300 -590","none","#281521",69.0))
+  r.push(oval(blade,375.0,26.0,26.0,"url(#iron)"))
+ }
+ r.push("</g>")
+ if u>1.3 {r.push(bloody(u-1.3))}
+ if t>30.51 {
+  let s=pop((t-30.51)*2.7)
+  r.push(group(640.0,525.0,s,-3.0))
+  r.push(rect(-371.0,-70.0,742.0,140.0,"#ffac23"))
+  r.push(text("NOW HIRING",0.0,0.0,92.0,"#160c12",false));r.push("</g>")
+ }
+ r
+}
+fn console(t:f64)->str {
+ let u=t-32.77
+ let r=cam(640.0,340.0,0.88+u*0.075,4.0-u*1.1)
+ let failed=t>35.72
+ r.push(plant(t));r.push(pipes(94.0,1.3,t));r.push(pipes(1186.0,1.3,t))
+ r.push("<rect x='164' y='98' width='952' height='547' rx='58' fill='url(#rim)' stroke='#0a080e' stroke-width='16'/><rect x='192' y='123' width='894' height='486' rx='43' fill='#241720'/><rect x='208' y='139' width='862' height='448' rx='38' fill='#0b1017'/>")
+ r.push(type("$ bbun test",463.0,219.0,40.0))
+ if t>33.68 {r.push(type("safety.test.ts",460.0,302.0,30.0))}
+ if t>34.23 {r.push(type("Emergency stop",521.0,422.0,39.0))}
+ if failed {
+  r.push(rect(213.0,366.0,849.0,113.0,"#ed142b"))
+  r.push(type("Emergency stop",521.0,422.0,39.0))
+  r.push(title("FAIL",923.0,422.0,63.0))
+  r.push(type("Expected STOP. Received GO.",624.0,526.0,26.0))
+ } else {
+  r.push(rect(682.0,196.0,22.0,46.0,if sin(t*12.0)>0.0 {"#ffd682"} else {"#26201e"}))
+ }
+ for j in 0..49 {r.push(rect(224.0,157.0+j.to_f64()*8.5,830.0,2.0,"#00000035"))}
+ r.push(path("M230 183Q249 158 280 158H770L227 400Z","#fff1d309"))
+ r.push("</g>");r
+}
+fn stop(t:f64)->str {
+ let u=t-36.98
+ let hit=smooth((u-0.76)*6.0)
+ let r=cam(640.0,360.0,1.05+0.33*u,-9.0+u*4.0)
+ r.push(plant(t));r.push(rect(0.0,0.0,1280.0,720.0,"#100b15a9"))
+ r.push(rect(189.0,396.0,902.0,462.0,"url(#rim)"))
+ r.push(hazard(192.0,407.0,16))
+ r.push(oval(640.0,395.0,225.0,64.0,"#130d14"))
+ r.push(oval(640.0,377.0,211.0,58.0,"url(#gold)"))
+ let y=243.0+111.0*hit
+ r.push(rect(482.0,y,316.0,381.0-y,"url(#lit)"))
+ r.push(oval(640.0,y,158.0,48.0,"#ff6050"))
+ r.push(oval(640.0,y,139.0,35.0,"#fe1428"))
+ r.push(text("STOP",640.0,521.0,86.0,"#190e16",false))
+ r.push(group(645.0,29.0+194.0*hit,2.83,181.0))
+ r.push(rect(-22.0,13.0,44.0,320.0,"#100c13"))
+ r.push(glove());r.push("</g></g>");r
+}
+fn grinder(t:f64)->str {
+ let u=t-38.22
+ let r=cam(640.0,354.0,1.05+sat(u)*0.15,sin(u*7.0)*4.0)
+ r.push(plant(t))
+ r.push("<path d='M-340 -200L430 715H850L1620 -200' fill='#120917'/><path d='M-130 -230L342 500H928L1450 -230' fill='url(#wall)'/>")
+ for i in 0..8 {
+  let x=155.0+noise(i)*1000.0
+  let v=(u-i.to_f64()*0.15)*1.47
+  if v>=0.0 && v<1.18 {
+   r.push(bun(x+(640.0-x)*v*0.53,-198.0+715.0*v*v,0.39+noise(i+14)*0.34,v*266.0+i.to_f64()*120.0,t,"","panic"))
+  }
+ }
+ let turn=if u<2.1 {u*519.0} else {1089.9}
+ for i in 0..4 {
+  let x=115.0+i.to_f64()*350.0
+  r.push(gear(x,567.0,1.68,if i%2==0 {turn} else {-turn+8.0},true))
+  r.push(oval(x,567.0,70.0,70.0,"#71071e"))
+  r.push(oval(x,567.0,33.0,33.0,"url(#iron)"))
+ }
+ r.push(rect(-200.0,602.0,1690.0,260.0,"url(#rim)"))
+ r.push(hazard(-120.0,613.0,30))
+ for i in 0..5 {
+  let v=u-0.54-i.to_f64()*0.249
+  if v>0.0 && v<1.49 {r.push(gore(314.0+noise(i)*575.0,489.0,v*1.36,0.8))}
+ }
+ r.push("</g>")
+ if u>0.57 {r.push(bloody(u-0.57))}
+ r
+}
+fn record(t:f64)->str {
+ let u=t-40.75
+ let r=cam(640.0,358.0,1.08-u*0.045,0.0)
+ r.push(plant(t))
+ r.push("<path d='M355 -50V219M925 -50V219' stroke='#110d12' stroke-width='17'/>")
+ r.push(rect(222.0,157.0,836.0,413.0,"#100a12"))
+ r.push(rect(235.0,170.0,810.0,387.0,"#ffcd61"))
+ r.push(text("DAYS WITHOUT AN ACCIDENT",640.0,242.0,49.0,"#211019",false))
+ r.push(rect(490.0,299.0,300.0,214.0,"#140e18"))
+ r.push(title("00",640.0,406.0,167.0))
+ r.push(eye(889.0,453.0,1.12,5.0))
+ r.push(ink("M897 486v${u*24.0}","none","#ec092b",11.0))
+ r.push("</g>");r
+}

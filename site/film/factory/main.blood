@@ -1,0 +1,73 @@
+namespace shot
+
+struct Letter { advance:f64, d:str }
+fn sin(x:f64)->f64 {std.f64.sin(x)}
+fn cos(x:f64)->f64 {std.f64.cos(x)}
+fn sat(x:f64)->f64 {std.f64.max(0.0,std.f64.min(x,1.0))}
+fn smooth(x:f64)->f64 {let v=sat(x); v*v*(3.0-2.0*v)}
+fn pop(x:f64)->f64 {let v=sat(x)-1.0; 1.0+v*v*(2.7*v+1.7)}
+fn cyc(x:f64)->f64 {x-std.f64.floor(x)}
+fn noise(i:u64)->f64 {cyc(sin(i.to_f64()*47.71+83.0)*7823.2)}
+fn group(x:f64,y:f64,s:f64,a:f64)->str {"<g transform='translate($x $y) rotate($a) scale($s)'>"}
+fn cam(x:f64,y:f64,s:f64,a:f64)->str {"<g transform='translate(640 360) rotate($a) scale($s) translate(${-x} ${-y})'>"}
+fn rect(x:f64,y:f64,w:f64,h:f64,f:str)->str {"<rect x='$x' y='$y' width='$w' height='$h' fill='$f'/>"}
+fn oval(x:f64,y:f64,w:f64,h:f64,f:str)->str {"<ellipse cx='$x' cy='$y' rx='$w' ry='$h' fill='$f'/>"}
+fn path(d:str,f:str)->str {"<path d='$d' fill='$f'/>"}
+fn ink(d:str,f:str,b:str,w:f64)->str {"<path d='$d' fill='$f' stroke='$b' stroke-width='$w' stroke-linejoin='round' stroke-linecap='round'/>"}
+fn text(msg:str,x:f64,y:f64,h:f64,f:str,mono:bool)->str {
+ let content=""
+ let offset:f64=0.0
+ let bytes=std.bytes.of_str(msg)
+ for i in 0..bytes.len() {
+  let g=if mono {glyph1(bytes[i])} else {glyph0(bytes[i])}
+  if g.d!="" {content.push("<path transform='translate($offset 0)' d='${g.d}'/>")}
+  offset=offset+g.advance+if mono {0.0} else {3.0}
+ }
+ "<g fill='$f' transform='translate($x $y) scale(${h/100.0}) translate(${-offset*0.5} 0)'>$content</g>"
+}
+fn title(m:str,x:f64,y:f64,h:f64)->str {text(m,x,y,h,"#fff0d4",false)}
+fn type(m:str,x:f64,y:f64,h:f64)->str {text(m,x,y,h,"#ffebc7",true)}
+fn command(m:str)->str {
+ let w=m.len().to_f64()*23.0+110.0
+ let x=640.0-w*0.5
+ "${rect(x,580.0,w,69.0,"#09090b")}${rect(x,580.0,6.0,69.0,"#ff283d")}${type(m,640.0,613.0,26.0)}"
+}
+fn grad(id:str,a:str,b:str,c:str,vert:bool)->str {
+ let axis=if vert {"x2='0%' y2='100%'"} else {"x2='100%' y2='0%'"}
+ "<linearGradient id='$id' $axis><stop stop-color='$a'/><stop offset='46%' stop-color='$b'/><stop offset='100%' stop-color='$c'/></linearGradient>"
+}
+fn frame(n:u64)->str {
+ let t=timeline.frame_to_ns(n,timeline.Fps(60u32)).to_f64()/1000000000.0
+ let doc="<svg xmlns='http://www.w3.org/2000/svg' width='1280' height='720' viewBox='0 0 1280 720'><defs>"
+ doc.push(grad("iron","#100f16","#695053","#161018",false))
+ doc.push(grad("rim","#1b1519","#96705c","#21171b",true))
+ doc.push(grad("wall","#17101a","#74202a","#220e19",true))
+ doc.push(grad("lit","#490d20","#ff5138","#46081d",false))
+ doc.push(grad("red","#ff3434","#e5122a","#790523",true))
+ doc.push(grad("gold","#fff098","#ffad28","#b54515",true))
+ doc.push(grad("shade","#050411b0","#07051400","#070411bc",false))
+ doc.push(grad("fog","#09031300","#ff381516","#00000099",true))
+ doc.push("</defs><rect width='1280' height='720' fill='#0c0910'/>")
+ doc.push(scene(t))
+ doc.push("<path d='M0 0H1280V40H0ZM0 680H1280V720H0Z' fill='#060508'/></svg>")
+ doc
+}
+pub fn main()->u8 {
+ provide {std.sys.Host} {
+  let a=std.os.args()
+  if a.len()==1 && a[0]=="audio" {return sound()}
+  if a.len()!=3 {return 3}
+  try {
+   let first=std.num.parse_u64(a[0])?
+   let end=std.num.parse_u64(a[1])?
+   let w=std.num.parse_u64(a[2])?
+   for i in first..end {
+    let doc=frame(i)
+    let img=svg.render(doc,w,0)?
+    develop(mut img.pixels,w,i)
+    std.sys.Stdio.write_out(img.pixels)?
+   }
+  } catch {_ => {return 2}}
+ }
+ 0
+}

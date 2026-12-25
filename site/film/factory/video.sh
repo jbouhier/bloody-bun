@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Run from the isolated build directory. Each process renders one 15s reel.
+set -euo pipefail
+pids=()
+for n in 0 1 2 3; do
+  ( ./film $((900*n)) $((900*n+900)) 1920 |
+    ffmpeg -y -v error -f rawvideo -s 1920x1080 -pix_fmt rgba -r 60 -i - \
+      -vf 'scale=out_color_matrix=bt709:out_range=tv' -colorspace bt709 -color_trc bt709 -color_primaries bt709 \
+      -threads 3 -pix_fmt yuv420p -c:v libx264 -crf 19 -preset fast "$n.mp4" ) &
+  pids+=("$!")
+done
+for pid in "${pids[@]}"; do wait "$pid"; done
+printf 'file %s.mp4\n' 0 1 2 3 > reels
+ffmpeg -y -v error -f concat -i reels -c copy picture.mp4
+test "$(ffprobe -v error -show_entries stream=nb_frames -of csv=p=0 picture.mp4)" = 3600

@@ -1,0 +1,113 @@
+namespace shot
+
+fn share(t:f64)->str {
+ let u=t-43.09
+ let r=cam(640.0,357.0,1.03+0.042*u,3.0-u*1.9)
+ r.push(plant(t))
+ r.push(belt(568.0,t))
+ r.push(lamp(628.0,91.0,2.04))
+ let x=640.0-1200.0*(1.0-pop(u*1.29))
+ r.push(group(x,348.0,1.0,-2.0+sin(t*3.0)))
+ r.push("<path d='M-378 -201H378V201H-378Z' fill='#f5dca6' stroke='#3c1a18' stroke-width='8'/><path d='M-350 -172H350V172H-350ZM-339 -161H339V161H-339Z' fill='none' stroke='#7d452d' stroke-width='4'/>")
+ for i in 0..31 {
+  let px=i.to_f64()*23.0-345.0
+  r.push("<path d='M$px -185l10 -7l10 7l-10 7ZM$px 184l10 -7l10 7l-10 7Z' fill='#a26739'/>")
+ }
+ r.push(text("BLOODY BUN INDUSTRIES",0.0,-119.0,24.0,"#612024",true))
+ r.push(text("ONE SHARE",0.0,-19.0,106.0,"#24121b",false))
+ r.push(text("Issued to Frank",-19.0,89.0,23.0,"#672c23",true))
+ r.push(oval(257.0,103.0,55.0,55.0,"#a80a1c"))
+ r.push(bun(257.0,105.0,0.135,7.0,t,"logo",""))
+ r.push("</g>")
+ let v=smooth((u-1.26)/0.64)
+ r.push(group(330.0,500.0+430.0*(1.0-v),1.64,-21.0))
+ r.push(bone(0.0,109.0,1.49,90.0))
+ r.push(glove());r.push("</g>")
+ let drop=cyc(u*0.75)
+ if v>0.0 {r.push(oval(309.0,553.0+drop*drop*230.0,7.0,13.0,"#ff0825"))}
+ r.push("</g>");r
+}
+fn city(t:f64)->str {
+ let r=rect(-100.0,-100.0,1550.0,1040.0,"url(#wall)")
+ r.push(oval(640.0,354.0,306.0,306.0,"#ff573a"))
+ for j in 0..16 {
+  let x=j.to_f64()*103.0-120.0
+  let y=167.0+noise(j)*264.0
+  for k in 0..6 {
+   let v=cyc(k.to_f64()/6.0+t*0.13)
+   r.push(oval(x+v*v*193.0,y-196.0*v,13.0+v*68.0,14.0+v*46.0,"#200e1c3a"))
+  }
+  r.push(rect(x-21.0,y,42.0,589.0,"#2f1722"))
+  r.push(rect(x-22.0,y+9.0,44.0,14.0,"#af3329"))
+  r.push(rect(x-43.0,y+104.0,113.0,459.0,"#1a101d"))
+  for i in 0..5 {r.push(rect(x-24.0,y+127.0+i.to_f64()*27.0,75.0,10.0,"#fb4c2d"))}
+ }
+ for j in 0..5 {
+  r.push(rect(j.to_f64()*320.0-11.0,0.0,22.0,740.0,"#0e0b13"))
+ }
+ r.push(rect(0.0,150.0,1280.0,13.0,"#100a13"))
+ r.push("<path d='M0 0H326Q283 132 105 396L199 720H0ZM1280 0H954Q997 132 1175 396L1081 720H1280Z' fill='url(#lit)' stroke='#1d0d18' stroke-width='17'/><path d='M-20 361L125 393M1300 361L1155 393' stroke='#ffac37' stroke-width='28'/>")
+ r
+}
+fn office(t:f64)->str {
+ let u=t-46.85
+ let z=smooth((u-0.55)/3.82)
+ let r=cam(640.0,351.0,1.19-0.18*z,0.0)
+ r.push(city(t))
+ r.push("<rect x='334' y='101' width='612' height='567' rx='146' fill='#261622' stroke='#e58736' stroke-width='14'/><rect x='354' y='121' width='572' height='527' rx='132' fill='#0f0d17'/>")
+ r.push(bun(640.0,357.0,0.96,-3.0+sin(t*2.0),t,"ceo",if t>50.62 {"wink"} else {""}))
+ r.push("<rect x='-260' y='501' width='1920' height='320' fill='url(#rim)'/><path d='M-80 550H1540' stroke='#f49830' stroke-width='8'/><rect x='-260' y='565' width='1920' height='420' fill='#1e1017'/>")
+ r.push(rect(535.0,518.0,210.0,85.0,"#170f14"))
+ r.push(rect(545.0,528.0,190.0,65.0,"url(#gold)"))
+ r.push(text("CEO",640.0,561.0,42.0,"#21101b",false))
+ r.push(pipes(153.0,1.24,t))
+ r.push("<path d='M158 237H314Q369 237 369 292V326' fill='none' stroke='#120c16' stroke-width='65'/><path d='M158 237H314Q369 237 369 292V326' fill='none' stroke='#74555a' stroke-width='42'/><path d='M158 228H314Q378 228 378 292V326' fill='none' stroke='#b2806d' stroke-width='6'/>")
+ let v=cyc(u*1.81)
+ r.push(oval(369.0,326.0+v*v*98.0,11.0,16.0,"#ff0d30"))
+ r.push("<path d='M433 402C515 380 507 493 420 485' stroke='#fff0d4' stroke-width='23' fill='none'/><path d='M297 394H441L425 511Q371 540 314 511Z' fill='#ffe6bc' stroke='#100b14' stroke-width='7'/>")
+ r.push(oval(369.0,395.0,71.0,13.0,"#e50626"))
+ r.push(text("FRANK",370.0,462.0,30.0,"#67132a",false))
+ r.push(eye(341.0,389.0+sin(t*4.0)*3.0,0.63,52.0))
+ r.push(ink("M398 394L468 283L629 277","none","#100911",20.0))
+ r.push(ink("M398 394L468 283L629 277","none","#ffebcb",12.0))
+ let m=cyc(t*1.5)
+ r.push(oval(474.0+139.0*m,283.0-m*5.0,10.0,6.0,"#e20a21"))
+ r.push(bone(945.0,506.0,0.89,-4.0))
+ r.push("</g>");r
+}
+fn endcard(t:f64)->str {
+ let u=t-51.65
+ let r=rect(0.0,0.0,1280.0,720.0,"#100d10")
+ r.push(group(640.0,351.0,1.0,-12.0))
+ for j in 0..12 {
+  let w=677.0+j.to_f64()*19.0
+  let h=214.0+j.to_f64()*9.0
+  let a=t*0.72+j.to_f64()*5.23
+  r.push("<ellipse rx='$w' ry='$h' fill='none' stroke='#651022' stroke-width='1.5'/>")
+  r.push(oval(w*cos(a),h*sin(a),4.0,4.0,"#fe1332"))
+ }
+ r.push("</g>")
+ let enter=pop(u*1.9)
+ if enter>0.0 {
+  r.push(group(435.0,302.0,enter,-4.0))
+  r.push(text("BLOODY BUN",-5.0,10.0,127.0,"#e50c2a",false))
+  r.push(title("BLOODY BUN",0.0,0.0,127.0))
+  r.push(type("Bun, rewritten in Blood.",0.0,137.0,29.0))
+  r.push("</g>")
+ }
+ r.push(oval(1002.0,492.0,199.0,27.0,"#9a001f"))
+ r.push(bun(1000.0,342.0+8.0*sin(t*5.0)-501.0*(1.0-sat(enter)),0.697,-8.0,t,"logo","wink"))
+ r.push(type("jbouhier.github.io/bloody-bun",640.0,562.0,29.0))
+ r.push(text("Experimental  /  Apple Silicon  /  macOS 15+",640.0,623.0,17.0,"#ff7272",true))
+ if t>56.48 {
+  r.push(rect(0.0,0.0,1280.0,720.0,"#0d0b0f"))
+  r.push(type("3,600 FRAMES",640.0,166.0,25.0))
+  r.push(title("RENDERED IN BLOOD",640.0,270.0,96.0))
+  r.push(oval(640.0,566.0,259.0,31.0,"#ac0022"))
+  r.push(group(640.0,598.0,0.54,6.0));r.push(helmet());r.push("</g>")
+  r.push(eye(792.0,546.0-37.0*sin(sat((t-57.72)*2.3)*3.14),0.72,6.0))
+  if t>58.27 {r.push(type("In memory of Frank",640.0,632.0,21.0))}
+  r.push("<g transform='scale(1 .40)'>"); r.push(bloody(t-56.48));r.push("</g>")
+ }
+ r
+}

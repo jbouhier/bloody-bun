@@ -1,0 +1,111 @@
+namespace shot
+
+fn hazard(x:f64,y:f64,n:u64)->str {
+ let r=group(x,y,1.0,0.0)
+ r.push(rect(0.0,0.0,n.to_f64()*56.0,31.0,"#181119"))
+ for i in 0..n {r.push("<path d='M${i*56} 31l25 -31h29l-25 31Z' fill='#ffac29'/>")}
+ r.push("</g>");r
+}
+fn gear(x:f64,y:f64,s:f64,a:f64,saw:bool)->str {
+ let r=group(x,y,s,a)
+ let f=if saw {"#dfb699"} else {"#221720"}
+ for j in 0..20 {
+  let d=if saw {"M-19 -93L29 -126L10 -93Z"} else {"M-14 -88L-10 -110H10L14 -88Z"}
+  r.push("<path transform='rotate(${j*18})' d='$d' fill='$f'/>")
+ }
+ r.push("<circle r='96' fill='$f'/><circle r='82' fill='none' stroke='#090b10' stroke-width='4'/><circle r='35' fill='url(#iron)' stroke='#100911' stroke-width='9'/><circle r='14' fill='#0a080f'/>")
+ for i in 0..6 {
+  r.push("<circle transform='rotate(${i*60})' cy='59' r='${if saw {8u64} else {19}}' fill='#0e0c14'/>")
+ }
+ r.push("</g>");r
+}
+fn pipes(x:f64,s:f64,t:f64)->str {
+ let r=group(x,0.0,s,0.0)
+ r.push("<rect x='-50' y='-800' width='100' height='2800' fill='url(#iron)' stroke='#100c13' stroke-width='10'/><path d='M-22 -700V2000' stroke='#f92c30' stroke-width='5'/>")
+ for j in 0..6 {
+  let y=j.to_f64()*234.0
+  r.push("<rect x='-62' y='$y' width='124' height='24' fill='url(#iron)' stroke='#140b11' stroke-width='5'/>")
+ }
+ r.push(group(0.0,355.0,1.0,t*38.0))
+ r.push("<circle r='70' fill='none' stroke='#a61726' stroke-width='13'/><path d='M0 -70V70M-70 0H70' stroke='#a61726' stroke-width='11'/><circle r='19' fill='url(#rim)'/></g></g>")
+ r
+}
+fn lamp(x:f64,y:f64,s:f64)->str {
+ "${group(x,y,s,0.0)}<path d='M-50 0L-240 588H240L50 0Z' fill='#ffe49414'/><path d='M0 -650V-46' stroke='#0d0b12' stroke-width='11'/><path d='M-59 0L-19 -51H19L59 0Z' fill='url(#iron)' stroke='#0e0910' stroke-width='7'/><ellipse rx='49' ry='10' fill='#fff5ba'/><ellipse rx='66' ry='25' fill='#ffed8a21'/></g>"
+}
+fn plant(t:f64)->str {
+ let r=rect(-780.0,-580.0,2840.0,1800.0,"url(#wall)")
+ for i in 0..11 {
+  let x=i.to_f64()*185.0-258.0
+  r.push(rect(x,-130.0,7.0,915.0,"#210e19"))
+  r.push(rect(x+16.0,128.0,144.0,264.0,"url(#lit)"))
+  for j in 0..5 {r.push(rect(x+16.0,140.0+j.to_f64()*52.0,144.0,9.0,"#2b101d"))}
+  r.push(rect(x+84.0,128.0,9.0,264.0,"#2c0d18"))
+ }
+ r.push("<path d='M-400 88H1800M-400 372H1800M-400 289H1800' fill='none' stroke='#1c101b' stroke-width='17'/><path d='M-400 353H1800M-400 311H1800' stroke='#140d19' stroke-width='5'/>")
+ for i in 0..9 {
+  let x=i.to_f64()*224.0-180.0
+  r.push("<path d='M$x 380l224 260V380l-224 260Z' fill='none' stroke='#140f17' stroke-width='22'/>")
+ }
+ r.push(gear(230.0,456.0,1.9,t*24.0,false))
+ r.push(gear(541.0,440.0,1.18,-t*38.0,false))
+ r.push(gear(1110.0,491.0,2.1,-t*24.0,false))
+ r.push(rect(-600.0,-300.0,2600.0,1700.0,"#10091859"))
+ for i in 0..4 {r.push(pipes(i.to_f64()*482.0-83.0,0.59,t))}
+ r
+}
+fn belt(y:f64,t:f64)->str {
+ let r=group(0.0,y,1.0,0.0)
+ r.push("<rect x='-500' y='0' width='2300' height='185' fill='url(#rim)' stroke='#130b12' stroke-width='12'/><rect x='-500' y='20' width='2300' height='80' fill='#17141f'/>")
+ for j in 0..24 {
+  let x=j.to_f64()*88.0-400.0
+  r.push(group(x,61.0,1.0,t*290.0))
+  r.push("<circle r='35' fill='url(#iron)' stroke='#0a0a12' stroke-width='6'/><circle r='15' fill='#15101b'/><path d='M-10 0H10' stroke='#b0977e' stroke-width='5'/></g>")
+  r.push(rect(x+cyc(t*2.0)*88.0,-8.0,83.0,19.0,"#806056"))
+ }
+ r.push(hazard(-400.0,113.0,40));r.push("</g>");r
+}
+fn hall(t:f64)->str {
+ let r=rect(0.0,0.0,1280.0,720.0,"#23131b")
+ r.push("<path d='M640 310L-800 720H2080Z' fill='url(#wall)'/><path d='M640 310L-680 0H1960Z' fill='#080813'/><path d='M640 310L90 720H1190Z' fill='#970923'/><path d='M640 310L145 720M640 310L1135 720' stroke='#ffa344' stroke-width='9'/>")
+ let travel=t*0.56+smooth((t-4.5)/2.1)*1.4
+ for i in 0..13 {
+  let z=12.0-i.to_f64()-travel
+  if z>0.16 {
+   let s=2.28/z
+   r.push(group(640.0,310.0,s,0.0))
+   r.push("<path d='M-355 101V-83L-280 -106H280L355 -83V101' fill='none' stroke='#0e0911' stroke-width='29'/>
+   <path d='M-355 101V-83L-280 -106H280L355 -83V101' fill='none' stroke='#ad3025' stroke-width='4'/>
+   <path d='M-352 94H352M-355 -65V58M355 -65V58' stroke='#07060b' stroke-width='4'/>")
+   for side in 0..2 {
+    let sign:i64=if side==0 {1} else {-1}
+    r.push("<g transform='scale($sign 1)'><path d='M240 68V-37L322 -52V91Z' fill='#120c16' stroke='#651826' stroke-width='6'/><path d='M252 -23L310 -32V-11L252 -6Z' fill='#e53422'/><circle cx='282' cy='-58' r='7' fill='#ffac44'/><path d='M354 98L400 114' stroke='#ef5330' stroke-width='5'/></g>")
+   }
+   r.push("<path d='M-127 94L-78 66L0 87L78 66L127 94' stroke='#330e20' stroke-width='6' fill='none'/>")
+   if sin(t*25.0+i.to_f64())> -0.96 {r.push("<path d='M-53 -100H53L43 -81H-43Z' fill='#fff4c9'/><path d='M-52 -85L-190 94H190L52 -85Z' fill='#ffebc109'/>")}
+   r.push("</g>")
+  }
+ }
+ let s=0.42+t*0.051+smooth((t-4.8)/1.8)*1.40
+ r.push(group(640.0,310.0,s,0.0))
+ r.push("<rect x='-260' y='-157' width='520' height='325' fill='#090811' stroke='#51121e' stroke-width='12'/><rect x='-245' y='-141' width='490' height='304' fill='url(#lit)'/>")
+ for j in 0..2 {
+  let x=if j==0 {-243.0} else {0.0}
+  let v=smooth((t-5.42)/1.1)*245.0
+  r.push(rect(x+if j==0 {-v} else {v},-143.0,239.0,304.0,"url(#wall)"))
+ }
+ r.push(title("BLOODY BUN",0.0,-83.0,67.0))
+ r.push(hazard(-224.0,-28.0,8))
+ r.push(bun(0.0,91.0+sin(t*7.0)*3.0,0.295,0.0,t,"frank",""))
+ r.push("</g>")
+ r
+}
+fn lens(t:f64)->str {
+ let r=""
+ for i in 0..60 {
+  let x=cyc(noise(i)+t*0.031)*1280.0
+  let y=cyc(noise(i+90)-t*0.09)*720.0
+  r.push(oval(x,y,noise(i)*3.5,noise(i)*1.6,"#ffbc6850"))
+ }
+ r.push(rect(0.0,0.0,1280.0,720.0,"url(#shade)")); r
+}
