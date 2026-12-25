@@ -1,12 +1,4 @@
-namespace bbun
-
-extern service Registry {
-    fn begin() -> u8 = "bb_begin"
-    fn cleanup() = "bb_cleanup"
-    fn metadata(url: std.ffi.CStr) -> std.ffi.CStr = "bb_metadata"
-    fn unpack(url: std.ffi.CStr, dest: std.ffi.CStr, digest: [u8], body: [u8]) -> u8 = "bb_unpack"
-    fn commit(manifest: u8, lock_changed: u8) -> u8 = "bb_commit"
-}
+namespace engine
 
 @derive(std.Json, Eq)
 struct Pin {
@@ -75,39 +67,53 @@ fn choose(info: str, spec: str) -> Pin fails { std.json.Bad } {
         integrity: dist.field("integrity")?.as_str()?, deps: move deps }
 }
 
-// Only loopback registries permit cleartext. Keep HTTPS on the system TLS stack.
-fn local_get(url: str, accept: str) -> http.ClientResponse needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+fn registry_get(url: str, accept: str) -> http.ClientResponse needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
     let req = http.ClientRequest.get(url).with_max_response_bytes(64 * 1024 * 1024).with_header("Accept",accept)?
     http.Client.execute(req)?.filter_status_ok()?
 }
 
-fn registry_pin(registry: str, name: str, spec: str) -> Option<Pin> needs { http.Client, Registry } {
+fn registry_pin(registry: str, name: str, spec: str) -> Option<Pin> needs { http.Client } {
     let escaped = name.replace("/","%2f")
-    provide { std.mem.Arena } {
-        let url = std.ffi.CStr.from_str("$registry/$escaped") ?? c""
-        let info = if registry.starts_with("http://") {
-            let resp = local_get("$registry/$escaped","application/vnd.npm.install-v1+json") ?? { return .None }
-            resp.text() ?? ""
-        } else { Registry.metadata(url).to_str() ?? "" }
-        let pin = choose(info,spec) catch { std.json.Bad { .. } => { return .None } }
-        .Some(move pin)
-    }
+    let resp = registry_get("$registry/$escaped","application/vnd.npm.install-v1+json") ?? { return .None }
+    let pin = choose(resp.text() ?? "",spec) ?? { return .None }
+    .Some(move pin)
 }
 
-fn materialize(p: Pin, path: str, registry: str) -> bool needs { http.Client, Registry, std.sys.Fs } {
+fn cache_dir() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if std.os.target() is .Windows {
+        let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
+        if local.is_empty() { return "" }
+        return "$local/bbun"
+    }
+    if !home.starts_with("/") { return "" }
+    if std.os.target() is .MacOs { return "$home/Library/Caches/bbun" }
+    "$home/.cache/bbun"
+}
+
+fn install_archive(url: str, path: str, digest: Vec<u8>) -> bool
+    needs { http.Client, std.sys.Fs, std.sys.Env } {
+    let dir = cache_dir()
+    let key = std.text.to_hex(digest)
+    let file = "$dir/$key"
+    if !dir.is_empty() {
+        let cached = std.sys.Fs.read_regular_bounded_nofollow(file,64*1024*1024) ?? std.bytes.Bytes.new()
+        if std.crypto.sha512(cached.view_of()) == digest { return unpack(cached.view_of(),path) }
+    }
+    let response = registry_get(url,"*/*") ?? { return false }
+    if std.crypto.sha512(response.body) != digest { return false }
+    if !dir.is_empty() {
+        std.sys.Fs.make_dir_all(dir) ?? ()
+        std.sys.Fs.write_atomic(file,response.body) ?? ()
+    }
+    unpack(response.body,path)
+}
+
+fn materialize(p: Pin, path: str, registry: str) -> bool needs { http.Client, std.sys.Fs, std.sys.Env } {
     if !p.url.starts_with("$registry/") || p.url.contains("\0") || !p.integrity.starts_with("sha512-") { return false }
     let digest = std.enc.base64_decode_vec(p.integrity[7..p.integrity.len()],.Standard) ?? []
     if digest.len() != 64 { return false }
-    provide { std.mem.Arena } {
-        let url = std.ffi.CStr.from_str(p.url) ?? c""
-        let dest = std.ffi.CStr.from_str(path) ?? c""
-        let empty: Vec<u8> = []
-        let status = Registry.unpack(url,dest,digest,empty)
-        if status == 2 && registry.starts_with("http://") {
-            let resp = local_get(p.url,"*/*") ?? { return false }
-            if Registry.unpack(url,dest,digest,resp.body) != 1 { return false }
-        } else if status != 1 { return false }
-    }
+    if !install_archive(p.url,path,digest) { return false }
     let text = std.sys.Fs.read_text(".bbun-stage/node_modules/$path/package.json") ?? ""
     let manifest = std.json.Cursor.new(text)
     (manifest.str_or("version","") ?? "") == p.version

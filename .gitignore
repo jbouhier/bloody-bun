@@ -1,5 +1,6 @@
 .blood/
 /bbun
+/bbun.exe
 node_modules/
 dist/
 .astro/

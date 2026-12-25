@@ -1,28 +1,10 @@
 Package {
-    name: "bbun"
-    version: "0.6.9"
-    src: "src"
-    entry: "bbun.main"
-    ffi: Ffi {
-        symbols: ["bb_*"]
-        macos: Link {
-            c_sources: [
-                "src/jsc.c", "src/parser.c", "src/registry.c", "src/fetch.c", "src/server.c",
-                "native/node_modules/tree-sitter/vendor/tree-sitter/lib/src/lib.c",
-                "native/node_modules/tree-sitter-typescript/tsx/src/parser.c",
-                "native/node_modules/tree-sitter-typescript/tsx/src/scanner.c",
-                "native/node_modules/tree-sitter-typescript/typescript/src/parser.c",
-                "native/node_modules/tree-sitter-typescript/typescript/src/scanner.c"
-            ]
-            include_dirs: [
-                "native/node_modules/tree-sitter/vendor/tree-sitter/lib/include",
-                "native/node_modules/tree-sitter-typescript/typescript/src"
-            ]
-            libs: ["curl", "archive"]
-            frameworks: ["JavaScriptCore"]
-        }
-    }
+    name: "engine"
+    version: "0.7.0-dev"
+    src: "engine/src"
+    entry: "engine.main"
     deps: [
+        Dep { name: "regex", source: .Blood },
         Dep { name: "semver", source: .Blood },
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]

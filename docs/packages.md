@@ -1,6 +1,6 @@
 # Package manager
 
-Run commands in the folder containing package.json. Use the v0.3.0 release or newer. The project uses the public npm registry by default.
+Run commands in the folder containing package.json. The project uses the public npm registry by default.
 
 | Command | Behavior |
 | --- | --- |
@@ -10,9 +10,9 @@ Run commands in the folder containing package.json. Use the v0.3.0 release or ne
 | `bbun update [name ...]` | Refresh all versions or named direct dependencies within the declared ranges. Exact versions stay pinned. |
 | `bbun remove foo bar` | Edit the manifest and prune unreachable packages. |
 
-Commit package.json and bbun.lock. The lock records requested ranges, resolved versions, dependencies, URLs and SHA-512 integrity. Changing the registry requires resolving fresh pins. Set BBUN_REGISTRY to an HTTPS origin without a trailing slash. Blood handles HTTP for loopback registries. HTTPS registries, including public npm, use the system libcurl. Both paths check the same SHA-512 digest before unpacking.
+Commit package.json and bbun.lock. The lock records requested ranges, resolved versions, dependencies, URLs and SHA-512 integrity. Changing the registry requires resolving fresh pins. Set BBUN_REGISTRY to an HTTPS origin without a trailing slash. The [registry client](../engine/src/npm.blood) verifies SHA-512 before [extracting each archive](../engine/src/archive.blood) in Blood.
 
-Each command builds a new tree in .bbun-stage. Verified archives are cached under ~/Library/Caches/bbun. On success the CLI replaces the managed node_modules tree, including any manual changes inside it. It moves an existing unmanaged tree into .bbun-backup-* and prints the backup location. On an interrupted install inspect .bbun-stage before recovery. An active project lock prevents simultaneous installs.
+Each command builds a new tree in .bbun-stage. Verified archives are cached in `~/Library/Caches/bbun` on macOS, `~/.cache/bbun` on Linux or `%LOCALAPPDATA%\bbun` on Windows. On success the CLI replaces the managed node_modules tree, including any manual changes inside it. It moves an existing unmanaged tree into .bbun-backup-* and prints the backup location. On an interrupted install inspect .bbun-stage before recovery. The CLI creates the staging directory exclusively to prevent simultaneous installs.
 
 The resolver supports registry tags, exact versions, common caret, tilde and wildcard ranges, comparator lists and unions. It hoists packages and nests conflicting versions. Its semantics differ from npm on some ranges and cycles. Lifecycle scripts stay disabled. Peer and optional dependency resolution, git and local dependencies, workspaces, package binary links, private registry credentials and npm aliases are outside this release.
 
@@ -20,4 +20,4 @@ Archives must use SHA-512, originate from the configured registry and contain or
 
 ## Staging and durability
 
-Package commands create private staging files exclusively and check writes and closes before publishing. The default flushes the edited package.json with a macOS storage barrier. The lockfile and ownership marker use buffered writes. An unchanged lockfile stays in place. A sudden power loss can lose recent buffered data. Set `BBUN_SYNC=stable` to request full device flushes for each staged manifest, lockfile and ownership marker. This costs more and does not guarantee atomic recovery of the whole project after power loss.
+Package commands create private staging files exclusively and check writes and closes before publishing. By default the CLI uses ordered writes for package.json. The lockfile and ownership marker use buffered writes. An unchanged lockfile stays in place. A sudden power loss can lose recent buffered data. Set `BBUN_SYNC=stable` to request full device flushes for each staged manifest, lockfile and ownership marker. This costs more and does not guarantee atomic recovery of the whole project after power loss.

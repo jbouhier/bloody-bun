@@ -1,6 +1,6 @@
 # Getting started
 
-Use the macOS release to run a project with dependencies. The [portable Blood engine](../engine/README.md) for Linux, Windows and macOS is in development.
+Build the [Blood engine](../engine/README.md) from source for Windows x64, macOS ARM64 or Linux x64. The macOS installer below downloads the published release.
 
 To try a snippet without installing anything, open the [playground](https://jbouhier.github.io/bloody-bun/play/). The browser runs [QuickJS](playground.md#engines).
 

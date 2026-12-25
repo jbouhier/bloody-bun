@@ -1,0 +1,149 @@
+namespace engine
+
+bundle Runtime = { std.sys.Net, http.Client, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs }
+
+fn Vm.builtin(mut vm: Vm, name: str, args: Vec<Value>) -> Value
+    needs { Runtime } fails { Fault } {
+    let arg = args.get_cloned(0) ?? Value.Undefined
+    match name {
+        "console.log" | "console.error" => {
+            let parts: Vec<str> = []
+            for v in args { parts.push(vm.text(v)?) }
+            let line = std.text.join(parts," ")
+            if name == "console.error" { std.sys.Stdio.eprintln(line) }
+            else { print_line(line) }
+            .Undefined
+        }
+        "String" => .Text(if args.is_empty() { "" } else { vm.text(arg)? })
+        "Number" => .Num(if args.is_empty() { 0.0 } else { number(arg) })
+        "Boolean" => .Bool(truth(arg))
+        "Error" => .Text(vm.text(arg)?)
+        "Math.floor" => .Num(number(arg).floor())
+        "Math.ceil" => .Num(number(arg).ceil())
+        "Math.abs" => .Num(number(arg).abs())
+        "Math.sqrt" => .Num(number(arg).sqrt())
+        "JSON.stringify" => if arg is .Undefined { .Undefined } else { .Text(vm.render(arg,true,0)?) }
+        "Bun.nanoseconds" => .Num((std.sys.Clock.now()-vm.started).to_f64())
+        "Bun.sleepSync" => {
+            let ms = number(arg)
+            if ms < 0.0 { fail Fault { message: "RangeError: negative delay" } }
+            if ms > 0.0 && ms <= 2147483647.0 { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
+            .Undefined
+        }
+        "Bun.escapeHTML" => {
+            let text = vm.text(arg)?
+            .Text(text.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("'","&#x27;").replace("\"","&quot;"))
+        }
+        _ => vm.host_call(name,args)?
+    }
+}
+
+fn Vm.global(mut vm: Vm, name: str, value: Value) {
+    vm.frames[0].vars.insert(name.clone(),value.clone())
+}
+
+fn Vm.namespace_object(mut vm: Vm, name: str, methods: Vec<str>) -> Value fails { Fault } {
+    let obj = vm.alloc(Object { kind: "object" })
+    for key in methods { vm.put(obj,key,.Native("$name.$key"))? }
+    vm.global(name,obj)
+    obj
+}
+
+fn runtime(argv: Vec<str>) -> Vm needs { Runtime } fails { Fault } {
+    let vm = Vm { started: std.sys.Clock.now() }
+    vm.frames.push(Frame {})
+    vm.global("true",.Bool(true))
+    vm.global("false",.Bool(false))
+    vm.global("null",.Null)
+    vm.global("undefined",.Undefined)
+    vm.global("Infinity",.Num(std.f64.INFINITY))
+    vm.global("NaN",.Num(std.f64.NAN))
+    let global = vm.alloc(Object { kind: "global" })
+    vm.global("globalThis",global)
+    for name in ["import","require","Error","String","Number","Boolean"] { vm.global(name,.Native(name.clone())) }
+    let _ = vm.namespace_object("console",["log","error"])?
+    let _ = vm.namespace_object("JSON",["stringify"])?
+    let _ = vm.namespace_object("Math",["floor","ceil","abs","sqrt"])?
+    let bun = vm.namespace_object("Bun",["escapeHTML","nanoseconds","sleepSync"])?
+    let proc = vm.namespace_object("process",[])?
+    vm.install_host(bun,proc)?
+    let platform = match std.os.target() { .Windows => "win32", .MacOs => "darwin", _ => "linux" }
+    let arch = if std.os.host_cpu() is .Aarch64 { "arm64" } else { "x64" }
+    vm.put(proc,"platform",.Text(move platform))?
+    vm.put(proc,"arch",.Text(move arch))?
+    vm.put(proc,"exitCode",.Num(0.0))?
+    let items: Vec<Value> = []
+    for arg in argv { items.push(.Text(arg.clone())) }
+    let args = vm.alloc(Object { kind: "array", items: move items })
+    vm.put(proc,"argv",args)?
+    vm.put(bun,"argv",args)?
+    move vm
+}
+
+fn evaluate(source: str, argv: Vec<str>) -> (str,u8)
+    needs { Runtime } fails { Fault } {
+    let parser = new_parser(source)?
+    let root = parser.block("")?
+    let vm = runtime(argv)?
+    let path = source_path(argv.get_cloned(1) ?? "[eval]")
+    vm.paths.push(path.clone())
+    vm.trees.push(parser.nodes.clone())
+    let _ = vm.module_frame(path)?
+    let result = vm.eval(parser.nodes,root)?
+    vm.drain(parser.nodes)?
+    vm.serve_pending(parser.nodes)?
+    if vm.returning { fail Fault { message: "Illegal return outside function" } }
+    let proc = vm.frames[0].vars.get_cloned("process") ?? Value.Undefined
+    let code = number(vm.get(proc,"exitCode")?)
+    let status: u8 = if code >= 0.0 && code <= 255.0 { code.to_u8() } else { 1 }
+    (vm.text(result)?,status)
+}
+
+pub fn run(args: Vec<str>) -> u8 needs { Runtime } {
+    let cmd = args.get_cloned(0) ?? "--help"
+    if cmd=="install" || cmd=="add" || cmd=="update" || cmd=="remove" {
+        return manage(args) ?? { std.sys.Stdio.eprintln("Cannot install dependencies"); return 1 }
+    }
+    if cmd == "build" {
+        return build_bundle(args) catch {
+            Fault {message,..} => {std.sys.Stdio.eprintln(message); 1}
+            _ => {std.sys.Stdio.eprintln("Cannot build entry"); 1}
+        }
+    }
+    if cmd == "test" {
+        return run_tests(args) catch {
+            Fault {message,..} => { std.sys.Stdio.eprintln(message); 1 }
+            _ => { std.sys.Stdio.eprintln("Cannot read test file"); 1 }
+        }
+    }
+    if cmd == "--help" || cmd == "-h" {
+        print_line("bbun [run] file.js|file.ts [args...] | -e code | -p expression")
+        print_line("bbun build entry [--outfile file | --outdir dir] | test [paths...] [-t pattern]")
+        print_line("bbun install | add [-D] packages... | update [packages...] | remove packages...")
+        return 0
+    }
+    if cmd == "-v" || cmd == "--version" { print_line("0.7.0-dev"); return 0 }
+    let print = cmd == "-p" || cmd == "--print"
+    let inline_code = print || cmd == "-e" || cmd == "--eval"
+    let i: u64 = if inline_code || cmd == "run" { 1 } else { 0 }
+    if i >= args.len() { std.sys.Stdio.eprintln("Missing script or expression"); return 2 }
+    let name = if inline_code { "[eval]" } else { args[i].clone() }
+    let source = if inline_code { args[i].clone() } else {
+        std.sys.Fs.read_text(name) ?? { std.sys.Stdio.eprintln("Cannot read $name"); return 1 }
+    }
+    let argv: Vec<str> = ["bbun",name.clone()]
+    for j in i+1..args.len() { argv.push(args[j].clone()) }
+    let (output,status) = evaluate(source,argv) catch {
+        Fault { message } => { std.sys.Stdio.eprintln("$name: $message"); return 1 }
+    }
+    if print { print_line(output) }
+    status
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, http.DnsLookup, std.tasks.PoolTasks, http.Client.Reactor(http.ClientReactorConfig {allow_http:true,allow_private_ips:true}) } { run(std.os.args()) }
+}
+
+fn print_line(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("$s\n") ?? ()
+}

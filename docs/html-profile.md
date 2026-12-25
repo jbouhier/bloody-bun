@@ -15,7 +15,7 @@ returns unchanged strings directly, counts expansion and writes into an
 exact-sized string. Its [benchmark cases](https://github.com/oven-sh/bun/blob/f4d77acea0cafb126149762d7b155707ac7d99ec/bench/snippets/escapeHTML.mjs)
 separate short, clean, sparse and dense inputs.
 
-Our [adapter](../src/jsc.c) exposes UTF-16 units to [Blood](../src/html.blood).
+Our [adapter](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/jsc.c) exposes UTF-16 units to [Blood](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/html.blood).
 The first pass checks 16 lanes against five characters. With a match, copy whole
 clean spans and append complete entities. Estimate extra capacity from the
 first matching block, capped at 131,072 extra units. With three or more hits,
@@ -107,7 +107,7 @@ native code.
 
 [Bun binding and scalar paths](https://github.com/oven-sh/bun/blob/bun-v1.5.0/src/jsc/bindings/escapeHTML.cpp)
 · [Bun SIMD kernels](https://github.com/oven-sh/bun/blob/bun-v1.5.0/src/jsc/bindings/highway_strings.cpp)
-· [bbun adapter](../src/jsc.c) · [Blood scanner](../src/html.blood)
+· [bbun adapter](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/jsc.c) · [Blood scanner](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/html.blood)
 
 ## Reproduction
 

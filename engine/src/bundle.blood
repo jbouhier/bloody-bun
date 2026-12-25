@@ -1,0 +1,206 @@
+namespace engine
+
+// Emit ordinary JS factories. Every host executes the same module graph.
+struct Graph {
+    paths:Vec<str>
+    sources:Vec<str>
+    cursor:u64=0
+    imports:Map<str,str> = Map.new()
+}
+
+fn Graph.edge(mut g:Graph,name:str,esm:bool) -> str needs {std.sys.Fs} fails {Fault} {
+    if name.starts_with("node:") || name=="path" || name=="fs" {
+        return "require(${std.json.encode(name)})"
+    }
+    let found=resolve_source(name,g.paths[g.cursor],esm)?
+    for i in 0..g.paths.len() { if g.paths[i]==found.path { return "__load($i)" } }
+    let i=g.paths.len()
+    if i>=10000 { fail Fault {message:"Too many bundled modules"} }
+    g.paths.push(found.path.clone())
+    g.sources.push(found.source.clone())
+    "__load($i)"
+}
+
+fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Fs} fails {Fault} {
+    if depth>256 { fail Fault {message:"Bundle expression too deep"} }
+    let op=t[id].op.clone()
+    let s=t[id].text.clone()
+    let kids=t[id].kids.clone()
+    let next=depth+1
+    if op=="import" || op=="reexport" {
+        let edge=g.edge(s,true)?
+        let binding="__dep$id"
+        let out="const $binding=$edge;"
+        for k in kids {
+            let key=t[k].op.clone()
+            let alias=t[k].text.clone()
+            let expr=if key=="*" || key=="default" && edge.starts_with("require(") { "__dep$id" }
+                else { "$binding.$key" }
+            if op=="import" { g.imports.insert(move alias,move expr) }
+            else if key=="*" {
+                out.push("for(const k of Object.keys($binding)){if(k!=='default')Object.defineProperty(exports,k,{enumerable:true,get:()=>$binding[k]});}")
+            } else { out.push("Object.defineProperty(exports,'$alias',{enumerable:true,get:()=>$expr});") }
+        }
+        return out
+    }
+    if op=="export" {
+        let child=kids[0]
+        let code=g.emit(t,child,next)?
+        if t[child].op=="let" || t[child].op=="const" || t[child].op=="var" {
+            return "$code;Object.defineProperty(exports,'$s',{enumerable:true,get:()=>${t[child].text}})"
+        }
+        return "exports.$s=$code"
+    }
+    if op=="call" && t[kids[0]].op=="id" && (t[kids[0]].text=="require" || t[kids[0]].text=="import") {
+        if kids.len()!=2 || t[kids[1]].op!="str" {fail Fault {message:"Expected a literal module name"}}
+        return g.edge(t[kids[1]].text,t[kids[0]].text=="import")?
+    }
+    if op=="get" && t[kids[0]].op=="id" && t[kids[0]].text=="import" && t[kids[1]].text=="meta" {
+        return "({main:${g.cursor==0}})"
+    }
+    if op=="pattern" {
+        let parts:Vec<str>=[]
+        for k in kids {parts.push("${t[t[k].kids[0]].text}:${t[k].text}")}
+        return "{${std.text.join(parts,",")}}"
+    }
+    if op=="object" {
+        let parts:Vec<str>=[]
+        let i=0u64
+        while i<kids.len() {
+            let value=g.emit(t,kids[i+1],next)?
+            if t[kids[i]].op=="spread" {parts.push("...$value")}
+            else {parts.push("${std.json.encode(t[kids[i]].text)}:$value")}
+            i+=2
+        }
+        return "({${std.text.join(parts,",")}})"
+    }
+    let xs:Vec<str>=[]
+    for k in kids { xs.push(g.emit(t,k,next)?) }
+    let a=xs.get_cloned(0) ?? ""
+    let b=xs.get_cloned(1) ?? ""
+    match op {
+        "empty" => "undefined"
+        "str" => std.json.encode(s)
+        "id" => g.imports.get_cloned(s) ?? s.clone()
+        "rest" => "...$s"
+        "quoted" => s.clone()
+        "num" => s.clone()
+        "array" => "[${std.text.join(xs,",")}]"
+        "block" => "{${std.text.join(xs,";\n")};}"
+        "seq" => std.text.join(xs,";")
+        "call" => "$a(${std.text.join(xs.slice(1,xs.len()),",")})"
+        "fn" => {
+            let last=xs.len()-1
+            let params=std.text.join(xs.slice(0,last),",")
+            if t[kids[last]].op=="return" { "(($params)=>{${xs[last]};})" }
+            else { "(($params)=>${xs[last]})" }
+        }
+        "let" | "const" | "var" => {
+            let name=if s.is_empty() {b.clone()} else {s.clone()}
+            "$op $name=$a"
+        }
+        "return" | "throw" => "$op $a"
+        "get" => "$a[$b]"
+        "optional" => "$a?.[$b]"
+        "binary" | "assign" => "($a $s $b)"
+        "update" => "($a$s)"
+        "prefix" | "unary" => "($s $a)"
+        "..." => "...$a"
+        "await" => a.clone()
+        "if" => if kids.len()==2 { "if($a){$b;}" } else { "($a?$b:${xs[2]})" }
+        "while" => "while($a){$b;}"
+        "for" => "for($a;$b;${xs[2]}){${xs[3]};}"
+        "each" => "for(const $s of $a){$b;}"
+        _ => fail Fault {message:"Cannot emit $op"}
+    }
+}
+
+fn bundle_graph(path:str,output:str) -> str needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,std.Malformed,Fault} {
+    let graph=Graph {paths:[path.clone()],sources:[std.sys.Fs.read_text(path)?]}
+    let factories:Vec<str>=[]
+    while graph.cursor<graph.paths.len() {
+        let i=graph.cursor
+        let source=graph.sources[i].clone()
+        graph.imports=Map.new()
+        let body=if graph.paths[i].ends_with(".json") {
+            let json=std.json.Value.parse(source) ?? {fail Fault {message:"Invalid JSON module"}}
+            "{module.exports=${json.encode()};}"
+        } else {
+            let p=new_parser(source)?
+            let root=p.block("")?
+            graph.emit(p.nodes,root,0)?
+        }
+        factories.push("(module,exports)=>$body")
+        graph.cursor+=1
+    }
+    let result="""
+    (()=>{
+      const __factories=[${std.text.join(factories,",\n")}];
+      const __cache=[];
+      function __load(id){
+        if(__cache[id])return __cache[id].exports;
+        const record={exports:{}};
+        __cache[id]=record;
+        __factories[id](record,record.exports);
+        return record.exports;
+      }
+      return __load(0);
+    })();
+    """
+    let paths=graph.paths.clone()
+    // Check the destination after creating its parent. Newly created paths
+    // containing ".." can alias an input even if the initial stat failed.
+    if !output.is_empty() {
+        let parent = std.path.parent(output) ?? ""
+        if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
+        if std.sys.Fs.exists(output)? {
+            let dest = std.sys.Fs.stat(output)?
+            for name in paths {
+                let input = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(name))?
+                if !(dest.kind is .File) || (dest.dev==input.dev && dest.inode==input.inode) {
+                    std.sys.Stdio.eprintln("Unsafe bundle output: $output")
+                    fail Fault {message:"Unsafe output"}
+                }
+            }
+        }
+    }
+    result
+}
+
+fn build_bundle(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, Fault } {
+    let input = ""
+    let output = ""
+    let directory = false
+    let i = 1u64
+    while i < args.len() {
+        let arg = args[i].clone()
+        i+=1
+        if arg=="--outfile" || arg=="--outdir" || arg.starts_with("--outfile=") || arg.starts_with("--outdir=") {
+            if !output.is_empty() { std.sys.Stdio.eprintln("Choose one output"); return 2 }
+            directory=arg.starts_with("--outdir")
+            if arg.contains("=") {
+                let at = arg.find("=") ?? arg.len()
+                output=arg[at+1..arg.len()].clone()
+            } else if i<args.len() {
+                output=args[i].clone()
+                i+=1
+            }
+            if output.is_empty() { std.sys.Stdio.eprintln("Missing output path"); return 2 }
+        } else if arg.starts_with("-") || !input.is_empty() {
+            std.sys.Stdio.eprintln("Usage: bbun build entry [--outfile file.js | --outdir dir]")
+            return 2
+        } else { input=arg.clone() }
+    }
+    if input.is_empty() { std.sys.Stdio.eprintln("Missing build entry"); return 2 }
+    let path = source_path(std.sys.Fs.resolve(input)?)
+    if !output.is_empty() { output=source_path(output) }
+    if directory {
+        let base = std.path.file_name(path) ?? "index"
+        output=std.path.join(output,std.path.with_extension(base,"js") ?? "index.js")
+    }
+    let source = bundle_graph(path,output)?
+    if output.is_empty() { std.sys.Stdio.write_out("$source\n")? }
+    else { std.sys.Fs.write_atomic(output,source)? }
+    0
+}

@@ -2,11 +2,11 @@ import {test,expect} from "bun:test";
 import {mkdtempSync,rmSync,readFileSync,statSync,existsSync,writeFileSync,mkdirSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
-import {registry,invoke} from "./registry";
+import {registry,invoke} from "../bench/registry";
 
 test("locked installs, update, scoped dev deps, conflict nesting and rollback",async()=>{
   const r=registry(),cwd=mkdtempSync(join(tmpdir(),"bbun-ci-"));
-  const run=(...args:string[])=>invoke(resolve("bbun"),args,cwd,r.url);
+  const run=(...args:string[])=>invoke(resolve(process.platform==="win32"?"bbun.exe":"bbun"),args,cwd,r.url);
   const ok=async(...args:string[])=>{
     const p=await run(...args);
     expect(p.stderr).toBe("");
@@ -54,7 +54,7 @@ test("unmanaged dependencies survive the first install",async()=>{
     mkdirSync(join(cwd,"node_modules"));
     writeFileSync(join(cwd,"node_modules/user-file"),"kept");
     writeFileSync(join(cwd,"package.json"),"{}");
-    const p=await invoke(resolve("bbun"),["install"],cwd,"https://registry.npmjs.org");
+    const p=await invoke(resolve(process.platform==="win32"?"bbun.exe":"bbun"),["install"],cwd,"https://registry.npmjs.org");
     expect(p.status).toBe(0);
     const backup=p.stderr.trim().split(" ").at(-1)!;
     expect(readFileSync(join(cwd,backup,"user-file"),"utf8")).toBe("kept");
@@ -65,11 +65,12 @@ test("a corrupt cache entry is fetched again from the registry and verified",asy
   const r=registry(),cwd=mkdtempSync(join(tmpdir(),"bbun-ci-"));
   try{
     r.publish("leaf","1.0.0");
-    const run=(...args:string[])=>invoke(resolve("bbun"),args,cwd,r.url);
+    const run=(...args:string[])=>invoke(resolve(process.platform==="win32"?"bbun.exe":"bbun"),args,cwd,r.url);
     expect((await run("add","leaf")).status).toBe(0);
     const pin=JSON.parse(readFileSync(join(cwd,"bbun.lock"),"utf8")).leaf;
     const key=Buffer.from(pin.integrity.slice(7),"base64").toString("hex");
-    const cache=join(cwd,"Library/Caches/bbun",key);
+    const cache=join(cwd,process.platform==="darwin"?"Library/Caches/bbun":
+      process.platform==="win32"?"bbun":".cache/bbun",key);
     const original=readFileSync(cache);
     writeFileSync(cache,"corrupt");
     const count=r.requests();

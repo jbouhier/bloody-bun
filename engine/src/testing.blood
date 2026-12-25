@@ -1,0 +1,326 @@
+namespace engine
+
+fn is_test_file(name: str) -> bool {
+    let ext = std.path.extension(name) ?? ""
+    let extensions: Vec<str> = ["js","jsx","mjs","cjs","ts","tsx","mts","cts"]
+    if !extensions.contains(ext) { return false }
+    let stem = name[0..name.len()-ext.len()-1]
+    stem.ends_with(".test") || stem.ends_with(".spec") || stem.ends_with("_test") || stem.ends_with("_spec")
+}
+
+fn collect_tests(root: str, mut files: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dirs: Vec<str> = [root.clone()]
+    while !dirs.is_empty() {
+        let dir = dirs.pop() ?? "."
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.starts_with(".") || entry.name=="node_modules" { continue }
+            let path = std.path.join(dir,entry.name)
+            if entry.kind is .Dir { dirs.push(move path) }
+            else if entry.kind is .File && is_test_file(entry.name) { files.push(move path) }
+        }
+    }
+}
+
+// A fresh JS global and module cache per file prevents test registrations,
+// environment overrides and timers from leaking into the next file.
+fn run_tests(args: Vec<str>) -> u8 needs { Runtime }
+    fails { std.sys.IoError, std.Malformed, Fault } {
+    let files: Vec<str> = []
+    let pattern = ""
+    let allow_empty = false
+    let paths_only = false
+    let roots: Vec<str> = []
+    let i = 1u64
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        if paths_only { roots.push(move arg); continue }
+        if arg=="--" { paths_only=true; continue }
+        if arg=="--pass-with-no-tests" { allow_empty=true; continue }
+        if arg=="-t" || arg=="--test-name-pattern" {
+            if i==args.len() {
+                std.sys.Stdio.eprintln("Missing test name pattern")
+                return 2
+            }
+            pattern=args[i].clone()
+            i += 1
+            continue
+        }
+        let prefix = "--test-name-pattern="
+        if arg.starts_with(prefix) {
+            pattern=arg[prefix.len()..arg.len()].clone()
+            continue
+        }
+        if arg.starts_with("-") {
+            std.sys.Stdio.eprintln("Unknown test option $arg")
+            return 2
+        }
+        roots.push(move arg)
+    }
+    if roots.is_empty() { roots.push(".") }
+    for root in roots {
+        let path = source_path(root)
+        if (std.sys.Fs.stat(path)?).kind is .Dir { collect_tests(path,mut files)? }
+        else { files.push(path.clone()) }
+    }
+    if files.is_empty() {
+        if allow_empty { return 0 }
+        std.sys.Stdio.eprintln("No test files found")
+        return 1
+    }
+
+    files.sort()
+    let matched = false
+    let status = 0u8
+    let previous = ""
+    for file in files {
+        if previous==file { continue }
+        previous=file.clone()
+        let source = std.sys.Fs.read_text(file)?
+        let parser = new_parser(source)?
+        let root = parser.block("")?
+        let vm = runtime(["bbun",file.clone()])?
+        vm.paths.push(file.clone())
+        vm.trees.push(parser.nodes.clone())
+        let _ = vm.module_frame(file)?
+        let _ = vm.eval(parser.nodes,root)?
+        let (count,failed) = vm.run_suite(parser.nodes,pattern)?
+        if count>0 { matched=true }
+        if failed { status=1 }
+    }
+    if !matched && !allow_empty { return 1 }
+    status
+}
+
+struct Case { name:str, body:Value, args:Vec<Value>, groups:Vec<u64>, only:bool }
+struct Group {
+    name:str = ""
+    before:Vec<Value> = []
+    after:Vec<Value> = []
+    setup:Vec<Value> = []
+    teardown:Vec<Value> = []
+    started:bool = false
+}
+struct Suite {
+    cases:Vec<Case> = []
+    groups:Vec<Group> = [Group {}]
+    stack:Vec<u64> = [0]
+    only:bool = false
+}
+
+fn matches(pattern:str, text:str) -> bool fails { Fault } {
+    if pattern.is_empty() { return true }
+    let m = regex.Matcher.compile_with_unicode(pattern,regex.ascii(),regex.CompileOptions {}) ?? {
+        fail Fault { message:"Invalid regular expression $pattern" }
+    }
+    regex.is_match(m,text)
+}
+
+fn is_test_api(name:str) -> bool {
+    name=="expect" || name.starts_with("test") || name=="it" || name.starts_with("it.") || name.starts_with("describe") ||
+    name.starts_with("before") || name.starts_with("after")
+}
+
+fn Vm.expectation(mut vm: Vm, value:Value, flags:u64) -> Value fails { Fault } {
+    let obj = vm.alloc(Object {kind:"expect",items:[value.clone()],code:flags})
+    if flags & 1 == 0 {
+        let inverse = vm.expectation(value,flags+1)?
+        vm.put(obj,"not",inverse)?
+    }
+    if flags==0 {
+        let resolved = vm.expectation(value,2)?
+        let rejected = vm.expectation(value,4)?
+        vm.put(obj,"resolves",resolved)?
+        vm.put(obj,"rejects",rejected)?
+    }
+    obj
+}
+
+fn Vm.register(mut vm: Vm, tree:Vec<Node>, name:str, args:Vec<Value>) -> Value needs { Runtime } fails { Fault } {
+    let a = arg_at(args,0)
+    if name=="expect" { return vm.expectation(a,0)? }
+    if name.ends_with(".skip") { return .Undefined }
+    if name.ends_with(".skipIf") { return .Native(if truth(a) { "test.skip" } else { "test" }) }
+    if name.ends_with(".each") && a is .Ref(i) {
+        let rows = vm.heap[i].items.clone()
+        return vm.alloc(Object {kind:"table",keys:[name.split(".")[0].clone()],items:move rows})
+    }
+    let group = vm.suite.stack[vm.suite.stack.len()-1]
+    match name {
+        "beforeAll" => vm.suite.groups[group].setup.push(a.clone())
+        "afterAll" => vm.suite.groups[group].teardown.push(a.clone())
+        "beforeEach" => vm.suite.groups[group].before.push(a.clone())
+        "afterEach" => vm.suite.groups[group].after.push(a.clone())
+        _ => {
+            let title = vm.text(a)?
+            vm.add_case(tree,name,title,arg_at(args,1),[])?
+        }
+    }
+    .Undefined
+}
+
+fn Vm.add_case(mut vm:Vm,tree:Vec<Node>,api:str,title:str,body:Value,params:Vec<Value>) needs { Runtime } fails { Fault } {
+    if api=="describe" {
+        let id = vm.suite.groups.len()
+        vm.suite.groups.push(Group {name:title.clone()})
+        vm.suite.stack.push(id)
+        let _ = vm.invoke(tree,body,params)?
+        let _ = vm.suite.stack.pop() ?? 0
+        return
+    }
+    let names:Vec<str> = []
+    for i in vm.suite.stack { if i!=0 { names.push(vm.suite.groups[i].name.clone()) } }
+    names.push(title.clone())
+    let only = api.ends_with(".only")
+    if only { vm.suite.only=true }
+    let groups = vm.suite.stack.clone()
+    vm.suite.cases.push(Case { name:std.text.join(names," > "),body:body.clone(),args:params.clone(),groups:move groups,only })
+}
+
+fn Vm.table(mut vm:Vm,tree:Vec<Node>,api:str,rows:Vec<Value>,args:Vec<Value>) -> Value needs { Runtime } fails { Fault } {
+    for i in 0..rows.len() {
+        let row = rows[i].clone()
+        let title = vm.text(arg_at(args,0))?.replace("%#","$i")
+        let params:Vec<Value> = [row.clone()]
+        if row is .Ref(j) {
+            if vm.heap[j].kind=="array" { params=vm.heap[j].items.clone() }
+            else {
+                for key in vm.heap[j].keys {
+                    title=title.replace("$$$key",vm.text(vm.get(row,key)?)?)
+                }
+            }
+        }
+        for arg in params {
+            let at=title.find_from("%i",0) ?? title.len()
+            if at < title.len() {
+                title="${title[0..at]}${vm.text(arg)?}${title[at+2..title.len()]}"
+            }
+        }
+        vm.add_case(tree,api,title,arg_at(args,1),params)?
+    }
+    .Undefined
+}
+
+fn Vm.hooks(mut vm:Vm,tree:Vec<Node>,callbacks:Vec<Value>) needs { Runtime } fails { Fault } {
+    for cb in callbacks { let _ = vm.invoke(tree,cb,[])? }
+}
+
+fn Vm.run_suite(mut vm:Vm,tree:Vec<Node>,pattern:str) -> (u64,bool) needs { Runtime } fails { Fault } {
+    let cases = vm.suite.cases.clone()
+    let count = 0u64
+    let failed = false
+    for item in cases {
+        if vm.suite.only && !item.only || !matches(pattern,item.name.replace(" > "," "))? { continue }
+        count += 1
+        for j in item.groups {
+            let group = vm.suite.groups[j].clone()
+            if !group.started { vm.suite.groups[j].started=true; vm.hooks(tree,group.setup)? }
+            vm.hooks(tree,group.before)?
+        }
+        let scope = vm.scope
+        let ok = true
+        let _ = vm.invoke(tree,item.body,item.args) catch {
+            Fault {message,..} => {
+                vm.scope=scope
+                vm.returning=false
+                std.sys.Stdio.eprintln("fail ${item.name}: $message")
+                failed=true
+                ok=false
+                Value.Undefined
+            }
+        }
+        let j = item.groups.len()
+        while j>0 {
+            j-=1
+            let hooks = vm.suite.groups[item.groups[j]].after.clone()
+            vm.hooks(tree,hooks)?
+        }
+        if ok { print_line("pass ${item.name}") }
+    }
+    let i = vm.suite.groups.len()
+    while i>0 {
+        i-=1
+        let group = vm.suite.groups[i].clone()
+        if group.started { vm.hooks(tree,group.teardown)? }
+    }
+    (count,failed)
+}
+
+fn Vm.deep_equal(vm:Vm,a:Value,b:Value,subset:bool,depth:u64) -> bool {
+    if a==b { return true }
+    if depth>64 { return false }
+    let .Ref(i)=a else { return false }
+    let .Ref(j)=b else { return false }
+    if vm.heap[i].kind!=vm.heap[j].kind || vm.heap[i].items.len()!=vm.heap[j].items.len() { return false }
+    if !subset && vm.heap[i].keys.len()!=vm.heap[j].keys.len() { return false }
+    for k in 0..vm.heap[j].items.len() {
+        if !vm.deep_equal(vm.heap[i].items[k],vm.heap[j].items[k],subset,depth+1) { return false }
+    }
+    for key in vm.heap[j].keys {
+        if !vm.heap[i].fields.contains(key) { return false }
+        if !vm.deep_equal(vm.get(a,key) ?? .Undefined,vm.get(b,key) ?? .Undefined,subset,depth+1) { return false }
+    }
+    true
+}
+
+fn Vm.property(vm:Vm,value:Value,args:Vec<Value>) -> bool fails {Fault} {
+    let keys:Vec<str> = []
+    let path = arg_at(args,0)
+    if path is .Text(s) { keys=s.replace("[",".").replace("]","").split(".") }
+    if path is .Ref(i) { for part in vm.heap[i].items { keys.push(vm.text(part)?) } }
+    let cursor=value.clone()
+    for key in keys {
+        let .Ref(j)=cursor else { return false }
+        let v = vm.get(cursor,key)?
+        if v is .Undefined && !vm.heap[j].fields.contains(key) { return false }
+        cursor=v.clone()
+    }
+    args.len()<2 || vm.deep_equal(cursor,args[1],false,0)
+}
+
+fn Vm.assertion(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let flags=vm.heap[i].code
+    let a=vm.heap[i].items[0].clone()
+    let b=arg_at(args,0)
+    if flags>=2 {
+        let .Ref(j)=a else { fail Fault {message:"Expected promise"} }
+        if vm.heap[j].kind=="pending" {vm.pump(tree,std.u64.MAX,j)?}
+        if vm.heap[j].kind != (if flags>=4 { "rejected" } else { "promise" }) { fail Fault {message:"Unexpected promise outcome"} }
+        a=vm.heap[j].items[0].clone()
+    }
+    let ok = match key {
+        "toBe" => a==b
+        "toEqual" | "toMatchObject" => vm.deep_equal(a,b,key=="toMatchObject",0)
+        "toBeUndefined" => a is .Undefined
+        "toBeNaN" => a is .Num(n) && n.is_nan()
+        "toBeLessThanOrEqual" => number(a)<=number(b)
+        "toBeGreaterThanOrEqual" => number(a)>=number(b)
+        "toBeCloseTo" => (number(a)-number(b)).abs()<0.5*std.f64.pow(10.0,-index_arg(arg_at(args,1),2).to_f64())
+        "toContain" => vm.text(a)?.contains(vm.text(b)?)
+        "toContainEqual" => {
+            let found=false
+            if a is .Ref(j) { for item in vm.heap[j].items { if vm.deep_equal(item,b,false,0) {found=true; break} } }
+            found
+        }
+        "toHaveProperty" => vm.property(a,args)?
+        "toMatch" | "toThrow" => {
+            let message=""
+            let error_kind="Error"
+            let thrown=key=="toMatch" || flags>=4
+            if thrown { message=vm.text(a)? }
+            else {
+                let scope=vm.scope
+                let _ = vm.invoke(tree,a,[]) catch {
+                    Fault {message:msg,kind} => { vm.scope=scope; thrown=true; error_kind=kind.clone(); message=msg.clone(); Value.Undefined }
+                }
+            }
+            if b is .Ref(j) && vm.heap[j].kind=="regex" { thrown && matches(vm.heap[j].keys[0],message)? }
+            else if b is .Text(part) { thrown && message.contains(part) }
+            else if b is .Native(ctor) { thrown && (ctor=="Error" || error_kind==ctor) }
+            else { thrown }
+        }
+        _ => fail Fault {message:"Unknown assertion $key"}
+    }
+    if ok == (flags & 1 != 0) { fail Fault {message:"Assertion $key failed"} }
+    .Undefined
+}

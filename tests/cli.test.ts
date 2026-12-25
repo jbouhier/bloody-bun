@@ -1,5 +1,5 @@
 import {test, expect} from "bun:test";
-const run = (...args:string[]) => Bun.spawnSync(["./bbun", ...args]);
+const run = (...args:string[]) => Bun.spawnSync([process.platform==="win32"?"./bbun.exe":"./bbun", ...args]);
 for(const code of ["1+2", "Bun.escapeHTML(\"😅<>&'\\\"\")", "Bun.escapeHTML('')", "Bun.nanoseconds() >= 0", "Bun.sleepSync(1)", "JSON.stringify([1,2])"]){
   test(code,()=>{
     const p=run("-p",code);
@@ -15,13 +15,13 @@ test("status and diagnostics",()=>{
   expect(run("-e","Bun.sleepSync(-1)").exitCode).toBe(1);
 });
 test("file execution",()=>{
-  for(const prefix of [[],["run"]]) expect(run(...prefix,"bench/example.js","hello").stdout.toString()).toBe("hello\n");
+  for(const prefix of [[],["run"]]) expect(run(...prefix,"bench/fixtures/example.js","hello").stdout.toString()).toBe("hello\n");
 });
 test("CommonJS, files and test command",()=>{
   const p=run("test","bench/fixtures/check.cjs");
   expect(p.exitCode).toBe(0);
   expect(p.stdout.toString()).toContain("pass read JSON");
-  expect(run("test","bench/example.js").exitCode).toBe(1);
+  expect(run("test","bench/fixtures/example.js").exitCode).toBe(1);
 });
 test("ES modules preserve live bindings through re-exports",()=>{
   const result=run("bench/fixtures/esm.mjs");
@@ -146,7 +146,7 @@ test("built-ins work in ESM, dynamic imports and CommonJS",()=>{
   expect(p.stdout.toString()).toBe("true true true\n42\n");
 });
 test("environment access uses the child process and supports local overrides",()=>{
-  const p=Bun.spawnSync(["./bbun","-e",`
+  const p=Bun.spawnSync([process.platform==="win32"?"./bbun.exe":"./bbun","-e",`
     console.log(process.env.BBUN_TEST_VALUE,Bun.env===process.env);
     Bun.env.BBUN_TEST_VALUE=12;
     console.log(process.env.BBUN_TEST_VALUE=== '12');
@@ -203,7 +203,7 @@ test("test discovery isolates suites and continues after a failure",()=>{
       test("ignored",()=>{throw Error("unexpected")});
       test.only("independent",()=>expect(globalThis.suiteMarker).toBeUndefined());
     `);
-    const p=Bun.spawnSync([resolve("bbun"),"test"],{cwd:dir});
+    const p=Bun.spawnSync([resolve(process.platform==="win32"?"bbun.exe":"bbun"),"test"],{cwd:dir});
     expect(p.exitCode).toBe(1);
     expect(p.stdout.toString()).toContain("pass group > first");
     expect(p.stdout.toString()).toContain("start,before,inner,one,done,after,before,inner,done,after");
@@ -310,7 +310,7 @@ test("Bun.write and Bun.file round-trip UTF-8, binary views, copies and empty fi
       console.log(await file.write(new DataView(bytes.buffer,2,2)),[...await file.bytes()].join(","));
       console.log(await file.write(bytes.buffer),[...await file.bytes()].join(","));
     `;
-    const outputs=[Bun.which("bun")!,resolve("bbun")].map((bin,index)=>{
+    const outputs=[Bun.which("bun")!,resolve(process.platform==="win32"?"bbun.exe":"bbun")].map((bin,index)=>{
       const cwd=join(dir,String(index));
       mkdirSync(cwd);
       const p=Bun.spawnSync([bin,"-e",code],{cwd});
@@ -325,7 +325,7 @@ test("Bun.write and Bun.file round-trip UTF-8, binary views, copies and empty fi
 test("Node file writes respect append and exclusive flags and reject invalid data before truncating",()=>{
   const dir=mkdtempSync(join(tmpdir(),"bbun-node-io-"));
   try{
-    const p=Bun.spawnSync([resolve("bbun"),"-e",String.raw`
+    const p=Bun.spawnSync([resolve(process.platform==="win32"?"bbun.exe":"bbun"),"-e",String.raw`
       import {writeFileSync,readFileSync,appendFileSync} from "node:fs";
       import {writeFile,readFile,appendFile} from "fs/promises";
       writeFileSync("msg","🙂",{flag:"wx"});

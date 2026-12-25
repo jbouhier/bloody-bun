@@ -4,7 +4,7 @@
   [Docs](https://jbouhier.github.io/bloody-bun/docs/) · [Playground](https://jbouhier.github.io/bloody-bun/play/) · [Benchmarks](https://jbouhier.github.io/bloody-bun/results/) · [Releases](https://github.com/jbouhier/bloody-bun/releases/latest)
 </div>
 
-Bloody Bun (`bbun`) is an experimental [Bun](https://github.com/oven-sh/bun) port written in [Blood](https://blood-lang.org/). The macOS release runs JavaScript and TypeScript, installs npm packages, runs tests and bundles projects. It uses the system JavaScriptCore and runs without Bun or Node.js.
+Bloody Bun (`bbun`) is an experimental [Bun](https://github.com/oven-sh/bun) port written in [Blood](https://blood-lang.org/). The interpreter, package manager, test runner and bundler are written in Blood. Build from source on Windows x64, macOS ARM64 or Linux x64. The published 0.6.9 benchmark below measures the earlier JavaScriptCore release.
 
 <!-- startup -->
 **6.53 ms to start** with bbun 0.6.9 vs 8.02 ms with Bun 1.5.0. Median of [100 runs on an Apple M3 Pro](https://jbouhier.github.io/bloody-bun/results/methodology/).
@@ -23,11 +23,23 @@ bbun -p 'const prices = [18, 24]; prices.reduce((a, b) => a + b, 0)'
 
 Use trusted scripts. TypeScript runs without type checking. See [compatibility](https://jbouhier.github.io/bloody-bun/docs/compatibility/) and the [agent skill](skills/bbun/SKILL.md).
 
-## In development
+## Build from source
 
-A [portable interpreter](https://jbouhier.github.io/bloody-bun/docs/portable-engine/) written in Blood is in development for macOS ARM64, Linux x64 and ARM64, and Windows x64. Work also covers moving the Tree-sitter adapter, registry downloads and archive handling into Blood.
+The [Blood engine](engine/README.md) runs a subset of JS, TS and JSX, including modules, timers, file I/O and HTTP. Native CI runs the same 50 integration tests on all three platforms.
 
-[Build the macOS runtime from source](https://jbouhier.github.io/bloody-bun/docs/development/)
+From a checkout with Blood 0.0.22 and a native linker, run
+
+```sh
+blood pkg fetch
+blood test engine
+blood build -o bbun
+./bbun -p '6 * 7'
+# 42
+```
+
+On Windows use `blood build -o bbun.exe` and `.\bbun.exe`. Run `bun test ./tests` to check the compiled CLI. Bun is only needed for the integration harness and development tools.
+
+See the [repository layout](docs/development.md#repository-layout) for the engine, tests, benchmarks and site sources.
 
 ## Media kit
 

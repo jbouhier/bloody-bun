@@ -8,9 +8,9 @@ The [benchmark protocol](benchmarks.md) separates CLI launch time from hot funct
 motivated measuring redundant serialization at a different boundary.
 [Bun's loader](https://github.com/oven-sh/bun/blob/f4d77acea0cafb126149762d7b155707ac7d99ec/src/jsc/bindings/ModuleLoader.cpp#L842-L867)
 can reuse an isolated source provider in eligible graphs. In bbun 0.6.3,
-[the bootstrap](../src/main.blood) checked the module cache only after
-[Blood](../src/loader.blood) resolved, read, transformed and serialized the
-source and [JavaScriptCore](../src/jsc.c) parsed that JSON.
+[the bootstrap](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/main.blood) checked the module cache only after
+[Blood](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/loader.blood) resolved, read, transformed and serialized the
+source and [JavaScriptCore](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/jsc.c) parsed that JSON.
 
 0.6.4 remembers successful resolutions by parent, mode and request string.
 A hit reads the module record's current exports, including reassignment.
@@ -40,7 +40,7 @@ also had a file index, but consulted it only after reading and transforming
 each dependency. With 32 parents importing one TypeScript file, the same
 code was transformed 32 times.
 
-The 0.6.5 [graph builder](../src/bundle.blood) checks the index before
+The 0.6.5 [graph builder](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/bundle.blood) checks the index before
 resolution. Local requests use normalized absolute paths. Package requests
 use the parent directory, import mode and specifier to preserve nested
 package versions and conditional exports. On misses the loader returns

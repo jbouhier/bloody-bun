@@ -1,4 +1,4 @@
-namespace bbun
+namespace engine
 
 struct Task {
     name: str
@@ -33,7 +33,7 @@ fn stage(path: str, data: str, sync: std.os.SyncMode) needs { std.sys.Fs } fails
 }
 
 fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Map<str,Pin>, sync: std.os.SyncMode) -> u8
-    needs { http.Client, Registry, std.sys.Fs, std.sys.Stdio } fails { std.json.Bad, std.sys.IoError } {
+    needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.json.Bad, std.sys.IoError } {
     let cmd = args[0].clone()
     let prod = dependencies(project,"dependencies")?
     let dev = dependencies(project,"devDependencies")?
@@ -143,7 +143,11 @@ fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Ma
         stage(".bbun-stage/bbun.lock","$lock\n",sync)?
     }
     stage(".bbun-stage/node_modules/.bbun-managed","bbun\n",sync)?
-    if Registry.commit(if edit { 1 } else { 0 }, if changed { 1 } else { 0 }) == 0 {
+    let published = publish(edit,changed) ?? {
+        std.sys.Stdio.eprintln("Recovery files retained in .bbun-stage")
+        return 125
+    }
+    if !published {
         std.sys.Stdio.eprintln("Cannot publish installed dependencies")
         return 1
     }
@@ -151,7 +155,7 @@ fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Ma
     0
 }
 
-fn manage(args: Vec<str>) -> u8 needs { http.Client, Registry, std.sys.Fs, std.sys.Env, std.sys.Stdio }
+fn manage(args: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let registry = std.sys.Env.var("BBUN_REGISTRY") ?? "https://registry.npmjs.org"
     if !(registry.starts_with("https://") || registry.starts_with("http://127.0.0.1:")) ||
@@ -159,11 +163,19 @@ fn manage(args: Vec<str>) -> u8 needs { http.Client, Registry, std.sys.Fs, std.s
         std.sys.Stdio.eprintln("Use an HTTPS registry or a local test server")
         return 2
     }
-    if Registry.begin() == 0 {
+    if !begin_install() {
         std.sys.Stdio.eprintln("Project busy or .bbun-stage already exists")
         return 1
     }
-    defer Registry.cleanup()
+    let result = install_staged(args,registry) catch {
+        e => { cleanup_install(); fail e }
+    }
+    if result != 125 { cleanup_install() }
+    result
+}
+
+fn install_staged(args:Vec<str>,registry:str) -> u8 needs {http.Client,std.sys.Fs,std.sys.Env,std.sys.Stdio}
+    fails {std.sys.IoError,std.Malformed,std.json.Bad} {
     let text = if args[0] == "add" && !std.sys.Fs.exists("package.json")? { "{}" } else { std.sys.Fs.read_text("package.json")? }
     let project = std.json.decode<Map<str,std.json.Value>>(text)?
     let old: Map<str,Pin> = Map.new()
@@ -172,4 +184,71 @@ fn manage(args: Vec<str>) -> u8 needs { http.Client, Registry, std.sys.Fs, std.s
     }
     let sync: std.os.SyncMode = if (std.sys.Env.var("BBUN_SYNC") ?? "") == "stable" { .Stable } else { .Ordered }
     pack(project,args,registry,old,sync)?
+}
+
+// Exclusive creation also serializes installers on Windows.
+fn begin_install() -> bool needs { std.sys.Fs } {
+    std.sys.Fs.create_dir_mode(".bbun-stage",448) ?? { return false }
+    true
+}
+
+fn cleanup_install() needs { std.sys.Fs } {
+    std.sys.Fs.remove_tree(".bbun-stage") ?? ()
+}
+
+// A failed restoration is distinct from an ordinary publish failure.
+@derive(Copy)
+struct Recovery {}
+fn move_entry(from:str,to:str,swap:bool) -> bool needs {std.sys.Fs} fails {Recovery} {
+    if !swap {
+        std.sys.Fs.rename(from,to) ?? {return false}
+    } else if std.os.target() is .Windows {
+        let temp=".bbun-stage/.previous"
+        std.sys.Fs.rename(to,temp) ?? {return false}
+        std.sys.Fs.rename(from,to) ?? {
+            std.sys.Fs.rename(temp,to) ?? {fail Recovery {}}
+            return false
+        }
+        std.sys.Fs.rename(temp,from) ?? {fail Recovery {}}
+    } else {
+        std.sys.Fs.exchange(from,to) ?? {return false}
+    }
+    true
+}
+
+fn backup_modules() -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let old = ".bbun-stage/node_modules"
+    if std.sys.Fs.exists("$old/.bbun-managed") ?? false { return true }
+    let (pid,nonce) = std.sys.Fs.temp_seed(old)
+    let dir = ".bbun-backup-$pid-$nonce"
+    std.sys.Fs.create_dir_mode(dir,448) ?? { return false }
+    std.sys.Fs.rename(old,"$dir/node_modules") ?? { return false }
+    std.sys.Stdio.eprintln("Previous node_modules saved in $dir/node_modules")
+    true
+}
+
+priv fn publish(manifest: bool, lock_changed: bool) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { Recovery } {
+    let paths: Vec<str> = ["node_modules"]
+    if lock_changed { paths.push("bbun.lock") }
+    if manifest { paths.push("package.json") }
+    let swaps: Vec<bool> = []
+    for path in paths {
+        let exists = std.sys.Fs.exists(path) ?? { break }
+        if exists {
+            let st = std.sys.Fs.lstat(path) ?? { break }
+            if path == "node_modules" {
+                if !(st.kind is .Dir) { break }
+            } else if !(st.kind is .File) { break }
+        }
+        if !move_entry(".bbun-stage/$path",path,exists)? { break }
+        swaps.push(exists)
+    }
+    if swaps.len() == paths.len() && (!swaps[0] || backup_modules()) { return true }
+    let i = swaps.len()
+    while i > 0 {
+        i -= 1
+        let path = paths[i].clone()
+        if !move_entry(path,".bbun-stage/$path",swaps[i])? { fail Recovery {} }
+    }
+    false
 }

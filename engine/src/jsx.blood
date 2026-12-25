@@ -1,0 +1,82 @@
+namespace engine
+
+fn jsx_text(s:str) -> str {
+    s.replace("&lt;","<").replace("&gt;",">").replace("&quot;","\"").replace("&apos;","'").replace("&amp;","&")
+}
+
+fn Parser.member(mut p:Parser, obj:u64, name:str) -> u64 {
+    let prop=p.add(Node {op:"str",text:name.clone()})
+    p.add(Node {op:"get",kids:[obj,prop]})
+}
+
+fn Parser.jsx(mut p:Parser) -> u64 fails {Fault} {
+    if p.depth>100 { fail Fault {message:"JSX nesting too deep"} }
+    p.depth+=1
+    let react=p.add(Node {op:"id",text:"React"})
+    let factory=p.member(react,"createElement")
+    let name=""
+    let tag=if p.peek()==">" { p.member(react,"Fragment") } else {
+        name=p.name()?
+        let id=if name.byte(0)>=97 && name.byte(0)<=122 { p.add(Node {op:"str",text:name.clone()}) }
+            else { p.add(Node {op:"id",text:name.clone()}) }
+        while p.take(".") {
+            let key=p.name()?
+            name.push(".$key")
+            id=p.member(id,key)
+        }
+        id
+    }
+    let fields:Vec<u64>=[]
+    while p.peek()!=">" && p.peek()!="/" {
+        if p.take("{") {
+            p.expect("...")?
+            fields.push(p.add(Node {op:"spread"}))
+            fields.push(p.expr(1)?)
+            p.expect("}")?
+            continue
+        }
+        let attr=p.name()?
+        while p.take("-") { attr.push("-${p.name()?}") }
+        fields.push(p.add(Node {op:"str",text:move attr}))
+        if !p.take("=") { fields.push(p.add(Node {op:"id",text:"true"})) }
+        else if p.take("{") { fields.push(p.expr(1)?); p.expect("}")? }
+        else {
+            let text=std.json.decode<str>(p.peek()) ?? { fail Fault {message:"Invalid JSX attribute"} }
+            p.pos+=1
+            fields.push(p.add(Node {op:"str",text:jsx_text(text)}))
+        }
+    }
+    let props=if fields.is_empty() { p.add(Node {op:"id",text:"null"}) }
+        else { p.add(Node {op:"object",kids:move fields}) }
+    let kids:Vec<u64>=[factory,tag,props]
+    let closed=p.take("/")
+    p.expect(">")?
+    if !closed {
+        loop {
+            let start=p.tokens[p.pos-1].offset+1
+            while p.peek()!="<" && p.peek()!="{" {
+                if p.peek().is_empty() { fail Fault {message:"Unclosed JSX tag $name"} }
+                p.pos+=1
+            }
+            let raw=p.source[start..p.tokens[p.pos].offset].clone()
+            if !raw.trim().is_empty() || (!raw.contains("\n") && !raw.is_empty()) {
+                kids.push(p.add(Node {op:"str",text:jsx_text(raw)}))
+            }
+            if p.take("{") {
+                if !p.take("}") { kids.push(p.expr(1)?); p.expect("}")? }
+            } else {
+                p.expect("<")?
+                if p.take("/") {
+                    let end=""
+                    while p.peek()!=">" && !p.peek().is_empty() { end.push(p.peek()); p.pos+=1 }
+                    p.expect(">")?
+                    if name!=end { fail Fault {message:"Mismatched JSX tag $end"} }
+                    break
+                }
+                kids.push(p.jsx()?)
+            }
+        }
+    }
+    p.depth-=1
+    p.add(Node {op:"call",kids:move kids})
+}

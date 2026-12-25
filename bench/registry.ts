@@ -40,7 +40,7 @@ export function registry(){
 }
 
 export async function invoke(bin:string,args:string[],cwd:string,registry:string){
-  const env={...process.env,HOME:cwd,BBUN_REGISTRY:registry,BUN_INSTALL_REGISTRY:registry,
+  const env={...process.env,HOME:cwd,LOCALAPPDATA:cwd,BBUN_REGISTRY:registry,BUN_INSTALL_REGISTRY:registry,
     BUN_INSTALL_CACHE_DIR:join(cwd,"cache"),npm_config_registry:registry};
   const start=performance.now();
   const p=Bun.spawn([bin,...args],{cwd,env,stdout:"pipe",stderr:"pipe"});
