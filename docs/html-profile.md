@@ -214,3 +214,54 @@ Clean wide text at 15 units regressed from 27.4 to 28.6 ns. It bypasses
 the writer. Long dense Latin-1 and UTF-16 rose 0.6% and 0.3% respectively.
 We dropped a prototype with shared constant arrays after larger dense
 slowdowns and kept inline entity stores.
+
+## Returning a JS string in 0.6.8
+
+How much time could a faster Blood writer recover? Run
+`bun bench/bridge.ts bench/output-068.json --output` on the 0.6.8 sources.
+Each fixture has 100 fresh processes after five discarded trials. Within
+a process the eight probe stages rotate order. [Raw samples](../bench/output-068.json).
+
+Median ns per call. Each column runs from the JS caller through the named
+operation and back. The first three columns return the original input.
+The native and public calls return the escaped string.
+
+| Input | Access UTF-16 | Build buffer | Create and release JSString | Native | Public |
+|---|---:|---:|---:|---:|---:|
+| Short markup | 90.5 | 118.3 | 149.7 | 197.8 | 203.5 |
+| Late match 31 | 98.9 | 118.8 | 150.6 | 197.0 | 204.5 |
+| Astral and markup | 81.0 | 90.8 | 122.9 | 163.7 | 184.4 |
+| Apostrophe | 89.0 | 103.1 | 137.1 | 177.5 | 191.2 |
+| Early match | 95.4 | 113.0 | 148.5 | 191.0 | 205.9 |
+| Late match | 95.4 | 113.1 | 148.9 | 192.3 | 228.4 |
+
+For short markup, creating and releasing the JSString adds 31.4 ns to
+the median. Wrapping it with JSValueMakeString and reading the returned
+value adds another 48.1 ns. These differences include memory management
+and the caller's character read. A faster scan alone leaves both costs
+in place. The first-block probe in the raw data measures a standalone scan.
+Inputs under 16 units skip that step inside the native writer.
+
+### Can the adapter build the output faster?
+
+Run `bun bench/short-writer.ts` with bbun 0.6.8. One prototype concatenates
+a character or entity per unit. The other slices clean spans between matches.
+Both receive strings directly and skip coercion. Each row has 100 paired
+trials with four fresh processes per trial, rotating execution order.
+Each process checks exact output, warms one batch, then times another
+with a length and character read. [Raw samples](../bench/short-writer.json).
+
+| Input, ns per call | Bun 1.5 | bbun | JS per unit | JS spans |
+|---|---:|---:|---:|---:|
+| Short markup | 28.5 | 193.7 | 579.3 | 614.0 |
+| Late match 31 | 23.5 | 190.4 | 511.9 | 528.8 |
+| Astral and markup | 17.9 | 169.0 | 414.7 | 264.4 |
+| Apostrophe | 21.8 | 172.2 | 262.8 | 288.0 |
+| Early match | 32.0 | 187.0 | 330.2 | 327.0 |
+| Late match | 20.0 | 213.3 | 336.5 | 351.5 |
+
+Both prototypes lost all six medians to Blood. Keep the native writer.
+This harness calls a local function reference directly. The site suite
+looks up Bun.escapeHTML inside a parameterized loop. Bun measured 28.5 ns
+here and 57.8 ns in the site's isolated short markup test. Compare timings
+within each harness. The effect of the call site deserves its own control.

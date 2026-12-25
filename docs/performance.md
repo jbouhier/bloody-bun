@@ -179,7 +179,8 @@ experiment. Keep these 14 diagnostics separate from the eight general
 HTML tests. Cases at 16 units and above go directly to the native binding.
 
 The [0.6.8 output study](html-profile.md#short-html-output) covers temporary
-storage for escaped strings up to 32 UTF-16 units.
+storage for escaped strings up to 32 UTF-16 units. The [output probes](html-profile.md#returning-a-js-string-in-068)
+split JSString creation from wrapping the result. Both JS writers lost all six cases.
 
 ## Next experiments
 
