@@ -91,6 +91,28 @@ fn entity_lanes(v: simd<u16,16>) -> simd<bool,16> {
         (v==std.simd.u16x16.splat(39))
 }
 
+@inline(always)
+priv fn packed_lanes(v: simd<u16,16>) -> simd<bool,16> {
+    // Saturate before narrowing to prevent low-byte aliases of wide characters.
+    let bytes: [u8; 32]=[0; 32]
+    std.simd.u16x16.store(min_lanes(v,std.simd.u16x16.splat(255)),mut bytes,0)
+    // Apple Silicon is little-endian. Each 16-byte swizzle puts the low
+    // bytes in its first eight positions. Index 16 zeroes the unused half.
+    let idx=std.simd.u8x32.from_array([
+        0,2,4,6,8,10,12,14,16,16,16,16,16,16,16,16,
+        0,2,4,6,8,10,12,14,16,16,16,16,16,16,16,16,
+    ])
+    std.simd.u8x32.store(std.simd.u8x32.swizzle(std.simd.u8x32.load(bytes,0),idx),mut bytes,0)
+    // Join the two 8-byte results in lane order for one 16-byte comparison.
+    let words=std.simd.u32x8.load(bytes,0)
+    let packed=std.simd.u32x4.from_array([words.lane(0),words.lane(1),words.lane(4),words.lane(5)])
+    std.simd.u32x4.store(packed,mut bytes,0)
+    let b=std.simd.u8x16.load(bytes,0)
+    (b==std.simd.u8x16.splat(38)) | (b==std.simd.u8x16.splat(60)) |
+        (b==std.simd.u8x16.splat(62)) | (b==std.simd.u8x16.splat(34)) |
+        (b==std.simd.u8x16.splat(39))
+}
+
 // Only 34..62 map to 0..28 after subtraction modulo 65536.
 @inline(always)
 @overflow(wrap)
@@ -153,7 +175,13 @@ priv fn check_group(input: [u16], i: u64) -> u64 {
     let end=i+64
     let found=exact_block(input[0..end],i)
     if found<end { return found }
-    first_block(input,end)
+    // Use the packed test only for the long tail after a second candidate.
+    let at=skip_groups(input,end)
+    while input.len()-at>=16 {
+        if packed_lanes(std.simd.u16x16.load_slice(input,at)).any() { return at }
+        at+=16
+    }
+    exact_block(input,at)
 }
 
 // Keep the fixed buffer off the stack of the long-string path.
@@ -231,5 +259,32 @@ test "first candidate group can be a false positive before markup" {
         units[lane]=34
         assert first_escape(units)==lane/16*16
         units[lane]=65
+    }
+}
+
+test "HTML lane masks reject high-byte aliases across UTF-16" {
+    let units: [u16; 16]=[0; 16]
+    for group in 0u64..4096 {
+        for i in 0u64..16 { units[i]=(group*16+i).to_u16() }
+        let mask=packed_lanes(std.simd.u16x16.from_array(units)).bitmask().to_u64()
+        for i in 0u64..16 {
+            let c=units[i]
+            let expected=c==34 || c==38 || c==39 || c==60 || c==62
+            assert ((mask>>i)&1==1)==expected
+        }
+    }
+}
+
+test "packed scan preserves every entity position after two false positives" {
+    let units: [u16; 199]=[55357; 199]
+    units[7]=48
+    units[74]=61
+    for c in [34u16,38u16,39u16,60u16,62u16] {
+        for i in 128u64..199 {
+            units[i]=c
+            let want=if i<192 { i/16*16 } else { i }
+            assert first_escape(units)==want
+            units[i]=55357
+        }
     }
 }
