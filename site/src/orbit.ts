@@ -1,3 +1,4 @@
+import {impact,rush,tone} from './sound'
 // Perspective rings and a click-triggered starburst.
 const canvas=document.querySelector<HTMLCanvasElement>('#sky')!
 const ctx=canvas.getContext('2d')!
@@ -9,12 +10,58 @@ const random=()=> (seed=seed*16807%2147483647)/2147483647
 const stars=Array.from({length:480},()=>[random(),random(),random(),random()])
 const tau=Math.PI*2
 const accent='#fe2a47'
-const bursts:{angle:number,time:number}[]=[]
+const bursts:{angle:number,time:number,x:number,y:number,power:number}[]=[]
+const mascot=stage.querySelector<HTMLButtonElement>('#mascot')!
+const img=mascot.querySelector('img')!
+mascot.setAttribute('aria-label','Toss the mascot. Drag to throw, arrow keys to launch, Enter to bounce.')
+mascot.title='Drag and throw'
+mascot.style.touchAction='none'
+mascot.style.cursor='grab'
+img.draggable=false
+img.style.pointerEvents='none'
+let px=0,py=0,vx=0,vy=0,previous=0,contact=0
+let hold:{id:number,x:number,y:number,time:number,moved:boolean}|null=null
+const trail:{x:number,y:number,time:number}[]=[]
+const clamp=(v:number,k:number)=>Math.min(k,Math.max(-k,v))
+function burst(power:number){
+ if(!reduce.matches)bursts.push({angle:phase,time:performance.now(),x:px,y:py,power})
+ if(bursts.length>12)bursts.shift()
+ impact(power)
+}
+function step(t:number){
+ let dt=Math.min(.05,(t-previous)/1000)
+ previous=t
+ if(reduce.matches){
+   px=py=vx=vy=0;trail.length=bursts.length=0
+ }else if(!hold){
+   // Integrate in short steps so throws stay inside the stage on slow frames.
+   const mx=w*.29,my=Math.max(0,h/2-w*.21)
+   let hit=0
+   while(dt>0){
+     const d=Math.min(dt,1/120)
+     const drag=Math.hypot(vx,vy)>w*.6?1.9:5.4
+     vx-=(px*16+vx*drag)*d;vy-=(py*16+vy*drag)*d
+     px+=vx*d;py+=vy*d
+     if(Math.abs(px)>mx){px=clamp(px,mx);hit=Math.abs(vx);vx*=-.72}
+     if(Math.abs(py)>my){py=clamp(py,my);hit=Math.max(hit,Math.abs(vy));vy*=-.72}
+     dt-=d
+   }
+   if(hit>w*.35){contact=t;burst(Math.min(1,hit/w*.5))}
+   if(Math.hypot(px,py,vx,vy)<.25)px=py=vx=vy=0
+ }
+ if(Math.hypot(vx,vy)>w*.35)trail.push({x:px,y:py,time:t})
+ while(trail.length&&t-trail[0].time>230)trail.shift()
+ mascot.style.transform='translate(-50%,-50%) translate('+px+'px,'+py+'px)'
+ const squash=Math.max(0,1-(t-contact)/155)*.16
+ img.style.scale=(1+squash)+' '+(1-squash)
+}
 function ellipse(a:number,r:number){
  const u=Math.cos(a)*r,v=Math.sin(a)*r*.51
  return [u*.91+v*.41,v*.91-u*.41]
 }
 function paint(t:number){
+ if(!w)return
+ step(t)
  const scale=w/560
  ctx.clearRect(0,0,w,h)
  ctx.save()
@@ -47,18 +94,24 @@ function paint(t:number){
      ctx.beginPath();ctx.arc(px,py,k?2:3,0,tau);ctx.fill()
    }
  }
+ for(const point of trail){
+   const life=1-(t-point.time)/230
+   ctx.globalAlpha=life*.42
+   ctx.strokeStyle=accent;ctx.lineWidth=3
+   ctx.beginPath();ctx.arc(point.x/scale,point.y/scale,68*life+10,0,tau);ctx.stroke()
+ }
  for(let i=bursts.length-1;i>=0;i--){
    const b=bursts[i],p=(t-b.time)/750
    if(p>1){bursts.splice(i,1);continue}
-   ctx.globalAlpha=1-p
+   ctx.globalAlpha=(1-p)*b.power
    for(let k=0;k<34;k++){
      const a=b.angle+k*2.4,r=96+(1-(1-p)**3)*(70+85*Math.sin(k*7)**2)
      ctx.fillStyle=k%4?accent:'#fff'
-     ctx.fillRect(Math.cos(a)*r,Math.sin(a)*r,4-p*3,4-p*3)
+     ctx.fillRect(b.x/scale+Math.cos(a)*r*b.power,b.y/scale+Math.sin(a)*r*b.power,4-p*3,4-p*3)
    }
  }
  ctx.restore()
- stage.style.setProperty('--tilt',x*9+'deg')
+ stage.style.setProperty('--tilt',(x*9+clamp(vx/w*11,27))+'deg')
  stage.style.setProperty('--float',Math.sin(phase*1.5)*5+'px')
 }
 function tick(t:number){
@@ -83,9 +136,44 @@ stage.onpointermove=e=>{
  hoverX=(e.clientX-r.left)/w*2-1;hoverY=(e.clientY-r.top)/h*2-1
 }
 stage.onpointerleave=()=>{hoverX=0;hoverY=0}
-const mascot=stage.querySelector<HTMLButtonElement>('#mascot')!
-mascot.onclick=()=>{
- if(reduce.matches)return
- bursts.push({time:performance.now(),angle:phase})
- mascot.querySelector('img')!.animate([{scale:'1'},{scale:'.91'},{scale:'1.05'},{scale:'1'}],{duration:390})
+function launch(dx:number,dy:number){
+ if(reduce.matches){tone(360,740,.13);return}
+ vx=dx*w;vy=dy*w
+ burst(.8);rush(.37)
+ img.animate([{scale:'1'},{scale:'.87'},{scale:'1.08'},{scale:'1'}],{duration:390})
+}
+mascot.onpointerdown=e=>{
+ if(!e.isPrimary||e.button!==0||hold||reduce.matches)return
+ mascot.setPointerCapture(e.pointerId)
+ hold={id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp,moved:false}
+ vx=vy=0
+ mascot.style.cursor='grabbing'
+ tone(240,530,.12,.07)
+}
+mascot.onpointermove=e=>{
+ if(!hold||e.pointerId!==hold.id)return
+ const dx=e.clientX-hold.x,dy=e.clientY-hold.y
+ if(!hold.moved&&Math.hypot(dx,dy)<4)return
+ hold.moved=true
+ const dt=Math.max(.006,(e.timeStamp-hold.time)/1000)
+ vx=clamp(.35*vx+.65*dx/dt,w*3);vy=clamp(.35*vy+.65*dy/dt,w*3)
+ px=clamp(px+dx,w*.29);py=clamp(py+dy,Math.max(0,h/2-w*.21))
+ hold.x=e.clientX;hold.y=e.clientY;hold.time=e.timeStamp
+}
+mascot.onlostpointercapture=mascot.onpointercancel=mascot.onpointerup=e=>{
+ if(!hold||e.pointerId!==hold.id)return
+ const drag=hold.moved
+ if(e.type!=='pointerup'||e.timeStamp-hold.time>95)vx=vy=0
+ hold=null
+ mascot.style.cursor='grab'
+ if(e.type!=='pointerup')return
+ if(drag){rush(.3);burst(.55)}
+ else launch((Math.random()-.5)*2.5,-1.9)
+}
+mascot.onclick=e=>{if(!e.detail||reduce.matches)launch(.8,-1.9)}
+mascot.onkeydown=e=>{
+ const direction=({ArrowLeft:[-2.3,0],ArrowRight:[2.3,0],ArrowUp:[0,-2.3],ArrowDown:[0,2.3]} as Record<string,number[]>)[e.key]
+ if(!direction||hold)return
+ e.preventDefault()
+ if(!e.repeat)launch(direction[0],direction[1])
 }
