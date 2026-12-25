@@ -1,4 +1,5 @@
 ---
+import Race from '../Race.astro'
 import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
 import data from '../../public/results.json'
@@ -109,6 +110,7 @@ const maxima=groups.map(rows=>Math.max(...rows.flatMap(r=>r.values.map(v=>v[0]))
 <a href={repo+'/blob/main/docs/runtime.md#package-manager'}>Package manager docs ↗</a>
 </div>
 </section>
+<Race/>
 {groups.map((rows,g)=><section class="compare" id={g?'package-bench':'bench'}>
 {g?<aside><h2>Package timings</h2>
 <p>bbun recorded a lower median than Bun in <mark>{wins[g]} of {rows.length}</mark> local tests.</p>
@@ -198,26 +200,8 @@ document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach(button=>{
     setTimeout(()=>button.innerText='copy',1800)
   }
 })
-const audio=new Audio('/pop.wav')
-audio.preload='none'
-const sound=document.querySelector<HTMLButtonElement>('#sound')!
-let enabled=false
-sound.onclick=()=>{
- enabled=!enabled
- sound.setAttribute('aria-pressed',String(enabled))
- sound.querySelector('span')!.textContent=enabled?'on':'off'
- sound.querySelector('path#waves')!.setAttribute('d',enabled?'M14 7q3 3 0 6M17 4q5 6 0 12':'m14 8 4 4m0-4-4 4')
-}
-document.addEventListener('click',e=>{
- if(!enabled || !(e.target instanceof Element))return
- const target=e.target.closest('button,summary')
- if(!target)return
- audio.currentTime=0
- audio.volume=.25
- audio.preservesPitch=false
- audio.playbackRate=target.id==='mascot'?.78:target.hasAttribute('data-copy')?1.4:1.12
- audio.play().catch(()=>{})
-})
+import {soundControls} from '../sound'
+soundControls()
 
 document.querySelectorAll<HTMLElement>('.compare').forEach(section=>{
 const outputs=[...section.querySelectorAll('output[data-values]')]
