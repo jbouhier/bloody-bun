@@ -1,0 +1,98 @@
+namespace engine
+
+struct Timer {
+    callback: Value
+    args: Vec<Value>
+    due: u64
+    repeat: u64 = 0
+    active: bool = true
+    referenced: bool = true
+}
+
+fn Vm.schedule(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtime } fails { Fault } {
+    let a = arg_at(args,0)
+    let b = arg_at(args,1)
+    if name=="clearTimeout" || name=="clearInterval" {
+        let i = if a is .Ref(j) { vm.heap[j].code } else { index_arg(a,vm.timers.len()) }
+        if i < vm.timers.len() { vm.timers[i].active = false }
+        return .Undefined
+    }
+    if name=="setTimeout" || name=="setInterval" || name=="queueMicrotask" {
+        let id = vm.timers.len()
+        let delay = index_arg(b,0)*1000000
+        let due = if name=="queueMicrotask" { 0u64 } else { std.sys.Clock.now()+delay }
+        let repeat = if name=="setInterval" { std.num.max(1000000,delay) } else { 0u64 }
+        let rest: Vec<Value> = []
+        for i in 2..args.len() { rest.push(args[i].clone()) }
+        vm.timers.push(Timer {callback:a.clone(),args:move rest,due,repeat})
+        return vm.alloc(Object {kind:"timer",code:id})
+    }
+    if name=="sleep" || name.starts_with("Promise.") {
+        let due = if name=="sleep" { std.sys.Clock.now()+index_arg(a,0)*1000000 } else { 0u64 }
+        let v = if name=="sleep" { b.clone() } else { a.clone() }
+        let kind = if name=="Promise.reject" { "rejected" } else { "promise" }
+        return vm.alloc(Object {kind:move kind,code:due,scope:if name=="Promise.all" {1} else {0},items:[move v]})
+    }
+    fail Fault {message:"Unknown function $name"}
+}
+
+fn Vm.await_value(mut vm: Vm, tree: Vec<Node>, value: Value) -> Value needs { Runtime } fails { Fault } {
+    if value is .Ref(i) {
+        if vm.heap[i].kind=="pending" {
+            vm.pump(tree,std.u64.MAX,i)?
+            if vm.heap[i].kind=="pending" {fail Fault {message:"Unsettled promise"}}
+        }
+        if vm.heap[i].kind=="chain" {
+            let base=vm.heap[i].items[0].clone()
+            let cb=vm.heap[i].items[1].clone()
+            let resolved=vm.await_value(tree,base)?
+            return vm.invoke(tree,cb,[move resolved])?
+        }
+        if vm.heap[i].kind=="fetch" { return vm.fetch_result(tree,i)? }
+        if vm.heap[i].kind=="promise" && vm.heap[i].scope==1 {
+            let list=vm.heap[i].items[0].clone()
+            let .Ref(j)=list else {fail Fault {message:"Expected an array"}}
+            let items=vm.heap[j].items.clone()
+            let out:Vec<Value>=[]
+            for item in items {out.push(vm.await_value(tree,item)?)}
+            return vm.alloc(Object {kind:"array",items:move out})
+        }
+        if vm.heap[i].kind=="rejected" { fail Fault {message:vm.text(vm.heap[i].items[0])?} }
+        if vm.heap[i].kind=="promise" {
+            let due = vm.heap[i].code
+            vm.run_until(tree,due)?
+            return vm.heap[i].items[0].clone()
+        }
+    }
+    value.clone()
+}
+
+fn Vm.drain(mut vm: Vm, tree: Vec<Node>) needs { Runtime } fails { Fault } {
+    vm.run_until(tree,std.u64.MAX)?
+}
+
+fn Vm.run_until(mut vm: Vm, tree: Vec<Node>, deadline: u64) needs { Runtime } fails { Fault } {
+    vm.pump(tree,deadline,std.u64.MAX)?
+}
+
+fn Vm.pump(mut vm: Vm, tree: Vec<Node>, deadline: u64, pending: u64) needs { Runtime } fails { Fault } {
+    loop {
+        if pending!=std.u64.MAX && vm.heap[pending].kind!="pending" {break}
+        let next = vm.timers.len()
+        let due = deadline
+        let live = deadline != std.u64.MAX
+        for i in 0..vm.timers.len() {
+            if !vm.timers[i].active { continue }
+            if vm.timers[i].referenced { live = true }
+            if vm.timers[i].due < due { next=i; due=vm.timers[i].due }
+        }
+        if !live { break }
+        let now = std.sys.Clock.now()
+        if due > now { std.sys.Clock.sleep(std.time.millis(((due-now+999999)/1000000).to_i64())) }
+        if next==vm.timers.len() { break }
+        let timer = vm.timers[next].clone()
+        if timer.repeat==0 { vm.timers[next].active=false }
+        else { vm.timers[next].due=std.sys.Clock.now()+timer.repeat }
+        let _ = vm.invoke(tree,timer.callback,timer.args)?
+    }
+}

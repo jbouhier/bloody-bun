@@ -1,6 +1,6 @@
 # Reproduce the benchmark
 
-From the repository root with Blood 0.0.22 and Bun installed, run
+The published results use the macOS compatibility build at [v0.6.9](https://github.com/jbouhier/bloody-bun/tree/v0.6.9). Use that revision for the measured runtime and a separate v0.6.8 binary for comparisons. From the repository root with Blood 0.0.22 and Bun installed, run
 
 ```sh
 (cd native && bun install --ignore-scripts --frozen-lockfile)
@@ -45,20 +45,9 @@ Each sample creates a fresh project, home and cache. A loopback npm registry ser
 
 The median is the average of sorted samples 50 and 51. The site also reports the arithmetic mean and the 95th sorted sample. Each comparison uses unrounded times.
 
-Results include process startup, filesystem work and any local HTTP requests. bbun uses Blood HTTP on loopback and macOS libcurl for HTTPS. The benchmark excludes public npm, TLS setup and internet latency. Larger graphs and lifecycle scripts need separate measurements.
+Results include process startup, filesystem work and any local HTTP requests. The measured 0.6.9 release used Blood HTTP on loopback and macOS libcurl for HTTPS. The benchmark excludes public npm, TLS setup and internet latency. Larger graphs and lifecycle scripts need separate measurements.
 
-Both CLIs use their default write settings. bbun buffers the lockfile and ownership marker and requests an ordered flush for manifest edits. See [write durability](runtime.md) for the tradeoff and the optional `BBUN_SYNC=stable` setting.
-
-## Media and browser checks
-
-Run `bun run media` in `site/` before rebuilding the site.
-The [media script](../site/media.blood) uses the [mascot](assets/mascot/stills/05.png),
-PCM samples and benchmark results to generate the logo, banner, social cards,
-sound effect, trailer and README preview GIF.
-Node and Playwright rasterize Blood's SVGs in Brave on macOS. Set `CHROME_PATH`
-for another Chromium executable. FFmpeg with libx264 encodes the video and GIF.
-
-With the preview running at http://127.0.0.1:4321, run `node tests/verify.mjs` inside site to check both viewport sizes, chart controls, script disclosure and playback.
+Both CLIs use their default write settings. bbun buffers the lockfile and ownership marker and requests an ordered flush for manifest edits. See [write durability](packages.md#staging-and-durability) for the tradeoff and the optional `BBUN_SYNC=stable` setting.
 
 ## Single-file builds
 
@@ -104,15 +93,15 @@ in the timed builds.
 Build bbun in the current checkout and a separate checkout of 9331b27 (v0.6.8)
 with the same Blood compiler and build settings. From the current checkout run
 `bun bench/escape.ts /path/to/old/checkout/bbun` followed by `bun bench/report.ts`.
-See [optimization notes](performance.md).
+See [HTML escaping](html-profile.md).
 
 Each trial starts Bun, the old bbun and the new bbun in rotating order across
 six permutations. Discard five trials. The runner writes three files. In `escape.json` each process runs all eight
 fixtures in the original order. In `escape-reverse.json` each process runs the
 same inputs in reverse. In `escape-isolated.json` each process runs only one
-fixture. The README and site default to isolated timings to remove cross-case
+fixture. The site defaults to isolated timings to remove cross-case
 effects. The shared-process results show how sensitive the tests are to order.
-[See the breakdown](html-profile.md). Compare every output to a scalar JS reference before timing.
+Compare every output to a scalar JS reference before timing.
 Warm one batch, then time one batch with Bun.nanoseconds, including the loop,
 length and a sampled character read. Divide by the batch count. Each median
 uses 100 batch averages. The measurements exclude process startup and include

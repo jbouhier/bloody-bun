@@ -56,7 +56,7 @@
  .hint{right:-12%;font-size:17px}
 }
 @media(max-width:600px){
- .poster nav a[href*="docs"],.poster nav a[href="#bench"]{display:none}
+ .poster nav a[href="#bench"]{display:none}
  .poster nav{font-size:11px;gap:.8em}
  .poster .logo{font-size:18px}
 }

@@ -2,24 +2,56 @@
 
 ## Repository layout
 
-The [package manifest](../package.blood) selects [bbun.main](../src/main.blood) and lists the native sources linked into `./bbun`.
+The [root package](../package.blood) builds one executable from [engine.main](../engine/src/main.blood). The [build script](../tools/build.sh) and [native CI matrix](../.github/workflows/engine.yml) use the same entry point.
 
 ### Runtime source
 
-- `src/` implements the macOS CLI, module loader, transforms and package manager. The Tree-sitter parser and registry adapters live in [src/parser.c](../src/parser.c) and [src/registry.c](../src/registry.c).
-- `native/src/` contains C adapters for [JavaScriptCore](../native/src/jsc.c), [fetch](../native/src/fetch.c) and [HTTP servers](../native/src/server.c). [native/package.json](../native/package.json) pins the Tree-sitter packages used by the macOS build.
-- `tools/` holds the build script and JIT signing entitlements. `.github/workflows/` runs [macOS tests, releases and site deployment](../.github/workflows/ci.yml).
+- [Parser](../engine/src/parser.blood), [evaluator](../engine/src/eval.blood) and [values](../engine/src/values.blood) implement the interpreter.
+- [Module resolution](../engine/src/modules.blood) serves both the interpreter and [bundler](../engine/src/bundle.blood).
+- [Installer](../engine/src/install.blood), [npm resolver](../engine/src/npm.blood) and [archive extraction](../engine/src/archive.blood) use Blood libraries for semver, HTTP, integrity checks and gzip.
+- [HTTP](../engine/src/web.blood) and [timers](../engine/src/timers.blood) use Blood system capabilities.
 
 ### Tests and benchmarks
 
-- `tests/` runs the compiled macOS CLI against command, bundle, package and HTTP cases.
+- `tests/` runs the compiled CLI against command, bundle, package and HTTP cases. Portable evaluator tests live in [engine/src/eval_tests.blood](../engine/src/eval_tests.blood).
 - `bench/` holds [benchmark runners](benchmarks.md). Both runners and integration tests use `bench/fixtures/`. The [local registry](../bench/registry.ts) serves package tests and benchmarks.
 - `bench/results/` stores raw profiling samples. `bench/patches/` holds experimental changes used in those profiles. Published chart data lives in `site/public/`. Run `bun bench/report.ts --check` to validate the published samples and README startup numbers.
 
 ### Documentation and site
 
-- `docs/` contains the [runtime guide](runtime.md), [benchmark methodology](benchmarks.md) and performance notes.
+- `docs/` contains the Markdown manual. To add a page, create `docs/<name>.md` and register its path, URL and title in [site/src/manual.ts](../site/src/manual.ts). The [content loader](../site/src/content.config.ts) also reads `engine/README.md`.
 - `site/src/pages/` defines Astro routes. Shared views live in `components/`, browser code in `scripts/` and CSS in `styles/`, all under `site/src/`.
 - `site/play/` runs the optional [native playground server](playground.md). The browser playground runs in [play.worker.ts](../site/src/scripts/play.worker.ts).
 - `docs/assets/` holds README images and mascot sources. `site/assets/` holds audio samples and `site/film/` holds trailer sources. Astro copies `site/public/` into the generated `site/dist/` build.
 - `site/tests/` contains the [static page checks](../site/tests/verify-pages.mjs) and browser checks. [skills/bbun/SKILL.md](../skills/bbun/SKILL.md) supplies the usage guide for coding agents.
+
+## Build and test
+
+Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and a native linker. CI uses Bun 1.5.0 and Node.js 24 for integration checks. Use `bbun.exe` as the output filename on Windows.
+
+```sh
+blood pkg fetch
+blood check
+blood lint engine
+blood test
+blood build -o bbun
+bun test ./tests
+./bbun test bench/fixtures/check.cjs
+```
+
+To preview the docs, run `bun install --frozen-lockfile` and `bun run dev` in `site/`.
+
+## Media and browser checks
+
+Run `bun run media` in `site/` before rebuilding the site.
+The [media script](../site/media.blood) uses the [mascot](assets/mascot/stills/05.png),
+PCM samples and benchmark results to generate the logo, banner, social cards,
+sound effect, trailer and README preview GIF.
+Node and Playwright rasterize Blood's SVGs in Brave on macOS. Set `CHROME_PATH`
+for another Chromium executable. FFmpeg with libx264 encodes the video and GIF.
+
+With the preview running at http://127.0.0.1:4321, run `node tests/verify.mjs` inside site to check both viewport sizes, chart controls, script disclosure and playback.
+
+## Releases
+
+GitHub Actions checks pull requests and pushes to main. To cut a release, align the package and CLI versions, commit and push, then push a matching tag such as `v0.3.0`. The workflow tests the tagged source on macOS, packages the arm64 executable and publishes a [GitHub release](https://github.com/jbouhier/bloody-bun/releases/latest). Verify the downloaded archive with `shasum -a 256 -c SHA256SUMS.txt`.

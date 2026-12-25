@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 
 async function run(code:string){
-  const p=Bun.spawn(["./bbun","-e",code],{stdout:"pipe",stderr:"pipe"});
+  const p=Bun.spawn([process.platform==="win32"?"./bbun.exe":"./bbun","-e",code],{stdout:"pipe",stderr:"pipe"});
   const timeout=setTimeout(()=>p.kill(),4000);
   try{
     const [status,out,err]=await Promise.all([p.exited,p.stdout.text(),p.stderr.text()]);
@@ -86,7 +86,7 @@ test("server.stop called in the handler finishes the response",async()=>{
 });
 
 test("external client reaches a standalone TypeScript HTTP server",async()=>{
-  const p=Bun.spawn(["./bbun","bench/fixtures/server.ts"],{stdout:"pipe",stderr:"pipe"});
+  const p=Bun.spawn([process.platform==="win32"?"./bbun.exe":"./bbun","bench/fixtures/server.ts"],{stdout:"pipe",stderr:"pipe"});
   const timeout=setTimeout(()=>p.kill(),4000);
   try{
     const reader=p.stdout.getReader();

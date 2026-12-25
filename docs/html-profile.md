@@ -1,10 +1,69 @@
-# Why five HTML inputs lost to Bun
+# HTML escaping
 
 On Apple M3 Pro, bbun 0.6.2 lost every one of the 100 pairs on each of
 these five inputs. All 13 process-level cases still had lower median, mean
 and p95 times than Bun. The two harnesses time different work.
 See the [original comparison](https://github.com/jbouhier/bloody-bun/blob/861779c/site/public/escape.json)
 and [instrumented samples](../bench/results/stages.json).
+
+## Scanner design in 0.6.1
+
+[Bun's C++ binding](https://github.com/oven-sh/bun/blob/bun-v1.5.0/src/jsc/bindings/escapeHTML.cpp)
+and [Highway routines](https://github.com/oven-sh/bun/blob/bun-v1.5.0/src/jsc/bindings/highway_strings.cpp)
+can work directly with 8-bit and 16-bit strings. Bun scans for the first match,
+returns unchanged strings directly, counts expansion and writes into an
+exact-sized string. Its [benchmark cases](https://github.com/oven-sh/bun/blob/f4d77acea0cafb126149762d7b155707ac7d99ec/bench/snippets/escapeHTML.mjs)
+separate short, clean, sparse and dense inputs.
+
+Our [adapter](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/jsc.c) exposes UTF-16 units to [Blood](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/html.blood).
+The first pass checks 16 lanes against five characters. With a match, copy whole
+clean spans and append complete entities. Estimate extra capacity from the
+first matching block, capped at 131,072 extra units. With three or more hits,
+process up to 1,024 units before scanning again. The estimate affects allocation
+and scan frequency only. A sparse prefix followed by dense input still grows
+as needed. Tests cover all code units, isolated surrogates and density changes.
+
+On the M3 Pro, scanning 64 units per step added little over 16. An exact count
+with a prefilled vector penalized dense input. Blood's initialized vector and
+the final JSC string copy have different costs from Bun's uninitialized output.
+A scalar loop over the entire dense suffix nearly doubled UTF-16 time in a
+trial. We dropped all three variants. See [v0.6.1 measurements](https://github.com/jbouhier/bloody-bun/blob/a42913f/site/public/escape.json)
+for the retained code against 2e3f5f4 and Bun.
+
+## JavaScriptCore binding cost
+
+Run `bun bench/bridge.ts` at commit 161b6f3 to reproduce the v0.6.1 profile.
+The script copies the sources into a temporary directory, adds three callbacks
+and removes the build after measurement. Each fresh process times all five
+paths in rotating order with 5,000 calls per batch and one warm batch per path.
+[Raw results](../bench/results/bridge.json) cover 100 trials after five warmups.
+
+| Path for a ten-character plain string | Median ns/call |
+| --- | ---: |
+| Identity callback | 26.8 |
+| Create and release a JSStringRef | 66.6 |
+| Also request UTF-16 characters and length | 83.5 |
+| Also call the Blood scanner | 94.9 |
+| Public API | 99.1 |
+
+These are cumulative paths in a shared loop. Subtracting medians gives only a
+rough estimate of individual costs. By the time Blood receives the input, the
+adapter has already incurred most of the cost. A bound charCodeAt call per
+unit took 226 ns for the same short input in a separate 100-trial experiment.
+
+In 0.6.2 the JS binding checks strings shorter than one SIMD block by index.
+If clean, it returns the input before crossing into native code. Escaping stays
+in Blood. The scanner reserves six units per input character once per scalar
+chunk to cover the longest possible entity. For strings up to 32 units, reserve
+the worst case immediately and skip the density estimate. The largest dense
+chunk needs 6,144 free units. Sparse scans still copy clean spans directly.
+Compare [100 trials per version](https://github.com/jbouhier/bloody-bun/blob/861779c/site/public/escape.json).
+
+Against 0.6.1, the short plain median fell from 93.6 to 33.0 ns. Dense
+Latin-1 and UTF-16 improved by 8.1% and 10.5%. Short markup measured 0.1 ns
+slower and sparse Latin-1 measured 62.5 ns slower (both under 0.3%). Treat
+those two as unresolved given the variation across runs. Bun still leads on
+five of eight warm cases.
 
 ## Where the time goes
 
@@ -48,7 +107,7 @@ native code.
 
 [Bun binding and scalar paths](https://github.com/oven-sh/bun/blob/bun-v1.5.0/src/jsc/bindings/escapeHTML.cpp)
 · [Bun SIMD kernels](https://github.com/oven-sh/bun/blob/bun-v1.5.0/src/jsc/bindings/highway_strings.cpp)
-· [bbun adapter](../native/src/jsc.c) · [Blood scanner](../src/html.blood)
+· [bbun adapter](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/jsc.c) · [Blood scanner](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/html.blood)
 
 ## Reproduction
 

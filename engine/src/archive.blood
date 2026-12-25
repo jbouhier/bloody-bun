@@ -1,0 +1,90 @@
+namespace engine
+
+fn archive_path(path: str, mut root: str) -> str {
+    if path.contains("\\") || path.contains(":") { return "" }
+    let parts = path.split("/")
+    if parts.len() < 2 || parts[0].len() > 255 { return "" }
+    for part in parts {
+        if part.is_empty() || part.ends_with(".") || part.ends_with(" ") ||
+            std.text.ascii_lower_str(part) == "node_modules" { return "" }
+    }
+    if root.is_empty() { root = parts[0].clone() }
+    if root != parts[0] { return "" }
+    path[root.len()+1..path.len()].clone()
+}
+
+test "archive entries stay under one package root" {
+    let root = ""
+    assert archive_path("package/lib/index.js",mut root) == "lib/index.js"
+    for path in ["other/init","package/../escape","package//file","package/NODE_MODULES/a","package/C:stream","package/a\\b"] {
+        assert archive_path(path,mut root).is_empty()
+    }
+}
+
+priv fn tar_text(field:[u8]) -> str {
+    let n=0u64
+    while n<field.len() && field[n]!=0 {n+=1}
+    std.text.from_utf8_slice(field[0..n]) ?? ""
+}
+
+priv fn tar_num(field:[u8]) -> u64 {
+    std.num.parse_u64_radix(tar_text(field).trim(),8) ?? std.u64.MAX
+}
+
+priv fn pax_path(data:[u8]) -> str {
+    let at=0u64
+    let result=""
+    while at<data.len() {
+        let space=at
+        while space<data.len() && data[space]!=32 {space+=1}
+        let n=std.num.parse_u64(tar_text(data[at..space])) ?? {return "/"}
+        if n<=space-at+2 || n>data.len()-at || data[at+n-1]!=10 {return "/"}
+        let field=tar_text(data[space+1..at+n-1])
+        if field.starts_with("path=") { result=field[5..field.len()].clone() }
+        if field.starts_with("linkpath=") || field.starts_with("size=") { return "/" }
+        at+=n
+    }
+    result
+}
+
+priv fn write_entry(path:str,bytes:[u8],mode:u64) needs {std.sys.Fs} fails {std.sys.IoError} {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+    let permissions:u32=if mode & 73 != 0 {493} else {420}
+    let fd=std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),.CreateNew,permissions)?
+    std.sys.Fs.write_all(fd,bytes) catch { e => {std.sys.Fs.close_quiet(move fd);fail e} }
+    std.sys.Fs.close(move fd)?
+}
+
+// Validate the tar checksum, bounds and entry type before touching disk.
+// No symlinks, hard links or device entries are materialized.
+fn unpack(data:[u8],dest:str) -> bool needs {std.sys.Fs} {
+    let bytes=std.compress.gzip.decompress(data,256*1024*1024) ?? {return false}
+    let root=""
+    let offset=0u64
+    let override_name=""
+    for _ in 0..50001 {
+        if offset+512>bytes.len() {return false}
+        let h=bytes[offset..offset+512]
+        let sum=0u64
+        for i in 0..512 { sum+=if i>=148 && i<156 {32u64} else {h[i].to_u64()} }
+        if h[0]==0 {return sum==256 && !root.is_empty() && override_name.is_empty()}
+        if tar_num(h[148..156])!=sum {return false}
+        let size=tar_num(h[124..136])
+        let mode=tar_num(h[100..108])
+        let start=offset+512
+        if size>bytes.len()-start || mode==std.u64.MAX {return false}
+        offset=start+((size+511)/512)*512
+        if h[156]==120 {override_name=pax_path(bytes[start..start+size]);continue}
+        if h[156]==76 {override_name=tar_text(bytes[start..start+size]);continue}
+        let name=tar_text(h[0..100])
+        let prefix=tar_text(h[345..500])
+        if !prefix.is_empty() && h[262]==0 { name="$prefix/$name" }
+        if !override_name.is_empty() { name=override_name.clone();override_name="" }
+        if h[156]==53 {continue}
+        if h[156]!=48 && h[156]!=0 {return false}
+        let relative=archive_path(name,mut root)
+        if relative.is_empty() {return false}
+        write_entry(".bbun-stage/node_modules/$dest/$relative",bytes[start..start+size],mode) ?? {return false}
+    }
+    false
+}

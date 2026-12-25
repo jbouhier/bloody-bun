@@ -1,6 +1,10 @@
 .blood/
 /bbun
+/bbun.exe
 node_modules/
 dist/
 .astro/
 .DS_Store
+
+/build/portable/
+/build/integration/

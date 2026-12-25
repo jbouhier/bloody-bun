@@ -11,7 +11,7 @@ const output=process.argv[3]==="--output";
 const fixtures=output?[all[1],...boundaryFixtures.filter(f=>f.chunk!==f.escaped)]:all;
 const dir=mkdtempSync(join(tmpdir(),"bbun-bridge-"));
 try {
-  for(const path of ["native","src","tools","package.blood","package.lock"])cpSync(path,join(dir,path),{recursive:true});
+  for(const path of ["native","src","engine","workspace.blood","tools","package.blood","package.lock"])cpSync(path,join(dir,path),{recursive:true});
   const file=join(dir,"native/src/jsc.c");
   const source=await Bun.file(file).text();
   const probes=`

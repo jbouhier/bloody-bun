@@ -1,0 +1,97 @@
+---
+import { getCollection } from 'astro:content'
+import { pages, siteLinks, source } from '../manual'
+import '@fontsource/anton/latin-400.css'
+import '@fontsource/space-mono/latin-400.css'
+import '../styles/base.css'
+
+export async function getStaticPaths() {
+  const entries = await getCollection('manual')
+  return pages.map(([file, route]) => {
+    const entry = entries.find(item => item.id === file)
+    if (!entry?.rendered) throw new Error('Missing Markdown for ' + file)
+    return { params: { manual: route.slice(0, -1) }, props: { file, rendered: entry.rendered } }
+  })
+}
+
+const { file, rendered } = Astro.props
+const headings = rendered.metadata?.headings ?? []
+const title = headings.find(h => h.depth === 1)?.text
+const sections = headings.filter(h => h.depth === 2)
+const base = import.meta.env.BASE_URL
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width"/>
+  <title>{title} | Bloody Bun docs</title>
+  <link rel="icon" href={base+'bun.svg'}/>
+</head>
+<body>
+<header>
+  <a href={base} class="logo"><img src={base+'buns/6.svg'} alt=""/>BLOODY BUN</a>
+  <nav><a href={base+'play/'}>playground</a><a href={base+'results/'}>benchmarks</a><a href={source+file}>GitHub ↗</a></nav>
+</header>
+<main>
+  <aside>
+    <details open>
+      <summary>Docs</summary>
+      <nav aria-label="Documentation">
+        {pages.map(([name, route, label]) =>
+          <a aria-current={name === file ? 'page' : undefined} href={base+route}>{label}</a>)}
+      </nav>
+      {sections.length > 1 && <nav class="sections" aria-label="On this page">
+        <b>On this page</b>
+        {sections.map(h => <a href={'#'+h.slug}>{h.text}</a>)}
+      </nav>}
+    </details>
+    <script>
+      const menu = document.querySelector('aside details')!
+      const desktop = matchMedia('(min-width:861px)')
+      const update = () => menu.toggleAttribute('open', desktop.matches)
+      desktop.addEventListener('change', update)
+      update()
+    </script>
+  </aside>
+  <article set:html={siteLinks(rendered.html, file)}/>
+</main>
+</body>
+</html>
+
+<style>
+header{border-bottom:1px solid #ffffff40;max-width:1260px}
+main{display:grid;grid-template-columns:230px minmax(0,780px);gap:6vw;max-width:1260px;padding:clamp(32px,5vw,78px) 0 12vh}
+aside{position:sticky;top:24px;align-self:start;max-height:calc(100vh - 48px);overflow:auto;font-size:14px}
+aside nav{display:grid;gap:0}
+aside a{padding:.35em .8em;border-left:2px solid #40363a}
+aside a[aria-current]{color:#ff536a;border-color:var(--red);background:linear-gradient(90deg,#fa29461f,transparent)}
+summary{cursor:pointer;font:32px Anton;margin-bottom:16px}
+.sections{margin-top:2.2em;font-size:13px}
+.sections b{margin-bottom:.7em}
+.sections a{color:#bfb4b7}
+.sections a:hover{color:white}
+article{font:clamp(16px,1.25vw,19px)/1.7 system-ui,sans-serif;color:#d8d1d2;overflow-wrap:anywhere;min-width:0}
+article :global(h1){display:block;font:clamp(46px,5.1vw,80px)/1.12 Anton;margin:0 0 .5em;color:#fff5e7}
+article :global(h2){font-size:clamp(28px,2.6vw,38px);margin:1.6em 0 .55em;color:#fff5e7;scroll-margin-top:24px}
+article :global(h3){margin-top:2em}
+article :global(a){color:#ff6175;text-decoration:underline;text-underline-offset:3px}
+article :global(a:hover){color:white}
+article :global(code){font: .86em/1.65 'Space Mono',monospace}
+article :global(:not(pre)>code){background:#ffffff0f;color:#fff5e7;padding:.1em .28em;border-radius:3px}
+article :global(pre){overflow:auto;padding:1em 1.2em;border-left:3px solid var(--red);background:#1c1719!important}
+article :global(table){display:block;overflow:auto;border-collapse:collapse;font-size:.88em;line-height:1.5;margin:1.6em 0}
+article :global(:is(th,td)){padding:.72em .9em;border-bottom:1px solid #ffffff25;min-width:9em;vertical-align:top}
+article :global(th){background:#2b2022;color:white;text-align:left}
+@media(min-width:861px){
+  summary{display:block}
+}
+@media(max-width:860px){
+  main{display:block;padding-top:0}
+  aside{position:static;max-height:none;margin-bottom:28px;border-bottom:1px solid #ffffff30}
+  summary{font-size:22px;margin:12px 0}
+  aside nav{margin-bottom:16px}
+  article :global(pre){white-space:pre-wrap;overflow-wrap:anywhere}
+  header{flex-wrap:wrap;gap:12px;padding:16px 0}
+}
+</style>

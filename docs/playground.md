@@ -1,6 +1,6 @@
 # Playground
 
-Open `/play/` on the site. Choose an example or enter a single JS or TS
+Open the [playground](https://jbouhier.github.io/bloody-bun/play/). Choose an example or enter a single JS or TS
 file. Use `console.log` for output. Press Run or ⌘/Ctrl + Enter. Stop
 cancels the current run. The meter includes setup and IPC, so use the
 [benchmarks](benchmarks.md) for performance comparisons.
@@ -19,7 +19,7 @@ access or package installation in this mode. The VM has a 24 MiB heap
 limit. The page terminates the worker after each run.
 
 For the actual Blood runtime, use macOS on Apple Silicon. From a configured
-[development checkout](benchmarks.md), run
+[development checkout](development.md), run
 
 ```sh
 bash tools/build.sh

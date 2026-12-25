@@ -10,7 +10,7 @@ const results=[];
 for(const revision of ["v0.6.3","working-tree"]){
   const dir=mkdtempSync(join(tmpdir(),"bbun-load-"));
   try {
-    for(const path of ["native","src","tools","package.blood","package.lock"])cpSync(path,join(dir,path),{recursive:true});
+    for(const path of ["native","src","engine","workspace.blood","tools","package.blood","package.lock"])cpSync(path,join(dir,path),{recursive:true});
     if(revision!=="working-tree"){
       const old=Bun.spawnSync(["git","show",revision+":src/main.blood"]);
       assert.equal(old.exitCode,0);

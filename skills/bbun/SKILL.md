@@ -5,11 +5,11 @@ description: Install or update the bbun CLI from jbouhier/bloody-bun, run JavaSc
 
 # bbun
 
-The project is bloody-bun. The executable is `bbun`. Run it on macOS 15+ on Apple Silicon. Check `uname -sm`, `command -v bbun` and `bbun --version`. Package commands require v0.3.0 or newer.
+The project is bloody-bun. The executable is `bbun`. Source builds support Windows x64, Linux x64 and macOS ARM64. From a checkout with Blood 0.0.22 and a native linker, run `blood pkg fetch` and `blood build -o bbun`. On Windows use `blood build -o bbun.exe`. Check the local binary with `./bbun --version` or `.\bbun.exe --version`.
 
 ## Set up the CLI
 
-When installation is requested, use the latest release. Inspect the installer before running it. In a checkout use `site/public/install`. Otherwise fetch the same file from GitHub Pages.
+The published installer targets macOS 15+ on Apple Silicon. Inspect the installer before running it. In a checkout use `site/public/install`. Otherwise fetch the same file from GitHub Pages.
 
 ```sh
 installer=$(mktemp)
@@ -51,4 +51,4 @@ Run trusted code only. The runtime has filesystem access. TypeScript uses type e
 
 ## Change the runtime
 
-In the bloody-bun checkout, read [runtime coverage](https://github.com/jbouhier/bloody-bun/blob/main/docs/runtime.md) and the Blood skill from anomalyco/blood. Run `(cd native && bun install --ignore-scripts --frozen-lockfile)` and `blood pkg fetch`. Use Blood 0.0.22. Run `blood test` during development, then `blood check`, `blood lint` and `bash tools/build.sh`. Run `bun test ./tests` against the build. The package tests use an ephemeral loopback registry.
+In the bloody-bun checkout, read [runtime coverage](https://jbouhier.github.io/bloody-bun/docs/compatibility/) and the Blood skill from anomalyco/blood. Run `blood pkg fetch`. Use Blood 0.0.22. Run `blood test` during development, then `blood check`, `blood lint` and `bash tools/build.sh`. Run `bun test ./tests` against the build. The package tests use an ephemeral loopback registry.

@@ -3,7 +3,7 @@ import {mkdtempSync,rmSync,mkdirSync,writeFileSync,readFileSync,renameSync,linkS
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 
-const bin=resolve("bbun");
+const bin=resolve(process.platform==="win32"?"bbun.exe":"bbun");
 const tmp=()=>mkdtempSync(join(tmpdir(),"bbun-build-"));
 const run=(cwd:string,...args:string[])=>Bun.spawnSync([bin,...args],{cwd});
 function ok(p:ReturnType<typeof Bun.spawnSync>){

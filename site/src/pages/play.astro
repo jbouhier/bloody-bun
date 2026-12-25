@@ -15,7 +15,7 @@ const base=import.meta.env.BASE_URL
 import '../scripts/blood'
 </script>
 <header><a href={base} class="brand"><img src={base+'buns/6.svg'} alt=""/> BLOODY BUN</a>
-<nav><a href={base+'#install'}>install</a><button data-sound aria-pressed="false">sound <span>off</span></button></nav></header>
+<nav><a href={base+'docs/playground/'}>docs</a><a href={base+'#install'}>install</a><button data-sound aria-pressed="false">sound <span>off</span></button></nav></header>
 <main>
 <div class="title"><h1>Play<span>.</span></h1>
 <div><b id="engine">QuickJS · browser</b>
@@ -32,7 +32,7 @@ body{margin:0;background:radial-gradient(ellipse at 8% 0,#420c17,transparent 36%
 main,header{width:min(92%,1380px);margin:auto}
 header,nav,.brand,.toolbar,.title,.bar,.status,.langs{display:flex;align-items:center;gap:1.3em}
 header,.bar,.status{justify-content:space-between}
-header{padding:1.4rem 0}
+header{padding:1.4rem 0;flex-wrap:wrap}
 a,button,summary,select{color:#ff485f;cursor:pointer;font:inherit;text-decoration:none}
 a:hover,button:hover,summary:hover{color:#fff}
 button{background:none;border:0;padding:0}

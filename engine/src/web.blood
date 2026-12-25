@@ -1,0 +1,246 @@
+namespace engine
+
+struct Web {
+    listener:i32 = -1
+    url:str = ""
+    server:Value = Value.Undefined
+    handler:Value = Value.Undefined
+    pending:Vec<u64> = []
+}
+
+fn web_error(message:str) -> Fault { Fault {message:message.clone(),kind:"TypeError"} }
+
+fn Vm.install_web(mut vm:Vm,bun:Value) fails {Fault} {
+    let _=vm.namespace_object("Response",["json"])?
+    for name in ["fetch","new Headers","new Response"] {vm.global(name,.Native(name.clone()))}
+    vm.put(bun,"serve",.Native("serve"))?
+}
+
+fn Vm.option(vm:Vm,obj:Value,key:str) -> Value {
+    vm.get(obj,key) ?? .Undefined
+}
+
+fn Vm.headers(mut vm:Vm,source:Value) -> Value fails {Fault} {
+    let result=vm.alloc(Object {kind:"headers"})
+    if source is .Ref(i) {
+        let keys=vm.heap[i].keys.clone()
+        for key in keys {
+            let text=vm.text(vm.get(source,key)?)?
+            let check=http.ClientHeaders.new()
+            check.append(key,text) ?? {fail web_error("Invalid HTTP header")}
+            vm.put(result,std.text.ascii_lower_str(key),.Text(text.clone()))?
+        }
+    }
+    result
+}
+
+fn Vm.response(mut vm:Vm,status:u64,body:str,headers:Value) -> Value fails {Fault} {
+    if status<200 || status>599 {fail web_error("Invalid response status")}
+    let r=vm.alloc(Object {kind:"response",items:[.Text(body.clone())]})
+    vm.put(r,"status",.Num(status.to_f64()))?
+    vm.put(r,"ok",.Bool(status<300))?
+    vm.put(r,"headers",headers)?
+    vm.put(r,"bodyUsed",.Bool(false))?
+    r
+}
+
+fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let a=arg_at(args,0)
+    let b=arg_at(args,1)
+    if name=="new Headers" {return vm.headers(a)?}
+    if name=="serve" {
+        let port=index_arg(vm.option(a,"port"),3000)
+        if port>65535 || vm.web.listener>=0 {fail web_error("Cannot listen")}
+        let handler=vm.get(a,"fetch")?
+        let fd=std.sys.Net.listen(.V4 {ip:std.sys.Ipv4Addr {addr:2130706433},port:port.to_u16()},std.sys.ListenOptions {}) ?? {fail web_error("Listen failed")}
+        let actual=std.sys.Net.local_port(fd) ?? {std.sys.Net.close_quiet(move fd);fail web_error("Cannot read port")}
+        let server=vm.alloc(Object {kind:"server"})
+        let url="http://127.0.0.1:$actual/"
+        vm.web.listener=std.os.into_raw(move fd)
+        vm.web.server=server.clone()
+        vm.web.handler=handler.clone()
+        vm.web.url=url.clone()
+        vm.put(server,"port",.Num(actual.to_f64()))?
+        vm.put(server,"url",.Text(move url))?
+        return server
+    }
+    let raw=vm.option(b,"headers")
+    let headers=vm.headers(raw)?
+    if name=="fetch" {
+        let url=vm.text(a)?
+        if !(url.starts_with("http://") || url.starts_with("https://")) {fail web_error("Unsupported URL")}
+        let method=vm.option(b,"method")
+        let body=vm.option(b,"body")
+        let req=vm.alloc(Object {kind:"request",items:[if body is .Undefined {Value.Text("")} else {body.clone()}]})
+        vm.put(req,"url",.Text(url.clone()))?
+        vm.put(req,"method",if method is .Undefined {Value.Text("GET")} else {method.clone()})?
+        vm.put(req,"headers",headers)?
+        vm.put(req,"bodyUsed",.Bool(false))?
+        let id=vm.heap.len()
+        if vm.web.listener<0 || !url.starts_with(vm.web.url) {vm.web.pending.push(id)}
+        return vm.alloc(Object {kind:"fetch",items:[req.clone()]})
+    }
+    let status=index_arg(vm.option(b,"status"),200)
+    let body=if name=="Response.json" {
+        vm.put(headers,"content-type",.Text("application/json"))?
+        vm.render(a,true,0)?
+    } else if a is .Undefined | .Null { "" } else {vm.text(a)?}
+    vm.response(status,body,headers)?
+}
+
+fn Vm.stop_server(mut vm:Vm) needs {std.sys.Net} {
+    if vm.web.listener>=0 {
+        let fd=std.os.from_raw(vm.web.listener)
+        vm.web.listener= -1
+        std.sys.Net.close_quiet(move fd)
+    }
+}
+
+fn Vm.web_method(mut vm:Vm,obj:Value,kind:str,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=obj else {fail web_error("Invalid receiver")}
+    if kind=="server" && key=="stop" {vm.stop_server();return .Undefined}
+    if kind=="headers" {
+        let field=std.text.ascii_lower_str(vm.text(arg_at(args,0))?)
+        let v=vm.get(obj,field)?
+        if key=="has" {return .Bool(!(v is .Undefined))}
+        return if v is .Undefined {.Null} else {v.clone()}
+    }
+    if truth(vm.option(obj,"bodyUsed")) {fail web_error("Body already consumed")}
+    let text=vm.text(vm.heap[i].items[0])?
+    if key=="clone" {
+        let raw=vm.get(obj,"headers")?
+        let headers=vm.headers(raw)?
+        let status=index_arg(vm.get(obj,"status")?,200)
+        return vm.response(status,text,headers)?
+    }
+    vm.put(obj,"bodyUsed",.Bool(true))?
+    if key=="text" {return .Text(move text)}
+    if key=="json" {
+        let json=std.json.Value.parse(text) ?? {fail web_error("Invalid JSON")}
+        return vm.json_value(json)?
+    }
+    fail web_error("Invalid body method")
+}
+
+fn Vm.request(vm:Vm,obj:Value) -> http.ClientRequest fails {Fault} {
+    let .Ref(i)=obj else {fail web_error("Expected request")}
+    let method:http.Method=match vm.text(vm.get(obj,"method")?)? {
+        "GET"=>.Get,"HEAD"=>.Head,"POST"=>.Post,"PUT"=>.Put,"DELETE"=>.Delete,"PATCH"=>.Patch,
+        _=>fail web_error("Unsupported method")
+    }
+    let url=vm.text(vm.get(obj,"url")?)?
+    let req=http.ClientRequest.new(method,url).with_max_response_bytes(16*1024*1024)
+    let body=vm.text(vm.heap[i].items[0])?
+    if !body.is_empty() {req=req.with_text_body(body)}
+    let headers=vm.get(obj,"headers")?
+    if headers is .Ref(j) {
+        for k in vm.heap[j].keys {
+            let value=vm.text(vm.get(headers,k)?)?
+            req=req.with_header(k,value) ?? {fail web_error("Invalid header")}
+        }
+    }
+    move req
+}
+
+fn Vm.fetch_batch(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
+    let ids=std.mem.take(mut vm.web.pending)
+    let requests:Vec<http.ClientRequest>=[]
+    for id in ids {requests.push(vm.request(vm.heap[id].items[0])?)}
+    let responses=http.Client.execute_all(requests,16)
+    for j in 0..ids.len() {
+        let id=ids[j]
+        vm.heap[id].code=1
+        if responses[j] is .Ok(response) {
+            let headers=vm.alloc(Object {kind:"headers"})
+            for field in response.headers.entries() {
+                let value=std.text.from_utf8_slice(field.value) ?? ""
+                vm.put(headers,std.text.ascii_lower_str(field.name),.Text(value.clone()))?
+            }
+            let body=response.text() ?? {continue}
+            let r=vm.response(response.status.to_u64(),body,headers)?
+            vm.heap[id].items.push(move r)
+        }
+    }
+    vm.run_until(tree,std.sys.Clock.now())?
+}
+
+fn Vm.dispatch(mut vm:Vm,tree:Vec<Node>,req:Value) -> Value needs {Runtime} fails {Fault} {
+    let handler=vm.web.handler.clone()
+    let server=vm.web.server.clone()
+    let r=vm.invoke(tree,handler,[req.clone(),move server])?
+    let .Ref(i)=r else {fail web_error("Expected Response")}
+    if vm.heap[i].kind!="response" {fail web_error("Expected Response")}
+    let body=vm.text(vm.heap[i].items[0])?
+    let headers=vm.get(r,"headers")?
+    vm.put(headers,"content-length",.Text("${body.len()}"))?
+    if vm.option(req,"method")==Value.Text("HEAD") {vm.heap[i].items[0]=.Text("")}
+    r
+}
+
+fn Vm.fetch_result(mut vm:Vm,tree:Vec<Node>,i:u64) -> Value needs {Runtime} fails {Fault} {
+    if vm.heap[i].code==0 && vm.web.pending.contains(i) {vm.fetch_batch(tree)?}
+    if vm.heap[i].code==0 {
+        let req=vm.heap[i].items[0].clone()
+        let r=vm.dispatch(tree,req)?
+        vm.heap[i].items.push(move r)
+        vm.heap[i].code=1
+    }
+    vm.heap[i].items.get_cloned(1) ?? {fail web_error("Fetch failed")}
+}
+
+fn Vm.serve_pending(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
+    while vm.web.listener>=0 {
+        let listener=std.os.from_raw(vm.web.listener)
+        let peer=std.sys.Net.accept(listener) ?? {
+            std.sys.Net.close_quiet(move listener)
+            vm.web.listener= -1
+            fail web_error("Accept failed")
+        }
+        vm.web.listener=std.os.into_raw(move listener)
+        defer std.sys.Net.close_quiet(move peer)
+        let data=std.bytes.Bytes.new()
+        let scanned=0u64
+        while data.len()<1114112 {
+            let n=std.sys.Net.recv_upto(peer,mut data,8192) ?? 0
+            if n==0 {break}
+            let input=data.view_of()
+            match http.next_request(input,mut scanned,1048576) {
+                .More => continue
+                .Refused { .. } => break
+                .Whole {req} => {
+                    let path=http.target(input,req.head)
+                    if !path.starts_with("/") {break}
+                    let url="${vm.web.url}${path[1..path.len()]}"
+                    let start=req.body.off.to_u64()
+                    let body=std.text.from_utf8_slice(input[start..start+req.body.len.to_u64()]) ?? {break}
+                    let request=vm.alloc(Object {kind:"request",items:[.Text(body.clone())]})
+                    vm.put(request,"url",.Text(move url))?
+                    vm.put(request,"method",.Text(http.method_name(req.head.method).clone()))?
+                    let headers=vm.alloc(Object {kind:"headers"})
+                    let head=std.text.from_utf8_slice(input[0..start]) ?? {break}
+                    for line in head.split("\r\n") {
+                        let colon=line.find(":") ?? {continue}
+                        vm.put(headers,std.text.ascii_lower_str(line[0..colon].clone()),.Text(line[colon+1..line.len()].clone().trim().clone()))?
+                    }
+                    vm.put(request,"headers",headers)?
+                    let r=vm.dispatch(tree,request)?
+                    let .Ref(i)=r else {break}
+                    let status=index_arg(vm.get(r,"status")?,500)
+                    let wire="HTTP/1.1 $status ${http.reason(status.to_u16())}\r\nConnection: close\r\n"
+                    let fields=vm.get(r,"headers")?
+                    if fields is .Ref(j) {
+                        for key in vm.heap[j].keys {
+                            if key=="connection" || key=="transfer-encoding" {continue}
+                            let value=vm.text(vm.get(fields,key)?)?
+                            if key.contains("\r") || key.contains("\n") || value.contains("\r") || value.contains("\n") {break}
+                            wire.push("$key: $value\r\n")
+                        }
+                    }
+                    wire.push("\r\n${vm.text(vm.heap[i].items[0])?}")
+                    std.sys.Net.send(peer,wire) ?? ()
+                    break
+                }
+            }
+        }
+    }
+}
