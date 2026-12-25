@@ -28,12 +28,29 @@ A scalar loop over the entire dense suffix nearly doubled UTF-16 time in a
 trial. We dropped all three variants. See [raw measurements](../site/public/escape.json)
 for the retained code against 2e3f5f4 and Bun.
 
+## JavaScriptCore binding cost
+
+Run `bun bench/bridge.ts` at v0.6.1 with the probe script from this branch.
+The script copies the sources into a temporary directory, adds three callbacks
+and removes the build after measurement. Each fresh process times all five
+paths in rotating order with 5,000 calls per batch and one warm batch per path.
+[Raw results](../bench/bridge.json) cover 100 trials after five warmups.
+
+| Path for a ten-character plain string | Median ns/call |
+| --- | ---: |
+| Identity callback | 26.8 |
+| Create and release a JSStringRef | 66.6 |
+| Also request UTF-16 characters and length | 83.5 |
+| Also call the Blood scanner | 94.9 |
+| Public API | 99.1 |
+
+These are cumulative paths in a shared loop. Subtracting medians gives only a
+rough estimate of individual costs. By the time Blood receives the input, the
+adapter has already incurred most of the cost. A bound charCodeAt call per
+unit took 226 ns for the same short input in a separate 100-trial experiment.
+
 ## Next experiments
 
-1. **Short strings.** Time an identity callback, string conversion, UTF-16 access
-   and the Blood call separately. Compare direct binding with the JS wrapper.
-   Preserve coercion, exceptions, symbols and isolated surrogates. Check both
-   short and long strings before keeping a change.
 2. **Repeated imports.** [Jarred Sumner's postMessage analysis](https://bun.com/blog/how-we-made-postMessage-string-500x-faster)
    shows when immutable data can skip serialization and which string lifetimes
    complicate sharing. In bbun trace repeated require calls through
