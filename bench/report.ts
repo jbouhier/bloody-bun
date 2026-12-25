@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import html from "../site/public/escape-isolated.json";
 import standard from "../site/public/escape.json";
+import boundary from "../site/public/escape-boundary.json";
 import reverse from "../site/public/escape-reverse.json";
 import bundles from "../site/public/bundles.json";
 import modules from "../site/public/modules.json";
@@ -53,7 +54,7 @@ const counts=[html,standard,reverse].map(source=>{
     return candidate<bun;
   }).length;
 });
-for(const source of [modules,bundles]){
+for(const source of [modules,bundles,boundary]){
   assert.deepEqual(source.versions,html.versions);
   assert.equal(source.cpu,runtime.cpu);
   assert.equal(source.runs,100);
@@ -66,6 +67,13 @@ function comparisonTable(rows:{name:string,samples:number[][]}[],precision=1){
     return `| ${row.name} | ${cells.join(" | ")} |`;
   }).join("\n");
 }
+assert.equal(boundary.results.length,14);
+for(const row of boundary.results){
+  assert.equal(row.samples.length,3);
+  row.samples.forEach(median);
+}
+const wide=boundary.results.find(r=>r.name==="Wide 15")!;
+const wideTimes=wide.samples.map(median).map(n=>n.toFixed(1));
 const file="README.md",current=await Bun.file(file).text();
 const start=current.indexOf("## Benchmarks\n");
 const end=current.indexOf("## Inside the runtime",start);
@@ -113,6 +121,8 @@ bbun led on **${counts[0]} of ${html.results.length} isolated inputs**. When all
 | Input | Bun ${bun} | bbun ${html.versions[1]} | bbun ${bbun} |
 | --- | ---: | ---: | ---: |
 ${comparisonTable(html.results)}
+
+On a separate [15-unit wide-string test](docs/html-profile.md#short-utf-16-scans-in-067), bbun ${bbun} took ${wideTimes[2]} ns versus ${wideTimes[1]} ns in ${boundary.versions[1]} and ${wideTimes[0]} ns in Bun. [All 14 short-string cases](site/public/escape-boundary.json)
 
 [Optimization notes](docs/performance.md) · [Isolated samples](site/public/escape-isolated.json) · [Runner](bench/escape.ts)
 

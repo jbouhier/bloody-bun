@@ -52,14 +52,14 @@ for(const width of [1300,375]){
  }
  const out=page.locator('output').first()
  const initial=await out.textContent()
- for(const [order,suffix] of [[1,''],[2,'-reverse'],[0,'-isolated']]){
+ for(const [order,suffix] of [[1,''],[2,'-reverse'],[3,'-boundary'],[0,'-isolated']]){
    await page.locator('[data-order="'+order+'"]').click()
    const panel=page.locator('[data-profile="'+order+'"]')
    assert.ok(await panel.isVisible())
    assert.equal(await page.locator('[data-profile]:visible').count(),1)
    const html=await (await page.request.get('http://127.0.0.1:4321/escape'+suffix+'.json')).json()
    for(const row of html.results){
-     const cells=panel.locator('tbody tr').filter({hasText:row.name}).locator('td')
+     const cells=panel.locator('tbody tr').filter({has:page.getByText(row.name,{exact:true})}).locator('td')
      assert.deepEqual(await cells.allTextContents(),row.samples.map(a=>{
        a.sort((x,y)=>x-y)
        return ((a[49]+a[50])/2).toFixed(1)

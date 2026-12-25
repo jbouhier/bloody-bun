@@ -18,8 +18,9 @@ const comparisons=[
 import html from '../../public/escape.json'
 import isolated from '../../public/escape-isolated.json'
 import reversed from '../../public/escape-reverse.json'
-const profiles=[isolated,html,reversed].map((source,i)=>{
-  const rows=html.results.map(({name})=>{
+import boundary from '../../public/escape-boundary.json'
+const profiles=[isolated,html,reversed,boundary].map((source,i)=>{
+  const rows=(source===boundary?boundary:html).results.map(({name})=>{
     const row=source.results.find(r=>r.name===name)!
     return {name,times:row.samples.map(samples=>{
       const sorted=samples.toSorted((a,b)=>a-b)
@@ -27,9 +28,9 @@ const profiles=[isolated,html,reversed].map((source,i)=>{
     })}
   })
   return {rows,wins:rows.filter(r=>r.times[2]<r.times[0]).length,
-    label:['ISOLATED','ORIGINAL','REVERSED'][i],
-    url:['/escape-isolated.json','/escape.json','/escape-reverse.json'][i],
-    note:['Each input gets a fresh process.','All inputs share a process, starting with short plain text.','All inputs share a process, starting with dense UTF-16.'][i]}
+    label:['ISOLATED','ORIGINAL','REVERSED','SHORT'][i],
+    url:['/escape-isolated.json','/escape.json','/escape-reverse.json','/escape-boundary.json'][i],
+    note:['Each input gets a fresh process.','All inputs share a process, starting with short plain text.','All inputs share a process, starting with dense UTF-16.','Separate short-string tests around the 16-unit cutoff. Wide inputs use non-Latin characters.'][i]}
 })
 import packages from '../../public/packages.json'
 const repo='https://github.com/jbouhier/bun-blood'
@@ -156,7 +157,7 @@ const maxima=groups.map(rows=>Math.max(...rows.flatMap(r=>r.values.map(v=>v[0]))
 <p>Change the order to see how earlier calls affect the result.</p>
 <a href={repo+'/blob/main/docs/html-profile.md'}>Five losses explained ↗</a></aside>
 <div class="results">
-<div role="group" aria-label="HTML benchmark order" class="orders">{profiles.map((p,i)=><button data-order={i} aria-pressed={i===0}>{p.label}</button>)}</div>
+<div role="group" aria-label="HTML benchmark suite" class="orders">{profiles.map((p,i)=><button data-order={i} aria-pressed={i===0}>{p.label}</button>)}</div>
 {profiles.map((p,i)=><div data-profile={i} hidden={i!==0}>
 <p>{p.note} bbun beat Bun on <mark>{p.wins} of {p.rows.length}</mark> inputs.</p>
 <table><thead><tr><th>Input</th>{html.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
@@ -373,7 +374,7 @@ h1 mark{font-weight:400;line-height:1.07;padding:0 .09em .04em;transform:rotate(
 .guide .snippet button:hover{color:var(--red)}
 #prompt{color:#ffede9}
 @media(max-width:580px){.choices{font-size:.83em;gap:1em}.guide{padding-bottom:4em}}
-.orders{display:flex;gap:1.4em;font-size:clamp(11px,1.1vw,15px)}
+.orders{display:flex;flex-wrap:wrap;gap:1.4em;font-size:clamp(11px,1.1vw,15px)}
 .orders button[aria-pressed=true]{border-bottom:2px solid var(--red);color:white}
 .warm table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:clamp(11px,1.25vw,16px)}
 .warm :is(th,td){padding:1em .25em;text-align:right;font-weight:400;border-bottom:1px solid #ffffff24}
