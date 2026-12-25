@@ -12,8 +12,22 @@ for(const width of [1300,375]){
  assert.match(await page.locator("#command").innerText(),/^bbun /)
  assert.ok(await page.locator('#agent').isVisible())
  assert.match(await page.locator('#prompt').innerText(),/skills\/bbun\/SKILL.md/)
- await page.locator('[data-mode="terminal"]').click()
- assert.ok(await page.locator('#terminal').isVisible())
+ await page.locator('#install').evaluate(el=>el.scrollIntoView({behavior:'instant'}))
+ const installLayout=()=>page.evaluate(()=>{
+   const panel=document.querySelector('#install .install-panels>div:not([inert])')
+   return [scrollY,panel.querySelector('code').getBoundingClientRect().top,...[...document.querySelectorAll('[data-mode]'),panel.querySelector('.snippet'),
+     panel.querySelector('button'),panel.querySelector('a'),document.querySelector('#npm')].flatMap(el=>{
+       const {x,y,height}=el.getBoundingClientRect()
+       return [x,y,height]
+     })]
+ })
+ const before=await installLayout()
+ for(const mode of ['terminal','agent','terminal']){
+   await page.locator(`[data-mode="${mode}"]`).click()
+   assert.ok(await page.locator('#'+mode).isVisible())
+   assert.ok(await page.locator('.install-panels>[inert]').isHidden())
+   assert.deepEqual(await installLayout(),before,`Install layout shifted at ${width}px`)
+ }
  assert.match(await page.locator("#installer").innerText(),/^curl -fsSL .+\/install \| bash$/)
  await page.locator('#sound').click()
  assert.equal(await page.locator('#sound').getAttribute('aria-pressed'),'true')

@@ -91,14 +91,16 @@ const maxima=groups.map(rows=>Math.max(...rows.flatMap(r=>r.values.map(v=>v[0]))
 <aside><h2>Install bbun</h2><p>macOS 15+ · Apple Silicon</p></aside>
 <div>
 <div class="choices"><button aria-pressed="true" data-mode="agent">AGENT</button><button aria-pressed="false" data-mode="terminal">TERMINAL</button></div>
+<div class="install-panels">
 <div id="agent">
 <div class="snippet"><code id="prompt">Set up bbun from https://github.com/jbouhier/bun-blood and read skills/bbun/SKILL.md. Verify the installed version and run a TypeScript smoke test.</code><button data-copy="prompt">copy</button></div>
 <a href={repo+'/blob/main/skills/bbun/SKILL.md'}>Read the agent skill ↗</a>
 </div>
-<div id="terminal" hidden>
-<p>Install the latest release into <code>~/.local/bin</code>. Private releases require GitHub CLI access to the repository.</p>
+<div id="terminal" inert>
 <div class="snippet"><code id="installer">gh api repos/jbouhier/bun-blood/contents/site/public/install -H 'Accept: application/vnd.github.raw+json' | bash</code><button data-copy="installer">copy</button></div>
 <a href="/install" download>Read the installer ↓</a></div>
+</div>
+<p>Install the latest release into <code>~/.local/bin</code>. Private releases require GitHub CLI access to the repository.</p>
 </div>
 </section>
 <section id="npm" class="guide">
@@ -179,7 +181,7 @@ orders.forEach(button=>button.onclick=()=>{
 const modes=document.querySelectorAll<HTMLButtonElement>('[data-mode]')
 modes.forEach(b=>b.onclick=()=>modes.forEach(other=>{
   other.setAttribute('aria-pressed',String(b===other))
-  document.getElementById(other.dataset.mode!)!.hidden=other!==b
+  document.getElementById(other.dataset.mode!)!.inert=other!==b
 }))
 const tasks=document.querySelectorAll<HTMLButtonElement>('[data-operation]')
 tasks.forEach(b=>b.onclick=()=>{
@@ -372,6 +374,16 @@ h1 mark{font-weight:400;line-height:1.07;padding:0 .09em .04em;transform:rotate(
 .choices{display:flex;align-items:center;gap:1.35em;font-size:.95em;margin-bottom:1em}
 .guide .snippet{border-left:2px solid var(--red)}
 .guide .snippet button:hover{color:var(--red)}
+/* Both modes size the same grid cell, even when their text wraps. */
+#install .choices button{transform:none;border-bottom-width:3px}
+#install .choices button[aria-pressed=false]{border-color:transparent}
+.install-panels{display:grid;grid-template-columns:minmax(0,1fr);margin-bottom:1em}
+.install-panels>div{grid-area:1/1;display:flex;flex-direction:column}
+.install-panels>[inert]{visibility:hidden}
+.install-panels .snippet{flex:1;margin-top:0}
+.install-panels .snippet code{align-self:flex-start}
+.install-panels .snippet button{flex:0 0 8ch;text-align:right}
+.install-panels a{align-self:flex-start}
 #prompt{color:#ffede9}
 @media(max-width:580px){.choices{font-size:.83em;gap:1em}.guide{padding-bottom:4em}}
 .orders{display:flex;flex-wrap:wrap;gap:1.4em;font-size:clamp(11px,1.1vw,15px)}
