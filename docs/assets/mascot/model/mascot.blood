@@ -1,0 +1,72 @@
+namespace mascot;
+// Signed distances in model space, Y up, front toward +Z.
+fn abs(x:f64) -> f64 { if x < 0.0 { -x } else { x } }
+fn len(x:f64,y:f64) -> f64 { std.f64.sqrt(x*x+y*y) }
+fn blend(a:f64,b:f64,k:f64) -> f64 {
+ let h = std.f64.max(k-abs(a-b),0.0)
+ std.f64.min(a,b)-h*h*0.25/k
+}
+fn drop(x:f64,y:f64,z:f64,r:f64) -> f64 {
+ let w = len(x,z)
+ blend(len(w,y)-r,len(w,std.f64.min(y,0.0))-r*0.46,r*0.62)
+}
+fn band(u:f64,v:f64,w:f64) -> f64 {
+ let a = abs(u)-0.31
+ let b = abs(v)-0.051
+ let d = len(std.f64.max(a,0.0),std.f64.max(b,0.0))+std.f64.min(0.0,std.f64.max(a,b))-0.056
+ let edge = len(std.f64.max(d,0.0),std.f64.max(w-0.012,0.0))-0.013
+ let hole = len(abs(abs(u)-0.24)-0.045,abs(v)-0.042)-0.018
+ std.f64.max(edge,-hole)
+}
+fn sample(mut buf:std.bytes.Bytes,x:f64,y:f64,z:f64) {
+ let a = abs(x)
+ let h = y+0.09
+ let width = 0.804-0.072*h
+ let v = y*0.87
+ let base = len(len((a-0.536)/width,z/0.86),v)-1.0
+ let other = len(len((a+0.536)/width,z/0.86),v)-1.0
+ let skin = blend(base,other,0.13+0.39*std.f64.max(0.0,1.0-abs(y-0.29)*1.7))*0.8
+ let d = skin
+ let m:u8 = 0
+ if z > 0.38 && abs(skin) < 0.16 {
+  let face = std.f64.min(len(a-0.499,y-0.384)-0.056,len(std.f64.max(a-0.116,0.0),y-0.305)-0.026)
+  let black = len(std.f64.max(face,0.0),skin)-0.018
+  if black < d { d = black; m = 1 }
+  if x > 0.25 {
+   let p = (x-0.82)*1.15
+   let q = (y+0.264)*1.07
+   let u = 0.7071*(p+q)
+   let w = 0.7071*(p-q)
+   let pad = std.f64.min(band(w,u,skin-0.012),band(u,w,skin-0.028))
+   if pad < d { d = pad; m = 2 }
+  }
+ }
+ if y < -0.52 && a < 0.42 {
+  let drip = std.f64.min(drop(x,y+1.546,z-0.15,0.097),drop(a-0.209,y+1.247+0.24*x,z-0.105,0.053))
+  let fluid = blend(drip,len(len(x,z-0.11),y+0.85)-0.214,0.094)
+  if fluid < skin { m = 3 }
+  d = blend(skin,fluid,0.102)
+ }
+ buf.push_u32_le(d.to_f32().to_bits())
+ buf.push_byte(m)
+}
+pub fn main() -> u8 {
+ provide { std.sys.Host } {
+ let k:i64 = -85
+ while k <= 85 {
+  let buf = std.bytes.Bytes.with_capacity(500000)
+  let j:i64 = -149
+  while j <= 107 {
+   let i:i64 = -120
+   while i <= 120 {
+    sample(mut buf,i.to_f64()/84.0,j.to_f64()/84.0,k.to_f64()/84.0)
+    i = i+1
+   }
+   j = j+1
+  }
+  try { std.sys.Stdio.write_out(buf.view_of())? } catch { std.sys.IoError{..} => { return 1 } }
+  k = k+1
+ }
+ }
+ 0
+}

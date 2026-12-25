@@ -50,6 +50,13 @@ sound effect, trailer and README preview GIF.
 Node and Playwright rasterize Blood's SVGs in Brave on macOS. Set `CHROME_PATH`
 for another Chromium executable. FFmpeg with libx264 encodes the video and GIF.
 
+To rebuild the optional 3D mascot, install the site dependencies and run the following from the repository root. The [model source](assets/mascot/model/mascot.blood) and [exporter](assets/mascot/model/export.cjs) produce `05.glb` and a PNG preview in the model directory.
+
+```sh
+cd docs/assets/mascot/model
+blood run --release mascot.blood | node export.cjs
+```
+
 With the preview running at http://127.0.0.1:4321, run `node tests/verify.mjs` inside site to check both viewport sizes, chart controls, script disclosure and playback.
 
 ## Releases
