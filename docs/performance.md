@@ -55,13 +55,19 @@ in Blood. The scanner reserves six units per input character once per scalar
 chunk to cover the longest possible entity. For strings up to 32 units, reserve
 the worst case immediately and skip the density estimate. The largest dense
 chunk needs 6,144 free units. Sparse scans still copy clean spans directly.
-Compare [100 trials per version](../site/public/escape.json).
+Compare [100 trials per version](https://github.com/jbouhier/bun-blood/blob/861779c/site/public/escape.json).
 
 Against 0.6.1, the short plain median fell from 93.6 to 33.0 ns. Dense
 Latin-1 and UTF-16 improved by 8.1% and 10.5%. Short markup measured 0.1 ns
 slower and sparse Latin-1 measured 62.5 ns slower (both under 0.3%). Treat
 those two as unresolved given the variation across runs. Bun still leads on
 five of eight warm cases.
+
+## 0.6.3
+
+The [five-case profile](html-profile.md) separates adapter, scan and output
+costs. It includes isolated and reversed trials. Use the isolated data for
+per-input comparisons. The original sequence favored dense UTF-16.
 
 ## Next experiments
 

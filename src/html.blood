@@ -56,6 +56,13 @@ fn entity_lanes(v: simd<u16,16>) -> simd<bool,16> {
 
 fn first_block(input: [u16], start: u64) -> u64 {
     let i=start
+    // All five entities fall in the ASCII interval [34,62]. A false
+    // positive switches to the exact scanner for the rest of this span.
+    while i+16<=input.len() {
+        let v=std.simd.u16x16.load_slice(input,i)
+        if ((v>=std.simd.u16x16.splat(34)) & (v<=std.simd.u16x16.splat(62))).any() { break }
+        i+=16
+    }
     while i+16<=input.len() {
         if entity_lanes(std.simd.u16x16.load_slice(input,i)).any() { return i }
         i+=16

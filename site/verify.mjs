@@ -40,13 +40,20 @@ for(const width of [1300,375]){
  }
  const out=page.locator('output').first()
  const initial=await out.textContent()
- const html=await (await page.request.get('http://127.0.0.1:4321/escape.json')).json()
- for(const [i,row] of html.results.entries()){
-   const cells=page.locator('#escape-bench tbody tr').nth(i).locator('td')
-   assert.deepEqual(await cells.allTextContents(),row.samples.map(a=>{
-     a.sort((x,y)=>x-y)
-     return ((a[49]+a[50])/2).toFixed(1)
-   }))
+ for(const [order,suffix] of [[1,''],[2,'-reverse'],[0,'-isolated']]){
+   await page.locator('[data-order="'+order+'"]').click()
+   const panel=page.locator('[data-profile="'+order+'"]')
+   assert.ok(await panel.isVisible())
+   assert.equal(await page.locator('[data-profile]:visible').count(),1)
+   const html=await (await page.request.get('http://127.0.0.1:4321/escape'+suffix+'.json')).json()
+   for(const row of html.results){
+     const cells=panel.locator('tbody tr').filter({hasText:row.name}).locator('td')
+     assert.deepEqual(await cells.allTextContents(),row.samples.map(a=>{
+       a.sort((x,y)=>x-y)
+       return ((a[49]+a[50])/2).toFixed(1)
+     }))
+   }
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
  }
  await page.locator('#bench').getByText('P95').click()
  await page.locator('[data-operation="1"]').click()

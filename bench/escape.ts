@@ -1,12 +1,17 @@
 // Keep VM startup outside the timer. Each trial uses fresh processes and
 // rotates execution order. Verify exact output before timing a batch.
+import {fixtures as all} from "./html-fixtures";
 import assert from "node:assert/strict";
 import {cpus} from "node:os";
 import {resolve} from "node:path";
 
 const bins=[Bun.which("bun")!,resolve(process.argv[2]),resolve("bbun")];
-import {fixtures} from "./html-fixtures";
-const script=`
+
+const runs=100,warmups=5;
+const versions=bins.map(bin=>Bun.spawnSync([bin,"--version"]).stdout.toString().trim());
+const orders=[[0,1,2],[2,1,0],[1,2,0],[0,2,1],[2,0,1],[1,0,2]];
+function measure(fixtures:typeof all){
+  const script=`
 const fixtures=${JSON.stringify(fixtures)};
 const results=[];
 function batch(x,n){
@@ -28,25 +33,30 @@ for(const {name,chunk,repeats,iterations,escaped} of fixtures){
   results.push(elapsed/iterations);
 }
 console.log(JSON.stringify(results));`;
-const runs=100,warmups=5;
-const results=fixtures.map(({name,chunk,repeats,iterations})=>({name,units:chunk.length*repeats,iterations,samples:bins.map(()=>[] as number[])}));
-for(let i=-warmups;i<runs;i++){
-  for(const j of [[0,1,2],[2,1,0],[1,2,0],[0,2,1],[2,0,1],[1,0,2]][(i+6)%6]){
-    const p=Bun.spawnSync([bins[j],"-e",script]);
-    assert.equal(p.exitCode,0,p.stderr.toString());
-    const values=JSON.parse(p.stdout.toString());
-    assert.equal(values.length,results.length);
-    values.forEach((v:number,k:number)=>{
-      assert.ok(Number.isFinite(v)&&v>0);
-      if(i>=0)results[k].samples[j].push(v);
-    });
+  const results=fixtures.map(({name,chunk,repeats,iterations})=>({name,units:chunk.length*repeats,iterations,samples:bins.map(()=>[] as number[])}));
+  for(let i=-warmups;i<runs;i++){
+    for(const j of orders[(i+6)%6]){
+      const p=Bun.spawnSync([bins[j],"-e",script]);
+      assert.equal(p.exitCode,0,p.stderr.toString());
+      const values=JSON.parse(p.stdout.toString());
+      assert.equal(values.length,results.length);
+      values.forEach((v:number,k:number)=>{
+        assert.ok(Number.isFinite(v)&&v>0);
+        if(i>=0)results[k].samples[j].push(v);
+      });
+    }
   }
+  for(const r of results){
+    console.log(r.name,...r.samples.map(a=>{const s=a.toSorted((a,b)=>a-b);return ((s[49]+s[50])/2).toFixed(1)}));
+  }
+  return results;
 }
-for(const r of results){
-  console.log(r.name,...r.samples.map(a=>{const s=a.toSorted((a,b)=>a-b);return ((s[49]+s[50])/2).toFixed(1)}));
+for(const mode of ["standard","reverse","isolated"]){
+  console.log(mode);
+  const results=mode==="isolated"?all.flatMap(f=>measure([f])):measure(mode==="reverse"?all.toReversed():all);
+  const suffix=mode==="standard"?"":"-"+mode;
+  await Bun.write((process.argv[3]??"site/public/escape")+suffix+".json",JSON.stringify({
+    date:new Date().toISOString(),cpu:cpus()[0].model,mode,versions,unit:"ns per call",
+    order:["Bun","bbun baseline","bbun candidate"],runs,warmups,results
+  },null,2)+"\n");
 }
-const versions=bins.map(bin=>Bun.spawnSync([bin,"--version"]).stdout.toString().trim());
-await Bun.write(process.argv[3]??"site/public/escape.json",JSON.stringify({
-  date:new Date().toISOString(),cpu:cpus()[0].model,versions,unit:"ns per call",
-  order:["Bun","bbun baseline","bbun candidate"],runs,warmups,results
-},null,2)+"\n");

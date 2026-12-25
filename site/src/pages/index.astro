@@ -3,10 +3,21 @@ import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
 import data from '../../public/results.json'
 import html from '../../public/escape.json'
-const hot=html.results.map(row=>({...row,times:row.samples.map(samples=>{
-  const sorted=samples.toSorted((a,b)=>a-b)
-  return (sorted[49]+sorted[50])/2
-})}))
+import isolated from '../../public/escape-isolated.json'
+import reversed from '../../public/escape-reverse.json'
+const profiles=[isolated,html,reversed].map((source,i)=>{
+  const rows=html.results.map(({name})=>{
+    const row=source.results.find(r=>r.name===name)!
+    return {name,times:row.samples.map(samples=>{
+      const sorted=samples.toSorted((a,b)=>a-b)
+      return (sorted[49]+sorted[50])/2
+    })}
+  })
+  return {rows,wins:rows.filter(r=>r.times[2]<r.times[0]).length,
+    label:['ISOLATED','ORIGINAL','REVERSED'][i],
+    url:['/escape-isolated.json','/escape.json','/escape-reverse.json'][i],
+    note:['Each input gets a fresh process.','All inputs share a process, starting with short plain text.','All inputs share a process, starting with dense UTF-16.'][i]}
+})
 import packages from '../../public/packages.json'
 const repo='https://github.com/jbouhier/bun-blood'
 const packageCases: Record<string,[string,string,string]> = {
@@ -117,18 +128,29 @@ const maxima=groups.map(rows=>Math.max(...rows.flatMap(r=>r.values.map(v=>v[0]))
 </section>)}
 <section class="compare" id="escape-bench">
 <aside><h2>Warm HTML calls</h2>
-<p>bbun beat Bun on <mark>{hot.filter(r=>r.times[2]<r.times[0]).length} of {hot.length}</mark> inputs.</p>
 <p>Median nanoseconds per call across {html.runs} trials. Lower is faster.</p>
-<a href="/escape.json" download>raw data ↓</a></aside>
+<p>Change the order to see how earlier calls affect the result.</p>
+<a href={repo+'/blob/main/docs/html-profile.md'}>Five losses explained ↗</a></aside>
 <div class="results">
+<div role="group" aria-label="HTML benchmark order" class="orders">{profiles.map((p,i)=><button data-order={i} aria-pressed={i===0}>{p.label}</button>)}</div>
+{profiles.map((p,i)=><div data-profile={i} hidden={i!==0}>
+<p>{p.note} bbun beat Bun on <mark>{p.wins} of {p.rows.length}</mark> inputs.</p>
 <table><thead><tr><th>Input</th>{html.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
-<tbody>{hot.map(row=><tr><th scope="row">{row.name}</th>{row.times.map(t=><td class:list={{fast:t===Math.min(...row.times)}}>{t.toFixed(1)}</td>)}</tr>)}</tbody></table>
-<p class="note">Each process checks the escaped string and warms up before timing. Startup is excluded. Bun leads on both short strings. bbun leads on sparse markup and dense UTF-16.</p>
-<footer><a href={repo+'/blob/main/docs/performance.md'}>Engineering notes ↗</a><a href={repo+'/blob/main/bench/escape.ts'}>Runner ↗</a></footer>
+<tbody>{p.rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map(t=><td class:list={{fast:t===Math.min(...row.times)}}>{t.toFixed(1)}</td>)}</tr>)}</tbody></table>
+<p class="note">Each process checks the escaped string and warms up before timing. Startup is excluded.</p>
+<footer><a href={p.url} download>raw data ↓</a><a href={repo+'/blob/main/bench/escape.ts'}>Runner ↗</a></footer>
+</div>)}
 </div></section>
 </main>
 <script>
 import '../orbit'
+const orders=document.querySelectorAll<HTMLButtonElement>('[data-order]')
+orders.forEach(button=>button.onclick=()=>{
+  orders.forEach(other=>other.setAttribute('aria-pressed',String(button===other)))
+  document.querySelectorAll<HTMLElement>('[data-profile]').forEach(panel=>{
+    panel.hidden=panel.dataset.profile!==button.dataset.order
+  })
+})
 const modes=document.querySelectorAll<HTMLButtonElement>('[data-mode]')
 modes.forEach(b=>b.onclick=()=>modes.forEach(other=>{
   other.setAttribute('aria-pressed',String(b===other))
@@ -327,6 +349,8 @@ h1 mark{font-weight:400;line-height:1.07;padding:0 .09em .04em;transform:rotate(
 .guide .snippet button:hover{color:var(--red)}
 #prompt{color:#ffede9}
 @media(max-width:580px){.choices{font-size:.83em;gap:1em}.guide{padding-bottom:4em}}
+.orders{display:flex;gap:1.4em;font-size:clamp(11px,1.1vw,15px)}
+.orders button[aria-pressed=true]{border-bottom:2px solid var(--red);color:white}
 #escape-bench table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:clamp(11px,1.25vw,16px)}
 #escape-bench :is(th,td){padding:1em .25em;text-align:right;font-weight:400;border-bottom:1px solid #ffffff24}
 #escape-bench th:first-child{text-align:left}

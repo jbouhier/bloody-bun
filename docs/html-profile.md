@@ -63,3 +63,58 @@ length and character read. The first three use at least 512 iterations for
 timer resolution. Each of 100 fresh processes rotates stage order after five
 discarded processes. These are cumulative timings, so adding columns or
 treating differences as exact component costs would be misleading.
+
+## What changed in 0.6.3
+
+Short plain strings use a switch in the JS binding. Blood checks 16 UTF-16
+units at once for the interval 34 through 62. Every HTML metacharacter falls
+in it. On any candidate, the exact scanner resumes at the same block, so a
+digit or punctuation mark costs one extra check per clean span. The Apple
+Silicon build emits vector addition and unsigned comparison for the interval
+test. A 64-unit version showed no clear benefit. A regular expression shortcut
+favored ASCII but slowed wide text and risked changing JS match state.
+
+### Isolated comparisons
+
+One fixture per process. Each cell is a median in ns per call except p95 and
+wins. Wins count trials in which 0.6.3 took less time than Bun. Use these
+figures for a single workload. The earlier table describes the original
+shared-process sequence and its probes.
+
+| Input | Bun | 0.6.2 | 0.6.3 | 0.6.3 p95 | Wins / 100 |
+|---|---:|---:|---:|---:|---:|
+| Short plain | 23.2 | 32.6 | 27.5 | 29.8 | 7 |
+| Short markup | 57.5 | 197.3 | 197.3 | 208 | 0 |
+| Latin-1 plain | 2,205 | 8,708 | 5,896 | 6,583 | 0 |
+| Latin-1 sparse | 28,607 | 21,813 | 19,813 | 22,250 | 100 |
+| Latin-1 dense | 50,531 | 73,900 | 74,250 | 80,000 | 0 |
+| UTF-16 plain | 4,792 | 8,750 | 5,979 | 6,833 | 1 |
+| UTF-16 sparse | 33,398 | 24,750 | 22,875 | 25,625 | 100 |
+| UTF-16 dense | 72,173 | 75,300 | 75,450 | 86,500 | 19 |
+
+All three plain inputs improved over 0.6.2 in every isolated pair. Short
+markup was flat. The two dense medians rose 0.5% and 0.2%. Neither dense
+case shows a consistent speedup. Both sparse cases improved.
+
+### Order effects
+
+Changing fixture order changes which code has warmed up, the heap state and
+when garbage collection may run. This experiment does not distinguish those
+causes. In particular, both dense fixtures consume 60,800 UTF-16 units and
+produce 144,000 units. With each run alone, their bbun times differ by just
+1.2 µs. The 32 µs spread in the original sequence cannot be explained by
+output size.
+
+* Dense UTF-16 goes from 56.4 µs in last place to 76.0 µs first and 75.5 µs
+  alone. Bun takes 72.2 µs alone. Counting this as a general win was premature.
+* Sparse UTF-16 wins in isolation and loses when run immediately after dense
+  UTF-16. The plain UTF-16 result flips the other way in reverse order.
+* Short markup is still the largest relative gap. Bun's own median changes
+  from 28.9 ns in the original sequence to 57.5 ns alone. The next experiment
+  should vary warmup length independently and trace allocation during output
+  conversion before changing the transformation itself.
+
+[Isolated samples](../site/public/escape-isolated.json) ·
+[Original order](../site/public/escape.json) ·
+[Reverse order](../site/public/escape-reverse.json) ·
+[Runner](../bench/escape.ts)

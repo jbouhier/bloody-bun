@@ -8,7 +8,7 @@ blood pkg fetch
 bash tools/build.sh
 bun bench/run.ts
 bun bench/packages.ts
-bun bench/escape.ts /path/to/v0.6.1/bbun
+bun bench/escape.ts /path/to/v0.6.2/bbun
 bun bench/report.ts
 cd site
 bun install --frozen-lockfile
@@ -52,14 +52,18 @@ Run `bun run media` inside site before rebuilding to update the trailer and card
 
 ## Warm HTML calls
 
-Build bbun in the current checkout and a separate checkout of a42913f (v0.6.1)
+Build bbun in the current checkout and a separate checkout of 861779c (v0.6.2)
 with the same Blood compiler and build settings. From the current checkout run
 `bun bench/escape.ts /path/to/old/checkout/bbun` followed by `bun bench/report.ts`.
 See [optimization notes](performance.md).
 
 Each trial starts Bun, the old bbun and the new bbun in rotating order across
-six permutations. Discard five trials. In each process run eight fixtures in
-fixed order. Compare every output to a scalar JS reference before timing.
+six permutations. Discard five trials. The runner writes three files. In `escape.json` each process runs all eight
+fixtures in the original order. In `escape-reverse.json` each process runs the
+same inputs in reverse. In `escape-isolated.json` each process runs only one
+fixture. The README and site default to isolated timings to remove cross-case
+effects. The shared-process results show how sensitive the tests are to order.
+[See the breakdown](html-profile.md). Compare every output to a scalar JS reference before timing.
 Warm one batch, then time one batch with Bun.nanoseconds, including the loop,
 length and a sampled character read. Divide by the batch count. Each median
 uses 100 batch averages. The measurements exclude process startup and include

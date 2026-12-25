@@ -1,6 +1,8 @@
 // Generate README tables from the same samples Astro consumes.
 import assert from "node:assert/strict";
-import html from "../site/public/escape.json";
+import html from "../site/public/escape-isolated.json";
+import standard from "../site/public/escape.json";
+import reverse from "../site/public/escape-reverse.json";
 import runtime from "../site/public/results.json";
 import packages from "../site/public/packages.json";
 
@@ -38,6 +40,17 @@ assert.equal(html.runs,100);
 assert.equal(html.cpu,runtime.cpu);
 assert.equal(html.versions[0],bun);
 assert.equal(html.versions[2],bbun);
+const counts=[html,standard,reverse].map(source=>{
+  assert.deepEqual(source.versions,html.versions);
+  assert.equal(source.cpu,html.cpu);
+  assert.equal(source.runs,100);
+  assert.deepEqual(source.results.map(r=>r.name).sort(),html.results.map(r=>r.name).sort());
+  return source.results.filter(row=>{
+    assert.equal(row.samples.length,3);
+    const [bun,,candidate]=row.samples.map(median);
+    return candidate<bun;
+  }).length;
+});
 const warm=html.results.map(row=>{
   assert.equal(row.samples.length,3);
   const values=row.samples.map(median);
@@ -64,13 +77,15 @@ Both CLIs used a local HTTP registry with one direct package and one transitive 
 
 ### Warm HTML escaping
 
-Median nanoseconds per call across 100 trials on the same machine. Lower is faster. The timer excludes process startup. The [JavaScriptCore measurements](docs/performance.md#javascriptcore-binding-cost) explain why bbun checks short strings before calling native code.
+Median nanoseconds per call across 100 trials. Each input runs in a separate process with one warm batch before timing. Lower is faster. Startup is excluded.
+
+bbun led on **${counts[0]} of ${html.results.length} isolated inputs**. When all inputs shared a process it led on ${counts[1]} in the [original order](site/public/escape.json) and ${counts[2]} in [reverse order](site/public/escape-reverse.json). See the [five-case analysis and order effects](docs/html-profile.md).
 
 | Input | Bun ${bun} | bbun ${html.versions[1]} | bbun ${bbun} |
 | --- | ---: | ---: | ---: |
 ${warm.join("\n")}
 
-[Optimization notes](docs/performance.md) · [Raw samples](site/public/escape.json) · [Runner](bench/escape.ts)
+[Optimization notes](docs/performance.md) · [Isolated samples](site/public/escape-isolated.json) · [Runner](bench/escape.ts)
 
 `+current.slice(end);
 if(process.argv.includes("--check"))assert.ok(current===next,"Run bun bench/report.ts to refresh README benchmarks");
