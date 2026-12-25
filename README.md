@@ -36,9 +36,21 @@ bbun test bench/fixtures/check.cjs bench/fixtures/suite.ts
 
 ![bbun running a TypeScript module, passing a test and evaluating an expression](docs/assets/terminal.png)
 
-On the main branch, [parameterized tests](bench/fixtures/parameterized.ts) support name filters and async assertions. Try `bbun test ./bench/fixtures/parameterized.ts -t "^lookup"` from a source build.
+In v0.6.0, [parameterized tests](bench/fixtures/parameterized.ts) support name filters and async assertions. Try `bbun test ./bench/fixtures/parameterized.ts -t "^lookup"` in this checkout.
 
-Source builds also support [binary file I/O](docs/runtime.md#file-io-on-main). Use `await Bun.write("out/copy.bin", Bun.file("input.bin"))` to copy a file and `await Bun.file("out/copy.bin").bytes()` to read it as a Uint8Array.
+v0.6.0 also supports [binary file I/O](docs/runtime.md#file-io). Use `await Bun.write("out/copy.bin", Bun.file("input.bin"))` to copy a file and `await Bun.file("out/copy.bin").bytes()` to read it as a Uint8Array.
+
+## Build a single JavaScript file
+
+Bundle a TypeScript entry and its imports, then run the output from the output directory.
+
+```sh
+bbun build bench/fixtures/typescript.ts --outfile dist/app.js
+bbun dist/app.js
+# 42 blood
+```
+
+The [bundler](docs/runtime.md#bundling) accepts JS, TS, JSX, TSX and JSON dependencies. It follows literal module names and keeps host APIs external.
 
 ## Serve HTTP locally
 
@@ -74,28 +86,28 @@ Commit `package.json` and `bbun.lock`. bbun checks SHA-512 integrity before extr
 
 ## Benchmarks
 
-bbun 0.5.0 recorded lower median times than Bun 1.5.0 in **8 of 8 runtime tests** and **5 of 5 package tests** on an Apple M3 Pro. Each row covers 100 runs per CLI with alternating execution order.
+bbun 0.6.0 recorded lower median times than Bun 1.5.0 in **8 of 8 runtime tests** and **5 of 5 package tests** on an Apple M3 Pro. Each row covers 100 runs per CLI with alternating execution order.
 
-| Runtime | bbun 0.5.0 | Bun 1.5.0 | Time saved |
+| Runtime | bbun 0.6.0 | Bun 1.5.0 | Time saved |
 | --- | ---: | ---: | ---: |
-| Startup | **6.21 ms** | 7.64 ms | 18.6% |
-| HTML escaping | **7.67 ms** | 8.22 ms | 6.7% |
-| JSON round trip | **9.68 ms** | 10.33 ms | 6.3% |
-| Numeric sort | **10.86 ms** | 12.69 ms | 14.4% |
-| Regular expressions | **8.33 ms** | 9.18 ms | 9.3% |
-| Map lookups | **10.85 ms** | 11.57 ms | 6.2% |
-| ES modules | **6.71 ms** | 8.30 ms | 19.2% |
-| TypeScript | **6.86 ms** | 8.70 ms | 21.1% |
+| Startup | **5.84 ms** | 7.22 ms | 19.1% |
+| HTML escaping | **7.37 ms** | 8.04 ms | 8.4% |
+| JSON round trip | **9.42 ms** | 9.88 ms | 4.7% |
+| Numeric sort | **10.35 ms** | 12.16 ms | 14.9% |
+| Regular expressions | **7.94 ms** | 8.84 ms | 10.2% |
+| Map lookups | **10.76 ms** | 11.27 ms | 4.5% |
+| ES modules | **6.78 ms** | 8.35 ms | 18.8% |
+| TypeScript | **6.57 ms** | 8.17 ms | 19.6% |
 
 Each runtime sample starts a fresh process and checks stdout. Times include startup, execution and exit. bbun uses the system JavaScriptCore with JIT and its small VM profile. These short scripts measure CLI latency. Long-running applications may behave differently.
 
-| Package operation | bbun 0.5.0 | Bun 1.5.0 | Time saved |
+| Package operation | bbun 0.6.0 | Bun 1.5.0 | Time saved |
 | --- | ---: | ---: | ---: |
-| Install, empty cache | **6.09 ms** | 9.02 ms | 32.4% |
-| Restore from lock and cache | **4.25 ms** | 7.22 ms | 41.1% |
-| Add | **7.96 ms** | 9.15 ms | 13.0% |
-| Remove | **6.12 ms** | 7.29 ms | 16.1% |
-| Update | **5.71 ms** | 9.07 ms | 37.1% |
+| Install, empty cache | **6.07 ms** | 8.83 ms | 31.3% |
+| Restore from lock and cache | **4.18 ms** | 6.87 ms | 39.1% |
+| Add | **6.70 ms** | 8.56 ms | 21.7% |
+| Remove | **5.35 ms** | 7.03 ms | 23.9% |
+| Update | **5.49 ms** | 8.64 ms | 36.5% |
 
 Both CLIs used a local HTTP registry with one direct package and one transitive dependency. The harness verified versions or removal after each command. Public npm uses HTTPS and has different network costs. These runs used [default write settings](docs/runtime.md).
 
@@ -105,7 +117,7 @@ Both CLIs used a local HTTP registry with one direct package and one transitive 
 
 Blood handles [module transforms](src/modules.blood), [type erasure](src/typescript.blood), [classic JSX](src/jsx.blood), [package resolution](src/packages.blood) and the [install graph](src/install.blood). Native adapters connect Tree-sitter, JavaScriptCore and macOS libraries.
 
-The port is partial. Type checking, full Node compatibility, bundling and workspaces remain open. [Compatibility table](docs/runtime.md)
+The port is partial. Type checking, full Node compatibility, code splitting and workspaces remain open. [Compatibility table](docs/runtime.md)
 
 <details>
 <summary><strong>Build, test and preview the site</strong></summary>
@@ -121,7 +133,7 @@ blood test
 blood check
 blood lint
 bash tools/build.sh
-bun test bench/cli.test.ts bench/packages.test.ts bench/web.test.ts
+bun test bench/cli.test.ts bench/packages.test.ts bench/web.test.ts bench/build.test.ts
 cd site
 bun install --frozen-lockfile
 bun run dev

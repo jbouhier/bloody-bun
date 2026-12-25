@@ -1,6 +1,6 @@
 # Runtime coverage
 
-bun-blood 0.5.0 targets macOS 15+ on Apple Silicon. Run trusted scripts only. Scripts can read files accessible to the current user. The runtime has no sandbox.
+bun-blood 0.6.0 targets macOS 15+ on Apple Silicon. Run trusted scripts only. Scripts can read files accessible to the current user. The runtime has no sandbox.
 
 Build with `bash tools/build.sh` to match the release. The script builds the Blood executable and applies an ad hoc macOS signature with the JIT entitlement. Apple has not notarized this build. JavaScriptCore uses its small VM profile and an optimization warmup threshold of 100 for short CLI jobs. Override the threshold with `JSC_thresholdForOptimizeAfterWarmUp`. Web, module and timer globals initialize on first use. For long-running scripts, compare with `JSC_forceMiniVMMode=false bbun app.js`. The option is specific to the system JavaScriptCore version. macOS policies may restrict JIT execution.
 
@@ -9,6 +9,7 @@ Build with `bash tools/build.sh` to match the release. The script builds the Blo
 | `bbun run file.js arg` | Execute a module or script. The `run` keyword is optional. |
 | `-e`, `--eval` | Evaluate JavaScript |
 | `-p`, `--print` | Print the completion value using JavaScript string conversion |
+| `bbun build entry` | Bundle one entry to stdout, `--outfile path` or `--outdir dir`. |
 | `bbun test [paths...]` | Discover and run JS, TS, JSX and TSX suites. Each file uses a fresh JavaScript context. |
 | `import` and `export` | Local default, named, namespace and side-effect imports, re-exports, dynamic import, entry-level await and import.meta.main/path/dir/file/dirname/filename/url |
 | JSX and TSX | Classic React.createElement and React.Fragment lowering, component members, spread props, text, nested expressions and comments. Bring a React binding in every JSX module. |
@@ -26,7 +27,15 @@ Build with `bash tools/build.sh` to match the release. The script builds the Blo
 | `console.log`, `console.error` | Space-separated string conversion |
 | `process.exitCode` | Integer exit codes from 0 to 255 |
 
-## File I/O on main
+## Bundling
+
+Run `bbun build bench/fixtures/esm.mjs --outdir dist` and then `bbun dist/esm.js`. Without an output flag the CLI prints the JavaScript to stdout. Output files use atomic replacement after resolution and validation. The builder checks for collisions with the entry and its dependencies.
+
+The [Blood graph builder](../src/bundle.blood) scans transformed modules without executing them. It follows literal import, re-export, dynamic import and CommonJS require calls, including compatible npm dependencies. Import and require conditions can select different package targets. The generated script embeds transformed sources and JSON, caches modules and assigns the entry exports to `module.exports` when available. Built-ins such as `node:path` still require a compatible host. Module paths are virtual, relative to the entry directory. Runtime file reads and assets remain external.
+
+The current output uses the Function constructor and needs a host that permits dynamic code. Use trusted inputs. Review the output before sharing, since literal requires in dead branches or shadowed functions may include files. Computed module requests, escaped module names, imported top-level await, tree shaking, minification, plugins, splitting and source maps remain open. The graph limit is 10,000 modules.
+
+## File I/O
 
 `await Bun.write(path, data)` creates missing parent directories by default and returns the number of bytes written. Pass `{createPath: false}` to require an existing parent. Both the destination and the source can be `Bun.file(path)` objects. File handles also expose `name`, `size`, `bytes()`, `arrayBuffer()` and `write(data)`. Copies buffer the entire source before opening the destination.
 
@@ -36,9 +45,9 @@ The `node:fs` adapter supports `writeFileSync`, `appendFileSync` and the matchin
 
 Run `bbun test` in the project root for recursive discovery. Pass directories or explicit filenames to narrow the run. Discovered names end in `.test`, `.spec`, `_test` or `_spec` before a supported extension. The runner skips hidden entries, symlinks and node_modules during discovery. It processes files in sorted order, runs cases sequentially and returns failure if a suite fails.
 
-On main, use `bbun test -t 'math integer adds' tests` or `--test-name-pattern=adds` to match a case-sensitive regular expression against the suite and case names joined with spaces. Unselected suites skip their hooks. Files still execute their top-level code to register tests. A run with no matching tests fails unless you pass `--pass-with-no-tests`.
+Use `bbun test -t 'math integer adds' tests` or `--test-name-pattern=adds` to match a case-sensitive regular expression against the suite and case names joined with spaces. Unselected suites skip their hooks. Files still execute their top-level code to register tests. A run with no matching tests fails unless you pass `--pass-with-no-tests`.
 
-The main branch also supports `test.each`, `describe.each`, `test.if` and `test.skipIf`. For a working example, run `bbun test ./bench/fixtures/parameterized.ts -t "^lookup"`. Row titles can use `%#` for the zero-based index, `%s` or `%i` for positional fields and `$name` for a named field.
+The runner also supports `test.each`, `describe.each`, `test.if` and `test.skipIf`. For a working example, run `bbun test ./bench/fixtures/parameterized.ts -t "^lookup"`. Row titles can use `%#` for the zero-based index, `%s` or `%i` for positional fields and `$name` for a named field.
 
 Await promise assertions such as `await expect(load()).resolves.toMatchObject({ready: true})` and `await expect(load()).rejects.toThrow(/missing/)`. Return the assertion promise from a test or await it to propagate failures. New matchers include `toContainEqual`, `toHaveProperty` with array or dotted paths, `toMatchObject` for nested plain objects, `toBeNaN`, `toBeCloseTo` and inclusive numeric comparisons.
 
@@ -60,7 +69,7 @@ TypeScript support is transpile-only. Type checking, enums, parameter properties
 
 The event loop drains timers and JavaScriptCore promise jobs, including in tests. General unhandled rejection reporting remains open. Fetch uses macOS libcurl with a 60-second timeout, a 16 MiB text limit per response and a 64 KiB header limit. Redirects are returned directly. Binary bodies, embedded NULs, streaming and cancellation remain open. File errors are generic and script sources must be UTF-8 without embedded NUL bytes.
 
-The bundler, watcher, full test runner and most Bun APIs remain open.
+The watcher, full test runner and most Bun APIs remain open.
 
 ## Package manager
 

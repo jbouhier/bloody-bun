@@ -39,7 +39,9 @@ Use the directory containing package.json. Check its scripts and lockfiles befor
 
 When `bbun --help` lists `-t pattern`, use `bbun test -t "suite case" tests` to select cases by regular expression. Await `expect(promise).resolves` and `.rejects` assertions.
 
-Check `bbun -p "typeof Bun.write"` before using file writes on a source build. Use `await Bun.file(path).bytes()` for binary reads. Writes replace existing content unless you use the Node append or exclusive flags.
+With v0.6.0 or newer, use `bbun build src/main.ts --outfile dist/app.js` to bundle one entry. Run `bbun dist/app.js` to verify it. Use literal module names. Built-ins, file reads and other assets still need the host. Review embedded sources before sharing.
+
+Check `bbun -p "typeof Bun.write"` before writing files. Use `await Bun.file(path).bytes()` for binary reads. Writes replace existing content unless you use the Node append or exclusive flags.
 
 With v0.4.0 or newer, use `Bun.serve({port: 0, fetch})` for local HTTP tests. Read `server.url` as a string and call `server.stop()` in cleanup. Use text or JSON bodies.
 
@@ -47,4 +49,4 @@ Run trusted code only. The runtime has filesystem access. TypeScript uses type e
 
 ## Change the runtime
 
-In the bun-blood checkout, read [runtime coverage](https://github.com/jbouhier/bun-blood/blob/main/docs/runtime.md) and the Blood skill from anomalyco/blood. Run `(cd native && bun install --ignore-scripts --frozen-lockfile)` and `blood pkg fetch`. Use Blood 0.0.22. Run `blood test` during development, then `blood check`, `blood lint` and `bash tools/build.sh`. Run `bun test bench/cli.test.ts bench/packages.test.ts bench/web.test.ts` against the build. The package tests use an ephemeral loopback registry.
+In the bun-blood checkout, read [runtime coverage](https://github.com/jbouhier/bun-blood/blob/main/docs/runtime.md) and the Blood skill from anomalyco/blood. Run `(cd native && bun install --ignore-scripts --frozen-lockfile)` and `blood pkg fetch`. Use Blood 0.0.22. Run `blood test` during development, then `blood check`, `blood lint` and `bash tools/build.sh`. Run `bun test bench/cli.test.ts bench/packages.test.ts bench/web.test.ts bench/build.test.ts` against the build. The package tests use an ephemeral loopback registry.
