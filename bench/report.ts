@@ -92,7 +92,7 @@ Median milliseconds per build over 100 trials. Timings include startup and writi
 | --- | ---: | ---: | ---: |
 ${comparisonTable(bundles.results,2)}
 
-[Parser counts](docs/performance.md#shared-bundle-dependencies) · [Raw samples](site/public/bundles.json) · [Runner](bench/bundles.ts)
+[Parser counts](docs/performance.md#reusing-the-first-syntax-tree) · [Raw samples](site/public/bundles.json) · [Runner](bench/bundles.ts)
 
 ### Repeated module loads
 

@@ -6,7 +6,7 @@ import modules from '../../public/modules.json'
 import bundles from '../../public/bundles.json'
 const comparisons=[
   {source:bundles,id:'bundle',title:'Single-file builds',unit:'milliseconds per build',label:'Graph',
-    caseName:'graphs',precision:2,anchor:'shared-bundle-dependencies',link:'Parser counts',
+    caseName:'graphs',precision:2,anchor:'reusing-the-first-syntax-tree',link:'Parser counts',
     note:'Each build starts a fresh process and writes a new output file. The chain has 33 TypeScript files. The other graphs have 32 branches sharing one dependency. Every output ran on Bun. Both bbun versions produced identical bytes.'},
   {source:modules,id:'module',title:'Repeated imports',unit:'nanoseconds per request',label:'Module',
     caseName:'cached loads',precision:1,anchor:'repeated-module-loads',link:'Inside the cache',

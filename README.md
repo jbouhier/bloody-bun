@@ -86,28 +86,28 @@ Commit `package.json` and `bbun.lock`. bbun checks SHA-512 integrity before extr
 
 ## Benchmarks
 
-bbun 0.6.5 recorded lower median times than Bun 1.5.0 in **8 of 8 runtime tests** and **5 of 5 package tests** on an Apple M3 Pro. Each row covers 100 runs per CLI with alternating execution order.
+bbun 0.6.6 recorded lower median times than Bun 1.5.0 in **8 of 8 runtime tests** and **5 of 5 package tests** on an Apple M3 Pro. Each row covers 100 runs per CLI with alternating execution order.
 
-| Runtime | bbun 0.6.5 | Bun 1.5.0 | Time saved |
+| Runtime | bbun 0.6.6 | Bun 1.5.0 | Time saved |
 | --- | ---: | ---: | ---: |
-| Startup | **5.92 ms** | 7.53 ms | 21.4% |
-| HTML escaping | **7.59 ms** | 8.39 ms | 9.5% |
-| JSON round trip | **9.75 ms** | 10.48 ms | 6.9% |
-| Numeric sort | **10.81 ms** | 12.90 ms | 16.2% |
-| Regular expressions | **8.34 ms** | 9.46 ms | 11.8% |
-| Map lookups | **11.12 ms** | 11.98 ms | 7.2% |
-| ES modules | **7.09 ms** | 8.83 ms | 19.7% |
-| TypeScript | **6.94 ms** | 8.81 ms | 21.3% |
+| Startup | **5.95 ms** | 7.28 ms | 18.3% |
+| HTML escaping | **7.34 ms** | 8.05 ms | 8.9% |
+| JSON round trip | **9.43 ms** | 9.93 ms | 5.0% |
+| Numeric sort | **10.60 ms** | 12.37 ms | 14.4% |
+| Regular expressions | **8.08 ms** | 8.91 ms | 9.3% |
+| Map lookups | **10.84 ms** | 11.58 ms | 6.4% |
+| ES modules | **6.83 ms** | 8.35 ms | 18.2% |
+| TypeScript | **6.69 ms** | 8.37 ms | 20.1% |
 
 Each runtime sample starts a fresh process and checks stdout. Times include startup, execution and exit. bbun uses the system JavaScriptCore with JIT and its small VM profile. These short scripts measure CLI latency. Long-running applications may behave differently.
 
-| Package operation | bbun 0.6.5 | Bun 1.5.0 | Time saved |
+| Package operation | bbun 0.6.6 | Bun 1.5.0 | Time saved |
 | --- | ---: | ---: | ---: |
-| Install, empty cache | **6.21 ms** | 9.22 ms | 32.6% |
-| Restore from lock and cache | **4.45 ms** | 7.46 ms | 40.3% |
-| Add | **7.55 ms** | 9.20 ms | 17.9% |
-| Remove | **6.07 ms** | 7.47 ms | 18.8% |
-| Update | **5.79 ms** | 9.17 ms | 36.9% |
+| Install, empty cache | **5.89 ms** | 8.68 ms | 32.1% |
+| Restore from lock and cache | **4.25 ms** | 6.90 ms | 38.4% |
+| Add | **7.88 ms** | 8.75 ms | 10.0% |
+| Remove | **6.31 ms** | 6.91 ms | 8.6% |
+| Update | **5.48 ms** | 8.71 ms | 37.0% |
 
 Both CLIs used a local HTTP registry with one direct package and one transitive dependency. The harness verified versions or removal after each command. Public npm uses HTTPS and has different network costs. These runs used [default write settings](docs/runtime.md).
 
@@ -117,25 +117,25 @@ Both CLIs used a local HTTP registry with one direct package and one transitive 
 
 Median milliseconds per build over 100 trials. Timings include startup and writing a new output file. Each build bundles 33 or 34 TypeScript files. Every output ran on Bun and both bbun versions produced byte-identical bundles.
 
-| Graph | Bun 1.5.0 | bbun 0.6.4 | bbun 0.6.5 |
+| Graph | Bun 1.5.0 | bbun 0.6.5 | bbun 0.6.6 |
 | --- | ---: | ---: | ---: |
-| Linear chain | 10.31 | **5.74** | 5.75 |
-| Shared TypeScript | 9.25 | 10.53 | **6.34** |
-| Shared package | 9.34 | 10.85 | **6.33** |
-| Mixed aliases | 9.29 | 10.47 | **6.36** |
+| Linear chain | 9.44 | 5.39 | **4.79** |
+| Shared TypeScript | 8.61 | 6.09 | **5.05** |
+| Shared package | 9.52 | 6.59 | **5.47** |
+| Mixed aliases | 9.26 | 6.50 | **5.41** |
 
-[Parser counts](docs/performance.md#shared-bundle-dependencies) · [Raw samples](site/public/bundles.json) · [Runner](bench/bundles.ts)
+[Parser counts](docs/performance.md#reusing-the-first-syntax-tree) · [Raw samples](site/public/bundles.json) · [Runner](bench/bundles.ts)
 
 ### Repeated module loads
 
 Median nanoseconds per request over 100 trials. Each trial loads a module once, then times 128 requests from the same parent and checks object identity. Dynamic import includes awaiting the promise. These numbers exclude startup and the initial load.
 
-| Module | Bun 1.5.0 | bbun 0.6.4 | bbun 0.6.5 |
+| Module | Bun 1.5.0 | bbun 0.6.5 | bbun 0.6.6 |
 | --- | ---: | ---: | ---: |
-| CommonJS | 3735.7 | 343.8 | **335.9** |
-| JSON | 3824.5 | 343.8 | **335.9** |
-| TypeScript | 3778.8 | **351.6** | **351.6** |
-| Dynamic import | 1959.8 | **500.0** | **500.0** |
+| CommonJS | 3720.9 | 375.0 | **347.7** |
+| JSON | 3901.0 | 375.0 | **351.6** |
+| TypeScript | 3764.8 | 367.2 | **343.8** |
+| Dynamic import | 2018.6 | 539.1 | **523.4** |
 
 [Resolution cache](docs/performance.md#repeated-module-loads) · [Raw samples](site/public/modules.json) · [Runner](bench/modules.ts)
 
@@ -145,16 +145,16 @@ Median nanoseconds per call across 100 trials. Each input runs in a separate pro
 
 bbun led on **2 of 8 isolated inputs**. When all inputs shared a process it led on 3 in the [original order](site/public/escape.json) and 2 in [reverse order](site/public/escape-reverse.json). See the [five-case analysis and order effects](docs/html-profile.md).
 
-| Input | Bun 1.5.0 | bbun 0.6.4 | bbun 0.6.5 |
+| Input | Bun 1.5.0 | bbun 0.6.5 | bbun 0.6.6 |
 | --- | ---: | ---: | ---: |
-| short plain | **23.3** | 27.6 | 27.4 |
-| short markup | **58.3** | 202.8 | 201.8 |
-| Latin-1 plain | **2204.9** | 5937.5 | 5916.7 |
-| Latin-1 sparse | 30105.5 | **19625.0** | 19687.5 |
-| Latin-1 dense | **53333.3** | 74500.0 | 75300.0 |
-| UTF-16 plain | **4794.3** | 6041.7 | 5937.5 |
-| UTF-16 sparse | 34799.5 | 22718.8 | **22656.3** |
-| UTF-16 dense | **73620.8** | 75850.0 | 76750.0 |
+| short plain | **23.7** | 28.4 | 28.1 |
+| short markup | **58.6** | 200.2 | 200.3 |
+| Latin-1 plain | **2203.1** | 6083.3 | 6000.0 |
+| Latin-1 sparse | 28628.9 | **19687.5** | 19812.5 |
+| Latin-1 dense | **51122.9** | 75450.0 | 75500.0 |
+| UTF-16 plain | **4791.7** | 6187.5 | 6145.8 |
+| UTF-16 sparse | 34337.3 | 23312.5 | **23218.8** |
+| UTF-16 dense | **73575.0** | 75700.0 | 77000.0 |
 
 [Optimization notes](docs/performance.md) · [Isolated samples](site/public/escape-isolated.json) · [Runner](bench/escape.ts)
 

@@ -161,6 +161,16 @@ for mixed CommonJS and ESM projects can differ. The timed
 [runner](../bench/bundles.ts) also compares output bytes to the previous
 version and executes every generated file on Bun.
 
+Across [100 paired trials per graph](../site/public/bundles.json), median
+build time fell 11.3% on the chain, 17.0% on shared TypeScript and the
+shared package, and 16.7% on mixed aliases. The candidate was faster
+than 0.6.5 in 399 of 400 pairs. One shared TypeScript run was slower.
+All four medians were lower than Bun 1.5.0.
+
+The separate isolated HTML rerun still trails Bun on six inputs. Dense
+UTF-16 rose 1.7% versus 0.6.5. Sparse Latin-1 rose 0.6%, and short markup
+and dense Latin-1 rose less than 0.1%. These tests do not call the bundler.
+
 ## Next experiments
 
 1. **Resolution and bundling.** [Bun 1.4](https://bun.com/blog/bun-v1.4)
