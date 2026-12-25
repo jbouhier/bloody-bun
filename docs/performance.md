@@ -69,26 +69,48 @@ The [five-case profile](html-profile.md) separates adapter, scan and output
 costs. It includes isolated and reversed trials. Use the isolated data for
 per-input comparisons. The original sequence favored dense UTF-16.
 
+## Repeated module loads
+
+[Jarred Sumner's postMessage analysis](https://bun.com/blog/how-we-made-postMessage-string-500x-faster)
+motivated measuring redundant serialization at a different boundary.
+[Bun's loader](https://github.com/oven-sh/bun/blob/f4d77acea0cafb126149762d7b155707ac7d99ec/src/jsc/bindings/ModuleLoader.cpp#L842-L867)
+can reuse an isolated source provider in eligible graphs. In bbun 0.6.3,
+[the bootstrap](../src/main.blood) checked the module cache only after
+[Blood](../src/loader.blood) resolved, read, transformed and serialized the
+source and [JavaScriptCore](../src/jsc.c) parsed that JSON.
+
+0.6.4 remembers successful resolutions by parent, mode and request string.
+A hit reads the module record's current exports, including reassignment.
+The lookup falls through if a failed evaluation evicted that record.
+Bundled files already have a precomputed dependency graph and are unchanged.
+The cost is one retained mapping per distinct successful request. Restart the
+context after filesystem or package changes.
+
+The [independent probe](../bench/module-probe.json) recorded 128 native
+loader calls per fixture after priming on 0.6.3 and zero on 0.6.4. Across
+four fixtures this removed 65,920 UTF-16 code units of JSON traffic.
+[Timing samples](../site/public/modules.json) exclude the initial load and
+use uninstrumented binaries. See [the procedure](benchmarks.md#repeated-module-loads).
+
+The 0.6.4 rerun also covered unchanged HTML code. Isolated medians rose
+1.6% for short markup, 0.8% for dense Latin-1 and under 0.5% for each sparse
+case against the paired 0.6.3 build. The cache does not run during these
+calls. Repeat before attributing these differences to the cache.
+
 ## Next experiments
 
-1. **Repeated imports.** [Jarred Sumner's postMessage analysis](https://bun.com/blog/how-we-made-postMessage-string-500x-faster)
-   shows when immutable data can skip serialization and which string lifetimes
-   complicate sharing. In bbun trace repeated require calls through
-   [the bootstrap](../src/main.blood), [loader](../src/loader.blood) and JSC JSON
-   decoding. Count loader calls and bytes before caching successful resolutions.
-   Test cycles, failed evaluation, mode and parent path.
-2. **Resolution and bundling.** [Bun 1.4](https://bun.com/blog/bun-v1.4)
+1. **Resolution and bundling.** [Bun 1.4](https://bun.com/blog/bun-v1.4)
    covers negative filesystem lookups, cloning trees, allocation and GC.
    Count filesystem calls on a deep import graph. Scope misses to a build.
    [Sumner on barrel files](https://x.com/jarredsumner/status/2021778115312464248)
    and [the 1.3.10 notes](https://bun.com/blog/release-notes/bun-v1.3.10)
    describe skipping unused re-exports. Require side-effect metadata and check
    wildcard, namespace and local export cases first.
-3. **Packages.** Separate local executable lookup, metadata reads, extraction
+2. **Packages.** Separate local executable lookup, metadata reads, extraction
    and linking. [Sumner's bunx comparison](https://x.com/jarredsumner/status/1606163655527059458)
    linked from [bunx docs](https://bun.com/docs/pm/bunx) is useful for installed
    executables. Measure cold downloads separately from local cache hits.
-4. **VM work.** [Bun on async/await](https://x.com/bunjavascript/status/2011901977631064495)
+3. **VM work.** [Bun on async/await](https://x.com/bunjavascript/status/2011901977631064495)
    and [Array.from](https://x.com/bunjavascript/status/2011898707537772593)
    appear in [1.3.7](https://bun.com/blog/bun-v1.3.7). Array-like objects differ
    from Set and Map iterators. [Bun 1.5](https://bun.com/blog/bun-v1.5)

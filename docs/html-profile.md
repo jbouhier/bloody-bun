@@ -112,9 +112,9 @@ output size.
 * Short markup is still the largest relative gap. Bun's own median changes
   from 28.9 ns in the original sequence to 57.5 ns alone. Longer warmup alone does not reproduce this change.
 
-[Isolated samples](../site/public/escape-isolated.json) ·
-[Original order](../site/public/escape.json) ·
-[Reverse order](../site/public/escape-reverse.json) ·
+[Isolated samples](https://github.com/jbouhier/bun-blood/blob/afdbd09/site/public/escape-isolated.json) ·
+[Original order](https://github.com/jbouhier/bun-blood/blob/afdbd09/site/public/escape.json) ·
+[Reverse order](https://github.com/jbouhier/bun-blood/blob/afdbd09/site/public/escape-reverse.json) ·
 [Runner](../bench/escape.ts)
 
 ### Does short markup just need more warmup?

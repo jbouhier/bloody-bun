@@ -38,6 +38,15 @@ for(const width of [1300,375]){
    }
    assert.equal(await page.locator('#'+id+' aside mark').innerText(),wins+' of '+data.results.length)
  }
+ const modules=await (await page.request.get('http://127.0.0.1:4321/modules.json')).json()
+ const cached=page.locator('#module-bench tbody tr')
+ assert.equal(await cached.count(),modules.results.length)
+ for(const [i,row] of modules.results.entries()){
+   assert.deepEqual(await cached.nth(i).locator('td').allTextContents(),row.samples.map(a=>{
+     a.sort((x,y)=>x-y)
+     return ((a[49]+a[50])/2).toFixed(1)
+   }))
+ }
  const out=page.locator('output').first()
  const initial=await out.textContent()
  for(const [order,suffix] of [[1,''],[2,'-reverse'],[0,'-isolated']]){

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import html from "../site/public/escape-isolated.json";
 import standard from "../site/public/escape.json";
 import reverse from "../site/public/escape-reverse.json";
+import modules from "../site/public/modules.json";
 import runtime from "../site/public/results.json";
 import packages from "../site/public/packages.json";
 
@@ -51,12 +52,17 @@ const counts=[html,standard,reverse].map(source=>{
     return candidate<bun;
   }).length;
 });
-const warm=html.results.map(row=>{
-  assert.equal(row.samples.length,3);
-  const values=row.samples.map(median);
-  const cells=values.map(n=>n===Math.min(...values)?`**${n.toFixed(1)}**`:n.toFixed(1));
-  return `| ${row.name} | ${cells.join(" | ")} |`;
-});
+assert.deepEqual(modules.versions,html.versions);
+assert.equal(modules.cpu,runtime.cpu);
+assert.equal(modules.runs,100);
+function warmTable(rows:{name:string,samples:number[][]}[]){
+  return rows.map(row=>{
+    assert.equal(row.samples.length,3);
+    const values=row.samples.map(median);
+    const cells=values.map(n=>n===Math.min(...values)?`**${n.toFixed(1)}**`:n.toFixed(1));
+    return `| ${row.name} | ${cells.join(" | ")} |`;
+  }).join("\n");
+}
 const file="README.md",current=await Bun.file(file).text();
 const start=current.indexOf("## Benchmarks\n");
 const end=current.indexOf("## Inside the runtime",start);
@@ -75,6 +81,16 @@ Both CLIs used a local HTTP registry with one direct package and one transitive 
 
 [Package data](site/public/packages.json) · [Package runner](bench/packages.ts) · [Runtime data](site/public/results.json) · [Runtime runner](bench/run.ts) · [Methodology](docs/benchmarks.md)
 
+### Repeated module loads
+
+Median nanoseconds per request over 100 trials. Each trial loads a module once, then times ${modules.iterations} requests from the same parent and checks object identity. Dynamic import includes awaiting the promise. These numbers exclude startup and the initial load.
+
+| Module | Bun ${bun} | bbun ${modules.versions[1]} | bbun ${bbun} |
+| --- | ---: | ---: | ---: |
+${warmTable(modules.results)}
+
+[Resolution cache](docs/performance.md#repeated-module-loads) · [Raw samples](site/public/modules.json) · [Runner](bench/modules.ts)
+
 ### Warm HTML escaping
 
 Median nanoseconds per call across 100 trials. Each input runs in a separate process with one warm batch before timing. Lower is faster. Startup is excluded.
@@ -83,7 +99,7 @@ bbun led on **${counts[0]} of ${html.results.length} isolated inputs**. When all
 
 | Input | Bun ${bun} | bbun ${html.versions[1]} | bbun ${bbun} |
 | --- | ---: | ---: | ---: |
-${warm.join("\n")}
+${warmTable(html.results)}
 
 [Optimization notes](docs/performance.md) · [Isolated samples](site/public/escape-isolated.json) · [Runner](bench/escape.ts)
 

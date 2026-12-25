@@ -2,6 +2,11 @@
 import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
 import data from '../../public/results.json'
+import modules from '../../public/modules.json'
+const moduleRows=modules.results.map(row=>({...row,times:row.samples.map(samples=>{
+  const a=samples.toSorted((x,y)=>x-y)
+  return (a[49]+a[50])/2
+})}))
 import html from '../../public/escape.json'
 import isolated from '../../public/escape-isolated.json'
 import reversed from '../../public/escape-reverse.json'
@@ -126,7 +131,18 @@ const maxima=groups.map(rows=>Math.max(...rows.flatMap(r=>r.values.map(v=>v[0]))
 {g?<p class="note">Both CLIs use the same two packages, fresh project directories and a local HTTP registry. Setup runs outside the timer. Each run checks package versions or removal. Public npm uses HTTPS. Its network and TLS costs are excluded.</p>:<p class="note">Each run starts a new process. bbun uses the system JavaScriptCore with JIT and its small VM profile. ESM and TypeScript load files. Six scripts use <code>-e</code>. Times include startup, execution and exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every time. Expand any row to inspect all 100 pairs and the source.</p>}
 <footer><a href={repo+'/blob/main/bench/'+(g?'packages':'run')+'.ts'}>Runner ↗</a><time>{(g?packages:data).date.slice(0,10)}</time></footer></div>
 </section>)}
-<section class="compare" id="escape-bench">
+<section class="compare warm" id="module-bench">
+<aside><h2>Repeated imports</h2>
+<p>Median nanoseconds per request across {modules.runs} trials. Lower is faster.</p>
+<a href={repo+'/blob/main/docs/performance.md#repeated-module-loads'}>Inside the cache ↗</a></aside>
+<div class="results">
+<p>bbun beat Bun on <mark>{moduleRows.filter(r=>r.times[2]<r.times[0]).length} of {moduleRows.length}</mark> cached loads.</p>
+<table><thead><tr><th>Module</th>{modules.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
+<tbody>{moduleRows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map(t=><td class:list={{fast:t===Math.min(...row.times)}}>{t.toFixed(1)}</td>)}</tr>)}</tbody></table>
+<p class="note">Each process loads one module before timing {modules.iterations} requests from the same file. We check that every request returns the same object. Dynamic import includes awaiting the promise. Startup and the initial load are excluded.</p>
+<footer><a href="/modules.json" download>raw data ↓</a><a href={repo+'/blob/main/bench/modules.ts'}>Runner ↗</a></footer>
+</div></section>
+<section class="compare warm" id="escape-bench">
 <aside><h2>Warm HTML calls</h2>
 <p>Median nanoseconds per call across {html.runs} trials. Lower is faster.</p>
 <p>Change the order to see how earlier calls affect the result.</p>
@@ -351,10 +367,10 @@ h1 mark{font-weight:400;line-height:1.07;padding:0 .09em .04em;transform:rotate(
 @media(max-width:580px){.choices{font-size:.83em;gap:1em}.guide{padding-bottom:4em}}
 .orders{display:flex;gap:1.4em;font-size:clamp(11px,1.1vw,15px)}
 .orders button[aria-pressed=true]{border-bottom:2px solid var(--red);color:white}
-#escape-bench table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:clamp(11px,1.25vw,16px)}
-#escape-bench :is(th,td){padding:1em .25em;text-align:right;font-weight:400;border-bottom:1px solid #ffffff24}
-#escape-bench th:first-child{text-align:left}
-#escape-bench tr:hover{background:#ff334411}
-#escape-bench .fast{color:var(--red)}
+.warm table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:clamp(11px,1.25vw,16px)}
+.warm :is(th,td){padding:1em .25em;text-align:right;font-weight:400;border-bottom:1px solid #ffffff24}
+.warm th:first-child{text-align:left}
+.warm tr:hover{background:#ff334411}
+.warm .fast{color:var(--red)}
 </style>
 </body></html>

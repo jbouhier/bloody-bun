@@ -8,7 +8,8 @@ blood pkg fetch
 bash tools/build.sh
 bun bench/run.ts
 bun bench/packages.ts
-bun bench/escape.ts /path/to/v0.6.2/bbun
+bun bench/escape.ts /path/to/v0.6.3/bbun
+bun bench/modules.ts /path/to/v0.6.3/bbun
 bun bench/report.ts
 cd site
 bun install --frozen-lockfile
@@ -50,9 +51,28 @@ Both CLIs use their default write settings. bbun buffers the lockfile and owners
 
 Run `bun run media` inside site before rebuilding to update the trailer and cards. This requires FFmpeg with libx264 and Brave on macOS. Set CHROME_PATH for another Chromium executable. With the preview running at http://127.0.0.1:4321, run `node verify.mjs` inside site to check both viewport sizes, chart controls, script disclosure and playback.
 
+## Repeated module loads
+
+Build v0.6.3 in a separate checkout using the same Blood version and build
+settings. Run `bun bench/modules.ts /path/to/v0.6.3/bbun`. Each case runs in
+its own process. Bun, the previous bbun and the candidate rotate through all
+six orders. Discard five rounds and keep 100 matched trials. Resolve and
+check the module's value once, then time 128 requests for the same specifier
+from the same parent. Include the identity comparison, loop and promise
+await for dynamic import. Divide elapsed nanoseconds by 128 before computing
+the median. The [fixtures](../bench/module-fixtures.ts) cover JS with a nested
+JSON dependency, JSON alone, TypeScript and dynamic ESM. These results do
+not predict cold imports or high-cardinality graphs.
+
+The independent [probe](../bench/module-probe.ts) builds temporary instrumented
+copies. Run `bun bench/module-probe.ts` at 679e869 with v0.6.3 available locally.
+It swaps only the bootstrap source and measures the loader's JSON length in
+UTF-16 code units. Absolute paths can change these lengths. No probe is present
+in the timed builds.
+
 ## Warm HTML calls
 
-Build bbun in the current checkout and a separate checkout of 861779c (v0.6.2)
+Build bbun in the current checkout and a separate checkout of afdbd09 (v0.6.3)
 with the same Blood compiler and build settings. From the current checkout run
 `bun bench/escape.ts /path/to/old/checkout/bbun` followed by `bun bench/report.ts`.
 See [optimization notes](performance.md).
