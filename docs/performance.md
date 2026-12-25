@@ -212,3 +212,9 @@ The [call-site control](html-profile.md#short-markup-call-sites) compares
 the Bun namespace, a plain wrapper and a detached function. Use the same
 receiver for both engines. A detached call roughly halved Bun's median
 and barely changed bbun's on this fixture.
+
+## Long plain strings in 0.6.9
+
+The [64-unit filter](html-profile.md#long-plain-scans-in-069) reduces
+unsigned distances before comparing. It makes one decision per four
+vectors. Earlier experiments widened the scan without this reduction.

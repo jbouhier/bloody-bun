@@ -196,8 +196,8 @@ The writer skips a second scan. For 16 to 32 units it copies the clean
 prefix and starts escaping at the first matching block.
 
 Median ns per call across 100 paired trials. Wins count pairs faster than
-0.6.7. See the [isolated suite](../site/public/escape-isolated.json) and
-[boundary suite](../site/public/escape-boundary.json).
+0.6.7. See the [isolated suite](https://github.com/jbouhier/bun-blood/blob/9331b27/site/public/escape-isolated.json) and
+[boundary suite](https://github.com/jbouhier/bun-blood/blob/9331b27/site/public/escape-boundary.json).
 
 | Input | Bun | 0.6.7 | 0.6.8 | Wins |
 |---|---:|---:|---:|---:|
@@ -315,3 +315,43 @@ The bbun release stayed within 195.0 to 197.7 ns across all ten callers.
 The candidate passed 63 tests including the new descriptor check. Nine
 medians rose by 0.1 to 2.3 ns, so the patch stays experimental. The two
 changes need separate trials before attributing the slowdown to either.
+
+## Long plain scans in 0.6.9
+
+[Bun's UTF-16 scanner](https://github.com/oven-sh/bun/blob/f4d77acea0cafb126149762d7b155707ac7d99ec/src/jsc/bindings/highway_strings.cpp#L792-L832)
+compares each vector with all five entities and locates the first matching
+lane. bbun only needs the first matching 16-unit block. The writer handles
+the clean prefix inside that block.
+
+In 0.6.8 the fast filter checked the interval 34 through 62 every 16 units.
+The Apple Silicon binary packed the mask and transferred it to a scalar
+register for each decision. In 0.6.9 Blood subtracts 34 modulo 65,536
+and takes pairwise unsigned minima across four vectors. Only the original
+interval maps to 0 through 28. If any minimum falls in that range the
+exact scanner starts at the beginning of the group. This preserves the
+first match and handles digits, punctuation and partial groups.
+
+On the M3 Pro, `otool -tvV bbun` shows six `umin.8h` instructions combining
+eight 128-bit registers before one mask check for 64 units. A 128-unit
+prototype slowed both sparse fixtures and dense Latin-1. We dropped it.
+
+[100 isolated pairs](../site/public/escape-isolated.json) per input on the
+M3 Pro, in ns per call. Wins count pairs faster than 0.6.8.
+
+| Input | Bun 1.5 | 0.6.8 | 0.6.9 | Wins |
+|---|---:|---:|---:|---:|
+| Latin-1 plain | 2203.1 | 5500.0 | 4958.3 | 90 |
+| UTF-16 plain | 4793.4 | 5750.0 | 5166.7 | 87 |
+| Latin-1 sparse | 29265.6 | 19750.0 | 20125.0 | 36 |
+| UTF-16 sparse | 34132.8 | 22812.5 | 23031.3 | 49 |
+| UTF-16 dense | 73856.3 | 75400.0 | 76000.0 | 45 |
+
+Plain Latin-1 took 9.8% less time and plain UTF-16 took 10.1% less.
+Bun still led both isolated cases. In the reversed sequence Latin-1
+plain was flat between bbun versions. Sparse Latin-1 regressed 1.9%,
+sparse UTF-16 rose 1.0% and dense UTF-16 rose 0.8%. Both sparse inputs
+still beat Bun. An experiment restoring the 16-unit filter after the
+first match failed to recover the sparse Latin-1 loss.
+
+The next scan test should move the first digit or punctuation across
+each group. Both plain fixtures avoid the filter's false positives.

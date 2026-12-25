@@ -155,7 +155,7 @@ const maxima=groups.map(rows=>Math.max(...rows.flatMap(r=>r.values.map(v=>v[0]))
 <aside><h2>Warm HTML calls</h2>
 <p>Median nanoseconds per call across {html.runs} trials. Lower is faster.</p>
 <p>Change the order to see how earlier calls affect the result.</p>
-<a href={repo+'/blob/main/docs/html-profile.md'}>Five losses explained ↗</a></aside>
+<a href={repo+'/blob/main/docs/html-profile.md'}>HTML performance analysis ↗</a></aside>
 <div class="results">
 <div role="group" aria-label="HTML benchmark suite" class="orders">{profiles.map((p,i)=><button data-order={i} aria-pressed={i===0}>{p.label}</button>)}</div>
 {profiles.map((p,i)=><div data-profile={i} hidden={i!==0}>
