@@ -111,14 +111,46 @@ fn Vm.deref(vm: Vm, v: Value) -> Value {
     v.clone()
 }
 
-fn Vm.bind_pattern(mut vm: Vm, tree: Vec<Node>, id: u64, value: Value) needs { Runtime } fails { Fault } {
-    let scope = vm.scope
-    if tree[id].op == "pattern" {
-        for kid in tree[id].kids {
-            let item = vm.read_property(tree,value,tree[tree[kid].kids[0]].text)?
-            vm.frames[scope].vars.insert(tree[kid].text.clone(),move item)
+fn Vm.bind_pattern(mut vm: Vm, tree: Vec<Node>, id: u64, value: Value, scope: u64, constant: bool) needs { Runtime } fails { Fault } {
+    if tree[id].op == "default" {
+        let v = if value is .Undefined { vm.eval(tree,tree[id].kids[1])? } else { value.clone() }
+        vm.bind_pattern(tree,tree[id].kids[0],v,scope,constant)?
+        return
+    }
+    if tree[id].op != "pattern" {
+        let name = tree[id].text.clone()
+        if constant { vm.frames[scope].constants.push(name.clone()) }
+        vm.frames[scope].vars.insert(move name,value.clone())
+        return
+    }
+    if value is .Null | .Undefined { fail Fault { kind:"TypeError", message:"Cannot destructure null or undefined" } }
+    let array = tree[id].text == "]"
+    let items = if array { vm.iterable(value)? } else { [] }
+    let used: Vec<str> = []
+    for j in 0..tree[id].kids.len() {
+        let kid = tree[id].kids[j]
+        if tree[kid].op == "skip" { continue }
+        if tree[kid].op == "rest" {
+            let rest = if array {
+                vm.alloc(Object {kind:"array", items:items.slice(std.num.min(j,items.len()),items.len())})
+            } else {
+                let obj = vm.alloc(Object {kind:"object"})
+                let keys = vm.own_keys(value)?
+                for key in keys {
+                    if used.contains(key) { continue }
+                    let v = vm.read_property(tree,value,key)?
+                    vm.put(obj,key,v)?
+                }
+                obj
+            }
+            vm.bind_pattern(tree,kid,rest,scope,constant)?
+            break
         }
-    } else { vm.frames[scope].vars.insert(tree[id].text.clone(),value.clone()) }
+        let key = tree[kid].text.clone()
+        let v = if array { arg_at(items,j) } else { vm.read_property(tree,value,key)? }
+        used.push(move key)
+        vm.bind_pattern(tree,tree[kid].kids[0],v,scope,constant)?
+    }
 }
 
 // Cache the record before evaluation so circular imports see partial exports.
@@ -186,11 +218,13 @@ fn Vm.module_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs {
     let exports = vm.frames[vm.find("exports")?].vars.get_cloned("exports") ?? Value.Undefined
     if node.op == "export" {
         let child = node.kids[0]
-        let result = vm.eval(tree,child)?
         let op = tree[child].op.clone()
-        if op == "let" || op == "var" || op == "const" {
+        let result = if op=="declaration" {Value.Undefined} else {vm.eval(tree,child)?}
+        if op == "declaration" || op == "let" || op == "var" || op == "const" {
             vm.frames[scope].captured = true
-            vm.put(exports,node.text,.Link { frame: scope, key:tree[child].text.clone() })?
+            let binding = if op=="var" {vm.find(tree[child].text)?} else {scope}
+            vm.frames[binding].captured = true
+            vm.put(exports,node.text,.Link { frame: binding, key:tree[child].text.clone() })?
         } else { vm.put(exports,node.text,result)? }
         return .Undefined
     }

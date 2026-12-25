@@ -108,3 +108,31 @@ test "package exports select import, require and exact subpaths" {
     assert entry(manifest,"./sub",true) == "./child.js"
     assert entry(manifest,"./private",true) == ""
 }
+
+test "language control transfers and lexical scope" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("let a=[];for(let i=0;i<3;i++){a.push(()=>i)}a.map(f=>f()).join()")? == "0,1,2"
+        assert result_of("function f(){try{return 0}finally{return 42}}f()")? == "42"
+        assert result_of("let x;try{throw 21}catch(e){x=e}finally{x*=2}x")? == "42"
+        assert result_of("let i=0;null?.[i++].x;i")? == "0"
+        assert result_of("const [x,,...rest]=[1,2,3,4];x+rest.length")? == "3"
+    }
+}
+
+test "invalid control transfers and operator combinations fail during parsing" {
+    for source in ["if(false)break", "function f(){continue}", "throw;", "1??2&&3", "-2**3", "let x=1__2"] {
+        let p = new_parser(source) catch { Fault { .. } => { continue } }
+        let _ = p.block("") catch { Fault { .. } => { continue } }
+        assert false
+    }
+}
+
+test "prototypes, key identity, sparse arrays and conversions" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("class A{f(){return 21}}class B extends A{f(){return super.f()*2}}new B().f()")? == "42"
+        assert result_of("const a={};const b={};new Map([[a,1],[b,42]]).get(b)")? == "42"
+        assert result_of("Object.keys([,undefined,,3]).join()")? == "1,3"
+        assert result_of("(-1>>>0)===4294967295")? == "true"
+        assert result_of("Number('0x2a')")? == "42"
+    }
+}

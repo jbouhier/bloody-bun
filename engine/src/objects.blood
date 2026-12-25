@@ -1,0 +1,48 @@
+namespace engine
+
+fn Vm.property_owner(vm: Vm, start: u64, key: str) -> u64 {
+    let i = start
+    loop {
+        if vm.heap[i].fields.contains(key) || vm.heap[i].getters.contains(key) { return i }
+        let .Ref(parent) = vm.heap[i].prototype else { return start }
+        i = parent
+    }
+}
+
+fn Vm.this_value(vm: Vm) -> Value fails { Fault } {
+    let scope = vm.find("this")?
+    vm.frames[scope].vars.get_cloned("this") ?? .Undefined
+}
+
+// Methods and constructor links are own properties, but aren't enumerable.
+fn Vm.hidden(mut vm: Vm, obj: Value, key: str, v: Value) fails { Fault } {
+    let .Ref(i) = obj else { fail Fault {message:"Expected object"} }
+    vm.heap[i].fields.insert(key.clone(),v.clone())
+}
+
+fn Vm.make_class(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs { Runtime } fails { Fault } {
+    let base = vm.eval(tree,node.kids[0])?
+    let ctor = vm.eval(tree,node.kids[1])?
+    let .Ref(i) = ctor else { fail Fault {message:"Invalid class"} }
+    let proto = vm.get(ctor,"prototype")?
+    let .Ref(j) = proto else { fail Fault {message:"Invalid prototype"} }
+    vm.heap[i].is_class = true
+    vm.heap[i].home = proto.clone()
+    if tree[node.kids[0]].op != "empty" {
+        if !(base is .Ref(k) && vm.heap[k].kind=="fn") { fail Fault {kind:"TypeError",message:"Invalid base class"} }
+        let parent = vm.get(base,"prototype")?
+        vm.heap[j].prototype = move parent
+        vm.heap[i].prototype = base.clone()
+    }
+    for k in 2..node.kids.len() {
+        let member = node.kids[k]
+        let method = vm.eval(tree,tree[member].kids[0])?
+        let .Ref(index) = method else { fail Fault {message:"Invalid method"} }
+        let target = if tree[member].op == "static" { Value.Ref(i) } else { Value.Ref(j) }
+        vm.heap[index].home = target.clone()
+        if tree[member].op == "getter" {
+            vm.heap[j].getters.insert(tree[member].text.clone(),method.clone())
+        } else { vm.hidden(target,tree[member].text,method)? }
+    }
+    ctor
+}

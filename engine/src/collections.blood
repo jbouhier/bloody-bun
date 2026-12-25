@@ -1,0 +1,72 @@
+namespace engine
+
+// Store alternating keys and values in insertion order. Set uses the same
+// representation with identical keys and values. Property names stay separate.
+fn Vm.collection_index(vm: Vm, i: u64, key: Value) -> u64 fails { Fault } {
+    let j = 0u64
+    while j < vm.heap[i].items.len() {
+        let candidate = vm.heap[i].items[j].clone()
+        if candidate is .Num(n) && n.is_nan() && key is .Num(m) && m.is_nan() { return j }
+        if truth(vm.binary("===",candidate,key)?) { return j }
+        j += 2
+    }
+    j
+}
+
+fn Vm.collection_put(mut vm: Vm, i: u64, key: Value, value: Value) fails { Fault } {
+    let j = vm.collection_index(i,key)?
+    if j == vm.heap[i].items.len() {
+        vm.heap[i].items.push(if key==Value.Num(0.0) {Value.Num(0.0)} else {key.clone()})
+        vm.heap[i].items.push(value.clone())
+    } else { vm.heap[i].items[j+1] = value.clone() }
+}
+
+fn Vm.collection_items(mut vm: Vm, i: u64, mode: str) -> Vec<Value> {
+    let out: Vec<Value> = []
+    let j = 0u64
+    while j < vm.heap[i].items.len() {
+        if mode == "entries" {
+            let pair = vm.heap[i].items.slice(j,j+2)
+            out.push(vm.alloc(Object {kind:"array",items:move pair}))
+        } else if mode == "keys" { out.push(vm.heap[i].items[j].clone()) }
+        else { out.push(vm.heap[i].items[j+1].clone()) }
+        j += 2
+    }
+    move out
+}
+
+fn Vm.collection_call(mut vm: Vm, tree: Vec<Node>, i: u64, method: str, args: Vec<Value>) -> Value needs { Runtime } fails { Fault } {
+    let map = vm.heap[i].kind=="map"
+    let key = arg_at(args,0)
+    if method=="set" && map || method=="add" && !map {
+        let v = if map { arg_at(args,1) } else { key.clone() }
+        vm.collection_put(i,key,v)?
+        return .Ref(i)
+    }
+    if method=="clear" { vm.heap[i].items=[];return .Undefined }
+    if method=="keys" || method=="values" || method=="entries" {
+        let items = vm.collection_items(i,method)
+        return vm.alloc(Object {kind:"array",items:move items})
+    }
+    if method=="forEach" {
+        let items = vm.heap[i].items.clone()
+        let j = 0u64
+        while j < items.len() {
+            let _ = vm.invoke_with(tree,key,[items[j+1].clone(),items[j].clone(),.Ref(i)],arg_at(args,1))?
+            j += 2
+        }
+        return .Undefined
+    }
+    let j = vm.collection_index(i,key)?
+    let len = vm.heap[i].items.len()
+    if method=="has" { return .Bool(j<len) }
+    if method=="get" && map { return vm.heap[i].items.get_cloned(j+1) ?? .Undefined }
+    if method=="delete" {
+        if j==len { return .Bool(false) }
+        let items = vm.heap[i].items.slice(0,j)
+        for k in j+2..len { items.push(vm.heap[i].items[k].clone()) }
+        vm.heap[i].items=move items
+        return .Bool(true)
+    }
+    fail Fault {kind:"TypeError",message:"Unknown collection method $method"}
+}

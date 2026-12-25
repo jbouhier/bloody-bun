@@ -1,0 +1,146 @@
+namespace engine
+
+fn Vm.consume_loop_control(mut vm: Vm) -> bool {
+    let stop = vm.flow == "break"
+    vm.flow = ""
+    stop
+}
+
+fn Vm.switch_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs { Runtime } fails { Fault } {
+    let value = vm.eval(tree,node.kids[0])?
+    let parent = vm.scope
+    vm.scope = vm.frames.len()
+    vm.frames.push(Frame { parent, block: true })
+    let start = node.kids.len()
+    let i = 1u64
+    while i < node.kids.len() {
+        let label = node.kids[i]
+        if tree[label].op == "default" { start = i }
+        else {
+            let candidate = vm.eval(tree,label)?
+            if truth(vm.binary("===",value,candidate)?) { start = i; break }
+        }
+        i += 2
+    }
+    let result = Value.Undefined
+    while start < node.kids.len() {
+        result = vm.eval(tree,node.kids[start+1])?
+        if !vm.flow.is_empty() { break }
+        start += 2
+    }
+    if vm.flow == "break" { vm.flow = "" }
+    vm.leave(parent)
+    result
+}
+
+fn Vm.each_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs { Runtime } fails { Fault } {
+    let source = vm.eval(tree,node.kids[0])?
+    let items: Vec<Value> = []
+    if node.op == "in" {
+        if source is .Null | .Undefined { return .Undefined }
+        let keys = vm.own_keys(source)?
+        for key in keys { items.push(.Text(key.clone())) }
+    } else { items = vm.iterable(source)? }
+    let saved = vm.scope
+    let pattern = node.kids[2]
+    for item in items {
+        let scope = saved
+        if node.text == "var" {
+            while vm.frames[scope].block { scope = vm.frames[scope].parent }
+        } else {
+            scope = vm.frames.len()
+            vm.scope = scope
+            vm.frames.push(Frame { parent: saved, block: true })
+        }
+        vm.bind_pattern(tree,pattern,item,scope,node.text=="const")?
+        let result = vm.eval(tree,node.kids[1])?
+        if node.text != "var" { vm.leave(saved) }
+        if vm.flow == "return" { return result }
+        if vm.consume_loop_control() { break }
+    }
+    .Undefined
+}
+
+fn Vm.try_body(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs { Runtime } fails { Fault } {
+    vm.eval(tree,node.kids[0]) catch {
+        e => {
+            if tree[node.kids[1]].op == "empty" { fail e }
+            let parent = vm.scope
+            let frame = Frame { parent, block: true }
+            if !node.text.is_empty() {
+                let value = if e.thrown is .Some(v) { v.clone() } else {
+                    let error = vm.alloc(Object {kind:"error"})
+                    vm.put(error,"message",.Text(e.message.clone()))?
+                    vm.put(error,"name",.Text(e.kind.clone()))?
+                    if e.kind=="TypeError" {vm.put(error,"code",.Text("ERR_INVALID_ARG_TYPE"))?}
+                    error
+                }
+                frame.vars.insert(node.text.clone(),move value)
+            }
+            vm.scope = vm.frames.len()
+            vm.frames.push(move frame)
+            let result = vm.eval(tree,node.kids[1]) catch {
+                err => { vm.leave(parent); fail err }
+            }
+            vm.leave(parent)
+            result
+        }
+    }
+}
+
+// Run cleanup with no pending control transfer. An abrupt completion in
+// finally supersedes a pending return, loop jump or exception.
+fn Vm.try_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs { Runtime } fails { Fault } {
+    let result = vm.try_body(tree,node) catch {
+        e => {
+            let cleanup = vm.eval(tree,node.kids[2])?
+            if !vm.flow.is_empty() { return cleanup }
+            fail e
+        }
+    }
+    let pending = vm.flow.clone()
+    vm.flow = ""
+    let cleanup = vm.eval(tree,node.kids[2])?
+    if !vm.flow.is_empty() { return cleanup }
+    vm.flow = move pending
+    result
+}
+
+// Collect var names once on entry to a function or module. Nested functions
+// own their declarations, even when called from the current block.
+fn Vm.hoist_vars(mut vm: Vm, tree: Vec<Node>, id: u64, scope: u64) {
+    let op = tree[id].op.clone()
+    match op {
+        "var" => vm.reserve_binding(tree,tree[id].kids[1],scope,false)
+        "in" | "of" => {
+            if tree[id].text=="var" { vm.reserve_binding(tree,tree[id].kids[2],scope,false) }
+            vm.hoist_vars(tree,tree[id].kids[1],scope)
+        }
+        "block" | "seq" | "export" | "if" | "try" | "while" | "do" | "for" | "switch" => {
+            for kid in tree[id].kids { vm.hoist_vars(tree,kid,scope) }
+        }
+        _ => {}
+    }
+}
+
+fn Vm.reserve_binding(mut vm: Vm, tree: Vec<Node>, id: u64, scope: u64, lexical: bool) {
+    match tree[id].op {
+        "pattern" => { for kid in tree[id].kids { vm.reserve_binding(tree,kid,scope,lexical) } }
+        "default" | "binding" => vm.reserve_binding(tree,tree[id].kids[0],scope,lexical)
+        "id" | "rest" => {
+            let name = tree[id].text.clone()
+            if !vm.frames[scope].vars.contains(name) {
+                vm.frames[scope].vars.insert(move name,if lexical { Value.Uninitialized } else { Value.Undefined })
+            }
+        }
+        _ => {}
+    }
+}
+
+fn Vm.reserve_lexical(mut vm: Vm, tree: Vec<Node>, id: u64, scope: u64) {
+    match tree[id].op {
+        "let" | "const" => vm.reserve_binding(tree,tree[id].kids[1],scope,true)
+        "seq" | "export" => { for kid in tree[id].kids { vm.reserve_lexical(tree,kid,scope) } }
+        _ => {}
+    }
+}

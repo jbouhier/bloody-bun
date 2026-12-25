@@ -4,6 +4,20 @@ The [Blood interpreter](../engine/README.md) runs on Windows x64, Linux x64 and 
 
 See the [CLI](cli.md) for running files, bundling and tests. Use the [package manager](packages.md) to install dependencies.
 
+## ECMAScript
+
+The source build matches Bun on 22 examples. The [language suite](../tests/ecmascript.test.ts) compares each script’s output with Bun, then runs one bundle containing all 22 examples in both runtimes. It also checks that 12 invalid snippets fail before the first statement runs.
+
+| Area | Examples checked |
+| --- | --- |
+| Scope and control flow | Function hoisting, access before initialization, loop closures, switch fallthrough and returns through `finally` |
+| Objects and functions | Constructor prototypes, class inheritance, getters, bound receivers and rethrown errors |
+| Expressions | Destructuring, nested templates, optional chains that skip arguments and logical assignments that evaluate a key once |
+| Arrays and collections | Holes in `map` and `slice`, object identity and insertion order in Map and Set |
+| Strings and numbers | UTF-16 indexing, code point iteration, numeric separators and bitwise conversions |
+
+After building, run `bun test tests/ecmascript.test.ts`. These examples cover a subset of ECMAScript. Full Test262 conformance remains unverified.
+
 ## Runtime APIs
 
 | Feature | Supported behavior |
@@ -38,7 +52,9 @@ The [HTTP implementation](../engine/src/web.blood) serves IPv4 loopback connecti
 
 ## Boundaries
 
-The interpreter supports a subset of ECMAScript. It retains objects until process exit and limits call depth. Promise scheduling and exception handling differ from a browser or Node.js. Timers can wait behind synchronous work. Streaming, WebSockets and TLS listeners are unsupported.
+Known gaps include generators, private fields, full property descriptors, dynamic evaluation, Unicode identifiers and strict mode. BigInt literals can lose precision because the interpreter uses floating-point numbers. Map and Set iteration takes a snapshot. User-defined iterators, regular expressions, symbols, promises and standard built-ins have partial implementations. Coercion and exception behavior can differ from other runtimes.
+
+The interpreter retains objects until process exit and limits call depth. Timers can wait behind synchronous work. Streaming, WebSockets and TLS listeners are unsupported.
 
 TypeScript annotations are erased without type checking. Use explicit type-only imports. JSX requires a React binding. Source maps, tsconfig path mappings and full TypeScript syntax remain open.
 

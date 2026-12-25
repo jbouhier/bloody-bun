@@ -1,6 +1,6 @@
 namespace engine
 
-struct Fault { message: str, kind: str = "Error" }
+struct Fault { message: str, kind: str = "Error", thrown: Option<Value> = .None }
 
 priv fn digit(c: u8) -> bool { c >= 48 && c <= 57 }
 priv fn letter(c: u8) -> bool {
@@ -14,14 +14,16 @@ fn lex(s: str) -> Vec<Token> fails { Fault } {
     let tokens: Vec<Token> = []
     let i = 0u64
     let newline = false
+    let braces = 0u64
+    let templates: Vec<u64> = []
     while i < s.len() {
         let start = i
         let c = s.byte(i)
         i += 1
         if c == 10 || c == 13 { newline = true; continue }
-        if c == 32 || c == 9 { continue }
+        if c == 32 || c == 9 || c == 11 || c == 12 { continue }
         if c == 47 && i < s.len() && s.byte(i) == 47 {
-            while i < s.len() && s.byte(i) != 10 { i += 1 }
+            while i < s.len() && s.byte(i) != 10 && s.byte(i) != 13 { i += 1 }
             continue
         }
         if c == 47 && i < s.len() && s.byte(i) == 42 {
@@ -32,26 +34,75 @@ fn lex(s: str) -> Vec<Token> fails { Fault } {
             i += 2
             continue
         }
+        if c == 96 || c == 125 && !templates.is_empty() && templates[templates.len()-1] == braces {
+            if c == 125 { let _ = templates.pop() ?? 0 }
+            let chunk = "\""
+            loop {
+                if i >= s.len() { fail Fault { message: "Unterminated template" } }
+                let ch = s.byte(i)
+                if ch == 96 || ch == 36 && i+1 < s.len() && s.byte(i+1) == 123 { break }
+                if ch == 92 && i+1 < s.len() {
+                    i += 1
+                    if s.byte(i) != 96 && s.byte(i) != 36 && s.byte(i) != 39 { chunk.push("\\") }
+                } else if ch == 34 { chunk.push("\\") }
+                else if ch == 10 || ch == 13 {
+                    chunk.push("\\n")
+                    i += 1
+                    if ch == 13 && i < s.len() && s.byte(i) == 10 { i += 1 }
+                    continue
+                }
+                let begin = i
+                i += 1
+                while i < s.len() && s.byte(i) >= 128 && s.byte(i) < 192 { i += 1 }
+                chunk.push(s[begin..i])
+            }
+            chunk.push("\"")
+            let more = s.byte(i) == 36
+            let tag = if c == 96 { if more { "`head" } else { "`only" } }
+                else if more { "`middle" } else { "`tail" }
+            tokens.push(Token { word: move tag, offset: start, newline })
+            tokens.push(Token { word: move chunk, offset: start })
+            if more { templates.push(braces); i += 1 }
+            i += 1
+            newline = false
+            continue
+        }
+        if c == 123 { braces += 1 }
+        if c == 125 && braces > 0 { braces -= 1 }
         if letter(c) {
             while i < s.len() && (letter(s.byte(i)) || digit(s.byte(i))) { i += 1 }
         } else if digit(c) || c == 46 && i < s.len() && digit(s.byte(i)) {
-            while i < s.len() && digit(s.byte(i)) { i += 1 }
-            if c == 48 && i < s.len() && s.byte(i) == 120 {
+            while i < s.len() && (digit(s.byte(i)) || s.byte(i)==95) { i += 1 }
+            if c == 48 && i == start+1 && i < s.len() && s.byte(i) < 128 && "xXbBoO".contains(s[i..i+1]) {
+                let radix = match s.byte(i) { 98 | 66 => 2u64, 111 | 79 => 8u64, _ => 16u64 }
                 i += 1
                 while i < s.len() && (digit(s.byte(i)) || letter(s.byte(i))) { i += 1 }
-                let n = std.num.parse_u64_radix(s[start+2..i],16) ?? { fail Fault { message: "Invalid hex" } }
+                let raw=s[start+2..i].clone()
+                if raw.starts_with("_") || raw.ends_with("_") || raw.contains("__") {fail Fault {message:"Invalid numeric separator"}}
+                let n = std.num.parse_u64_radix(raw.replace("_",""),radix.to_u8()) ?? { fail Fault { message: "Invalid numeric literal" } }
                 tokens.push(Token { word: "$n", offset: start, newline })
                 newline = false
                 continue
             }
             if c != 46 && i < s.len() && s.byte(i) == 46 {
                 i += 1
-                while i < s.len() && digit(s.byte(i)) { i += 1 }
+                while i < s.len() && (digit(s.byte(i)) || s.byte(i)==95) { i += 1 }
             }
             if i < s.len() && (s.byte(i) == 101 || s.byte(i) == 69) {
                 i += 1
                 if i < s.len() && (s.byte(i) == 43 || s.byte(i) == 45) { i += 1 }
-                while i < s.len() && digit(s.byte(i)) { i += 1 }
+                while i < s.len() && (digit(s.byte(i)) || s.byte(i)==95) { i += 1 }
+            }
+            let raw=s[start..i].clone()
+            if raw.contains("_") {
+                for j in 0..raw.len() {
+                    if raw.byte(j)==95 && (j==0 || j+1==raw.len() || !digit(raw.byte(j-1)) || !digit(raw.byte(j+1))) {
+                        fail Fault {message:"Invalid numeric separator"}
+                    }
+                }
+                tokens.push(Token {word:raw.replace("_",""),offset:start,newline})
+                newline=false
+                continue
             }
         } else if c == 34 || c == 39 {
             let json = "\""
@@ -80,7 +131,7 @@ fn lex(s: str) -> Vec<Token> fails { Fault } {
             continue
         } else {
             if c >= 128 { fail Fault { message: "Unsupported identifier at $start" } }
-            for op in ["...","?.","===","!==","=>","==","!=","<=",">=","&&","||","??","**","++","--","+=","-=","*=","/="] {
+            for op in [">>>=",">>>","<<=",">>=","**=","&&=","||=","??=","<<",">>","%=","&=","|=","^=","...","?.","===","!==","=>","==","!=","<=",">=","&&","||","??","**","++","--","+=","-=","*=","/="] {
                 if s[start..s.len()].starts_with(op) { i = start+op.len(); break }
             }
         }
@@ -92,8 +143,8 @@ fn lex(s: str) -> Vec<Token> fails { Fault } {
 }
 
 // Flat syntax tree. Function bodies and recursive calls reuse node indices.
-struct Node { op: str, text: str = "", kids: Vec<u64> = [] }
-struct Parser { source: str, tokens: Vec<Token>, pos: u64 = 0, nodes: Vec<Node> = [], depth: u64 = 0 }
+struct Node { grouped: bool = false, op: str, text: str = "", kids: Vec<u64> = [] }
+struct Parser { loops: u64 = 0, switches: u64 = 0, functions: u64 = 0, source: str, tokens: Vec<Token>, pos: u64 = 0, nodes: Vec<Node> = [], depth: u64 = 0 }
 
 fn Parser.peek(p: Parser) -> str { p.tokens[p.pos].word.clone() }
 fn Parser.take(mut p: Parser, word: str) -> bool {
@@ -129,15 +180,19 @@ fn Parser.type_name(mut p: Parser) fails { Fault } {
 
 priv fn priority(op: str) -> u64 {
     match op {
-        "=" | "+=" | "-=" | "*=" | "/=" => 1
+        "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "**=" | "&&=" | "||=" | "??=" | "&=" | "|=" | "^=" | "<<=" | ">>=" | ">>>=" => 1
         "?" => 2
         "||" | "??" => 3
         "&&" => 4
-        "===" | "!==" | "==" | "!=" => 5
-        "<" | ">" | "<=" | ">=" => 6
-        "+" | "-" => 7
-        "*" | "/" | "%" => 8
-        "**" => 9
+        "|" => 5
+        "^" => 6
+        "&" => 7
+        "===" | "!==" | "==" | "!=" => 8
+        "<" | ">" | "<=" | ">=" | "in" | "instanceof" => 9
+        "<<" | ">>" | ">>>" => 10
+        "+" | "-" => 11
+        "*" | "/" | "%" => 12
+        "**" => 13
         _ => 0
     }
 }
@@ -145,29 +200,43 @@ priv fn priority(op: str) -> u64 {
 fn Parser.items(mut p: Parser, end: str) -> Vec<u64> fails { Fault } {
     let ids: Vec<u64> = []
     while !p.take(end) {
+        if end=="]" && p.take(",") { ids.push(p.add(Node {op:"hole"})); continue }
         ids.push(p.expr(1)?)
         if !p.take(",") { p.expect(end)?; break }
     }
     move ids
 }
 fn Parser.function_body(mut p: Parser, move params: Vec<u64>, arrow: bool) -> u64 fails { Fault } {
+    let loops = p.loops
+    let switches = p.switches
+    p.loops = 0
+    p.switches = 0
+    p.functions += 1
     let body = if p.take("{") { p.block("}")? } else if arrow {
         let result = p.expr(1)?
         p.add(Node { op: "return", kids: [result] })
     } else { fail Fault { message: "Expected function body" } }
+    p.loops = loops
+    p.switches = switches
+    p.functions -= 1
     params.push(body)
-    p.add(Node { op: "fn", kids: move params })
+    p.add(Node { op: "fn", text: if arrow { "=>" } else { "" }, kids: move params })
 }
 fn Parser.parameters(mut p: Parser) -> Vec<u64> fails { Fault } {
     let params: Vec<u64> = []
     while !p.take(")") {
         let rest = p.take("...")
-        let param = if p.peek() == "{" { p.pattern()? } else {
+        let param = if p.peek() == "{" || p.peek() == "[" { p.pattern()? } else {
             let name = p.name()?
             p.add(Node { op: if rest { "rest" } else { "id" }, text: move name })
         }
         p.annotation()?
+        if !rest && p.take("=") {
+            let fallback = p.expr(1)?
+            param = p.add(Node { op: "default", kids: [param,fallback] })
+        }
         params.push(param)
+        if rest { p.expect(")")?; break }
         if !p.take(",") { p.expect(")")?; break }
     }
     move params
@@ -176,6 +245,27 @@ fn Parser.parameters(mut p: Parser) -> Vec<u64> fails { Fault } {
 fn Parser.primary(mut p: Parser) -> u64 fails { Fault } {
     let word = p.peek()
     if word.is_empty() { fail Fault { message: "Unexpected end of input" } }
+    if p.take("`only") || p.take("`head") {
+        let parts: Vec<u64> = [p.primary()?]
+        if word == "`head" {
+            loop {
+                parts.push(p.sequence()?)
+                let tail = p.take("`tail")
+                if !tail { p.expect("`middle")? }
+                parts.push(p.primary()?)
+                if tail { break }
+            }
+        }
+        return p.add(Node { op: "template", kids: move parts })
+    }
+    if p.take("function") {
+        let name = if p.peek() == "(" { "" } else { p.name()? }
+        p.expect("(")?
+        let params = p.parameters()?
+        let id = p.function_body(move params,false)?
+        p.nodes[id].text = move name
+        return id
+    }
     if p.take("<") { return p.jsx()? }
     if p.take("/") {
         let pattern = ""
@@ -186,22 +276,40 @@ fn Parser.primary(mut p: Parser) -> u64 fails { Fault } {
         }
         return p.add(Node {op:"regex",text:move pattern})
     }
+    if p.take("class") { return p.class_body()? }
     if p.take("async") { if p.peek()=="async" {fail Fault {message:"Duplicate async"}}; return p.primary()? }
     if p.take("new") {
         let name = p.name()?
-        return p.add(Node { op: "id", text: "new $name" })
+        let id = p.add(Node { op:"constructor",text:name.clone() })
+        let kids: Vec<u64> = [id]
+        if p.take("(") {
+            let args = p.items(")")?
+            for arg in args { kids.push(arg) }
+        }
+        return p.add(Node {op:"call",kids:move kids})
     }
     if p.take("++") || p.take("--") || p.take("delete") || p.take("await") || p.take("...") {
-        let id = p.expr(if word == "..." { 1 } else { 10 })?
+        let id = p.expr(if word == "..." { 1 } else { 14 })?
         return p.add(Node { op: if word=="++" || word=="--" { "prefix" } else { word.clone() }, text: move word, kids: [id] })
     }
     if p.take("(") {
-        let saved = p.pos
-        let params = p.parameters() catch { Fault { .. } => { p.pos = saved; [] } }
-        if p.pos != saved && p.take("=>") { return p.function_body(move params,true)? }
-        p.pos = saved
-        let id = p.expr(1)?
+        // Only parse bindings when the matching parenthesis introduces an arrow.
+        let i = p.pos
+        let nesting = 1u64
+        while i+1 < p.tokens.len() {
+            if p.tokens[i].word == "(" { nesting += 1 }
+            if p.tokens[i].word == ")" { nesting -= 1 }
+            i += 1
+            if nesting == 0 { break }
+        }
+        if nesting == 0 && p.tokens[i].word == "=>" {
+            let params = p.parameters()?
+            p.expect("=>")?
+            return p.function_body(move params,true)?
+        }
+        let id = p.sequence()?
         p.expect(")")?
+        p.nodes[id].grouped = true
         return id
     }
     if p.take("[") {
@@ -218,18 +326,19 @@ fn Parser.primary(mut p: Parser) -> u64 fails { Fault } {
                 continue
             }
             let _ = p.take("async")
-            let key = if p.take("[") {
-                let obj=p.name()?
-                p.expect(".")?
-                let field=p.name()?
+            let key = ""
+            if p.take("[") {
+                kids.push(p.expr(1)?)
                 p.expect("]")?
-                "$obj.$field"
-            } else if p.peek().starts_with("\"") {
-                let s = std.json.decode<str>(p.peek()) ?? { fail Fault { message: "Invalid key" } }
-                p.pos += 1
-                s
-            } else { p.name()? }
-            kids.push(p.add(Node { op: "str", text: key.clone() }))
+            } else {
+                let token = p.peek()
+                if token.starts_with("\"") {
+                    key = std.json.decode<str>(token) ?? { fail Fault { message: "Invalid key" } }
+                    p.pos += 1
+                } else if !token.is_empty() && digit(token.byte(0)) { key = token.clone(); p.pos += 1 }
+                else { key = p.name()? }
+                kids.push(p.add(Node { op: "str", text: key.clone() }))
+            }
             if p.take(":") { kids.push(p.expr(1)?) }
             else if p.take("(") {
                 let params = p.parameters()?
@@ -239,8 +348,8 @@ fn Parser.primary(mut p: Parser) -> u64 fails { Fault } {
         }
         return p.add(Node { op: "object", kids: move kids })
     }
-    if p.take("!") || p.take("-") || p.take("+") || p.take("typeof") {
-        let id = p.expr(10)?
+    if p.take("!") || p.take("-") || p.take("+") || p.take("typeof") || p.take("void") || p.take("~") {
+        let id = p.expr(14)?
         return p.add(Node { op: "unary", text: move word, kids: [id] })
     }
     if word.starts_with("\"") {
@@ -264,28 +373,41 @@ fn Parser.expr(mut p: Parser, min: u64) -> u64 fails { Fault } {
     if p.depth >= 128 { fail Fault { message: "Expression too deep" } }
     p.depth += 1
     let left = p.primary()?
+    let chain = false
     loop {
+        let optional = p.take("?.")
+        if optional { chain = true }
         let op = p.peek()
+        if optional && op != "(" && op != "[" {
+            let name = p.name()?
+            let key = p.add(Node {op:"str",text:move name})
+            left = p.add(Node {op:"optional",kids:[left,key]})
+            continue
+        }
         if p.take("(") {
             let args = p.items(")")?
             let kids: Vec<u64> = [left]
             for a in args { kids.push(a) }
-            left = p.add(Node { op: "call", kids: move kids })
+            left = p.add(Node { op: if optional { "optionalCall" } else { "call" }, kids: move kids })
         } else if op == "<" && p.pos+3 < p.tokens.len() && p.tokens[p.pos+2].word == ">" && p.tokens[p.pos+3].word == "(" {
             p.pos += 3
         } else if p.take("as") || p.take("satisfies") { p.type_name()? }
         else if p.take("!") { continue }
-        else if p.take(".") || p.take("?.") {
+        else if p.take(".") {
             let name = p.name()?
             let key = p.add(Node { op: "str", text: move name })
-            left = p.add(Node { op: if op == "?." { "optional" } else { "get" }, kids: [left,key] })
+            left = p.add(Node { op: if optional { "optional" } else { "get" }, kids: [left,key] })
         } else if p.take("[") {
             let key = p.expr(1)?
             p.expect("]")?
-            left = p.add(Node { op: if op == "?." { "optional" } else { "get" }, kids: [left,key] })
+            left = p.add(Node { op: if optional { "optional" } else { "get" }, kids: [left,key] })
         } else if !p.tokens[p.pos].newline && (p.take("++") || p.take("--")) {
             left = p.add(Node { op: "update", text: move op, kids: [left] })
         } else {
+            if chain {
+                left = p.add(Node {op:"chain",kids:[left]})
+                chain = false
+            }
             let level = priority(op)
             if level < min { break }
             p.pos += 1
@@ -293,9 +415,24 @@ fn Parser.expr(mut p: Parser, min: u64) -> u64 fails { Fault } {
                 let yes = p.expr(1)?
                 p.expect(":")?
                 let no = p.expr(1)?
-                left = p.add(Node { op: "if", kids: [left,yes,no] })
+                left = p.add(Node { op: "conditional", kids: [left,yes,no] })
             } else {
                 let right = p.expr(if level == 1 || op == "**" { level } else { level+1 })?
+                if op=="**" && p.nodes[left].op=="unary" && !p.nodes[left].grouped {
+                    fail Fault {message:"Parenthesize unary expression before **"}
+                }
+                if level==1 && p.nodes[left].op!="id" && p.nodes[left].op!="get" {
+                    fail Fault {message:"Invalid assignment target"}
+                }
+                if op=="??" || op=="&&" || op=="||" {
+                    for id in [left,right] {
+                        if p.nodes[id].op!="binary" || p.nodes[id].grouped {continue}
+                        let other=p.nodes[id].text.clone()
+                        if op=="??" && (other=="&&" || other=="||") || op!="??" && other=="??" {
+                            fail Fault {message:"Parenthesize mixed nullish and logical expressions"}
+                        }
+                    }
+                }
                 let kind = if level == 1 { "assign" } else { "binary" }
                 left = p.add(Node { op: move kind, text: move op, kids: [left,right] })
             }
@@ -305,6 +442,17 @@ fn Parser.expr(mut p: Parser, min: u64) -> u64 fails { Fault } {
     left
 }
 
+fn Parser.sequence(mut p: Parser) -> u64 fails { Fault } {
+    let first = p.expr(1)?
+    if !p.take(",") { return first }
+    let kids: Vec<u64> = [first]
+    loop {
+        kids.push(p.expr(1)?)
+        if !p.take(",") { break }
+    }
+    p.add(Node { op: "comma", kids: move kids })
+}
+
 fn Parser.statement(mut p: Parser) -> u64 fails { Fault } {
     if p.depth >= 128 { fail Fault { message: "Statement too deep" } }
     p.depth += 1
@@ -312,6 +460,13 @@ fn Parser.statement(mut p: Parser) -> u64 fails { Fault } {
     p.depth -= 1
     id
 }
+fn Parser.loop_statement(mut p: Parser) -> u64 fails { Fault } {
+    p.loops += 1
+    let body = p.statement()?
+    p.loops -= 1
+    body
+}
+
 fn Parser.statement_inner(mut p: Parser) -> u64 fails { Fault } {
     let word = p.peek()
     if p.take("{") { return p.block("}")? }
@@ -327,7 +482,7 @@ fn Parser.statement_inner(mut p: Parser) -> u64 fails { Fault } {
     if p.take("export") {
         if p.peek() == "{" || p.peek() == "*" { return p.imports(true)? }
         let defaulted = p.take("default")
-        let id = if defaulted && p.peek() != "function" {
+        let id = if defaulted && p.peek() != "function" && (p.peek() != "class" || p.tokens[p.pos+1].word == "{") {
             let value = p.expr(1)?
             let _ = p.take(";")
             value
@@ -336,14 +491,23 @@ fn Parser.statement_inner(mut p: Parser) -> u64 fails { Fault } {
         let name = if defaulted { "default" } else { p.nodes[id].text.clone() }
         return p.add(Node { op: "export", text: move name, kids: [id] })
     }
+    if p.take("class") {
+        let name = p.name()?
+        let id = p.class_body()?
+        let binding = p.add(Node {op:"id",text:name.clone()})
+        return p.add(Node {op:"let",text:move name,kids:[id,binding]})
+    }
     if p.take("try") {
-        let body = p.statement()?
+        p.expect("{")?
+        let body = p.block("}")?
         let name = ""
         let handler = if p.take("catch") {
             if p.take("(") { name = p.name()?; p.expect(")")? }
-            p.statement()?
+            p.expect("{")?
+            p.block("}")?
         } else { p.add(Node { op: "empty" }) }
-        let cleanup = if p.take("finally") { p.statement()? } else { p.add(Node { op: "empty" }) }
+        let cleanup = if p.take("finally") { p.expect("{")?; p.block("}")? } else { p.add(Node { op: "empty" }) }
+        if p.nodes[handler].op == "empty" && p.nodes[cleanup].op == "empty" { fail Fault { message: "Expected catch or finally" } }
         return p.add(Node { op: "try", text: move name, kids: [body,handler,cleanup] })
     }
     if p.take("function") {
@@ -355,34 +519,73 @@ fn Parser.statement_inner(mut p: Parser) -> u64 fails { Fault } {
         let params = p.parameters()?
         p.annotation()?
         let id = p.function_body(move params,false)?
-        return p.add(Node { op: "let", text: move name, kids: [id] })
+        return p.add(Node { op: "declaration", text: move name, kids: [id] })
+    }
+    if p.take("do") {
+        let body = p.loop_statement()?
+        p.expect("while")?
+        p.expect("(")?
+        let condition = p.sequence()?
+        p.expect(")")?
+        let _ = p.take(";")
+        return p.add(Node { op: "do", kids: [condition,body] })
+    }
+    if p.take("switch") {
+        p.expect("(")?
+        let value = p.sequence()?
+        p.expect(")")?
+        p.expect("{")?
+        let kids: Vec<u64> = [value]
+        p.switches += 1
+        let seen = false
+        while !p.take("}") {
+            if p.take("case") { kids.push(p.sequence()?) }
+            else {
+                p.expect("default")?
+                if seen { fail Fault { message: "Duplicate default clause" } }
+                seen = true
+                kids.push(p.add(Node { op: "default" }))
+            }
+            p.expect(":")?
+            let body: Vec<u64> = []
+            while p.peek() != "case" && p.peek() != "default" && p.peek() != "}" {
+                body.push(p.statement()?)
+            }
+            kids.push(p.add(Node { op: "seq", kids: move body }))
+        }
+        p.switches -= 1
+        return p.add(Node { op: "switch", kids: move kids })
     }
     if p.take("if") || p.take("while") {
         p.expect("(")?
-        let condition = p.expr(1)?
+        let condition = p.sequence()?
         p.expect(")")?
-        let body = p.statement()?
+        let body = if word=="if" {p.statement()?} else {p.loop_statement()?}
         let kids: Vec<u64> = [condition,body]
         if word == "if" && p.take("else") { kids.push(p.statement()?) }
         return p.add(Node { op: move word, kids: move kids })
     }
     if p.take("for") {
         p.expect("(")?
-        if p.pos+2 < p.tokens.len() && p.tokens[p.pos+2].word == "of" {
-            let _ = p.name()?
-            let name = p.name()?
-            p.expect("of")?
-            let list = p.expr(1)?
-            p.expect(")")?
-            let body = p.statement()?
-            return p.add(Node { op: "each", text: move name, kids: [list,body] })
+        let saved = p.pos
+        let kind = p.peek()
+        if p.take("let") || p.take("const") || p.take("var") {
+            let pattern = p.pattern()?
+            let mode = p.peek()
+            if p.take("of") || p.take("in") {
+                let list = p.expr(1)?
+                p.expect(")")?
+                let body = p.loop_statement()?
+                return p.add(Node { op: move mode, text: move kind, kids: [list,body,pattern] })
+            }
+            p.pos = saved
         }
         let init = p.statement()?
-        let condition = p.expr(1)?
+        let condition = if p.peek() == ";" { p.add(Node { op: "num", text: "1" }) } else { p.sequence()? }
         p.expect(";")?
-        let step = p.expr(1)?
+        let step = if p.peek() == ")" { p.add(Node { op: "empty" }) } else { p.sequence()? }
         p.expect(")")?
-        let body = p.statement()?
+        let body = p.loop_statement()?
         return p.add(Node { op: "for", kids: [init,condition,step,body] })
     }
     let id = if p.take("let") || p.take("var") || p.take("const") {
@@ -397,11 +600,17 @@ fn Parser.statement_inner(mut p: Parser) -> u64 fails { Fault } {
             if !p.take(",") { break }
         }
         if declarations.len()==1 { declarations[0] } else { p.add(Node { op: "seq", kids: move declarations }) }
+    } else if p.take("break") || p.take("continue") {
+        if p.loops==0 && (word=="continue" || p.switches==0) { fail Fault {message:"Illegal $word"} }
+        p.add(Node { op: move word })
     } else if p.take("return") || p.take("throw") {
-        if word == "throw" && p.tokens[p.pos].newline { fail Fault { message: "Line break after throw" } }
-        let value = if p.tokens[p.pos].newline || p.peek() == ";" || p.peek() == "}" { p.add(Node { op: "empty" }) } else { p.expr(1)? }
+        if word=="return" && p.functions==0 {fail Fault {message:"Illegal return outside function"}}
+        if word=="throw" && (p.tokens[p.pos].newline || p.peek()==";" || p.peek()=="}" || p.peek().is_empty()) {
+            fail Fault {message:"Expected expression after throw"}
+        }
+        let value = if p.tokens[p.pos].newline || p.peek() == ";" || p.peek() == "}" || p.peek().is_empty() { p.add(Node { op: "empty" }) } else { p.sequence()? }
         p.add(Node { op: move word, kids: [value] })
-    } else { p.expr(1)? }
+    } else { p.sequence()? }
     if !p.take(";") && !p.tokens[p.pos].newline && p.peek() != "}" && !p.peek().is_empty() {
         fail Fault { message: "Unexpected '${p.peek()}' at byte ${p.tokens[p.pos].offset}" }
     }
@@ -420,17 +629,30 @@ fn Parser.pattern(mut p: Parser) -> u64 fails { Fault } {
         let name = p.name()?
         return p.add(Node { op: "id", text: move name })
     }
+    if p.depth >= 128 { fail Fault { message: "Binding too deep" } }
+    p.depth += 1
     let end = if object { "}" } else { "]" }
     let kids: Vec<u64> = []
     while !p.take(end) {
-        let name = p.name()?
-        let alias = if p.take(":") { p.name()? } else { name.clone() }
-        let key = if object { name.clone() } else { "${kids.len()}" }
-        let id = p.add(Node { op: "str", text: move key })
-        kids.push(p.add(Node { op: "binding", text: move alias, kids: [id] }))
+        if !object && p.take(",") { kids.push(p.add(Node { op: "skip" })); continue }
+        if p.take("...") {
+            let name = p.name()?
+            kids.push(p.add(Node { op: "rest", text: move name }))
+            p.expect(end)?
+            break
+        }
+        let key = if object { p.name()? } else { "${kids.len()}" }
+        let binding = if !object || p.take(":") { p.pattern()? }
+            else { p.add(Node { op: "id", text: key.clone() }) }
+        if p.take("=") {
+            let fallback = p.expr(1)?
+            binding = p.add(Node { op: "default", kids: [binding,fallback] })
+        }
+        kids.push(p.add(Node { op: "binding", text: move key, kids: [binding] }))
         if !p.take(",") { p.expect(end)?; break }
     }
-    p.add(Node { op: "pattern", kids: move kids })
+    p.depth -= 1
+    p.add(Node { op: "pattern", text: move end, kids: move kids })
 }
 
 fn Parser.skip_type(mut p: Parser, interface_decl: bool) fails { Fault } {
@@ -477,4 +699,43 @@ fn Parser.imports(mut p: Parser, reexport: bool) -> u64 fails { Fault } {
 
 fn new_parser(source:str) -> Parser fails {Fault} {
     Parser {source:source.clone(),tokens:lex(source)?}
+}
+
+fn Parser.class_body(mut p: Parser) -> u64 fails { Fault } {
+    let base = if p.take("extends") { p.expr(14)? } else { p.add(Node {op:"empty"}) }
+    p.expect("{")?
+    let ctor = p.add(Node {op:"empty"})
+    let kids: Vec<u64> = [base,ctor]
+    while !p.take("}") {
+        if p.take(";") { continue }
+        let mode = if p.peek()=="static" && p.tokens[p.pos+1].word!="(" {
+            p.pos += 1
+            "static"
+        } else if p.peek()=="get" && p.tokens[p.pos+1].word!="(" {
+            p.pos += 1
+            "getter"
+        } else { "method" }
+        let name = p.name()?
+        p.expect("(")?
+        let params = p.parameters()?
+        let method = p.function_body(move params,false)?
+        if mode=="method" && name=="constructor" {
+            if p.nodes[kids[1]].op!="empty" { fail Fault {message:"Duplicate constructor"} }
+            kids[1] = method
+        } else {
+            kids.push(p.add(Node {op:move mode,text:move name,kids:[method]}))
+        }
+    }
+    if p.nodes[kids[1]].op=="empty" {
+        let body: Vec<u64> = []
+        if p.nodes[base].op!="empty" {
+            let parent = p.add(Node {op:"id",text:"super"})
+            let args = p.add(Node {op:"id",text:"arguments"})
+            let spread = p.add(Node {op:"...",kids:[args]})
+            body.push(p.add(Node {op:"call",kids:[parent,spread]}))
+        }
+        let block = p.add(Node {op:"block",kids:move body})
+        kids[1] = p.add(Node {op:"fn",kids:[block]})
+    }
+    p.add(Node {op:"class",kids:move kids})
 }
