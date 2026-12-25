@@ -91,14 +91,30 @@ fn entity_lanes(v: simd<u16,16>) -> simd<bool,16> {
         (v==std.simd.u16x16.splat(39))
 }
 
+// Only 34..62 map to 0..28 after subtraction modulo 65536.
+@inline(always)
+@overflow(wrap)
+priv fn html_distance(v: simd<u16,16>) -> simd<u16,16> {
+    v-std.simd.u16x16.splat(34)
+}
+
+@inline(always)
+priv fn min_lanes(a: simd<u16,16>, b: simd<u16,16>) -> simd<u16,16> {
+    std.simd.u16x16.select(a<b,a,b)
+}
+
 fn first_block(input: [u16], start: u64) -> u64 {
     let i=start
-    // All five entities fall in the ASCII interval [34,62]. A false
-    // positive switches to the exact scanner for the rest of this span.
-    while i+16<=input.len() {
-        let v=std.simd.u16x16.load_slice(input,i)
-        if ((v>=std.simd.u16x16.splat(34)) & (v<=std.simd.u16x16.splat(62))).any() { break }
-        i+=16
+    // Fold four vectors into a single branch. An in-range digit or punctuation
+    // falls through to the exact scanner at the start of this group.
+    while input.len()-i>=64 {
+        let a=html_distance(std.simd.u16x16.load_slice(input,i))
+        let b=html_distance(std.simd.u16x16.load_slice(input,i+16))
+        let c=html_distance(std.simd.u16x16.load_slice(input,i+32))
+        let d=html_distance(std.simd.u16x16.load_slice(input,i+48))
+        let mins=min_lanes(min_lanes(a,b),min_lanes(c,d))
+        if (mins<=std.simd.u16x16.splat(28)).any() { break }
+        i+=64
     }
     while i+16<=input.len() {
         if entity_lanes(std.simd.u16x16.load_slice(input,i)).any() { return i }
@@ -152,4 +168,21 @@ test "short HTML output fits six units per input and preserves clean prefixes" {
     assert used==35
     for i in 0u64..31 { assert dst[i]==55357 }
     for j in 0u64..4 { assert dst[31+j]==html_lt()[j] }
+}
+
+test "range filter checks each lane and resumes at exact blocks" {
+    let units: [u16; 211]=[32; 211]
+    units[5]=0
+    units[67]=65535
+    assert first_block(units,3)==211
+    for offset in 0u64..64 {
+        let pos=67+offset
+        units[pos]=38
+        assert first_block(units,3)==67+offset/16*16
+        units[pos]=32
+    }
+    units[33]=48
+    units[210]=62
+    assert first_block(units,3)==195
+    assert first_block(units,4)==210
 }
