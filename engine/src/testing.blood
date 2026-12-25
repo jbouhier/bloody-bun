@@ -222,7 +222,7 @@ fn Vm.run_suite(mut vm:Vm,tree:Vec<Node>,pattern:str) -> (u64,bool) needs { Runt
         let _ = vm.invoke(tree,item.body,item.args) catch {
             Fault {message,..} => {
                 vm.scope=scope
-                vm.returning=false
+                vm.flow=""
                 std.sys.Stdio.eprintln("fail ${item.name}: $message")
                 failed=true
                 ok=false

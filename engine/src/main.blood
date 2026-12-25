@@ -17,12 +17,58 @@ fn Vm.builtin(mut vm: Vm, name: str, args: Vec<Value>) -> Value
         "String" => .Text(if args.is_empty() { "" } else { vm.text(arg)? })
         "Number" => .Num(if args.is_empty() { 0.0 } else { number(arg) })
         "Boolean" => .Bool(truth(arg))
-        "Error" => .Text(vm.text(arg)?)
+        "Error" | "TypeError" | "ReferenceError" | "RangeError" | "SyntaxError" | "URIError" | "EvalError" |
+        "new Error" | "new TypeError" | "new ReferenceError" | "new RangeError" | "new SyntaxError" | "new URIError" | "new EvalError" => {
+            let obj = vm.alloc(Object {kind:"error"})
+            vm.hidden(obj,"name",.Text(name.replace("new ","")))?
+            let message = if arg is .Undefined { "" } else { vm.text(arg)? }
+            vm.hidden(obj,"message",.Text(move message))?
+            obj
+        }
+        "JSON.parse" => {
+            let text = vm.text(arg)?
+            let parsed = std.json.Value.parse(text) ?? { fail Fault { kind:"SyntaxError", message:"Invalid JSON" } }
+            vm.json_value(parsed)?
+        }
+        "Array.isArray" => .Bool(arg is .Ref(i) && vm.heap[i].kind == "array" && vm.heap[i].code == 0)
+        "Array" | "new Array" | "Array.of" => {
+            if name != "Array.of" && args.len()==1 && arg is .Num(n) {
+                if !(n>=0.0 && n<=1000000.0 && n==n.trunc()) { fail Fault {kind:"RangeError",message:"Invalid array length"} }
+                let items: Vec<Value> = []
+                for _ in 0..n.to_u64() { items.push(.Hole) }
+                return vm.alloc(Object {kind:"array",items:move items})
+            }
+            vm.alloc(Object {kind:"array",items:args.clone()})
+        }
+        "Number.isNaN" => .Bool(arg is .Num(n) && n.is_nan())
+        "Number.isFinite" => .Bool(arg is .Num(n) && n.is_finite())
+        "Number.isInteger" => .Bool(arg is .Num(n) && n.is_finite() && n.trunc()==n)
+        "Number.isSafeInteger" => .Bool(arg is .Num(n) && n.abs()<=9007199254740991.0 && n.trunc()==n)
+        "Math.min" | "Math.max" => {
+            let max = name == "Math.max"
+            let best = if max { -std.f64.INFINITY } else { std.f64.INFINITY }
+            for v in args {
+                let x = number(v)
+                if x.is_nan() { return .Num(x) }
+                if max && x>best || !max && x<best { best=x }
+            }
+            .Num(best)
+        }
+        "Math.pow" => .Num(std.f64.pow(number(arg),number(arg_at(args,1))))
+        "Math.sign" => {
+            let n = number(arg)
+            .Num(if n<0.0 { -1.0 } else if n>0.0 { 1.0 } else { n })
+        }
+        "Math.round" => {
+            let n = number(arg)
+            .Num(if n<0.0 && n>=-0.5 { -0.0 } else if n-n.floor()>=0.5 { n.floor()+1.0 } else { n.floor() })
+        }
+        "Math.trunc" => .Num(number(arg).trunc())
         "Math.floor" => .Num(number(arg).floor())
         "Math.ceil" => .Num(number(arg).ceil())
         "Math.abs" => .Num(number(arg).abs())
         "Math.sqrt" => .Num(number(arg).sqrt())
-        "JSON.stringify" => if arg is .Undefined { .Undefined } else { .Text(vm.render(arg,true,0)?) }
+        "JSON.stringify" => if vm.omitted(arg) { .Undefined } else { .Text(vm.render(arg,true,0)?) }
         "Bun.nanoseconds" => .Num((std.sys.Clock.now()-vm.started).to_f64())
         "Bun.sleepSync" => {
             let ms = number(arg)
@@ -60,10 +106,18 @@ fn runtime(argv: Vec<str>) -> Vm needs { Runtime } fails { Fault } {
     vm.global("NaN",.Num(std.f64.NAN))
     let global = vm.alloc(Object { kind: "global" })
     vm.global("globalThis",global)
-    for name in ["import","require","Error","String","Number","Boolean"] { vm.global(name,.Native(name.clone())) }
+    vm.global("this",global)
+    for kind in ["TypeError","ReferenceError","RangeError","SyntaxError","URIError","EvalError","Error"] {
+        vm.global(kind,.Native(kind.clone()))
+        vm.global("new $kind",.Native("new $kind"))
+    }
+    for name in ["import","require","Array","new Array","String","Number","Boolean"] { vm.global(name,.Native(name.clone())) }
     let _ = vm.namespace_object("console",["log","error"])?
-    let _ = vm.namespace_object("JSON",["stringify"])?
-    let _ = vm.namespace_object("Math",["floor","ceil","abs","sqrt"])?
+    let _ = vm.namespace_object("JSON",["stringify","parse"])?
+    let math = vm.namespace_object("Math",["floor","ceil","abs","sqrt","min","max","trunc","pow","round","sign"])?
+    vm.hidden(math,"PI",.Num(3.141592653589793))?
+    vm.hidden(math,"E",.Num(2.718281828459045))?
+    vm.hidden(math,"SQRT2",.Num(1.4142135623730951))?
     let bun = vm.namespace_object("Bun",["escapeHTML","nanoseconds","sleepSync"])?
     let proc = vm.namespace_object("process",[])?
     vm.install_host(bun,proc)?
@@ -92,7 +146,7 @@ fn evaluate(source: str, argv: Vec<str>) -> (str,u8)
     let result = vm.eval(parser.nodes,root)?
     vm.drain(parser.nodes)?
     vm.serve_pending(parser.nodes)?
-    if vm.returning { fail Fault { message: "Illegal return outside function" } }
+    if !vm.flow.is_empty() { fail Fault { message: "Illegal control flow outside function or loop" } }
     let proc = vm.frames[0].vars.get_cloned("process") ?? Value.Undefined
     let code = number(vm.get(proc,"exitCode")?)
     let status: u8 = if code >= 0.0 && code <= 255.0 { code.to_u8() } else { 1 }

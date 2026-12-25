@@ -31,9 +31,13 @@ The CLI also supports `build`, `test`, `install`, `add`, `update` and `remove`. 
 
 - [Modules](src/modules.blood), [JSX](src/jsx.blood) and [bundles](src/bundle.blood) share the interpreter’s parser.
 - [Timers](src/timers.blood), [HTTP](src/web.blood), [files and paths](src/host.blood) and [tests](src/testing.blood) run inside the interpreter.
+- [Parser](src/parser.blood) handles nested template literals, computed keys, optional chains, destructuring, default parameters, numeric separators, bitwise operators and logical assignments.
+- [Control flow](src/control.blood) covers loops, switch fallthrough, break, continue, catch bindings and finally. [Evaluation](src/eval.blood) handles closures, function and var hoisting, lexical initialization checks and per-iteration bindings.
+- [Objects](src/objects.blood) support constructor functions, prototype lookup, class methods, static methods, getters, inheritance and super calls.
+- [Collections](src/collections.blood) preserve Map and Set insertion order and object key identity. Arrays distinguish holes from undefined. [Strings](src/strings.blood) use UTF-16 positions for indexing and Unicode code points for iteration.
 
-- [Parser](src/parser.blood) handles comments, single and double quoted strings, decimal numbers, operator precedence, assignments, conditionals, while loops, three-part for loops, function declarations and arrow functions. Simple type names and array annotations are accepted on declarations and function parameters.
-- [Evaluator](src/eval.blood) implements lexical bindings, closures, recursion, short-circuit evaluation, arrays, object fields and callback methods including map, filter and reduce.
-- [Runtime](src/main.blood) provides console output, arguments, platform, architecture, exit status, selected Math functions, JSON.stringify, Bun.escapeHTML, Bun.sleepSync and Bun.nanoseconds.
+## Checking compatibility
 
-This is an experimental JavaScript subset. Full TypeScript and ECMAScript support remain in development. Coercion, number formatting, declaration hoisting, automatic semicolon insertion and Unicode handling differ from ECMAScript in some cases. The heap retains objects until script exit. Call depth is bounded. Use trusted, short-lived scripts.
+Run `blood test engine` for native tests. After rebuilding, run `bun test tests/ecmascript.test.ts` to compare script output with Bun, execute the same cases as a bundle in both runtimes and check that selected syntax errors fail before execution.
+
+See [ECMAScript coverage](../docs/runtime.md#ecmascript) and [known gaps](../docs/runtime.md#boundaries). The heap retains objects until script exit. Call depth is bounded. Use trusted, short-lived scripts.

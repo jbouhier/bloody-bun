@@ -25,7 +25,9 @@ Use trusted scripts. TypeScript runs without type checking. See [compatibility](
 
 ## Build from source
 
-The [Blood engine](engine/README.md) runs a subset of JS, TS and JSX, including modules, timers, file I/O and HTTP. Native CI runs the same 50 integration tests on all three platforms.
+The [Blood engine](engine/README.md) runs a subset of JS, TS and JSX, including modules, timers, file I/O and HTTP. Native CI runs the same integration suite on all three platforms.
+
+**ECMAScript progress.** The source build matches Bun on [22 examples](tests/ecmascript.test.ts) run directly and together in a bundle. They cover classes, closures, destructuring, optional chaining, sparse arrays and more. See [coverage and known gaps](docs/runtime.md#ecmascript).
 
 From a checkout with Blood 0.0.22 and a native linker, run
 

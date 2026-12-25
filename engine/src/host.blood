@@ -45,7 +45,7 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     let char_fn=vm.alloc(Object {kind:"object"})
     vm.put(proto,"charCodeAt",char_fn)?
     vm.core.insert("String.prototype",move proto)
-    for key in ["Symbol","new Map","new String","new Proxy"] {vm.global(key,.Native(key.clone()))}
+    for key in ["Symbol","Map","Set","new Set","new Map","new String","new Proxy"] {vm.global(key,.Native(key.clone()))}
     let api = vm.alloc(Object {kind:"object"})
     for name in ["test","it","expect","describe","beforeAll","beforeEach","afterEach","afterAll"] { vm.put(api,name,.Native(name.clone()))? }
     vm.core.insert("bun:test",move api)
@@ -59,7 +59,7 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     vm.put(proc,"env",env)?
     vm.put(proc,"cwd",.Native("cwd"))?
     for key in ["file","write","sleep"] { vm.put(bun,key,.Native(key.clone()))? }
-    for name in ["new Promise","new Uint8Array","new ArrayBuffer","new DataView","TypeError","new TypeError","new Error","new RangeError"] {
+    for name in ["new Promise","new Uint8Array","new ArrayBuffer","new DataView"] {
         vm.global(name,.Native(name.clone()))
     }
     let fs = vm.alloc(Object { kind:"object" })
@@ -194,34 +194,40 @@ fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtim
     if name=="new String" || name=="new Proxy" || name=="Symbol" {
         return vm.alloc(Object {kind:name.clone(),items:[a.clone()]})
     }
-    if name=="Object.assign" && b is .Ref(i) {
-        let keys=vm.heap[i].keys.clone()
-        for key in keys {let val=vm.get(b,key)?;vm.put(a,key,val)?}
-        return a
+    if name=="Object.create" {
+        if !(a is .Ref(_) | .Null) {fail Fault {kind:"TypeError",message:"Invalid prototype"}}
+        return vm.alloc(Object {kind:"object",prototype:a.clone()})
     }
-    if name=="new Map" {
-        let map=vm.alloc(Object {kind:"map"})
-        if a is .Ref(i) {
-            let entries=vm.heap[i].items.clone()
-            for pair in entries {
-                let k=vm.get(pair,"0")?
-                let v=vm.get(pair,"1")?
-                let key=vm.text(k)?
-                vm.put(map,key,v)?
+    if name=="Object.getPrototypeOf" && a is .Ref(i) {return vm.heap[i].prototype.clone()}
+    if name=="Object.is" {
+        if a is .Num(x) && b is .Num(y) {
+            if x.is_nan() {return .Bool(y.is_nan())}
+            if x==0.0 && y==0.0 {return .Bool(1.0/x==1.0/y)}
+        }
+        return vm.binary("===",a,b)?
+    }
+    if name=="new Map" || name=="new Set" {
+        let map = name=="new Map"
+        let i = vm.heap.len()
+        let obj = vm.alloc(Object {kind:if map {"map"} else {"set"}})
+        if !(a is .Null | .Undefined) {
+            let items = vm.iterable(a)?
+            for item in items {
+                if map {
+                    if !(item is .Ref(_)) {fail Fault {kind:"TypeError",message:"Expected key/value pair"}}
+                    let k = vm.get(item,"0")?
+                    let v = vm.get(item,"1")?
+                    vm.collection_put(i,k,v)?
+                } else { vm.collection_put(i,item,item)? }
             }
         }
-        return map
+        return obj
     }
     if name=="fromCharCode" {
         let units:Vec<u16>=[]
         for item in args {units.push((index_arg(item,0)%65536).to_u16())}
         if units.len()==1 {return unit_value(units[0])}
         return .Units(move units)
-    }
-    if name=="Object.keys" && a is .Ref(i) {
-        let keys:Vec<Value>=[]
-        for k in vm.heap[i].keys { keys.push(.Text(k.clone())) }
-        return vm.alloc(Object {kind:"array",items:move keys})
     }
     if name=="Object.defineProperty" && a is .Ref(i) {
         let key=vm.text(b)?
@@ -232,10 +238,6 @@ fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtim
     }
     if name.starts_with("path.") || name.starts_with("posix.") { return vm.path_call(name,args)? }
     if name=="cwd" { return .Text(std.sys.Fs.resolve(".") ?? ".") }
-    if name=="TypeError" || name.starts_with("new ") && name.ends_with("Error") {
-        let message = vm.text(a)?
-        return .Text(message.clone())
-    }
     if name=="new Uint8Array" || name=="new ArrayBuffer" || name=="new DataView" {
         if a is .Num(_) {
             let size = index_arg(a,0)
@@ -287,49 +289,16 @@ fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtim
 fn Vm.method(mut vm: Vm, tree: Vec<Node>, receiver: Value, key: str, args: Vec<Value>) -> Value needs { Runtime } fails { Fault } {
     let a = arg_at(args,0)
     let b = arg_at(args,1)
-    if receiver is .Units(data) {
-        if key=="repeat" {
-            let out:Vec<u16>=[]
-            let count=index_arg(a,0)
-            if count>16777216 || count*data.len()>67108864 {fail Fault {message:"String too long"}}
-            for _ in 0..count {for c in data {out.push(c)}}
-            return .Units(move out)
-        }
-        if key=="slice" {
-            let end=std.num.min(index_arg(b,data.len()),data.len())
-            let start=std.num.min(index_arg(a,0),end)
-            return .Units(data.slice(start,end))
-        }
-    }
-    if receiver is .Text(s) {
-        if key=="repeat" {
-            let count = index_arg(a,0)
-            if count > 16777216 || count*s.len() > 67108864 { fail Fault { message:"String too long" } }
-            return .Text(std.text.repeat(s,count))
-        }
-        if key=="endsWith" { return .Bool(s.ends_with(vm.text(a)?)) }
-        if key=="slice" {
-            let units = std.sys.utf8_to_utf16_nul(s)
-            let end = std.num.min(index_arg(b,units.len()-1),units.len()-1)
-            let start = std.num.min(index_arg(a,0),end)
-            return .Text(std.sys.utf16_slice_to_utf8(units[start..end]) ?? "")
-        }
-    }
+    if receiver is .Units(_) | .Text(_) { return vm.string_method(receiver,key,args)? }
     if receiver is .Ref(i) {
         let kind = vm.heap[i].kind.clone()
+        if kind=="regex" && key=="test" {return .Bool(matches(vm.heap[i].keys[0],vm.text(a)?)?)}
         if kind=="array" && key=="subarray" {
             let data = vm.bytes_of(receiver)?
             let end = std.num.min(index_arg(b,data.len()),data.len())
             return vm.bytes(data[std.num.min(index_arg(a,0),end)..end])
         }
-        if kind=="map" {
-            if key=="get" {return vm.get(receiver,vm.text(a)?)?}
-            if key=="keys" {
-                let keys:Vec<Value>=[]
-                for k in vm.heap[i].keys {keys.push(.Num(std.num.parse_f64(k) ?? std.f64.NAN))}
-                return vm.alloc(Object {kind:"array",items:move keys})
-            }
-        }
+        if kind=="map" || kind=="set" {return vm.collection_call(tree,i,key,args)?}
         if kind=="fetch" && key=="then" {
             return vm.alloc(Object {kind:"chain",items:[receiver.clone(),a.clone()]})
         }
