@@ -3,10 +3,18 @@ import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
 import data from '../../public/results.json'
 import modules from '../../public/modules.json'
-const moduleRows=modules.results.map(row=>({...row,times:row.samples.map(samples=>{
+import bundles from '../../public/bundles.json'
+const comparisons=[
+  {source:bundles,id:'bundle',title:'Single-file builds',unit:'milliseconds per build',label:'Graph',
+    caseName:'graphs',precision:2,anchor:'shared-bundle-dependencies',link:'Parser counts',
+    note:'Each build starts a fresh process and writes a new output file. The chain has 33 TypeScript files. The other graphs have 32 branches sharing one dependency. Every output ran on Bun. Both bbun versions produced identical bytes.'},
+  {source:modules,id:'module',title:'Repeated imports',unit:'nanoseconds per request',label:'Module',
+    caseName:'cached loads',precision:1,anchor:'repeated-module-loads',link:'Inside the cache',
+    note:`Each process loads one module before timing ${modules.iterations} requests from the same file. We check that every request returns the same object. Dynamic import includes awaiting the promise. Startup and the initial load are excluded.`}
+].map(item=>({...item,rows:item.source.results.map(row=>({...row,times:row.samples.map(samples=>{
   const a=samples.toSorted((x,y)=>x-y)
   return (a[49]+a[50])/2
-})}))
+})}))}))
 import html from '../../public/escape.json'
 import isolated from '../../public/escape-isolated.json'
 import reversed from '../../public/escape-reverse.json'
@@ -131,17 +139,17 @@ const maxima=groups.map(rows=>Math.max(...rows.flatMap(r=>r.values.map(v=>v[0]))
 {g?<p class="note">Both CLIs use the same two packages, fresh project directories and a local HTTP registry. Setup runs outside the timer. Each run checks package versions or removal. Public npm uses HTTPS. Its network and TLS costs are excluded.</p>:<p class="note">Each run starts a new process. bbun uses the system JavaScriptCore with JIT and its small VM profile. ESM and TypeScript load files. Six scripts use <code>-e</code>. Times include startup, execution and exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every time. Expand any row to inspect all 100 pairs and the source.</p>}
 <footer><a href={repo+'/blob/main/bench/'+(g?'packages':'run')+'.ts'}>Runner ↗</a><time>{(g?packages:data).date.slice(0,10)}</time></footer></div>
 </section>)}
-<section class="compare warm" id="module-bench">
-<aside><h2>Repeated imports</h2>
-<p>Median nanoseconds per request across {modules.runs} trials. Lower is faster.</p>
-<a href={repo+'/blob/main/docs/performance.md#repeated-module-loads'}>Inside the cache ↗</a></aside>
+{comparisons.map(item=><section class="compare warm" id={item.id+'-bench'}>
+<aside><h2>{item.title}</h2>
+<p>Median {item.unit} across {item.source.runs} trials. Lower is faster.</p>
+<a href={repo+'/blob/main/docs/performance.md#'+item.anchor}>{item.link} ↗</a></aside>
 <div class="results">
-<p>bbun beat Bun on <mark>{moduleRows.filter(r=>r.times[2]<r.times[0]).length} of {moduleRows.length}</mark> cached loads.</p>
-<table><thead><tr><th>Module</th>{modules.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
-<tbody>{moduleRows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map(t=><td class:list={{fast:t===Math.min(...row.times)}}>{t.toFixed(1)}</td>)}</tr>)}</tbody></table>
-<p class="note">Each process loads one module before timing {modules.iterations} requests from the same file. We check that every request returns the same object. Dynamic import includes awaiting the promise. Startup and the initial load are excluded.</p>
-<footer><a href="/modules.json" download>raw data ↓</a><a href={repo+'/blob/main/bench/modules.ts'}>Runner ↗</a></footer>
-</div></section>
+<p>bbun beat Bun on <mark>{item.rows.filter(r=>r.times[2]<r.times[0]).length} of {item.rows.length}</mark> {item.caseName}.</p>
+<table><thead><tr><th>{item.label}</th>{item.source.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
+<tbody>{item.rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map(t=><td class:list={{fast:t===Math.min(...row.times)}}>{t.toFixed(item.precision)}</td>)}</tr>)}</tbody></table>
+<p class="note">{item.note}</p>
+<footer><a href={'/'+item.id+'s.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/'+item.id+'s.ts'}>Runner ↗</a></footer>
+</div></section>)}
 <section class="compare warm" id="escape-bench">
 <aside><h2>Warm HTML calls</h2>
 <p>Median nanoseconds per call across {html.runs} trials. Lower is faster.</p>

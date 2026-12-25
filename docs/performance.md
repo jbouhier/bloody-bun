@@ -127,6 +127,14 @@ has 34 files. Removing 31 redundant transforms cut input bytes by about 71%.
 The chain has 33 files and no shared dependencies. See the
 [benchmark procedure](benchmarks.md#single-file-builds).
 
+Across [100 matched trials](../site/public/bundles.json), the three shared
+graphs saved 39.3–41.6% versus 0.6.4. The chain median rose 0.2%, with
+each version faster in 50 pairs. All four 0.6.5 medians were lower than
+Bun 1.5.0 on these fixtures. Both bbun versions emitted identical bytes.
+The existing isolated HTML suite still trails Bun on six cases. Dense
+Latin-1 and UTF-16 rose 1.1% and 1.2% versus 0.6.4. Those timings exclude
+bundling and use the same HTML implementation.
+
 ## Next experiments
 
 1. **Resolution and bundling.** [Bun 1.4](https://bun.com/blog/bun-v1.4)

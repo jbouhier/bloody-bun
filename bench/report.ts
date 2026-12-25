@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import html from "../site/public/escape-isolated.json";
 import standard from "../site/public/escape.json";
 import reverse from "../site/public/escape-reverse.json";
+import bundles from "../site/public/bundles.json";
 import modules from "../site/public/modules.json";
 import runtime from "../site/public/results.json";
 import packages from "../site/public/packages.json";
@@ -52,14 +53,16 @@ const counts=[html,standard,reverse].map(source=>{
     return candidate<bun;
   }).length;
 });
-assert.deepEqual(modules.versions,html.versions);
-assert.equal(modules.cpu,runtime.cpu);
-assert.equal(modules.runs,100);
-function warmTable(rows:{name:string,samples:number[][]}[]){
+for(const source of [modules,bundles]){
+  assert.deepEqual(source.versions,html.versions);
+  assert.equal(source.cpu,runtime.cpu);
+  assert.equal(source.runs,100);
+}
+function comparisonTable(rows:{name:string,samples:number[][]}[],precision=1){
   return rows.map(row=>{
     assert.equal(row.samples.length,3);
     const values=row.samples.map(median);
-    const cells=values.map(n=>n===Math.min(...values)?`**${n.toFixed(1)}**`:n.toFixed(1));
+    const cells=values.map(n=>n===Math.min(...values)?`**${n.toFixed(precision)}**`:n.toFixed(precision));
     return `| ${row.name} | ${cells.join(" | ")} |`;
   }).join("\n");
 }
@@ -81,13 +84,23 @@ Both CLIs used a local HTTP registry with one direct package and one transitive 
 
 [Package data](site/public/packages.json) · [Package runner](bench/packages.ts) · [Runtime data](site/public/results.json) · [Runtime runner](bench/run.ts) · [Methodology](docs/benchmarks.md)
 
+### Single-file builds
+
+Median milliseconds per build over 100 trials. Timings include startup and writing a new output file. Each build bundles 33 or 34 TypeScript files. Every output ran on Bun and both bbun versions produced byte-identical bundles.
+
+| Graph | Bun ${bun} | bbun ${bundles.versions[1]} | bbun ${bbun} |
+| --- | ---: | ---: | ---: |
+${comparisonTable(bundles.results,2)}
+
+[Parser counts](docs/performance.md#shared-bundle-dependencies) · [Raw samples](site/public/bundles.json) · [Runner](bench/bundles.ts)
+
 ### Repeated module loads
 
 Median nanoseconds per request over 100 trials. Each trial loads a module once, then times ${modules.iterations} requests from the same parent and checks object identity. Dynamic import includes awaiting the promise. These numbers exclude startup and the initial load.
 
 | Module | Bun ${bun} | bbun ${modules.versions[1]} | bbun ${bbun} |
 | --- | ---: | ---: | ---: |
-${warmTable(modules.results)}
+${comparisonTable(modules.results)}
 
 [Resolution cache](docs/performance.md#repeated-module-loads) · [Raw samples](site/public/modules.json) · [Runner](bench/modules.ts)
 
@@ -99,7 +112,7 @@ bbun led on **${counts[0]} of ${html.results.length} isolated inputs**. When all
 
 | Input | Bun ${bun} | bbun ${html.versions[1]} | bbun ${bbun} |
 | --- | ---: | ---: | ---: |
-${warmTable(html.results)}
+${comparisonTable(html.results)}
 
 [Optimization notes](docs/performance.md) · [Isolated samples](site/public/escape-isolated.json) · [Runner](bench/escape.ts)
 

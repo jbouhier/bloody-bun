@@ -38,14 +38,17 @@ for(const width of [1300,375]){
    }
    assert.equal(await page.locator('#'+id+' aside mark').innerText(),wins+' of '+data.results.length)
  }
- const modules=await (await page.request.get('http://127.0.0.1:4321/modules.json')).json()
- const cached=page.locator('#module-bench tbody tr')
- assert.equal(await cached.count(),modules.results.length)
- for(const [i,row] of modules.results.entries()){
-   assert.deepEqual(await cached.nth(i).locator('td').allTextContents(),row.samples.map(a=>{
-     a.sort((x,y)=>x-y)
-     return ((a[49]+a[50])/2).toFixed(1)
-   }))
+ for(const [id,precision] of [['module',1],['bundle',2]]){
+   const data=await (await page.request.get('http://127.0.0.1:4321/'+id+'s.json')).json()
+   const rows=page.locator('#'+id+'-bench tbody tr')
+   assert.equal(await rows.count(),data.results.length)
+   for(const [i,row] of data.results.entries()){
+     assert.equal(await rows.nth(i).locator('th').innerText(),row.name)
+     assert.deepEqual(await rows.nth(i).locator('td').allTextContents(),row.samples.map(a=>{
+       a.sort((x,y)=>x-y)
+       return ((a[49]+a[50])/2).toFixed(precision)
+     }))
+   }
  }
  const out=page.locator('output').first()
  const initial=await out.textContent()
