@@ -358,6 +358,7 @@ test("Node file writes respect append and exclusive flags and reject invalid dat
   }finally{rmSync(dir,{recursive:true,force:true})}
 });
 
+// Exhaustively checks 65,536 code units and their mixed-string variants on shared CI runners.
 test("HTML escaping matches a scalar reference for every UTF-16 unit and SIMD boundary",()=>{
   const p=run("-e",`
     const entities=new Map([[38,"&amp;"],[60,"&lt;"],[62,"&gt;"],[34,"&quot;"],[39,"&#x27;"]]);
@@ -420,8 +421,9 @@ test("HTML escaping matches a scalar reference for every UTF-16 unit and SIMD bo
     console.log("ok");
   `);
   expect(p.stderr.toString()).toBe("");
+  expect(p.exitCode).toBe(0);
   expect(p.stdout.toString()).toBe("ok\n");
-});
+}, 30_000);
 
 test("HTML coercion and short scans match Bun across the native boundary",()=>{
   const script=String.raw`
