@@ -1,0 +1,352 @@
+namespace engine
+
+// Unicode sets have separate scalar and string domains. Delegate scalar
+// algebra to the matcher, and resolve finite string operations here.
+struct UnicodeSet {
+    chars:str=""
+    strings:Vec<str>=[]
+    may_contain_strings:bool=false
+    single:bool=false
+    point:u64=0
+}
+
+struct SetReader {fold:bool=false,text:str,sentinel:u64=0,pos:u64=0,depth:u64=0}
+
+fn SetReader.peek(r:SetReader) -> u8 {
+    if r.pos>=r.text.len() {0u8} else {r.text.byte(r.pos)}
+}
+
+fn SetReader.pair(r:SetReader,c:u8) -> bool {
+    r.peek()==c && r.pos+1<r.text.len() && r.text.byte(r.pos+1)==c
+}
+
+fn set_error() -> Fault {Fault {kind:"SyntaxError",message:"Invalid Unicode set expression"}}
+
+fn scalar_escape(cp:u64) -> str {
+    let digits=std.bigint.BigInt.from_u64(cp).to_str_radix(16)
+    "\\u{$digits}"
+}
+
+fn SetReader.scalar(mut r:SetReader) -> u64 fails {Fault} {
+    if r.pos>=r.text.len() {fail set_error()}
+    let start=r.pos
+    let c=r.peek()
+    r.pos+=std.text.scalar_len(c)
+    if c!=92 {
+        if c<128 && "()[]{}/-|".contains(r.text[start..r.pos]) {fail set_error()}
+        if c<128 && r.peek()==c && "!#$%&*+,.:;<=>?@^~".contains(r.text[start..r.pos]) {fail set_error()}
+        if c==96 && r.peek()==96 {fail set_error()}
+        return std.text.scalar_at(r.text,start).to_u64()
+    }
+    if r.pos>=r.text.len() {fail set_error()}
+    let e=r.peek()
+    r.pos+=1
+    if e==117 || e==120 {
+        let braced=e==117 && r.peek()==123
+        if braced {r.pos+=1}
+        let from=r.pos
+        if braced {
+            while r.pos<r.text.len() && r.peek()!=125 {r.pos+=1}
+            if r.pos==r.text.len() {fail set_error()}
+        } else {r.pos+=if e==117 {4u64} else {2u64}}
+        if r.pos>r.text.len() {fail set_error()}
+        let n=std.num.parse_u64_radix(r.text[from..r.pos],16) ?? {fail set_error()}
+        if braced {r.pos+=1}
+        if n>1114111 {fail set_error()}
+        return n
+    }
+    if e==99 {
+        let letter=r.peek()
+        if !(letter>=65 && letter<=90 || letter>=97 && letter<=122) {fail set_error()}
+        r.pos+=1
+        return letter.to_u64()%32
+    }
+    match e {
+        98=>8u64,102=>12u64,110=>10u64,114=>13u64,116=>9u64,118=>11u64,48=>0u64
+        _=>{if e>=128 || digit(e) || e>=65 && e<=90 || e>=97 && e<=122 {fail set_error()};e.to_u64()}
+    }
+}
+
+fn SetReader.strings(mut r:SetReader) -> UnicodeSet fails {Fault} {
+    r.pos+=2
+    if r.peek()!=123 {fail set_error()}
+    r.pos+=1
+    let result=UnicodeSet {}
+    loop {
+        let string=""
+        let length=0u64
+        while r.pos<r.text.len() && r.peek()!=125 && r.peek()!=124 {
+            let cp=r.scalar()?
+            if cp>=55296 && cp<=57343 {fail set_error()}
+            if r.fold {
+                let folded=unicode_mapping(fold_index(),fold_values(),cp)
+                if !folded.is_empty() {cp=folded[0]}
+            }
+            string.push(std.text.from_scalar(cp.to_u32()))
+            length+=1
+        }
+        if length==1 {result.chars.push(scalar_escape(std.text.scalar_at(string,0).to_u64()))}
+        else {result.strings.push(move string);result.may_contain_strings=true}
+        if r.pos==r.text.len() {fail set_error()}
+        let end=r.peek()==125
+        r.pos+=1
+        if end {break}
+    }
+    result
+}
+
+fn SetReader.property(mut r:SetReader) -> UnicodeSet fails {Fault} {
+    let negative=r.text.byte(r.pos+1)==80
+    r.pos+=2
+    if r.peek()!=123 {fail set_error()}
+    r.pos+=1
+    let from=r.pos
+    while r.pos<r.text.len() && r.peek()!=125 {r.pos+=1}
+    if r.pos==r.text.len() {fail set_error()}
+    let name=property_name(r.text[from..r.pos].clone())
+    r.pos+=1
+    let (chars,strings)=emoji_property(name)
+    if !strings.is_empty() {
+        if negative {fail set_error()}
+        return UnicodeSet {chars:move chars,strings:strings.split("|"),may_contain_strings:true}
+    }
+    let ranges=matcher_property(name,r.sentinel)
+    if ranges.is_empty() {fail set_error()}
+    UnicodeSet {chars:if negative {"[^$ranges]"} else {ranges.clone()}}
+}
+
+fn SetReader.operand(mut r:SetReader) -> UnicodeSet fails {Fault} {
+    if r.peek()==91 {return r.bracket()?}
+    if r.peek()==92 && r.pos+1<r.text.len() {
+        let e=r.text.byte(r.pos+1)
+        if e==113 {return r.strings()?}
+        if e==112 || e==80 {return r.property()?}
+        if e==100 || e==68 || e==119 || e==87 || e==115 || e==83 {
+            r.pos+=2
+            let body=if e==100 || e==68 {"0-9"} else if e==119 || e==87 {"a-zA-Z0-9_"} else {r#"\x09-\x0d\x20\u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}"#}
+            return UnicodeSet {chars:if e<97 {"[^$body]"} else {body.clone()}}
+        }
+    }
+    let point=r.scalar()?
+    UnicodeSet {chars:scalar_escape(point),point,single:true}
+}
+
+fn combine_sets(move left:UnicodeSet,right:UnicodeSet,op:str) -> UnicodeSet {
+    if op.is_empty() {
+        left.chars.push(right.chars)
+        for word in right.strings {left.strings.push(word.clone())}
+        left.may_contain_strings=left.may_contain_strings || right.may_contain_strings
+        return left
+    }
+    let intersection=op=="&&"
+    let result=UnicodeSet {may_contain_strings:left.may_contain_strings && (!intersection || right.may_contain_strings)}
+    if !left.chars.is_empty() {
+        if !right.chars.is_empty() {result.chars="[[${left.chars}]$op[${right.chars}]]"}
+        else if !intersection {result.chars=left.chars.clone()}
+    }
+    if !left.strings.is_empty() {
+        let known:Map<str,bool>=Map.new()
+        for s in right.strings {known.insert(s.clone(),true)}
+        for s in left.strings {if known.contains(s)==intersection {result.strings.push(s.clone())}}
+    }
+    result
+}
+
+fn SetReader.bracket(mut r:SetReader) -> UnicodeSet fails {Fault} {
+    if r.depth>=96 {fail set_error()}
+    r.depth+=1
+    r.pos+=1
+    let negative=r.peek()==94
+    if negative {r.pos+=1}
+    let result=UnicodeSet {}
+    let operation=""
+    let count=0u64
+    while r.peek()!=93 {
+        let op=if r.pair(38) {"&&"} else if r.pair(45) {"--"} else {""}
+        if !op.is_empty() {
+            if count==0 {fail set_error()}
+            r.pos+=2
+            if op=="&&" && r.peek()==38 {fail set_error()}
+        }
+        if count==1 {operation=op.clone()}
+        if op!=operation {fail set_error()}
+        let term=r.operand()?
+        if r.peek()==45 && !r.pair(45) {
+            if !term.single || !op.is_empty() {fail set_error()}
+            r.pos+=1
+            let end=r.scalar()?
+            if end<term.point {fail set_error()}
+            term.chars.push("-")
+            term.chars.push(scalar_escape(end))
+            if r.pair(45) || r.pair(38) {fail set_error()}
+        }
+        result=combine_sets(move result,term,op)
+        count+=1
+    }
+    r.depth-=1
+    r.pos+=1
+    if negative {
+        if result.may_contain_strings {fail set_error()}
+        result.chars=if result.chars.is_empty() {r#"\u{0}-\u{10ffff}"#} else {"[^${result.chars}]"}
+    }
+    result.single=false
+    result
+}
+
+// Share prefixes and coalesce equal suffixes into character classes. Emit
+// terminal alternatives last so a longer member wins over its own prefix.
+priv fn string_branches(words:Vec<str>,depth:u64) -> str {
+    let tails:Map<str,Vec<str>>=Map.new()
+    let keys:Vec<str>=[]
+    let empty=false
+    for word in words {
+        if word.is_empty() {empty=true;continue}
+        let size=std.text.scalar_len(word.byte(0))
+        let first=word[0..size].clone()
+        if !tails.contains(first) {keys.push(first.clone())}
+        let list=tails.remove(first) ?? []
+        list.push(word[size..word.len()].clone())
+        tails.insert(move first,move list)
+    }
+    if keys.is_empty() {return ""}
+    let labels:Map<str,str>=Map.new()
+    let order:Vec<str>=[]
+    for first in keys {
+        let list=tails.remove(first) ?? []
+        let rest=if list.len()==1 || depth>=24 {
+            let pattern=""
+            let n=0u64
+            for word in list {
+                if n>0 {pattern.push("|")}
+                n+=1
+                let j=0u64
+                while j<word.len() {
+                    let c=std.text.scalar_at(word,j)
+                    pattern.push(if c<128 {scalar_escape(c.to_u64())} else {std.text.from_scalar(c)})
+                    j+=std.text.scalar_len(word.byte(j))
+                }
+            }
+            if n>1 {"(?:$pattern)"} else {pattern.clone()}
+        } else {string_branches(list,depth+1)}
+        if !labels.contains(rest) {order.push(rest.clone())}
+        let prefix=labels.remove(rest) ?? ""
+        let c=std.text.scalar_at(first,0)
+        prefix.push(if c<128 {scalar_escape(c.to_u64())} else {first.clone()})
+        labels.insert(move rest,move prefix)
+    }
+    let pattern=""
+    for rest in order {
+        let prefix=labels.remove(rest) ?? ""
+        if !pattern.is_empty() {pattern.push("|")}
+        pattern.push("[$prefix]$rest")
+    }
+    if empty {pattern.push("|")}
+    "(?:$pattern)"
+}
+
+fn set_pattern(set:UnicodeSet) -> str {
+    if set.strings.len()>64 {
+        let nonempty:Vec<str>=[]
+        let empty=false
+        for word in set.strings {if word.is_empty() {empty=true} else {nonempty.push(word.clone())}}
+        if !nonempty.is_empty() {
+            let pattern="(?:${string_branches(nonempty,0)}"
+            if !set.chars.is_empty() {pattern.push("|[${set.chars}]")}
+            if empty {pattern.push("|")}
+            pattern.push(")")
+            return pattern
+        }
+    }
+    if set.strings.is_empty() {
+        if set.chars.is_empty() {return "[a&&b]"}
+        return "[${set.chars}]"
+    }
+    let lengths:Vec<u64>=[]
+    let by_length:Map<u64,str>=Map.new()
+    let empty=false
+    for word in set.strings {
+        let n=regex_length(word,true)
+        if n==0 {empty=true;continue}
+        if !by_length.contains(n) {lengths.push(n)}
+        let part=by_length.remove(n) ?? ""
+        if !part.is_empty() {part.push("|")}
+        let i=0u64
+        while i<word.len() {
+            let cp=std.text.scalar_at(word,i)
+            if cp<128 {part.push(scalar_escape(cp.to_u64()))}
+            else {part.push(std.text.from_scalar(cp))}
+            i+=std.text.scalar_len(word.byte(i))
+        }
+        by_length.insert(n,move part)
+    }
+    lengths.sort()
+    let out="(?:"
+    while !lengths.is_empty() {
+        let n=lengths.pop() ?? 0
+        if out.len()>3 {out.push("|")}
+        out.push(by_length.remove(n) ?? "")
+    }
+    if !set.chars.is_empty() {
+        if out.len()>3 {out.push("|")}
+        out.push("[${set.chars}]")
+    }
+    if empty && out.len()>3 {out.push("|")}
+    out.push(")")
+    out
+}
+
+fn unicode_sets(pattern:str) -> str fails {Fault} {
+    unicode_sets_input(pattern,0,false)?
+}
+
+fn unicode_sets_input(pattern:str,sentinel:u64,fold:bool) -> str fails {Fault} {
+    let r=SetReader {text:pattern.clone(),sentinel,fold}
+    let start=0u64
+    let out=""
+    while r.pos<pattern.len() {
+        let c=r.peek()
+        if c==91 {
+            out.push(pattern[start..r.pos])
+            out.push(set_pattern(r.bracket()?))
+            start=r.pos
+        } else if c==92 && r.pos+1<pattern.len() {
+            let e=pattern.byte(r.pos+1)
+            if e==112 || e==80 {
+                out.push(pattern[start..r.pos])
+                out.push(set_pattern(r.property()?))
+                start=r.pos
+            } else {r.pos+=1+std.text.scalar_len(e)}
+        } else {r.pos+=std.text.scalar_len(c)}
+    }
+    out.push(pattern[start..pattern.len()])
+    out
+}
+
+fn repeated_set_match(set:UnicodeSet,text:str,empty:bool) -> bool fails {Fault} {
+    if text.is_empty() {return empty || set.strings.contains("")}
+    let words:Map<str,bool>=Map.new()
+    let max=0u64
+    for member in set.strings {
+        if member.len()>max {max=member.len()}
+        words.insert(member.clone(),true)
+    }
+    let chars=if set.chars.is_empty() {"[a&&b]"} else {"[${set.chars}]"}
+    let single=regex.Matcher.compile_with_unicode(chars,regex.ascii(),regex.CompileOptions {budget:.Runtime}) ?? {fail set_error()}
+    let reachable:Vec<bool>=[true]
+    for _ in 0..text.len() {reachable.push(false)}
+    let start=0u64
+    while start<text.len() {
+        let next=start+std.text.scalar_len(text.byte(start))
+        if reachable[start] {
+            if single.captures_at(text[start..next],0) is .Some(_) {reachable[next]=true}
+            let end=next
+            while end-start<=max {
+                if words.contains(text[start..end]) {reachable[end]=true}
+                if end==text.len() {break}
+                end+=std.text.scalar_len(text.byte(end))
+            }
+        }
+        start=next
+    }
+    reachable[text.len()]
+}

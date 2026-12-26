@@ -1,0 +1,172 @@
+namespace engine
+
+// Preserve the parsed program for functions that outlive eval. Direct eval
+// sees the caller's bindings. Function constructors close over globals.
+fn Vm.script_scope(mut vm:Vm) -> u64 {
+    if vm.frames[0].global_lexical==0 {
+        vm.frames[0].global_lexical=vm.frames.len()
+        vm.frames.push(Frame {parent:0,block:true,captured:true})
+    }
+    vm.frames[0].global_lexical
+}
+
+fn Vm.dynamic(mut vm:Vm,args:Vec<Value>,mode:str,strict:bool) -> Value needs {Runtime} fails {Fault} {
+    let constructor=mode=="constructor" || dynamic_kind(mode)
+    let direct=mode=="direct"
+    let source=""
+    let encoded=false
+    if constructor {
+        let params:Vec<str>=[]
+        let body=""
+        if !args.is_empty() {
+            for j in 0..args.len()-1 {params.push(vm.text(args[j])?)}
+            body=vm.text(args[args.len()-1])?
+        }
+        // A comment or expression cannot span the parameter/body boundary.
+        let list=std.text.join(params,",")
+        let check=new_parser("$list\n)") catch {e=>{fail Fault {kind:"SyntaxError",message:e.message.clone()}}}
+        check.generator=mode.contains("Generator")
+        check.in_async=mode.starts_with("Async")
+        check.script_only=true
+        let _=check.function_parameters() catch {e=>{fail Fault {kind:"SyntaxError",message:e.message.clone()}}}
+        if check.pos==0 || check.tokens[check.pos-1].offset!=list.len()+1 {fail Fault {kind:"SyntaxError",message:"Invalid parameter list"}}
+        let prefix=if mode.starts_with("Async") {"async "} else {""}
+        let star=if mode.contains("Generator") {"*"} else {""}
+        source="(${prefix}function$star anonymous(${std.text.join(params,",")}\n) {\n$body\n})"
+    } else {
+        let input=arg_at(args,0)
+        if !(input is .Text(_) | .Units(_)) {return input}
+        if input is .Units(data) {encoded=true;source=source_text(data)} else {source=vm.text(input)?}
+    }
+    let p=new_parser(source) catch {e=>{fail Fault {kind:"SyntaxError",message:e.message.clone()}}}
+    p.encoded_source=encoded
+    p.script_only=true
+    if direct && strict {p.strict=true}
+    // Private names are lexically visible to direct eval. Record unresolved
+    // uses while parsing, then validate them before the first statement runs.
+    if direct {
+        p.classes=1
+        let frame=vm.find("[[NewTarget]]") ?? 0u64
+        if frame!=0 {p.new_target=1}
+    }
+    let root=p.block("") catch {e=>{fail Fault {kind:"SyntaxError",message:e.message.clone()}}}
+    if direct {
+        for name in p.private_uses {
+            let _=vm.find("#$name") catch {_=>{fail Fault {kind:"SyntaxError",message:"Undeclared private name #$name"}}}
+        }
+    }
+    if direct && !p.strict {
+        let lexical:Vec<str>=[]
+        let variables:Vec<str>=[]
+        for kid in p.nodes[root].kids {p.declaration_names(kid,false,mut lexical,mut variables)}
+        for name in variables {
+            let frame=vm.scope
+            loop {
+                if vm.frames[frame].parameter_names.contains(name) || vm.frames[frame].block && vm.frames[frame].with_base is .Undefined && vm.frames[frame].catch_name!=name && vm.frames[frame].vars.contains(name) {
+                    fail Fault {kind:"SyntaxError",message:"Conflicting eval declaration $name"}
+                }
+                if !vm.frames[frame].block {break}
+                frame=vm.frames[frame].parent
+            }
+        }
+    }
+    if !constructor {
+        let frame=if direct {vm.find("this") ?? 0u64} else {0u64}
+        if vm.frames[frame].initializer {
+            p.check_initializer(root) catch {e=>{fail Fault {kind:"SyntaxError",message:e.message.clone()}}}
+        }
+        let context=if vm.frames[frame].vars.contains("[[Derived]]") {"derived"} else if vm.frames[frame].vars.contains("super") {"method"} else {"function"}
+        p.check_eval_super(root,context)?
+    }
+    if constructor && (p.nodes[root].kids.len()!=1 || p.nodes[p.nodes[root].kids[0]].op!="fn") {
+        fail Fault {kind:"SyntaxError",message:"Invalid function body"}
+    }
+    if !constructor && !p.strict && mode!="script" {
+        let target=if direct {vm.scope} else {0u64}
+        while vm.frames[target].block {target=vm.frames[target].parent}
+        if target==0 {vm.prepare_script(p,root,true)?}
+        let lexicals:Vec<str>=[]
+        let vars:Vec<str>=[]
+        for kid in p.nodes[root].kids {p.declaration_names(kid,false,mut lexicals,mut vars)}
+        for name in vars {
+            if !vm.frames[target].vars.contains(name) && !vm.frames[target].deletable.contains(name) {vm.frames[target].deletable.push(name.clone())}
+        }
+    }
+    if constructor {p.nodes[p.nodes[root].kids[0]].text=""}
+    if mode=="script" {vm.prepare_script(p,root,false)?}
+    let program=vm.program
+    let scope=vm.scope
+    let path=vm.paths.get_cloned(program) ?? "[eval]"
+    vm.program=vm.trees.len()
+    vm.register_tree(p)
+    vm.paths.push(move path)
+    if !direct {vm.scope=vm.script_scope()}
+    if p.strict && mode!="script" {
+        let parent=vm.scope
+        vm.scope=vm.frames.len()
+        vm.frames.push(Frame {parent})
+    }
+    if mode=="script" {p.nodes[root].op="script"}
+    p.nodes[root].eval_root=!constructor && mode!="script"
+    let result=vm.eval(p.nodes,root) catch {
+        e=>{vm.program=program;vm.scope=scope;fail e}
+    }
+    vm.program=program
+    vm.scope=scope
+    if constructor {vm.function_name(result,"anonymous")?}
+    result
+}
+
+fn Parser.check_eval_super(p:Parser,id:u64,context:str) fails {Fault} {
+    let op=p.nodes[id].op.clone()
+    if op=="class" || op=="fn" && p.nodes[id].text!="=>" {return}
+    if op=="call" || op=="get" {
+        let target=p.nodes[id].kids[0]
+        if p.nodes[target].op=="id" && p.nodes[target].text=="super" && (op=="call" && context!="derived" || op=="get" && context=="function") {
+            fail Fault {kind:"SyntaxError",message:"Invalid super reference"}
+        }
+    }
+    for child in p.nodes[id].kids {p.check_eval_super(child,context)?}
+}
+
+// Validate every name before installing any property. A rejected script
+// must leave both halves of the global environment unchanged.
+fn Vm.prepare_script(mut vm:Vm,p:Parser,root:u64,evaluated:bool) fails {Fault} {
+    let scope=vm.script_scope()
+    let .Some(.Ref(g))=vm.frames[0].vars.get_cloned("globalThis") else {return}
+    let global=Value.Ref(g)
+    let lexical:Vec<str>=[]
+    let vars:Vec<str>=[]
+    let functions:Vec<str>=[]
+    for kid in p.nodes[root].kids {
+        p.declaration_names(kid,false,mut lexical,mut vars)
+        if p.nodes[kid].op=="declaration" {functions.push(p.nodes[kid].text.clone())}
+    }
+    for name in lexical {
+        if evaluated {break}
+        if vm.frames[scope].vars.contains(name) || vm.frames[0].script_vars.contains(name) || vm.own(global,name) && !vm.attributes(global,name).configurable {
+            fail Fault {kind:"SyntaxError",message:"Conflicting global declaration $name"}
+        }
+    }
+    for name in vars {
+        if vm.frames[scope].vars.contains(name) {fail Fault {kind:"SyntaxError",message:"Conflicting global variable $name"}}
+        if !vm.own(global,name) {
+            if !vm.heap[g].extensible {fail Fault {kind:"TypeError",message:"Cannot create global $name"}}
+        } else if functions.contains(name) {
+            let attr=vm.attributes(global,name)
+            if !attr.configurable && (!attr.enumerable || !attr.writable || vm.heap[g].getters.contains(name)) {
+                fail Fault {kind:"TypeError",message:"Cannot declare global function $name"}
+            }
+        }
+    }
+    for name in vars {
+        if !vm.own(global,name) || functions.contains(name) && vm.attributes(global,name).configurable {
+            let _=vm.heap[g].getters.remove(name)
+            let _=vm.heap[g].setters.remove(name)
+            if !vm.heap[g].keys.contains(name) {vm.heap[g].keys.push(name.clone())}
+            vm.remember_key(g,name)
+            vm.heap[g].attrs.insert(name.clone(),Attributes {configurable:evaluated})
+        }
+        if !evaluated && !vm.frames[0].script_vars.contains(name) {vm.frames[0].script_vars.push(name.clone())}
+    }
+}

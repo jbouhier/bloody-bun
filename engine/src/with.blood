@@ -1,0 +1,59 @@
+namespace engine
+
+// Resolve once per reference. Proxy traps and unscopables may mutate the
+// object before the subsequent read or write.
+fn Vm.binding_frame(mut vm:Vm,tree:Vec<Node>,name:str) -> u64 needs {Runtime} fails {Fault} {
+    if !vm.has_with || name=="this" || name=="super" || name.starts_with("[[") || name.starts_with("#") {
+        return vm.resolve_global(tree,name)?
+    }
+    let scope=vm.scope
+    while scope!=0 {
+        if vm.frames[scope].vars.contains(name) {return scope}
+        let base=vm.frames[scope].with_base.clone()
+        if !(base is .Undefined) && truth(vm.reflect_call(tree,"Reflect.has",[base.clone(),.Text(name.clone())])?) {
+            let blocked=vm.read_property(tree,base,"\0Symbol.unscopables")?
+            if !vm.is_object(blocked) || !truth(vm.read_property(tree,blocked,name)?) {return scope}
+        }
+        scope=vm.frames[scope].parent
+    }
+    vm.resolve_global(tree,name)?
+}
+
+fn Vm.binding_read(mut vm:Vm,tree:Vec<Node>,scope:u64,name:str,strict:bool) -> Value needs {Runtime} fails {Fault} {
+    if scope==std.u64.MAX {fail Fault {kind:"ReferenceError",message:"ReferenceError: $name is not defined"}}
+    let base=vm.frames[scope].with_base.clone()
+    if !(base is .Undefined) {
+        if !truth(vm.reflect_call(tree,"Reflect.has",[base.clone(),.Text(name.clone())])?) {
+            if strict {fail Fault {kind:"ReferenceError",message:"Missing binding $name"}}
+            return .Undefined
+        }
+        return vm.read_property(tree,base,name)?
+    }
+    if scope==0 && vm.frames[0].vars.get_cloned("globalThis") is .Some(.Ref(g)) && (vm.heap[g].getters.contains(name) || !vm.frames[0].vars.contains(name)) {
+        return vm.read_property(tree,.Ref(g),name)?
+    }
+    let value=vm.deref(vm.frames[scope].vars.get_cloned(name) ?? .Undefined)
+    if value is .Uninitialized {fail Fault {kind:"ReferenceError",message:"Cannot access $name before initialization"}}
+    value
+}
+
+fn Vm.with_statement(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value needs {Runtime} fails {Fault} {
+    let base=vm.boxed(vm.eval(tree,node.kids[0])?)?
+    let saved=vm.scope
+    vm.has_with=true
+    vm.scope=vm.frames.len()
+    vm.frames.push(Frame {parent:saved,block:true,with_base:move base})
+    let result=vm.eval(tree,node.kids[1]) catch {e=>{vm.leave(saved);fail e}}
+    vm.leave(saved)
+    result
+}
+
+fn Vm.resolve_global(mut vm:Vm,tree:Vec<Node>,name:str) -> u64 needs {Runtime} fails {Fault} {
+    let found=vm.find(name) ?? std.u64.MAX
+    if found!=std.u64.MAX || name.starts_with("[[") || name.starts_with("#") {return found}
+    if vm.frames[0].vars.get_cloned("globalThis") is .Some(.Ref(g)) {
+        let proto=vm.heap[g].prototype.clone()
+        if vm.is_object(proto) && truth(vm.reflect_call(tree,"Reflect.has",[proto.clone(),.Text(name.clone())])?) {return 0}
+    }
+    std.u64.MAX
+}

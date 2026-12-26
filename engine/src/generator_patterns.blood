@@ -1,0 +1,104 @@
+namespace engine
+
+// One record per active pattern, retained until its final binding or an
+// abrupt completion. The cursor advances only after the target is assigned.
+struct PatternCursor {
+    node:u64
+    iterator:IteratorRecord
+    done:bool=false
+    index:u64=0
+    item:Option<Value>=.None
+    keys:Vec<str>=[]
+}
+
+fn Vm.pattern_step(mut vm:Vm,tree:Vec<Node>,depth:u64) -> Value needs {Runtime} fails {Fault} {
+    let scope=vm.scope
+    if vm.frames[scope].patterns[depth].done {return .Undefined}
+    let iter=vm.frames[scope].patterns[depth].iterator.clone()
+    vm.frames[scope].patterns[depth].done=true
+    let value=vm.next_item(tree,mut iter)? ?? {return .Undefined}
+    vm.frames[scope].patterns[depth].iterator=move iter
+    vm.frames[scope].patterns[depth].done=false
+    value
+}
+
+fn Vm.pattern_suspend(mut vm:Vm,tree:Vec<Node>,id:u64,value:Value,minimum:u64,binding:u64,constant:bool) -> Option<u64> needs {Runtime} fails {Fault} {
+    let scope=vm.scope
+    let op=tree[id].op.clone()
+    if op=="default" {
+        let init=tree[id].kids[1]
+        let target=tree[id].kids[0]
+        let item=value.clone()
+        if item is .Undefined {
+            if vm.suspension(tree,init)? is .Some(expr) {return .Some(expr)}
+            item=vm.named_eval(tree,init,tree[target].text)?
+            vm.frames[scope].operands.insert(init,item.clone())
+        }
+        return vm.pattern_suspend(tree,target,item,minimum,binding,constant)?
+    }
+    if op=="restPattern" {return vm.pattern_suspend(tree,tree[id].kids[0],value,minimum,binding,constant)?}
+    if op!="pattern" {
+        if op=="get" && vm.suspension(tree,id)? is .Some(expr) {return .Some(expr)}
+        vm.bind_pattern(tree,id,value,binding,constant)?
+        return .None
+    }
+    let array=tree[id].text=="]"
+    // A default can itself be a destructuring assignment in this frame.
+    let depth=minimum
+    while depth<vm.frames[scope].patterns.len() && vm.frames[scope].patterns[depth].node!=id {depth+=1}
+    if depth>vm.frames[scope].patterns.len() {fail Fault {message:"Missing enclosing pattern"}}
+    if depth==vm.frames[scope].patterns.len() {
+        if value is .Null | .Undefined {fail Fault {kind:"TypeError",message:"Cannot destructure null or undefined"}}
+        let iterator=if array {vm.iterator(tree,value,false)?} else {IteratorRecord {source:.Undefined}}
+        vm.frames[scope].patterns.push(PatternCursor {node:id,iterator:move iterator,done:!array})
+    }
+    let slot=vm.frames[scope].patterns[depth].index
+    while slot<tree[id].kids.len() {
+        let kid=tree[id].kids[slot]
+        let kind=tree[kid].op.clone()
+        if kind=="skip" {let _=vm.pattern_step(tree,depth)?}
+        else {
+            let rest=kind=="rest" || kind=="restPattern"
+            let target=if rest {kid} else {tree[kid].kids[0]}
+            if vm.frames[scope].patterns[depth].item is .None {
+                let key=tree[kid].text.clone()
+                if !array && !rest && tree[kid].kids.len()==2 {
+                    let prop=tree[kid].kids[1]
+                    if vm.suspension(tree,prop)? is .Some(expr) {return .Some(expr)}
+                    key=vm.to_key(tree,vm.retain_operand(tree,prop)?)?
+                }
+                let ref_id=if tree[target].op=="default" || tree[target].op=="restPattern" {tree[target].kids[0]} else {target}
+                if tree[ref_id].op=="get" && vm.suspension(tree,ref_id)? is .Some(expr) {return .Some(expr)}
+                let item=Value.Undefined
+                if rest && array {
+                    let items:Vec<Value>=[]
+                    while !vm.frames[scope].patterns[depth].done {
+                        let entry=vm.pattern_step(tree,depth)?
+                        if !vm.frames[scope].patterns[depth].done {items.push(move entry)}
+                        if items.len()>1000000 {fail Fault {kind:"RangeError",message:"Iterable too large"}}
+                    }
+                    item=vm.alloc(Object {kind:"array",items:move items})
+                } else if rest {
+                    item=vm.alloc(Object {kind:"object"})
+                    let names=vm.own_keys(value)?
+                    for name in names {
+                        if !vm.frames[scope].patterns[depth].keys.contains(name) {vm.put(item,name,vm.read_property(tree,value,name)?)?}
+                    }
+                } else if array {item=vm.pattern_step(tree,depth)?}
+                else {
+                    item=vm.read_property(tree,value,key)?
+                    vm.frames[scope].patterns[depth].keys.push(move key)
+                }
+                vm.frames[scope].patterns[depth].item=.Some(move item)
+            }
+            let item=vm.frames[scope].patterns[depth].item.clone() ?? Value.Undefined
+            if vm.pattern_suspend(tree,target,item,depth+1,binding,constant)? is .Some(expr) {return .Some(expr)}
+            vm.frames[scope].patterns[depth].item=.None
+        }
+        slot+=1
+        vm.frames[scope].patterns[depth].index=slot
+    }
+    let cursor=vm.frames[scope].patterns.pop() ?? {fail Fault {message:"Missing pattern cursor"}}
+    if !cursor.done {vm.close_iterator(tree,cursor.iterator)?}
+    .None
+}

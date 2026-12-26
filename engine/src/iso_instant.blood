@@ -1,0 +1,153 @@
+namespace engine
+
+struct IsoReader {
+    text:str
+    pos:u64=0
+}
+
+fn IsoReader.current(r:IsoReader) -> u8 {
+    if r.pos<r.text.len() {r.text.byte(r.pos)} else {0u8}
+}
+
+fn IsoReader.take(mut r:IsoReader,b:u8) -> bool {
+    if r.current()!=b {return false}
+    r.pos+=1
+    true
+}
+
+fn IsoReader.digits(mut r:IsoReader,count:u64) -> u64 fails {Fault} {
+    let value=0u64
+    for _ in 0..count {
+        let b=r.current()
+        if !digit(b) {fail Fault {kind:"RangeError",message:"Expected ISO digits"}}
+        value=value*10+b.to_u64()-48
+        r.pos+=1
+    }
+    value
+}
+
+// Read a time or offset without rounding its fractional part through a float.
+fn IsoReader.clock_ns(mut r:IsoReader,offset:bool) -> u64 fails {Fault} {
+    let hour=r.digits(2)?
+    let minute=0u64
+    let second=0u64
+    let fraction=0u64
+    let colon=r.take(58)
+    if colon || digit(r.current()) {
+        minute=r.digits(2)?
+        if colon && r.take(58) || !colon && digit(r.current()) {
+            second=r.digits(2)?
+            if r.take(46) || r.take(44) {
+                fraction=r.digits(1)?
+                for _ in 1..9 {
+                    fraction*=10
+                    if digit(r.current()) {fraction+=r.digits(1)?}
+                }
+            }
+        }
+    }
+    if hour>23 || minute>59 || second>60 || offset && second==60 {fail Fault {kind:"RangeError",message:"Invalid ISO time"}}
+    ((hour*60+minute)*60+std.num.min(second,59u64))*1000000000+fraction
+}
+
+fn parse_instant(text:str) -> std.bigint.BigInt fails {Fault} {
+    let r=IsoReader {text:text.clone()}
+    let negative=r.take(45)
+    let extended=negative || r.take(43)
+    let year=r.digits(if extended {6u64} else {4u64})?.to_f64()
+    if negative && year==0.0 {fail Fault {kind:"RangeError",message:"Invalid extended year"}}
+    if negative {year= -year}
+    let hyphen=r.take(45)
+    let month=r.digits(2)?
+    if hyphen && !r.take(45) {fail Fault {kind:"RangeError",message:"Expected day separator"}}
+    let day=r.digits(2)?
+    if month<1 || month>12 || day<1 || day>31 || year< -271821.0 || year>275760.0 {fail Fault {kind:"RangeError",message:"Invalid ISO date"}}
+    let date=std.time.date(year.to_i32(),std.time.Month(month.to_u8()),std.time.Day(day.to_u8())) ?? {fail Fault {kind:"RangeError",message:"Invalid date"}}
+    if !r.take(84) && !r.take(116) && !r.take(32) {fail Fault {kind:"RangeError",message:"Expected ISO time"}}
+    let ns=r.clock_ns(false)?.to_i64()
+    if !r.take(90) && !r.take(122) {
+        let west=r.take(45)
+        if !west && !r.take(43) {fail Fault {kind:"RangeError",message:"Expected UTC offset"}}
+        let offset=r.clock_ns(true)?.to_i64()
+        if west {ns+=offset} else {ns-=offset}
+    }
+    let _=r.annotations()?
+    let days=big_number(std.time.days_from_civil(date).to_f64())?
+    days.mul(std.bigint.BigInt.from_u64(86400000000000)).add(big_number(ns.to_f64())?)
+}
+
+fn instant_ms(ns:std.bigint.BigInt) -> f64 {
+    let scale=std.bigint.BigInt.from_u64(1000000)
+    let ms=ns.div(scale) ?? std.bigint.BigInt.zero()
+    let remainder=ns.rem(scale) ?? std.bigint.BigInt.zero()
+    ms.to_f64()-if remainder.is_neg() {1.0} else {0.0}
+}
+
+fn instant_iso(ns:std.bigint.BigInt) -> str {
+    let iso=iso_date(instant_ms(ns))
+    let head=iso[0..iso.len()-5]
+    let rest=ns.rem(std.bigint.BigInt.from_u64(1000000000)) ?? std.bigint.BigInt.zero()
+    let fraction=rest.to_f64()
+    if fraction<0.0 {fraction+=1000000000.0}
+    if fraction==0.0 {return "${head}Z"}
+    let digits=padded(fraction,9)
+    let end=digits.len()
+    while end>0 && digits.byte(end-1)==48 {end-=1}
+    "$head.${digits[0..end]}Z"
+}
+
+// Validate annotation syntax independently of whether the receiving type
+// needs the calendar or time zone. Critical annotations may not be ignored.
+fn IsoReader.annotations(mut r:IsoReader) -> str fails {Fault} {
+    let zone=false
+    let annotation=false
+    let calendar=""
+    let required=false
+    while r.take(91) {
+        let critical=r.take(33)
+        let start=r.pos
+        while r.current()!=93 && r.current()!=0 {
+            if r.current()>=128 {fail Fault {kind:"RangeError",message:"Invalid annotation"}}
+            r.pos+=1
+        }
+        if start==r.pos || !r.take(93) {fail Fault {kind:"RangeError",message:"Invalid annotation"}}
+        let tag=r.text[start..r.pos-1].clone()
+        if tag.contains("=") {
+            annotation=true
+            let parts=tag.split("=")
+            if parts.len()!=2 || parts[0].is_empty() || parts[1].is_empty() {fail Fault {kind:"RangeError",message:"Malformed annotation"}}
+            for j in 0..parts[0].len() {
+                let c=parts[0].byte(j)
+                if !(c>=97 && c<=122 || c==95 || j>0 && (c==45 || digit(c))) {fail Fault {kind:"RangeError",message:"Invalid annotation key"}}
+            }
+            for component in parts[1].split("-") {
+                if component.is_empty() {fail Fault {kind:"RangeError",message:"Empty annotation component"}}
+                for c in std.bytes.of_str(component) {
+                    if !(c>=65 && c<=90 || c>=97 && c<=122 || digit(c)) {fail Fault {kind:"RangeError",message:"Invalid annotation value"}}
+                }
+            }
+            if parts[0]=="u-ca" {
+                if !calendar.is_empty() && (critical || required) {fail Fault {kind:"RangeError",message:"Duplicate critical calendar"}}
+                if calendar.is_empty() {calendar=std.text.lower(parts[1]);required=critical}
+            } else if critical {fail Fault {kind:"RangeError",message:"Unknown critical annotation"}}
+        } else {
+            if zone || annotation {fail Fault {kind:"RangeError",message:"Invalid time zone annotation"}}
+            zone=true
+            if tag.starts_with("+") || tag.starts_with("-") {
+                let reader=IsoReader {text:tag.clone(),pos:1}
+                let h=reader.digits(2)?
+                let m=if reader.take(58) || digit(reader.current()) {reader.digits(2)?} else {0u64}
+                if h>23 || m>59 || reader.pos!=tag.len() {fail Fault {kind:"RangeError",message:"Invalid offset annotation"}}
+            } else {
+                for part in tag.split("/") {
+                    if part.is_empty() || part=="." || part==".." || digit(part.byte(0)) || part.starts_with("-") || part.starts_with("+") {fail Fault {kind:"RangeError",message:"Invalid zone component"}}
+                    for c in std.bytes.of_str(part) {
+                        if !(c>=65 && c<=90 || c>=97 && c<=122 || digit(c) || c==46 || c==95 || c==45 || c==43) {fail Fault {kind:"RangeError",message:"Invalid zone character"}}
+                    }
+                }
+            }
+        }
+    }
+    if r.pos!=r.text.len() {fail Fault {kind:"RangeError",message:"Invalid ISO suffix"}}
+    calendar
+}

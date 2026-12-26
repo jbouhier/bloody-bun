@@ -1,0 +1,278 @@
+namespace engine
+
+// ECMAScript matches lookbehind right-to-left. Each pending alternative
+// owns its capture snapshot, including undefined slots for skipped groups.
+struct RxNode {
+    kind:str
+    kids:Vec<u64>=[]
+    index:u64=0
+    first:u64=0
+    last:u64=0
+    low:u64=0
+    high:u64=0
+    lazy:bool=false
+    reverse:bool=false
+    negative:bool=false
+    fold:bool=false
+}
+
+struct RxPlan {
+    source:str
+    pos:u64=0
+    groups:u64=0
+    root:u64=0
+    nodes:Vec<RxNode>=[]
+    atoms:Vec<regex.Matcher>=[]
+    unicode:bool=false
+    fold:bool=false
+    dot:bool=false
+}
+
+fn RxPlan.peek(p:RxPlan) -> u8 {
+    if p.pos<p.source.len() {p.source.byte(p.pos)} else {0}
+}
+
+fn RxPlan.add(mut p:RxPlan,move node:RxNode) -> u64 {
+    p.nodes.push(move node)
+    p.nodes.len()-1
+}
+
+fn RxPlan.expression(mut p:RxPlan,depth:u64) -> u64 fails {Fault} {
+    if depth>96 {fail pattern_error()}
+    let choices:Vec<u64>=[]
+    loop {
+        let terms:Vec<u64>=[]
+        while p.pos<p.source.len() && p.peek()!=41 && p.peek()!=124 {
+            let first=p.groups+1
+            let id=p.term(depth)?
+            let q=p.peek()
+            if q==42 || q==43 || q==63 || q==123 {
+                let start=p.pos
+                p.pos+=1
+                let low=if q==43 {1u64} else {0u64}
+                let high=if q==63 {1u64} else {std.u64.MAX}
+                if q==123 {
+                    let a=p.pos
+                    while digit(p.peek()) {p.pos+=1}
+                    low=std.num.parse_u64(p.source[a..p.pos]) ?? std.u64.MAX
+                    high=low
+                    if p.peek()==44 {
+                        p.pos+=1
+                        let b=p.pos
+                        while digit(p.peek()) {p.pos+=1}
+                        high=std.num.parse_u64(p.source[b..p.pos]) ?? std.u64.MAX
+                    }
+                    if p.peek()!=125 || low==std.u64.MAX {p.pos=start;terms.push(id);continue}
+                    if low>high {fail pattern_error()}
+                    p.pos+=1
+                }
+                let lazy=p.peek()==63
+                if lazy {p.pos+=1}
+                id=p.add(RxNode {kind:"repeat",kids:[id],first,last:p.groups,low,high,lazy})
+            }
+            terms.push(id)
+        }
+        choices.push(p.add(RxNode {kind:"sequence",kids:move terms}))
+        if p.peek()!=124 {break}
+        p.pos+=1
+    }
+    if choices.len()==1 {return choices[0]}
+    p.add(RxNode {kind:"choice",kids:move choices})
+}
+
+fn RxPlan.term(mut p:RxPlan,depth:u64) -> u64 fails {Fault} {
+    let start=p.pos
+    let c=p.peek()
+    p.pos+=std.text.scalar_len(c)
+    if c==40 {
+        let folded=p.fold
+        let dot=p.dot
+        let kind="capture"
+        let reverse=false
+        let negative=false
+        let index=0u64
+        if p.peek()==63 {
+            p.pos+=1
+            if p.peek()==60 {reverse=true;p.pos+=1}
+            if p.peek()==61 || p.peek()==33 {
+                kind="assert"
+                negative=p.peek()==33
+                p.pos+=1
+            } else {
+                let enabled=true
+                while p.pos<p.source.len() && p.peek()!=58 && p.peek()!=41 {
+                    let f=p.peek()
+                    if f==45 {enabled=false}
+                    else if f==105 {p.fold=enabled}
+                    else if f==115 {p.dot=enabled}
+                    else if f!=109 {fail pattern_error()}
+                    p.pos+=1
+                }
+                if p.peek()==41 {p.pos+=1;return p.add(RxNode {kind:"sequence"})}
+                if p.peek()!=58 {fail pattern_error()}
+                p.pos+=1
+                kind="group"
+            }
+        } else {p.groups+=1;index=p.groups}
+        let body=p.expression(depth+1)?
+        if p.peek()!=41 {fail pattern_error()}
+        p.pos+=1
+        p.fold=folded
+        p.dot=dot
+        if kind=="group" {return body}
+        return p.add(RxNode {kind:move kind,index,kids:[body],reverse,negative})
+    }
+    if c==94 {return p.add(RxNode {kind:"start"})}
+    if c==92 {
+        let e=p.peek()
+        if p.pos>=p.source.len() {fail pattern_error()}
+        p.pos+=std.text.scalar_len(e)
+        if e==65 {return p.add(RxNode {kind:"start"})}
+        if e==122 {return p.add(RxNode {kind:"end"})}
+        if e==98 || e==66 {return p.add(RxNode {kind:"boundary",negative:e==66})}
+        if e>=49 && e<=57 {
+            while digit(p.peek()) {p.pos+=1}
+            let index=std.num.parse_u64(p.source[start+1..p.pos]) ?? std.u64.MAX
+            return p.add(RxNode {kind:"ref",index,fold:p.fold})
+        }
+        if e==120 || e==117 || e==112 || e==80 {
+            if p.peek()==123 {
+                while p.pos<p.source.len() && p.peek()!=125 {p.pos+=1}
+                p.pos+=1
+            } else {p.pos+=if e==117 {4u64} else {2u64}}
+        }
+    } else if c==91 {
+        let nesting=1u64
+        while p.pos<p.source.len() && nesting!=0 {
+            let ch=p.peek()
+            p.pos+=std.text.scalar_len(ch)
+            if ch==92 {p.pos+=std.text.scalar_len(p.peek())}
+            else if ch==93 {nesting-=1}
+            else if ch==91 {nesting+=1}
+        }
+        if nesting!=0 {fail pattern_error()}
+    }
+    if p.pos>p.source.len() {fail pattern_error()}
+    let raw=p.source[start..p.pos].clone()
+    let atom=if p.fold {"(?i)$raw"} else if c==46 && p.dot {"(?s)."} else {raw.clone()}
+    let opts=regex.CompileOptions {budget:.Runtime}
+    let matcher=if p.unicode {regex.Matcher.compile(atom,opts) ?? {fail pattern_error()}}
+        else {regex.Matcher.compile_with_unicode(atom,regex.ascii(),opts) ?? {fail pattern_error()}}
+    let index=p.atoms.len()
+    p.atoms.push(move matcher)
+    p.add(RxNode {kind:"atom",index})
+}
+
+@derive(Copy)
+struct RxAction {id:u64,finish:bool=false,pos:u64=0,count:u64=0}
+struct RxState {pos:u64,todo:Vec<RxAction>=[],spans:Vec<Option<regex.Span>>=[]}
+@derive(Copy)
+struct RxBudget {steps:u64=0}
+
+fn rx_previous(text:str,pos:u64) -> u64 {
+    let i=pos-1
+    while i>0 && text.byte(i)>=128 && text.byte(i)<192 {i-=1}
+    i
+}
+
+fn rx_word(c:u8) -> bool {
+    digit(c) || c==95 || c>=65 && c<=90 || c>=97 && c<=122
+}
+
+fn RxPlan.run(p:RxPlan,text:str,reverse:bool,move state:RxState,mut budget:RxBudget,depth:u64) -> Option<RxState> fails {Fault} {
+    let stack:Vec<RxState>=[]
+    loop {
+        budget.steps+=1
+        if budget.steps>2000000 || stack.len()>8192 || depth>64 {fail Fault {kind:"RangeError",message:"Regular expression match limit exceeded"}}
+        let task=state.todo.pop() ?? {return .Some(move state)}
+        let n=p.nodes[task.id].clone()
+        let pos=state.pos
+        let ok=true
+        if n.kind=="sequence" || n.kind=="choice" {
+            let i=n.kids.len()
+            while i>0 {
+                i-=1
+                if n.kind=="choice" && i>0 {
+                    let branch=state.clone()
+                    branch.todo.push(RxAction {id:n.kids[i]})
+                    stack.push(move branch)
+                } else {
+                    let child=if reverse && n.kind=="sequence" {n.kids[n.kids.len()-1-i]} else {n.kids[i]}
+                    state.todo.push(RxAction {id:child})
+                }
+            }
+        } else if n.kind=="capture" {
+            if task.finish {
+                state.spans[n.index]=.Some(regex.Span {lo:std.num.min(pos,task.pos),hi:std.num.max(pos,task.pos)})
+            } else {
+                state.todo.push(RxAction {id:task.id,pos,finish:true})
+                state.todo.push(RxAction {id:n.kids[0]})
+            }
+        } else if n.kind=="repeat" {
+            if task.finish && task.pos==pos && task.count>n.low {ok=false}
+            else if task.count<n.high {
+                let more=state.clone()
+                if n.first<=n.last {for idx in n.first..n.last+1 {more.spans[idx]=.None}}
+                more.todo.push(RxAction {id:task.id,pos,finish:true,count:task.count+1})
+                more.todo.push(RxAction {id:n.kids[0]})
+                if task.count>=n.low && n.lazy {stack.push(move more)}
+                else {
+                    if task.count>=n.low {stack.push(state.clone())}
+                    state=move more
+                }
+            }
+        } else if n.kind=="assert" {
+            let probe=RxState {pos,todo:[RxAction {id:n.kids[0]}],spans:state.spans.clone()}
+            let found=p.run(text,n.reverse,move probe,mut budget,depth+1)?
+            if found is .Some(result) {ok=!n.negative;state.spans=result.spans.clone()}
+            else {ok=n.negative}
+        } else if n.kind=="start" {ok=pos==0}
+        else if n.kind=="end" {ok=pos==text.len()}
+        else if n.kind=="boundary" {
+            let left=pos!=0 && rx_word(text.byte(pos-1))
+            let right=pos<text.len() && rx_word(text.byte(pos))
+            ok=(left!=right)!=n.negative
+        } else if n.kind=="ref" {
+            if n.index>=state.spans.len() {fail pattern_error()}
+            if state.spans[n.index] is .Some(span) {
+                let width=span.hi-span.lo
+                if reverse && pos<width || !reverse && pos+width>text.len() {ok=false}
+                else {
+                    let a=if reverse {pos-width} else {pos}
+                    let b=a+width
+                    if a<text.len() && text.byte(a)>=128 && text.byte(a)<192 || b<text.len() && text.byte(b)>=128 && text.byte(b)<192 {ok=false}
+                    else {
+                        let reference=text[span.lo..span.hi].clone()
+                        let part=text[a..b].clone()
+                        ok=part==reference || n.fold && std.text.lower(part)==std.text.lower(reference)
+                        state.pos=if reverse {a} else {b}
+                    }
+                }
+            }
+        } else if reverse && pos==0 || !reverse && pos==text.len() {ok=false}
+        else {
+            let a=if reverse {rx_previous(text,pos)} else {pos}
+            let b=if reverse {pos} else {pos+std.text.scalar_len(text.byte(pos))}
+            ok=p.atoms[n.index].captures_at(text[a..b],0) is .Some(_)
+            state.pos=if reverse {a} else {b}
+        }
+        if !ok {state=stack.pop() ?? {return .None}}
+    }
+}
+
+fn RxPlan.search(p:RxPlan,text:str,offset:u64) -> Option<RegexpCaptures> fails {Fault} {
+    let budget=RxBudget {}
+    let start=offset
+    while start<=text.len() {
+        let state=RxState {pos:start,todo:[RxAction {id:p.root}]}
+        for _ in 0..p.groups+1 {state.spans.push(.None)}
+        if p.run(text,false,move state,mut budget,0)? is .Some(found) {
+            let spans=found.spans.clone()
+            spans[0]=.Some(regex.Span {lo:start,hi:found.pos})
+            return .Some(RegexpCaptures {spans:move spans})
+        }
+        if start==text.len() {break}
+        start+=std.text.scalar_len(text.byte(start))
+    }
+    .None
+}

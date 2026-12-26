@@ -1,0 +1,275 @@
+namespace engine
+
+struct IteratorHelper {
+    iter: IteratorRecord
+    inner: Option<IteratorRecord> = .None
+    kind: str
+    callback: Value = .Undefined
+    count: f64 = 0.0
+    limit: f64 = 0.0
+    buffer: Vec<Value> = []
+    started:bool=false
+    running: bool = false
+    done: bool = false
+}
+
+fn Vm.flattenable(mut vm:Vm,tree:Vec<Node>,source:Value,strings:bool) -> IteratorRecord needs {Runtime} fails {Fault} {
+    if !vm.is_object(source) && !(strings && source is .Text(_) | .Units(_)) {
+        fail Fault {kind:"TypeError",message:"Expected iterator object"}
+    }
+    if strings && source is .Text(_) | .Units(_) {return vm.iterator(tree,source,false)?}
+    let method=vm.read_property(tree,source,"\0Symbol.iterator")?
+    let obj=if method is .Undefined | .Null {source.clone()} else {vm.invoke_with(tree,method,[],source)?}
+    if !vm.is_object(obj) {fail Fault {kind:"TypeError",message:"Invalid iterator"}}
+    let next=vm.read_property(tree,obj,"next")?
+    IteratorRecord {source:move obj,next:move next,direct:true}
+}
+
+fn Vm.wrap_helper(mut vm:Vm,move state:IteratorHelper) -> Value {
+    let index=vm.helpers.len()
+    vm.helpers.push(move state)
+    vm.alloc(Object {kind:"helper",code:index})
+}
+
+fn Vm.helper_call(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    if name=="Iterator.concat" {
+        let sources:Vec<Value>=[]
+        for obj in args {
+            if !vm.is_object(obj) {fail Fault {kind:"TypeError",message:"Expected iterable object"}}
+            let method=vm.read_property(tree,obj,"\0Symbol.iterator")?
+            if !vm.callable(method) {fail Fault {kind:"TypeError",message:"Expected iterator method"}}
+            sources.push(obj.clone())
+            sources.push(move method)
+        }
+        return vm.wrap_helper(IteratorHelper {iter:IteratorRecord {source:.Undefined},kind:"concat",buffer:move sources})
+    }
+    if name=="Iterator.from" {
+        let iter=vm.flattenable(tree,arg_at(args,0),true)?
+        if truth(vm.ordinary_instance(tree,.Native("Iterator"),iter.source)?) {return iter.source.clone()}
+        return vm.wrap_helper(IteratorHelper {iter:move iter,kind:"from"})
+    }
+    if !vm.is_object(receiver) {fail Fault {kind:"TypeError",message:"Expected iterator receiver"}}
+    let key=name[19..name.len()].clone()
+    let first=arg_at(args,0)
+    let limit=0.0
+    let iter=IteratorRecord {source:receiver.clone(),direct:true}
+    if key=="windows" || key=="chunks" {
+        let mode=arg_at(args,1)
+        if !(first is .Num(n) && n.is_finite() && n.trunc()==n) {
+            vm.close_iterator(tree,iter) ?? ()
+            fail Fault {kind:"TypeError",message:"Invalid grouping arguments"}
+        }
+        limit=number(first)
+        if limit<1.0 || limit>4294967295.0 {
+            vm.close_iterator(tree,iter) ?? ()
+            fail Fault {kind:"RangeError",message:"Invalid group size"}
+        }
+        if key=="windows" && !(mode is .Undefined) && mode!=Value.Text("only-full") && mode!=Value.Text("allow-partial") {
+            vm.close_iterator(tree,iter) ?? ()
+            fail Fault {kind:"TypeError",message:"Invalid window mode"}
+        }
+        iter.next=vm.read_property(tree,receiver,"next")?
+        return vm.wrap_helper(IteratorHelper {iter:move iter,kind:move key,callback:move mode,limit})
+    }
+    if key=="take" || key=="drop" {
+        limit=vm.numeric_arg(tree,first) catch {e=>{vm.close_iterator(tree,iter) ?? ();fail e}}
+        limit=limit.trunc()
+        if limit.is_nan() || limit<0.0 || limit.is_finite() && limit>9007199254740991.0 {
+            vm.close_iterator(tree,iter) ?? ()
+            fail Fault {kind:"RangeError",message:"Invalid iterator limit"}
+        }
+    } else if key!="toArray" && key!="includes" && key!="join" && !vm.callable(first) {
+        vm.close_iterator(tree,iter) ?? ()
+        fail Fault {kind:"TypeError",message:"Expected callback"}
+    }
+    if key=="includes" && !(arg_at(args,1) is .Undefined) {
+        let skip=arg_at(args,1)
+        if !(skip is .Num(n) && n==n.trunc()) {
+            vm.close_iterator(tree,iter) ?? ()
+            fail Fault {kind:"TypeError",message:"Expected integer skip count"}
+        }
+        limit=number(skip)
+        if limit<0.0 || limit.is_finite() && limit>9007199254740991.0 {
+            vm.close_iterator(tree,iter) ?? ()
+            fail Fault {kind:"RangeError",message:"Invalid skip count"}
+        }
+    }
+    let separator=if key=="join" && !(first is .Undefined) {
+        let v=vm.primitive(tree,first,"string") catch {e=>{vm.close_iterator(tree,iter) ?? ();fail e}}
+        vm.text(v)?
+    } else {","}
+    iter.next=vm.read_property(tree,receiver,"next")?
+    if key=="map" || key=="filter" || key=="take" || key=="drop" || key=="flatMap" {
+        return vm.wrap_helper(IteratorHelper {iter:move iter,kind:move key,callback:move first,limit})
+    }
+    let items:Vec<Value>=[]
+    let result=arg_at(args,1)
+    let text=""
+    let count=0u64
+    loop {
+        let item=vm.next_item(tree,mut iter)? ?? {break}
+        let index=count
+        count+=1
+        if key=="toArray" {
+            if items.len()>=1000000 {fail Fault {kind:"RangeError",message:"Array too large"}}
+            items.push(move item)
+            continue
+        }
+        if key=="join" {
+            if index>0 {text.push(separator)}
+            if !(item is .Null | .Undefined) {
+                let v=vm.primitive(tree,item,"string") catch {e=>{vm.close_iterator(tree,iter) ?? ();fail e}}
+                text.push(vm.text(v)?)
+            }
+            continue
+        }
+        if key=="includes" {
+            if index.to_f64()<limit {continue}
+            if item==first || item is .Num(x) && x.is_nan() && first is .Num(y) && y.is_nan() {
+                vm.close_iterator(tree,iter)?
+                return .Bool(true)
+            }
+            continue
+        }
+        if key=="reduce" && index==0 && args.len()<2 {result=move item;continue}
+        let params:Vec<Value>=[]
+        if key=="reduce" {params.push(result.clone())}
+        params.push(item.clone())
+        params.push(.Num(index.to_f64()))
+        result=vm.invoke(tree,first,params) catch {e=>{vm.close_iterator(tree,iter) ?? ();fail e}}
+        if key=="every" && !truth(result) || (key=="some" || key=="find") && truth(result) {
+            vm.close_iterator(tree,iter)?
+            if key=="find" {return item}
+            return .Bool(key=="some")
+        }
+    }
+    if key=="toArray" {return vm.alloc(Object {kind:"array",items:move items})}
+    if key=="join" {return .Text(move text)}
+    if key=="reduce" {
+        if count==0 && args.len()<2 {fail Fault {kind:"TypeError",message:"Empty reduction"}}
+        return result
+    }
+    if key=="find" || key=="forEach" {return .Undefined}
+    .Bool(key=="every")
+}
+
+fn Vm.helper_step(mut vm:Vm,tree:Vec<Node>,i:u64,closing:bool) -> Value needs {Runtime} fails {Fault} {
+    if vm.helpers[i].done {return vm.iteration(.Undefined,true)?}
+    if vm.helpers[i].running {fail Fault {kind:"TypeError",message:"Iterator already executing"}}
+    let iter=vm.helpers[i].iter.clone()
+    if vm.helpers[i].kind=="from" {
+        let method=if closing {vm.read_property(tree,iter.source,"return")?} else {iter.next.clone()}
+        if closing && method is .Undefined | .Null {return vm.iteration(.Undefined,true)?}
+        return vm.invoke_with(tree,method,[],iter.source)?
+    }
+    if closing && !vm.helpers[i].started {vm.helpers[i].done=true}
+    vm.helpers[i].started=true
+    vm.helpers[i].running=true
+    let item=vm.advance_helper(tree,i,mut iter,closing) catch {
+        e=>{vm.helpers[i].running=false;vm.helpers[i].done=true;fail e}
+    }
+    vm.helpers[i].running=false
+    if item is .Some(v) {return vm.iteration(v.clone(),false)?}
+    vm.helpers[i].done=true
+    vm.iteration(.Undefined,true)?
+}
+
+fn Vm.advance_helper(mut vm:Vm,tree:Vec<Node>,i:u64,mut iter:IteratorRecord,closing:bool) -> Option<Value> needs {Runtime} fails {Fault} {
+    let key=vm.helpers[i].kind.clone()
+    if key=="zip" {return vm.zip_step(tree,iter.index,closing)?}
+    if closing || key=="take" && vm.helpers[i].count>=vm.helpers[i].limit {
+        if vm.helpers[i].inner is .Some(inner) {
+            let record=inner.clone()
+            vm.close_iterator(tree,record) catch {e=>{vm.close_iterator(tree,iter) ?? ();fail e}}
+        }
+        vm.close_iterator(tree,iter)?
+        return .None
+    }
+    if key=="chunks" || key=="windows" {
+        let size=vm.helpers[i].limit.to_u64()
+        let buf:Vec<Value>=[]
+        let previous=vm.helpers[i].buffer.len()
+        if previous>0 {buf=vm.helpers[i].buffer.slice(1,previous)}
+        while buf.len()<size {
+            let value=vm.next_item(tree,mut iter)? ?? {
+                vm.helpers[i].done=true
+                if buf.is_empty() || key=="windows" && (previous>0 || vm.helpers[i].callback!=Value.Text("allow-partial")) {return .None}
+                break
+            }
+            if buf.len()>=1000000 {fail Fault {kind:"RangeError",message:"Group too large"}}
+            buf.push(move value)
+        }
+        if key=="windows" {vm.helpers[i].buffer=buf.clone()}
+        return .Some(vm.alloc(Object {kind:"array",items:move buf}))
+    }
+    loop {
+        if vm.helpers[i].inner is .Some(inner) {
+            let record=inner.clone()
+            let item=vm.next_item(tree,mut record) catch {e=>{vm.close_iterator(tree,iter) ?? ();fail e}}
+            if item is .Some(_) {return item}
+            vm.helpers[i].inner=.None
+        }
+        if key=="concat" {
+            let pos=vm.helpers[i].count.to_u64()
+            if pos>=vm.helpers[i].buffer.len() {return .None}
+            let source=vm.helpers[i].buffer[pos].clone()
+            let method=vm.helpers[i].buffer[pos+1].clone()
+            vm.helpers[i].count+=2.0
+            let obj=vm.invoke_with(tree,method,[],source)?
+            if !vm.is_object(obj) {fail Fault {kind:"TypeError",message:"Invalid iterator"}}
+            let next=vm.read_property(tree,obj,"next")?
+            vm.helpers[i].inner=.Some(IteratorRecord {source:move obj,next:move next,direct:true})
+            continue
+        }
+        if key=="drop" && vm.helpers[i].count<vm.helpers[i].limit {
+            let result=vm.invoke_with(tree,iter.next,[],iter.source)?
+            if !vm.is_object(result) {fail Fault {kind:"TypeError",message:"Invalid iterator result"}}
+            if truth(vm.read_property(tree,result,"done")?) {return .None}
+            vm.helpers[i].count+=1.0
+            continue
+        }
+        let item=vm.next_item(tree,mut iter)? ?? {return .None}
+        let index=vm.helpers[i].count
+        vm.helpers[i].count+=1.0
+        if key=="drop" || key=="take" {return .Some(move item)}
+        let callback=vm.helpers[i].callback.clone()
+        let result=vm.invoke(tree,callback,[item.clone(),.Num(index)]) catch {e=>{vm.close_iterator(tree,iter) ?? ();fail e}}
+        if key=="map" {return .Some(move result)}
+        if key=="flatMap" {
+            let record=vm.flattenable(tree,result,false) catch {e=>{vm.close_iterator(tree,iter) ?? ();fail e}}
+            vm.helpers[i].inner=.Some(move record)
+        } else if truth(result) {return .Some(move item)}
+    }
+}
+
+fn Vm.iterator_properties(mut vm:Vm,proto:Value) fails {Fault} {
+    vm.hidden(proto,"\0Symbol.dispose",.Native("Iterator.dispose"))?
+    for kind in ["get","set"] {
+        vm.accessor(proto,"constructor",kind,.Native("Iterator.$kind constructor"),false)?
+        vm.accessor(proto,"\0Symbol.toStringTag",kind,.Native("Iterator.$kind [Symbol.toStringTag]"),false)?
+    }
+    for kind in ["IteratorHelper","WrapForValidIterator"] {
+        let parent=vm.alloc(Object {kind:"object",prototype:proto.clone()})
+        vm.hidden(parent,"next",.Native("Iterator.$kind.next"))?
+        vm.hidden(parent,"return",.Native("Iterator.$kind.return"))?
+        if kind=="IteratorHelper" {vm.hidden(parent,"\0Symbol.toStringTag",.Text("Iterator Helper"))?}
+        vm.core.insert("$kind.prototype",move parent)
+    }
+}
+
+fn Vm.iterator_accessor(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,value:Value) -> Value needs {Runtime} fails {Fault} {
+    let ctor=name.ends_with("constructor")
+    if name.starts_with("Iterator.get ") {return if ctor {Value.Native("Iterator")} else {Value.Text("Iterator")}}
+    let base=vm.core.get_cloned("Iterator.prototype") ?? Value.Undefined
+    if !vm.is_object(receiver) || receiver==base {fail Fault {kind:"TypeError",message:"Invalid iterator property receiver"}}
+    let key=if ctor {"constructor"} else {"\0Symbol.toStringTag"}
+    if vm.own(vm.storage(receiver)?,key) {
+        if !vm.set_property(tree,receiver,key,value,receiver)? {fail Fault {kind:"TypeError",message:"Read-only iterator property"}}
+    } else {
+        let desc=vm.alloc(Object {kind:"bare"})
+        vm.put(desc,"value",value)?
+        for flag in ["configurable","enumerable","writable"] {vm.put(desc,flag,.Bool(true))?}
+        vm.define_property(tree,receiver,key,desc)?
+    }
+    .Undefined
+}

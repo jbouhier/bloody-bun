@@ -1,0 +1,72 @@
+namespace engine
+
+// Host protocol for tools/test262.ts. The harness and test are separate
+// scripts sharing a realm. Parse failures in helpers cannot pass negatives.
+fn conformance(args: Vec<str>) -> u8 needs { Runtime } {
+    if args.len()!=5 { return 2 }
+    let path=args[1].clone()
+    let mode=args[2].clone()
+    let harness=std.sys.Fs.read_text(args[3]) ?? {return 2}
+    let source=std.sys.Fs.read_text(path) ?? {return 2}
+    if mode=="strict" {source="\"use strict\";\n$source"}
+    let parser=new_parser(source) catch {
+        e=>{std.sys.Stdio.eprintln("parse SyntaxError ${e.message}");return 1}
+    }
+    if mode=="module" {parser.strict=true;parser.module=true} else {parser.script_only=true}
+    let root=parser.block("") catch {
+        e=>{std.sys.Stdio.eprintln("parse SyntaxError ${e.message}");return 1}
+    }
+    parser.check_eval_super(root,"function") catch {
+        e=>{std.sys.Stdio.eprintln("parse SyntaxError ${e.message}");return 1}
+    }
+    if args[4]=="parse" {return 0}
+    let vm=runtime(["bbun",path.clone()]) ?? {return 2}
+    vm.can_block=args[4]!="nonblocking"
+    let _=vm.install_conformance() ?? {return 2}
+    vm.paths.push(source_path(path))
+    vm.register_tree(parser)
+    if mode=="module" {let _=vm.module_frame(source_path(path)) ?? {return 2}}
+    if !harness.is_empty() {
+        vm.install_harness(harness,path) catch {
+            e=>{std.sys.Stdio.eprintln("harness ${e.kind} ${e.message}");return 1}
+        }
+    }
+    if mode=="module" {vm.global("this",.Undefined)}
+    else {
+        vm.prepare_script(parser,root,false) catch {
+            e=>{std.sys.Stdio.eprintln("runtime ${e.kind} ${e.message}");return 1}
+        }
+        parser.nodes[root].op="script"
+        vm.scope=vm.script_scope()
+    }
+    vm.execute_script(parser.nodes,root) catch {
+        e=>{
+            let phase=if e.resolution {"resolution"} else {"runtime"}
+            let kind=e.kind.clone()
+            if e.thrown is .Some(.Ref(i)) && vm.heap[i].kind!="error" {
+                let ctor=vm.option(.Ref(i),"constructor")
+                if vm.option(ctor,"name") is .Text(name) && !name.is_empty() {kind=name.clone()}
+            }
+            std.sys.Stdio.eprintln("$phase $kind ${e.message}")
+            return 1
+        }
+    }
+    0
+}
+
+fn Vm.install_harness(mut vm: Vm, source: str, path: str) needs {Runtime} fails {Fault} {
+    let p=new_parser(source)?
+    let root=p.block("")?
+    vm.program=vm.trees.len()
+    vm.register_tree(p)
+    vm.paths.push(source_path(path))
+    p.nodes[root].op="script"
+    let _=vm.eval(p.nodes,root)?
+    vm.program=0
+}
+
+fn Vm.execute_script(mut vm: Vm, tree: Vec<Node>, root: u64) needs {Runtime} fails {Fault} {
+    let _=vm.eval(tree,root)?
+    if vm.modules.get_cloned(vm.paths[vm.program]) is .Some(.Ref(r)) {vm.heap[r].code=0}
+    vm.drain(tree)?
+}

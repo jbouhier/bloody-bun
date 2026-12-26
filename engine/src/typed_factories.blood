@@ -1,0 +1,77 @@
+namespace engine
+
+fn Vm.typed_create(mut vm:Vm,tree:Vec<Node>,ctor:Value,args:Vec<Value>,source:str) -> Value needs {Runtime} fails {Fault} {
+    let result=if ctor is .Native(name) && element_size(name)>0 {vm.typed_array(tree,name,args)?}
+    else {
+        let params=vm.alloc(Object {kind:"array",items:args.clone()})
+        vm.reflect_call(tree,"Reflect.construct",[ctor.clone(),move params])?
+    }
+    let .Ref(i)=result else {fail Fault {kind:"TypeError",message:"Expected typed array"}}
+    if element_size(vm.heap[i].typed)==0 || !vm.view_valid(i) {fail Fault {kind:"TypeError",message:"Invalid typed array result"}}
+    if args.len()==1 && vm.stores[vm.heap[i].store-1].immutable {fail Fault {kind:"TypeError",message:"Immutable typed array result"}}
+    if !source.is_empty() && source.starts_with("Big")!=vm.heap[i].typed.starts_with("Big") {
+        fail Fault {kind:"TypeError",message:"Incompatible element types"}
+    }
+    if args.len()==1 && args[0] is .Num(n) && n>vm.heap[i].items.len().to_f64() {fail Fault {kind:"TypeError",message:"Result too short"}}
+    result
+}
+
+fn Vm.typed_factory(mut vm:Vm,tree:Vec<Node>,ctor:Value,method:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    if !vm.constructible(ctor) {fail Fault {kind:"TypeError",message:"Expected constructor"}}
+    let from=method=="TypedArray.from"
+    let input=arg_at(args,0)
+    let mapper=if from {arg_at(args,1)} else {Value.Undefined}
+    if !(mapper is .Undefined) && !vm.callable(mapper) {fail Fault {kind:"TypeError",message:"Expected mapper"}}
+    let values:Vec<Value>=[]
+    let count=args.len()
+    let indexed=false
+    if from {
+        let iter=vm.read_property(tree,input,"\0Symbol.iterator")?
+        if iter is .Undefined | .Null {
+            indexed=true
+            let n=vm.numeric_arg(tree,vm.read_property(tree,input,"length")?)?
+            if n>1000000.0 {fail Fault {kind:"RangeError",message:"Array too large"}}
+            count=if n>0.0 {n.to_u64()} else {0u64}
+        } else {
+            let record=vm.sync_iterator(tree,input,iter)?
+            values=vm.drain_iterator(tree,mut record)?
+            count=values.len()
+        }
+    }
+    let result=vm.typed_create(tree,ctor,[.Num(count.to_f64())],"")?
+    for j in 0..count {
+        let item=if !from {args[j].clone()} else if indexed {vm.read_property(tree,input,"$j")?} else {values[j].clone()}
+        if !(mapper is .Undefined) {item=vm.invoke_with(tree,mapper,[item.clone(),.Num(j.to_f64())],arg_at(args,2))?}
+        let value=vm.primitive(tree,item,"number")?
+        vm.put(result,"$j",value)?
+    }
+    result
+}
+
+fn Vm.typed_transform(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected typed array"}}
+    let callback=arg_at(args,0)
+    if !vm.callable(callback) {fail Fault {kind:"TypeError",message:"Expected callback"}}
+    let len=vm.heap[i].items.len()
+    let kind=vm.heap[i].typed.clone()
+    let result=Value.Undefined
+    let kept:Vec<Value>=[]
+    if key=="map" {
+        let ctor=vm.species_constructor(tree,obj,.Native(kind.clone()))?
+        result=vm.typed_create(tree,ctor,[.Num(len.to_f64())],kind)?
+    }
+    for j in 0..len {
+        let item=vm.heap[i].items.get_cloned(j) ?? Value.Undefined
+        let mapped=vm.invoke_with(tree,callback,[item.clone(),.Num(j.to_f64()),obj.clone()],arg_at(args,1))?
+        if key=="map" {
+            let value=vm.primitive(tree,mapped,"number")?
+            vm.put(result,"$j",value)?
+        } else if truth(mapped) {kept.push(move item)}
+    }
+    if key=="filter" {
+        let ctor=vm.species_constructor(tree,obj,.Native(kind.clone()))?
+        result=vm.typed_create(tree,ctor,[.Num(kept.len().to_f64())],kind)?
+        for j in 0..kept.len() {vm.put(result,"$j",kept[j])?}
+    }
+    result
+}

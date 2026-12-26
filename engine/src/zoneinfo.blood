@@ -1,0 +1,150 @@
+namespace engine
+
+// TZif stores signed big-endian transition seconds and offsets. Use the
+// 64-bit block where available, including transitions before 1901.
+fn tz_word(data:Vec<u8>,pos:u64,width:u64) -> i64 fails {Fault} {
+    if pos+width>data.len() {fail Fault {kind:"RangeError",message:"Truncated zone file"}}
+    let n=if data[pos]>=128 {-1i64} else {0i64}
+    for j in 0..width {n=n*256+data[pos+j].to_i64()}
+    n
+}
+
+fn tz_count(data:Vec<u8>,pos:u64) -> u64 fails {Fault} {
+    let n=tz_word(data,pos,4)?
+    if n<0 || n>1000000 {fail Fault {kind:"RangeError",message:"Invalid zone count"}}
+    n.to_u64()
+}
+
+fn system_zone_id() -> str needs {Runtime} {
+    let name=std.sys.Env.var("TZ") ?? ""
+    if name.is_empty() {name=std.sys.Fs.read_link("/etc/localtime") ?? ""}
+    let parts=name.split("zoneinfo/")
+    name=parts[parts.len()-1].clone()
+    if name.starts_with(":") {name=name[1..name.len()].clone()}
+    let canonical=zone_spelling(std.text.lower(name))
+    if !canonical.is_empty() {return primary_zone(canonical)}
+    let seconds=(zone_ms(date_now())/1000.0).to_i64()
+    if seconds==0 {"UTC"} else {offset_label(seconds)}
+}
+
+fn read_zone(name:str) -> ZoneOffset needs {std.sys.Fs} fails {Fault} {
+    if name.is_empty() || name.len()>255 {fail Fault {kind:"RangeError",message:"Invalid zone name"}}
+    for component in name.split("/") {
+        if component.is_empty() || component.len()>64 {fail Fault {kind:"RangeError",message:"Invalid zone path"}}
+        for c in std.bytes.of_str(component) {
+            if !letter(c) && !digit(c) && c!=45 && c!=43 && c!=95 {fail Fault {kind:"RangeError",message:"Invalid zone name"}}
+        }
+    }
+    let data=std.sys.Fs.read("/usr/share/zoneinfo/$name") ?? bundled_zone(name)?
+    decode_zone(name,data)?
+}
+
+fn bundled_zone(name:str) -> Vec<u8> fails {Fault} {
+    let encoded=zone_payload(name)
+    if encoded.is_empty() {fail Fault {kind:"RangeError",message:"Unknown time zone"}}
+    std.enc.base64_decode_vec(encoded,.Standard) ?? {fail Fault {kind:"RangeError",message:"Invalid bundled time zone"}}
+}
+
+fn decode_zone(name:str,data:Vec<u8>) -> ZoneOffset fails {Fault} {
+    if data.len()<44 || tz_word(data,0,4)?!=1415211366 {fail Fault {kind:"RangeError",message:"Invalid time zone data"}}
+    let header=0u64
+    let width=4u64
+    if data[4]>=50 {
+        header=44+tz_count(data,20)?+tz_count(data,24)?+8*tz_count(data,28)?+5*tz_count(data,32)?+6*tz_count(data,36)?+tz_count(data,40)?
+        width=8
+    }
+    let count=tz_count(data,header+32)?
+    let types=tz_count(data,header+36)?
+    let times=header+44
+    let indexes=times+count*width
+    let table=indexes+count
+    if types==0 || table+types*6>data.len() {fail Fault {kind:"RangeError",message:"Invalid zone transitions"}}
+    let first=tz_word(data,table,4)?
+    let zone=ZoneOffset {name:name.clone(),offset:"",seconds:first,initial:first}
+    let previous=first
+    for j in 0..count {
+        let index=data[indexes+j].to_u64()
+        if index>=types {fail Fault {kind:"RangeError",message:"Invalid zone type"}}
+        let seconds=tz_word(data,table+6*index,4)?
+        if seconds==previous {continue}
+        zone.times.push(tz_word(data,times+j*width,width)?)
+        zone.offsets.push(seconds)
+        previous=seconds
+    }
+    zone
+}
+
+fn offset_label(seconds:i64) -> str {
+    let sign=if seconds<0 {"-"} else {"+"}
+    let absolute=seconds.to_f64().abs().to_u64()
+    let label="$sign${padded((absolute/3600).to_f64(),2)}:${padded((absolute/60%60).to_f64(),2)}"
+    if absolute%60!=0 {label.push(":${padded((absolute%60).to_f64(),2)}")}
+    label
+}
+
+fn ZoneOffset.at(zone:ZoneOffset,epoch:f64) -> i64 {
+    if zone.times.is_empty() {return zone.seconds}
+    let low=0u64
+    let high=zone.times.len()
+    while low<high {
+        let mid=(low+high)/2
+        if zone.times[mid].to_f64()<=epoch {low=mid+1} else {high=mid}
+    }
+    if low==0 {zone.initial} else {zone.offsets[low-1]}
+}
+
+fn ZoneOffset.select(mut zone:ZoneOffset,ns:std.bigint.BigInt) {
+    zone.seconds=zone.at(instant_ms(ns)/1000.0)
+    zone.offset=offset_label(zone.seconds)
+}
+
+// Both offsets around a local discontinuity are candidates. A skipped time
+// uses the earlier offset and a repeated time selects the earlier instant.
+fn local_epoch(time:CivilTime,zone:ZoneOffset) -> std.bigint.BigInt fails {Fault} {
+    resolve_wall_time(time,zone,"compatible")?
+}
+
+fn resolve_wall_time(time:CivilTime,zone:ZoneOffset,mode:str) -> std.bigint.BigInt fails {Fault} {
+    if mode!="compatible" && mode!="earlier" && mode!="later" && mode!="reject" {fail Fault {kind:"RangeError",message:"Invalid disambiguation"}}
+    let local=civil_ns(time)?
+    let t=instant_ms(local)/1000.0
+    let before=zone.at(t-86400.0)
+    let after=zone.at(t+86400.0)
+    let first=zone.at(t-before.to_f64())==before
+    let last=zone.at(t-after.to_f64())==after
+    if before!=after && first==last && mode=="reject" {fail Fault {kind:"RangeError",message:"Ambiguous or nonexistent local time"}}
+    let seconds=if first!=last {if first {before} else {after}}
+        else if first && mode=="later" || !first && mode=="earlier" {after} else {before}
+    local.sub(big_number(seconds.to_f64()*1000000000.0)?)
+}
+
+fn minute_offset(seconds:i64) -> i64 {
+    if seconds<0 {-((-seconds+30)/60)*60} else {((seconds+30)/60)*60}
+}
+
+// A transition can skip midnight without starting at midnight. In that case
+// the first instant of the date is the transition itself.
+fn start_of_date(days:i64,zone:ZoneOffset) -> std.bigint.BigInt fails {Fault} {
+    let time=CivilTime {days,ns:0}
+    let result=local_epoch(time,zone)?
+    let midnight=days*86400
+    let second=instant_ms(result)/1000.0
+    if second+zone.at(second).to_f64()==midnight.to_f64() {return result}
+    let before=zone.initial
+    for j in 0..zone.times.len() {
+        let t=zone.times[j]
+        if t+before<=midnight && t+zone.offsets[j]>midnight {return big_number(t.to_f64())?.mul(std.bigint.BigInt.from_u64(1000000000))}
+        before=zone.offsets[j]
+    }
+    result
+}
+
+test "bundled time zones preserve transition instants, aliases and subminute history" {
+    let ny=decode_zone("America/New_York",bundled_zone("America/New_York")?)?
+    let link=decode_zone("US/Eastern",bundled_zone("US/Eastern")?)?
+    assert ny.at(1710053999.0)== -18000
+    assert ny.at(1710054000.0)== -14400
+    assert link.at(1710054000.0)==ny.at(1710054000.0)
+    let paris=decode_zone("Europe/Paris",bundled_zone("Europe/Paris")?)?
+    assert paris.at(-2208988800.0)==561
+}

@@ -3,25 +3,66 @@ namespace engine
 fn Vm.property_owner(vm: Vm, start: u64, key: str) -> u64 {
     let i = start
     loop {
-        if vm.heap[i].fields.contains(key) || vm.heap[i].getters.contains(key) { return i }
+        if vm.heap[i].kind=="array" && vm.heap[i].code!=0 && canonical_index(key) {return i}
+        if vm.heap[i].kind=="proxy" || vm.heap[i].kind=="deferred" || vm.own(.Ref(i),key) { return i }
+        if vm.heap[i].prototype is .Native(name) {
+            if vm.native_objects.get_cloned(name) is .Some(.Ref(native)) && vm.own(.Ref(native),key) {return native}
+            if vm.core.get_cloned("Function.prototype") is .Some(.Ref(proto)) && proto!=i {i=proto;continue}
+            return start
+        }
         let .Ref(parent) = vm.heap[i].prototype else { return start }
         i = parent
     }
 }
 
+fn Vm.super_base(vm:Vm,home:Value) -> Value fails {Fault} {
+    let .Ref(i)=home else {fail Fault {kind:"ReferenceError",message:"Missing home object"}}
+    vm.heap[i].prototype.clone()
+}
+
 fn Vm.this_value(vm: Vm) -> Value fails { Fault } {
     let scope = vm.find("this")?
-    vm.frames[scope].vars.get_cloned("this") ?? .Undefined
+    let value=vm.frames[scope].vars.get_cloned("this") ?? Value.Undefined
+    if value is .Uninitialized {fail Fault {kind:"ReferenceError",message:"Uninitialized this"}}
+    value
 }
 
 // Methods and constructor links are own properties, but aren't enumerable.
 fn Vm.hidden(mut vm: Vm, obj: Value, key: str, v: Value) fails { Fault } {
     let .Ref(i) = obj else { fail Fault {message:"Expected object"} }
+    vm.remember_key(i,key)
+    let _=vm.heap[i].getters.remove(key)
+    let _=vm.heap[i].setters.remove(key)
     vm.heap[i].fields.insert(key.clone(),v.clone())
+    vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
 }
 
-fn Vm.make_class(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs { Runtime } fails { Fault } {
-    let base = vm.eval(tree,node.kids[0])?
+fn Vm.method_label(vm:Vm,key:str) -> str {
+    if vm.symbol_keys.get_cloned(key) is .Some(.Ref(i)) {
+        if vm.heap[i].items[0] is .Text(description) {return "[$description]"}
+        return ""
+    }
+    key.clone()
+}
+
+fn Vm.make_class(mut vm: Vm, tree: Vec<Node>, node: Node, inferred:str) -> Value needs { Runtime } fails { Fault } {
+    let parent_scope=vm.scope
+    vm.scope=vm.frames.len()
+    let operands=vm.frames[parent_scope].operands.clone()
+    vm.frames.push(Frame {parent:parent_scope,block:true,operands:move operands})
+    let result=vm.evaluate_class(tree,node,inferred) catch {e=>{vm.leave(parent_scope);fail e}}
+    vm.leave(parent_scope)
+    result
+}
+
+priv fn Vm.evaluate_class(mut vm:Vm,tree:Vec<Node>,node:Node,inferred:str) -> Value needs {Runtime} fails {Fault} {
+    let scope=vm.scope
+    if !node.text.is_empty() {
+        vm.frames[scope].vars.insert(node.text.clone(),.Uninitialized)
+        vm.frames[scope].constants.push(node.text.clone())
+    }
+    let class_decorators=vm.decorator_list(tree,node.decorators)?
+    let base=vm.eval(tree,node.kids[0])?
     let ctor = vm.eval(tree,node.kids[1])?
     let .Ref(i) = ctor else { fail Fault {message:"Invalid class"} }
     let proto = vm.get(ctor,"prototype")?
@@ -29,20 +70,379 @@ fn Vm.make_class(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs { Runti
     vm.heap[i].is_class = true
     vm.heap[i].home = proto.clone()
     if tree[node.kids[0]].op != "empty" {
-        if !(base is .Ref(k) && vm.heap[k].kind=="fn") { fail Fault {kind:"TypeError",message:"Invalid base class"} }
-        let parent = vm.get(base,"prototype")?
-        vm.heap[j].prototype = move parent
-        vm.heap[i].prototype = base.clone()
+        vm.heap[i].derived=true
+        if base is .Null {vm.heap[j].prototype=.Null}
+        else {
+            if !vm.constructible(base) {fail Fault {kind:"TypeError",message:"Invalid base class"}}
+            let parent=vm.read_property(tree,base,"prototype")?
+            if !(parent is .Null) && !vm.is_object(parent) {fail Fault {kind:"TypeError",message:"Invalid superclass prototype"}}
+            vm.heap[j].prototype=move parent
+            vm.heap[i].prototype=base.clone()
+        }
     }
+    vm.heap[i].attrs.insert("prototype",Attributes {writable:false,configurable:false,enumerable:false})
+    vm.function_name(ctor,if node.text.is_empty() {inferred.clone()} else {node.text.clone()})?
     for k in 2..node.kids.len() {
-        let member = node.kids[k]
-        let method = vm.eval(tree,tree[member].kids[0])?
-        let .Ref(index) = method else { fail Fault {message:"Invalid method"} }
-        let target = if tree[member].op == "static" { Value.Ref(i) } else { Value.Ref(j) }
-        vm.heap[index].home = target.clone()
-        if tree[member].op == "getter" {
-            vm.heap[j].getters.insert(tree[member].text.clone(),method.clone())
-        } else { vm.hidden(target,tree[member].text,method)? }
+        let key=tree[node.kids[k]].kids[0]
+        if tree[key].op=="private" {vm.frames[scope].vars.insert(tree[key].text.clone(),.Text("$i:${tree[key].text}"))}
     }
+    let static_fields:Vec<FieldInitializer>=[]
+    for k in 2..node.kids.len() {
+        let member=node.kids[k]
+        let kind=tree[member].op.clone()
+        let auto=kind=="autoAccessor"
+        if auto {kind="field"}
+        let block=kind=="staticBlock"
+        let is_static=block || tree[member].text=="static"
+        let target=if is_static {Value.Ref(i)} else {Value.Ref(j)}
+        let decorators=vm.decorator_list(tree,tree[member].decorators)?
+        let name=if block {""} else {
+            let key=tree[member].kids[0]
+            let prop=vm.eval(tree,if tree[key].op=="computed" {tree[key].kids[0]} else {key})?
+            vm.to_key(tree,prop)?
+        }
+        if is_static && name=="prototype" && kind!="field" {fail Fault {kind:"TypeError",message:"Cannot redefine class prototype"}}
+        let method=vm.eval(tree,tree[member].kids[if block {0} else {1}])?
+        let .Ref(index)=method else {fail Fault {message:"Invalid class member"}}
+        vm.heap[index].home=target.clone()
+        let private_key=!block && tree[tree[member].kids[0]].op=="private"
+        let transforms:Vec<Value>=[]
+        let label=if private_key {tree[tree[member].kids[0]].text.clone()} else {vm.method_label(name)}
+        if auto {
+            let slot="$i:auto:$k"
+            for action in ["get","set"] {
+                let proto=vm.core.get_cloned("Function.prototype") ?? Value.Null
+                let fun=vm.alloc(Object {kind:"autoAccessor",typed:slot.clone(),code:if action=="get" {0} else {1},prototype:move proto})
+                vm.function_name(fun,"$action $label")?
+                vm.hidden(fun,"length",.Num(if action=="get" {0.0} else {1.0}))?
+                if private_key {
+                    let accessor=FieldInitializer {key:name.clone(),func:fun.clone(),private_kind:action.clone()}
+                    if is_static {static_fields.push(move accessor)} else {vm.heap[i].initializers.push(move accessor)}
+                } else {vm.accessor(target,name,action,fun,false)?}
+            }
+            name=move slot
+            private_key=true
+        }
+        let field_name=if kind=="field" {
+            let expr=tree[tree[tree[member].kids[1]].kids[0]].kids[0]
+            if (tree[expr].op=="fn" || tree[expr].op=="class") && (tree[expr].text.is_empty() || tree[expr].text=="=>") {label.clone()} else {""}
+        } else {""}
+        if !decorators.is_empty() {
+            method=vm.decorate(tree,decorators,method,kind,label,is_static,private_key,mut transforms)?
+        }
+        if kind=="field" || block || private_key {
+            if private_key && kind!="field" {
+                let label=tree[tree[member].kids[0]].text.clone()
+                vm.hidden(method,"name",.Text(if kind=="method" {label.clone()} else {"$kind $label"}))?
+                let _=vm.heap[index].fields.remove("prototype")
+            }
+            let field=FieldInitializer {transforms:move transforms,inferred:move field_name,key:move name,func:move method,block,private_kind:if private_key {kind.clone()} else {""}}
+            if is_static {static_fields.push(move field)}
+            else {vm.heap[i].initializers.push(move field)}
+        } else {
+            let label=vm.method_label(name)
+            vm.function_name(method,if kind=="method" {label.clone()} else {"$kind $label"})?
+            if !tree[tree[member].kids[1]].generator {
+                let _=vm.heap[index].fields.remove("prototype")
+                let _=vm.heap[index].attrs.remove("prototype")
+            }
+            if kind=="get" || kind=="set" {vm.accessor(target,name,kind,method,false)?}
+            else {vm.hidden(target,name,method)?}
+        }
+    }
+    if !class_decorators.is_empty() {
+        let transforms:Vec<Value>=[]
+        ctor=vm.decorate(tree,class_decorators,ctor,"class",if node.text.is_empty() {inferred.clone()} else {node.text.clone()},false,false,mut transforms)?
+    }
+    if !node.text.is_empty() {vm.frames[scope].vars.insert(node.text.clone(),ctor.clone())}
+    vm.initialize_fields(tree,ctor,static_fields)?
     ctor
+}
+
+fn Vm.initialize_fields(mut vm:Vm,tree:Vec<Node>,receiver:Value,fields:Vec<FieldInitializer>) needs {Runtime} fails {Fault} {
+    let .Ref(i)=receiver else {fail Fault {kind:"TypeError",message:"Invalid receiver"}}
+    for field in fields {
+        if !field.private_kind.is_empty() && (!vm.heap[i].extensible || vm.heap[i].kind=="deferred" || vm.heap[i].kind=="namespace") {
+            fail Fault {kind:"TypeError",message:"Cannot add private element"}
+        }
+        if !field.private_kind.is_empty() && field.private_kind!="field" && vm.heap[i].private_slots.contains(field.key) {
+            fail Fault {kind:"TypeError",message:"Duplicate private method"}
+        }
+    }
+    // Private methods are available to every initializer, including earlier fields.
+    for field in fields {
+        let kind=field.private_kind.clone()
+        if kind.is_empty() || kind=="field" {continue}
+        let slot=vm.heap[i].private_slots.get_cloned(field.key) ?? PrivateSlot {}
+        slot.kind=kind.clone()
+        if kind=="get" {slot.getter=field.func.clone()}
+        else if kind=="set" {slot.setter=field.func.clone()}
+        else {slot.value=field.func.clone()}
+        vm.heap[i].private_slots.insert(field.key.clone(),move slot)
+    }
+    for field in fields {
+        if !field.private_kind.is_empty() && field.private_kind!="field" {continue}
+        let v=vm.invoke_with(tree,field.func,[],receiver)?
+        if !field.inferred.is_empty() {vm.function_name(v,field.inferred)?}
+        let remaining=field.transforms.len()
+        while remaining>0 {
+            remaining-=1
+            v=vm.invoke_with(tree,field.transforms[remaining],[v],receiver)?
+        }
+        if field.private_kind=="field" {
+            if !vm.heap[i].extensible {fail Fault {kind:"TypeError",message:"Cannot add private field"}}
+            if vm.heap[i].private_slots.contains(field.key) {fail Fault {kind:"TypeError",message:"Duplicate private field"}}
+            vm.heap[i].private_slots.insert(field.key.clone(),PrivateSlot {value:move v})
+        } else if !field.block {
+            let desc=vm.alloc(Object {kind:"bare"})
+            vm.put(desc,"value",v)?
+            for flag in ["configurable","writable","enumerable"] {vm.put(desc,flag,.Bool(true))?}
+            vm.define_property(tree,receiver,field.key,desc)?
+        }
+    }
+}
+
+fn Vm.accessor(mut vm:Vm,target:Value,key:str,kind:str,method:Value,enumerable:bool) fails {Fault} {
+    let .Ref(i)=target else {fail Fault {message:"Expected object"}}
+    vm.remember_key(i,key)
+    let _=vm.heap[i].fields.remove(key)
+    if kind=="get" {vm.heap[i].getters.insert(key.clone(),method.clone())}
+    else {
+        if !vm.heap[i].getters.contains(key) {vm.heap[i].getters.insert(key.clone(),.Undefined)}
+        vm.heap[i].setters.insert(key.clone(),method.clone())
+    }
+    if enumerable && !vm.heap[i].keys.contains(key) {vm.heap[i].keys.push(key.clone())}
+    vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable})
+}
+
+fn Vm.read_private(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str) -> Value needs {Runtime} fails {Fault} {
+    if obj is .Ref(i) && vm.heap[i].private_slots.get_cloned(key) is .Some(slot) {
+        if slot.kind=="field" || slot.kind=="method" {return slot.value.clone()}
+        if !(slot.getter is .Undefined) {
+            let getter=slot.getter.clone()
+            return vm.invoke_with(tree,getter,[],obj)?
+        }
+    }
+    fail Fault {kind:"TypeError",message:"Inaccessible private member"}
+}
+
+fn Vm.write_private(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,value:Value) needs {Runtime} fails {Fault} {
+    if obj is .Ref(i) && vm.heap[i].private_slots.get_cloned(key) is .Some(slot) {
+        if slot.kind=="field" {
+            vm.heap[i].private_slots.insert(key.clone(),PrivateSlot {value:value.clone()})
+            return
+        }
+        if !(slot.setter is .Undefined) {
+            let setter=slot.setter.clone()
+            let _=vm.invoke_with(tree,setter,[value.clone()],obj)?
+            return
+        }
+    }
+    fail Fault {kind:"TypeError",message:"Cannot write private member"}
+}
+
+fn native_storage_class(name:str) -> bool {
+    name=="Function" || dynamic_kind(name) || name=="Array" || name=="String" || name=="Number" || name=="Boolean" || name=="RegExp" || name=="Date" ||
+        name=="ShadowRealm" || weak_constructor(name) || format_class(name) || name=="Locale" || stack_kind(name) || temporal_class(name) || element_size(name)>0 || name=="ArrayBuffer" || name=="SharedArrayBuffer" || name=="DataView" ||
+        name=="Set" || name=="WeakSet" || name=="Map" || name=="WeakMap"
+}
+
+fn Vm.initialize_native_storage(mut vm:Vm,tree:Vec<Node>,receiver:Value,name:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=receiver else {fail Fault {kind:"TypeError",message:"Invalid derived instance"}}
+    if vm.heap[i].kind!="object" {fail Fault {kind:"ReferenceError",message:"Already initialized"}}
+    if name=="Function" || dynamic_kind(name) {
+        let func=vm.invoke(tree,.Native(name.clone()),args)?
+        if func is .Ref(k) {vm.heap[k].prototype=vm.heap[i].prototype.clone()}
+        return func
+    }
+    if name=="ShadowRealm" {return vm.new_shadow(receiver)?}
+    if weak_constructor(name) {return vm.init_weak(name,arg_at(args,0),receiver)?}
+    if stack_kind(name) {vm.heap[i].kind=name.clone();return receiver.clone()}
+    if name=="Number" || name=="Boolean" || name=="String" {
+        let primitive=vm.invoke(tree,.Native(name.clone()),args)?
+        vm.heap[i].kind="new $name"
+        vm.heap[i].items=[move primitive]
+        return receiver.clone()
+    }
+    if name=="Array" || name=="RegExp" || name=="Date" {
+        let native=vm.invoke(tree,.Native("new $name"),args)?
+        let .Ref(slot)=native else {fail Fault {kind:"TypeError",message:"Invalid native constructor result"}}
+        let proto=vm.heap[i].prototype.clone()
+        vm.heap[i]=vm.heap[slot].clone()
+        if name=="RegExp" {vm.heap[i].derived=true}
+        vm.heap[i].prototype=move proto
+        return receiver.clone()
+    }
+    if temporal_class(name) || format_class(name) || name=="Locale" {
+        let native=if format_class(name) {vm.new_format(tree,name,args)?} else if name=="Locale" {vm.new_locale(tree,args)?} else {vm.new_temporal(tree,name,args)?}
+        let .Ref(slot)=native else {fail Fault {message:"Missing Temporal instance"}}
+        vm.heap[i].home=vm.heap[slot].home.clone()
+        vm.heap[i].code=vm.heap[slot].code
+        vm.heap[i].typed=vm.heap[slot].typed.clone()
+        vm.heap[i].calendar=vm.heap[slot].calendar.clone()
+        vm.heap[i].kind=vm.heap[slot].kind.clone()
+        vm.heap[i].items=vm.heap[slot].items.clone()
+        return receiver.clone()
+    }
+    if name.ends_with("Map") || name.ends_with("Set") {
+        vm.heap[i].kind=std.text.lower(name)
+        return vm.populate_collection(tree,name,arg_at(args,0),receiver)?
+    }
+    let obj=if element_size(name)>0 {vm.typed_array(tree,name,args)?} else {vm.buffer_constructor(tree,"new $name",args)?}
+    let .Ref(src)=obj else {fail Fault {kind:"TypeError",message:"Invalid native instance"}}
+    // Adopt the native slots while preserving the derived prototype and identity.
+    let id=vm.heap[src].store-1
+    vm.heap[i].kind=vm.heap[src].kind.clone()
+    vm.heap[i].typed=vm.heap[src].typed.clone()
+    vm.heap[i].store=id+1
+    vm.heap[i].code=vm.heap[src].code
+    vm.heap[i].byte_start=vm.heap[src].byte_start
+    vm.heap[i].view_bytes=vm.heap[src].view_bytes
+    if vm.heap[i].kind=="buffer" {vm.stores[id].owner=i}
+    if vm.heap[i].kind=="array" {
+        let last=vm.stores[id].views.len()-1
+        vm.stores[id].views[last]=i
+        vm.heap[i].items=vm.heap[src].items.clone()
+    }
+    vm.heap[src]=Object {kind:"unused"}
+    receiver.clone()
+}
+
+fn Vm.assign_sources(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let target=vm.boxed(arg_at(args,0))?
+    for j in 1..args.len() {
+        let source=args[j].clone()
+        if source is .Null | .Undefined {continue}
+        let obj=vm.storage(source)?
+        let keys=if obj is .Ref(p) && vm.heap[p].kind=="proxy" {vm.proxy_keys(tree,p)?}
+        else {
+            let list=vm.own_keys(obj)?
+            if obj is .Ref(i) {
+                for key in vm.heap[i].attrs.keys() {if !list.contains(key) {list.push(key.clone())}}
+            }
+            move list
+        }
+        for key in keys {
+            if obj is .Ref(p) && vm.heap[p].kind=="proxy" {
+                let desc=vm.proxy_descriptor(tree,p,key,.Undefined,false)?
+                if desc is .Undefined || !truth(vm.get(desc,"enumerable")?) {continue}
+            } else if !vm.own(obj,key) || !vm.attributes(obj,key).enumerable {continue}
+            let value=vm.read_property(tree,source,key)?
+            if !vm.set_property(tree,target,key,value,target)? {fail Fault {kind:"TypeError",message:"Cannot assign property"}}
+        }
+    }
+    target
+}
+
+fn Vm.from_entries(mut vm:Vm,tree:Vec<Node>,source:Value) -> Value needs {Runtime} fails {Fault} {
+    let obj=vm.alloc(Object {kind:"object"})
+    let iter=vm.iterator(tree,source,false)?
+    loop {
+        let pair=vm.next_item(tree,mut iter)? ?? {break}
+        vm.insert_entry(tree,obj,pair) catch {
+            e=>{vm.close_iterator(tree,iter) ?? ();fail e}
+        }
+    }
+    obj
+}
+
+priv fn Vm.insert_entry(mut vm:Vm,tree:Vec<Node>,obj:Value,pair:Value) needs {Runtime} fails {Fault} {
+    if !vm.is_object(pair) {fail Fault {kind:"TypeError",message:"Expected entry object"}}
+    let raw=vm.read_property(tree,pair,"0")?
+    let value=vm.read_property(tree,pair,"1")?
+    let key=vm.to_key(tree,raw)?
+    vm.put(obj,key,value)?
+}
+
+// A constructor whose only operation is super() forwards no arguments. Walk
+// such chains iteratively, then install instance fields from base to derived.
+fn Vm.forward_super(mut vm:Vm,tree:Vec<Node>,initial:Value,args:Vec<Value>,receiver:Value,new_target:Value) -> Value needs {Runtime} fails {Fault} {
+    let chain:Vec<u64>=[]
+    let target=initial.clone()
+    while target is .Ref(k) {
+        if vm.heap[k].kind!="fn" || !vm.heap[k].derived || !vm.heap[k].is_class || vm.heap[k].program!=vm.program {break}
+        let code=vm.heap[k].code
+        if tree[code].kids.len()!=1 {break}
+        let body=tree[code].kids[0]
+        if tree[body].op!="block" || tree[body].kids.len()!=1 {break}
+        let call=tree[body].kids[0]
+        if tree[call].op!="call" || tree[call].kids.len()!=1 {break}
+        let id=tree[call].kids[0]
+        if tree[id].op!="id" || tree[id].text!="super" {break}
+        let parent=vm.heap[k].prototype.clone()
+        if !(parent is .Ref(_)) || !vm.constructible(parent) {break}
+        if chain.contains(k) {fail Fault {kind:"RangeError",message:"Cyclic class chain"}}
+        chain.push(k)
+        target=move parent
+    }
+    let actual:Vec<Value>=if chain.is_empty() {args.clone()} else {[]}
+    let result=if target is .Ref(p) && vm.heap[p].kind=="proxy" {vm.proxy_invoke(tree,p,new_target,actual,true)?}
+        else {vm.invoke_target(tree,target,actual,receiver,new_target)?}
+    if chain.is_empty() {return result}
+    if !vm.is_object(result) {result=receiver.clone()}
+    while !chain.is_empty() {
+        let slot=chain.pop() ?? {break}
+        let fields=vm.heap[slot].initializers.clone()
+        vm.initialize_fields(tree,result,fields)?
+    }
+    result
+}
+
+struct Decorator {func:Value, receiver:Value}
+
+priv fn Vm.decorator_list(mut vm:Vm,tree:Vec<Node>,ids:Vec<u64>) -> Vec<Decorator> needs {Runtime} fails {Fault} {
+    let list:Vec<Decorator>=[]
+    for id in ids {
+        let receiver=Value.Undefined
+        let func=if tree[id].op=="get" {
+            receiver=vm.eval(tree,tree[id].kids[0])?
+            let prop=vm.eval(tree,tree[id].kids[1])?
+            let key=vm.to_key(tree,prop)?
+            if tree[tree[id].kids[1]].op=="private" {vm.read_private(tree,receiver,key)?}
+            else {vm.read_property(tree,receiver,key)?}
+        } else {vm.eval(tree,id)?}
+        list.push(Decorator {func:move func,receiver:move receiver})
+    }
+    list
+}
+
+priv fn Vm.decorate(mut vm:Vm,tree:Vec<Node>,list:Vec<Decorator>,original:Value,kind:str,name:str,is_static:bool,private_key:bool,mut transforms:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let result=original.clone()
+    let i=list.len()
+    while i>0 {
+        i-=1
+        let context=vm.alloc(Object {kind:"object"})
+        vm.put(context,"kind",.Text(if kind=="get" {"getter"} else if kind=="set" {"setter"} else {kind.clone()}))?
+        vm.put(context,"name",.Text(name.clone()))?
+        if kind!="class" {
+            vm.put(context,"static",.Bool(is_static))?
+            vm.put(context,"private",.Bool(private_key))?
+        }
+        let value=if kind=="field" {Value.Undefined} else {result.clone()}
+        let next=vm.invoke_with(tree,list[i].func,[value,context],list[i].receiver)?
+        if next is .Undefined {continue}
+        if !vm.callable(next) {fail Fault {kind:"TypeError",message:"Decorator must return a function or undefined"}}
+        if kind=="field" {transforms.push(move next)} else {result=move next}
+    }
+    result
+}
+
+fn Vm.copy_data_properties(mut vm:Vm,tree:Vec<Node>,target:Value,source:Value,excluded:Vec<str>) needs {Runtime} fails {Fault} {
+    let data=vm.storage(source)?
+    let keys=if data is .Ref(i) && vm.heap[i].kind=="proxy" {vm.proxy_keys(tree,i)?}
+        else {vm.property_keys(data,true)?}
+    for key in keys {
+        if excluded.contains(key) {continue}
+        if data is .Ref(i) && vm.heap[i].kind=="proxy" {
+            let desc=vm.proxy_descriptor(tree,i,key,.Undefined,false)?
+            if desc is .Undefined || !truth(vm.get(desc,"enumerable")?) {continue}
+        } else if data is .Ref(_) {
+            if !vm.own(data,key) || !vm.attributes(data,key).enumerable {continue}
+        } else if key=="length" {continue}
+        let value=vm.read_property(tree,source,key)?
+        let desc=vm.alloc(Object {kind:"bare"})
+        vm.put(desc,"value",value)?
+        for attr in ["enumerable","configurable","writable"] {vm.put(desc,attr,.Bool(true))?}
+        vm.define_property(tree,target,key,desc)?
+    }
 }

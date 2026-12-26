@@ -1,0 +1,329 @@
+namespace engine
+
+fn Vm.date_choice(mut vm:Vm,tree:Vec<Node>,options:Value,key:str,choices:str) -> str needs {Runtime} fails {Fault} {
+    let raw=vm.read_property(tree,options,key)?
+    if raw is .Undefined {return ""}
+    let value=vm.text(vm.string_arg(tree,raw,false)?)?
+    if !choices.split("|").contains(value) {fail Fault {kind:"RangeError",message:"Invalid $key option"}}
+    value
+}
+
+fn Vm.new_date_format(mut vm:Vm,tree:Vec<Node>,options:Value,requested:str) -> Value needs {Runtime} fails {Fault} {
+    let tag=format_locale(requested)
+    let extensions=split_locale(requested)
+    let out=vm.alloc(Object {kind:"bare"})
+    let preferred_calendar=extensions.keywords.get_cloned("ca") ?? ""
+    let calendar=vm.time_option(tree,options,"calendar",if preferred_calendar.is_empty() {"gregory"} else {preferred_calendar.clone()})?
+    let regional=locale_record(regional_numbers(),"${extensions.language}-${extensions.territory}")
+    let defaults=locale_record(locale_info(),extensions.language)
+    let default_digits=if !regional.is_empty() {regional.clone()} else if !defaults.is_empty() {defaults.split("/")[0].clone()} else {"latn"}
+    let preferred_system=extensions.keywords.get_cloned("nu") ?? ""
+    let system=vm.time_option(tree,options,"numberingSystem",if preferred_system.is_empty() {default_digits.clone()} else {preferred_system.clone()})?
+    for value in [calendar.clone(),system.clone()] {
+        for part in value.split("-") {
+            if part.len()<3 || part.len()>8 {fail Fault {kind:"RangeError",message:"Invalid Unicode locale type"}}
+            for b in std.bytes.of_str(part) {
+                if !digit(b) && !(b>=65 && b<=90 || b>=97 && b<=122) {fail Fault {kind:"RangeError",message:"Invalid Unicode locale type"}}
+            }
+        }
+    }
+    calendar=std.text.lower(calendar)
+    if calendar=="islamicc" {calendar="islamic-civil"}
+    if calendar=="ethiopic-amete-alem" {calendar="ethioaa"}
+    let ca=extensions.keywords.get_cloned("ca") ?? ""
+    let nu=extensions.keywords.get_cloned("nu") ?? ""
+    let hc=extensions.keywords.get_cloned("hc") ?? ""
+    if !known_calendar(calendar) {calendar=if known_calendar(ca) {ca.clone()} else {"gregory"}}
+    if calendar=="islamic" {calendar="islamic-tbla"}
+    if number_digits(system).is_empty() {system=if !number_digits(nu).is_empty() {nu.clone()} else {"latn"}}
+    let hour12=vm.read_property(tree,options,"hour12")?
+    let cycle=vm.date_choice(tree,options,"hourCycle","h11|h12|h23|h24")?
+    if cycle.is_empty() {cycle=extensions.keywords.get_cloned("hc") ?? ""}
+    if cycle!="h11" && cycle!="h12" && cycle!="h23" && cycle!="h24" {cycle=if tag=="en" || tag=="en-US" || tag=="ar" {"h12"} else {"h23"}}
+    if !(hour12 is .Undefined) {cycle=if truth(hour12) {if tag=="ja" || tag.starts_with("ja-") {"h11"} else {"h12"}} else {"h23"}}
+    let tz=vm.read_property(tree,options,"timeZone")?
+    let local=tz is .Undefined
+    let zone=if local {
+        system_zone_id()
+    } else {fixed_zone(vm.text(vm.string_arg(tree,tz,false)?)?)?.name.clone()}
+    let ext=""
+    if calendar==ca {ext.push("-ca-$ca")}
+    if hour12 is .Undefined && cycle==hc {ext.push("-hc-$hc")}
+    if system==nu {ext.push("-nu-$nu")}
+    if !ext.is_empty() {tag.push("-u$ext")}
+    vm.put(out,"locale",.Text(move tag))?
+    vm.put(out,"calendar",.Text(move calendar))?
+    vm.put(out,"numberingSystem",.Text(move system))?
+    vm.put(out,"timeZone",.Text(move zone))?
+    let components=vm.alloc(Object {kind:"bare"})
+    let explicit=false
+    let primary=false
+    let keys=["weekday","era","year","month","day","dayPeriod","hour","minute","second","fractionalSecondDigits","timeZoneName"]
+    for key in keys {
+        if key=="fractionalSecondDigits" {
+            let n=vm.digit_option(tree,vm.read_property(tree,options,key)?,1.0,3.0,0.0)?
+            if n!=0.0 {vm.put(components,key,.Num(n))?;explicit=true;primary=true}
+            continue
+        }
+        let valid=match key {
+            "weekday" | "era" | "dayPeriod"=>"narrow|short|long"
+            "month"=>"numeric|2-digit|narrow|short|long"
+            "timeZoneName"=>"short|long|shortOffset|longOffset|shortGeneric|longGeneric"
+            _=>"numeric|2-digit"
+        }
+        let choice=vm.date_choice(tree,options,key,valid)?
+        if !choice.is_empty() {
+            explicit=true
+            if key!="era" && key!="timeZoneName" {primary=true}
+            vm.put(components,key,.Text(move choice))?
+        }
+    }
+    let _=vm.format_option(tree,options,"formatMatcher","best fit|basic")?
+    let ds=vm.date_choice(tree,options,"dateStyle","short|medium|long|full")?
+    let ts=vm.date_choice(tree,options,"timeStyle","short|medium|long|full")?
+    let styles=!ds.is_empty() || !ts.is_empty()
+    if styles && explicit {fail Fault {kind:"TypeError",message:"Styles cannot be combined with components"}}
+    if !primary && !styles || !ds.is_empty() {
+        vm.put(components,"year",.Text(if ds=="short" {"2-digit"} else {"numeric"}))?
+        vm.put(components,"month",.Text(if ds=="medium" {"short"} else if ds=="long" || ds=="full" {"long"} else {"numeric"}))?
+        vm.put(components,"day",.Text("numeric"))?
+        if ds=="full" {vm.put(components,"weekday",.Text("long"))?}
+    }
+    if !ts.is_empty() {
+        vm.put(components,"hour",.Text("numeric"))?
+        vm.put(components,"minute",.Text("2-digit"))?
+        if ts!="short" {vm.put(components,"second",.Text("2-digit"))?}
+        if ts=="long" || ts=="full" {vm.put(components,"timeZoneName",.Text(if ts=="long" {"short"} else {"long"}))?}
+    }
+    if vm.own(components,"hour") {
+        let twelve=cycle=="h11" || cycle=="h12"
+        vm.put(out,"hourCycle",.Text(cycle.clone()))?
+        vm.put(out,"hour12",.Bool(twelve))?
+        if !twelve {vm.put(components,"hour",.Text("2-digit"))?}
+        if vm.own(components,"minute") {vm.put(components,"minute",.Text("2-digit"))?}
+    }
+    if vm.own(components,"minute") && vm.own(components,"second") {
+        vm.put(components,"minute",.Text("2-digit"))?
+        vm.put(components,"second",.Text("2-digit"))?
+    }
+    if styles {
+        if !ds.is_empty() {vm.put(out,"dateStyle",.Text(move ds))?}
+        if !ts.is_empty() {vm.put(out,"timeStyle",.Text(move ts))?}
+    } else {
+        for key in keys {if vm.own(components,key) {vm.put(out,key,vm.get(components,key)?)?}}
+    }
+    let proto=vm.core.get_cloned("DateTimeFormat.prototype") ?? Value.Null
+    vm.alloc(Object {kind:"DateTimeFormat",typed:move cycle,calendar:if !primary && !styles {"defaults"} else {"explicit"},prototype:move proto,items:[move out],home:move components,code:if local {1u64} else {0u64}})
+}
+
+fn Vm.format_millis(mut vm:Vm,tree:Vec<Node>,value:Value) -> f64 needs {Runtime} fails {Fault} {
+    if value is .Undefined {return date_now()}
+    if value is .Ref(i) && vm.heap[i].kind=="instant" {return instant_ms(vm.instant_input(tree,value)?)}
+    let ms=time_clip(vm.numeric_arg(tree,value)?)
+    if !ms.is_finite() {fail Fault {kind:"RangeError",message:"Invalid time value"}}
+    ms
+}
+
+fn Vm.date_parts(mut vm:Vm,tree:Vec<Node>,i:u64,ms:f64) -> Vec<Value> needs {Runtime} fails {Fault} {
+    let opts=vm.heap[i].items[0].clone()
+    let components=vm.heap[i].home.clone()
+    let zone=vm.text(vm.get(opts,"timeZone")?)?
+    let seconds=if vm.heap[i].code==1 {(zone_ms(ms)/1000.0).to_i64()} else {fixed_zone(zone)?.at(ms/1000.0)}
+    let local=ms+seconds.to_f64()*1000.0
+    let zone_style=vm.get(components,"timeZoneName")?
+    let label=if seconds==0 {if zone=="UTC" {if zone_style==Value.Text("long") {"Coordinated Universal Time"} else {"UTC"}} else {"GMT"}} else {
+        let sign=if seconds<0 {"-"} else {"+"}
+        let minutes=(seconds.to_f64().abs()/60.0).to_u64()
+        let tail=if minutes%60==0 {""} else {":${padded((minutes%60).to_f64(),2)}"}
+        "GMT$sign${minutes/60}$tail"
+    }
+    let parts:Vec<Value>=[]
+    let tag=vm.text(vm.get(opts,"locale")?)?
+    let lang=tag.split("-")[0].clone()
+    if lang=="en" && zone_style==Value.Text("long") {
+        let long_name=english_zone_label("${primary_zone(zone)}/$seconds")
+        if !long_name.is_empty() {label=move long_name}
+    }
+    let system=vm.text(vm.get(opts,"numberingSystem")?)?
+    let us=tag=="en" || tag.starts_with("en-u-") || tag=="en-US" || tag.starts_with("en-US-")
+    let month=vm.text(vm.get(components,"month")?)?
+    let named=month=="short" || month=="long" || month=="narrow"
+    let order=if us {["weekday","month","day","year","era"]} else {["weekday","day","month","year","era"]}
+    let prev=""
+    let calendar=vm.text(vm.get(opts,"calendar")?)?
+    let days=(local/86400000.0).floor().to_i64()
+    let family=if calendar.starts_with("islamic") {"islamic-tbla"} else if calendar=="coptic" || calendar=="ethiopic" || calendar=="persian" || calendar=="indian" {calendar.clone()} else {"gregory"}
+    let lunar=east_asian(calendar)
+    for key in order {
+        if !vm.own(components,key) || key=="era" && lunar {continue}
+        let field=vm.alloc(Object {kind:"bare"})
+        let style=vm.get(components,key)?
+        vm.put(field,key,style)?
+        let value=vm.date_component(tree,field,local,false,label)? ?? {continue}
+        if key=="weekday" {
+            let width=vm.text(style)?
+            let labels=localized_month_names("$lang/weekday/$width")
+            if !labels.is_empty() {value=.Text(labels.split("|")[iso_weekday(days).to_u64()-1].clone())}
+        }
+        if calendar!="iso8601" && calendar!="gregory" && (key=="day" || key=="year" || key=="month" && !named) {
+            let field_name=if key=="year" && !lunar { "eraYear" } else {key.clone()}
+            let v=number(calendar_field(calendar,days,field_name)?)
+            value=.Text(if style==Value.Text("2-digit") {padded((v.abs().to_u64()%100).to_f64(),2)} else {"${v.to_i64()}"})
+        }
+        if key=="era" && calendar!="iso8601" {
+            let era=vm.text(calendar_field(calendar,days,"era")?)?
+            value=.Text(match era {
+                "reiwa"=>"Reiwa","heisei"=>"Heisei","showa"=>"Shōwa","taisho"=>"Taishō","meiji"=>"Meiji"
+                "ce"=>if style==Value.Text("long") {"Anno Domini"} else {"AD"}
+                "bce"=>if style==Value.Text("long") {"Before Christ"} else {"BC"}
+                "broc"=>"Before R.O.C.","roc"=>"Minguo","shaka"=>"Saka"
+                _=>std.text.upper(era)
+            })
+        }
+        if key=="month" && lunar {
+            let code=vm.text(calendar_field(calendar,days,"monthCode")?)?
+            let num=std.num.parse_u64(code[1..3]) ?? 1u64
+            let leap=code.ends_with("L")
+            if tag.starts_with("zh") {
+                let names=["正","二","三","四","五","六","七","八","九","十","十一","腊"]
+                let prefix=if leap {"闰"} else {""}
+                value=.Text("$prefix${names[num-1]}月")
+            } else {
+                let suffix=if leap {"bis"} else {""}
+                value=.Text("$num$suffix")
+            }
+        } else if key=="month" && calendar=="hebrew" {
+            let names=["Tishri","Heshvan","Kislev","Tevet","Shevat","Adar","Nisan","Iyar","Sivan","Tamuz","Av","Elul"]
+            let code=vm.text(calendar_field(calendar,days,"monthCode")?)?
+            let num=std.num.parse_u64(code[1..3]) ?? 1u64
+            value=.Text(if code=="M05L" {"Adar I"} else if num==6 && number(calendar_field(calendar,days,"monthsInYear")?)==13.0 {"Adar II"} else {names[num-1].clone()})
+        } else if key=="month" && named {
+            let lang=tag.split("-")[0].clone()
+            let names=localized_month_names("$lang/$family/$month")
+            if !names.is_empty() {
+                let index=number(calendar_field(calendar,days,"month")?).to_u64()
+                let list=names.split("|")
+                if index>0 && index<=list.len() && !list[index-1].is_empty() {value=.Text(list[index-1].clone())}
+            }
+        }
+        if !prev.is_empty() {
+            let sep=if prev=="weekday" || us && named && key=="year" {", "} else if key=="era" || named {" "} else if tag.starts_with("de") {"."} else {"/"}
+            parts.push(vm.format_part("literal",.Text(move sep))?)
+        }
+        if lunar && key=="year" {
+            parts.push(vm.format_part("relatedYear",value)?)
+            if !vm.own(components,"month") || named {
+                let y=number(calendar_field(calendar,days,"year")?).to_i64()-1984
+                let index=(y-cal_div(y,60)*60).to_u64()
+                let lang=tag.split("-")[0].clone()
+                let label_year=cyclic_years(lang).split("|")[index].clone()
+                if lang!="zh" {parts.push(vm.format_part("literal",.Text("("))?)}
+                parts.push(vm.format_part("yearName",.Text(move label_year))?)
+                parts.push(vm.format_part("literal",.Text(if lang=="zh" {"年"} else {")"}))?)
+            }
+        } else {parts.push(vm.format_part(key,value)?)}
+        prev=key.clone()
+    }
+    let hour=date_components(local)[3].to_u64()
+    let cycle=vm.text(vm.get(opts,"hourCycle")?)?
+    let clock=false
+    for key in ["hour","minute","second","fractionalSecondDigits","dayPeriod","timeZoneName"] {
+        let suffix=key=="dayPeriod" && truth(vm.get(opts,"hour12")?)
+        if !vm.own(components,key) && !suffix {continue}
+        let field=vm.alloc(Object {kind:"bare"})
+        let style=vm.get(components,key)?
+        let value=Value.Undefined
+        if key=="hour" {
+            let h=match cycle {"h11"=>hour%12,"h12"=>(hour+11)%12+1,"h24"=>if hour==0 {24u64} else {hour},_=>hour}
+            value=.Text(if style==Value.Text("2-digit") {padded(h.to_f64(),2)} else {"$h"})
+        } else if suffix && style is .Undefined {value=.Text(if hour<12 {"AM"} else {"PM"})}
+        else {
+            vm.put(field,key,style)?
+            value=vm.date_component(tree,field,local,false,label)? ?? {continue}
+        }
+        if !parts.is_empty() {
+            let sep=if key=="timeZoneName" || key=="dayPeriod" {" "} else if !clock {", "} else if key=="fractionalSecondDigits" {if system=="arab" || system=="arabext" {"٫"} else {"."}} else {":"}
+            parts.push(vm.format_part("literal",.Text(move sep))?)
+        }
+        parts.push(vm.format_part(if key=="fractionalSecondDigits" {"fractionalSecond"} else {key.clone()},value)?)
+        clock=true
+    }
+    if system!="latn" {
+        let digits=number_digits(system).split("|")
+        if digits.len()==10 {
+            for part in parts {
+                let value=vm.text(vm.get(part,"value")?)?
+                let translated=""
+                let at=0u64
+                while at<value.len() {
+                    let c=value.byte(at)
+                    let end=at+std.text.scalar_len(c)
+                    if digit(c) {translated.push(digits[(c-48).to_u64()])}
+                    else {translated.push(value[at..end])}
+                    at=end
+                }
+                vm.put(part,"value",.Text(move translated))?
+            }
+        }
+    }
+    move parts
+}
+
+fn Vm.date_format(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=vm.unwrap_formatter(tree,"DateTimeFormat",name,receiver)? else {fail Fault {kind:"TypeError",message:"Expected DateTimeFormat"}}
+    if vm.heap[i].kind!="DateTimeFormat" {fail Fault {kind:"TypeError",message:"Expected DateTimeFormat"}}
+    if name.ends_with(".get format") {return vm.bound_format(i,"DateTimeFormat.prototype.format",1.0)?}
+    let fields=vm.heap[i].items[0].clone()
+    if name.ends_with(".resolvedOptions") {return vm.resolved_options(tree,fields)?}
+    let first=arg_at(args,0)
+    let second=arg_at(args,1)
+    let range=name.contains("formatRange")
+    if range && (first is .Undefined || second is .Undefined) {fail Fault {kind:"TypeError",message:"Missing endpoint"}}
+    if range {
+        if vm.temporal_date_kind(first).is_empty() {first=.Num(vm.numeric_arg(tree,first)?)}
+        if vm.temporal_date_kind(second).is_empty() {second=.Num(vm.numeric_arg(tree,second)?)}
+        if vm.temporal_date_kind(first)!=vm.temporal_date_kind(second) {fail Fault {kind:"TypeError",message:"Range requires matching temporal types"}}
+    }
+    let parts=vm.temporal_date_parts(tree,i,first,false)?
+    if range {
+        let right=vm.temporal_date_parts(tree,i,second,false)?
+        let same=parts.len()==right.len()
+        if same {
+            for j in 0..parts.len() {if vm.get(parts[j],"value")?!=vm.get(right[j],"value")? {same=false;break}}
+        }
+        let prefix=0u64
+        let suffix=0u64
+        if !same && parts.len()==right.len() {
+            let common=true
+            for j in 0..parts.len() {
+                if vm.get(parts[j],"type")?==Value.Text("hour") {
+                    if common {prefix=j}
+                    break
+                }
+                if vm.get(parts[j],"value")?!=vm.get(right[j],"value")? {common=false}
+            }
+            let month=vm.get(fields,"month")?
+            if parts.len()==5 && vm.get(parts[0],"type")?==Value.Text("month") &&
+                vm.get(parts[4],"type")?==Value.Text("year") && vm.get(parts[4],"value")?==vm.get(right[4],"value")? &&
+                (month==Value.Text("short") || month==Value.Text("long")) {
+                suffix=2
+                if vm.get(parts[0],"value")?==vm.get(right[0],"value")? {prefix=2}
+            }
+        }
+        if suffix>0 {parts=parts.slice(0,parts.len()-suffix)}
+        for j in 0..parts.len() {vm.put(parts[j],"source",.Text(if same || j<prefix {"shared"} else {"startRange"}))?}
+        if !same {
+            let sep=vm.format_part("literal",.Text(" – "))?
+            vm.put(sep,"source",.Text("shared"))?
+            parts.push(move sep)
+            for j in prefix..right.len() {
+                vm.put(right[j],"source",.Text(if j+suffix>=right.len() {"shared"} else {"endRange"}))?
+                parts.push(right[j].clone())
+            }
+        }
+    }
+    if name.ends_with("ToParts") {return vm.alloc(Object {kind:"array",items:move parts})}
+    let result=""
+    for part in parts {result.push(vm.text(vm.get(part,"value")?)?)}
+    .Text(move result)
+}

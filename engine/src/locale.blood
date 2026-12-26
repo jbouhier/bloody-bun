@@ -1,0 +1,86 @@
+namespace engine
+
+fn Vm.locale_decimal(mut vm:Vm,tree:Vec<Node>,value:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let format=vm.new_format(tree,"NumberFormat",args)?
+    vm.number_format(tree,"NumberFormat.prototype.format",format,[value.clone()])?
+}
+
+fn Vm.locale_date(mut vm:Vm,tree:Vec<Node>,ms:f64,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    if ms.is_nan() {return .Text("Invalid Date")}
+    let format=vm.new_format(tree,"DateTimeFormat",args)?
+    let .Ref(i)=format else {fail Fault {kind:"TypeError",message:"Missing formatter"}}
+    let opts=vm.heap[i].items[0].clone()
+    let components=vm.heap[i].home.clone()
+    if key=="toLocaleTimeString" && vm.own(opts,"dateStyle") || key=="toLocaleDateString" && vm.own(opts,"timeStyle") {
+        fail Fault {kind:"TypeError",message:"Conflicting date and time styles"}
+    }
+    let defaults=vm.heap[i].calendar=="defaults"
+    if key=="toLocaleDateString" && !vm.own(components,"weekday") && !vm.own(components,"day") && !vm.own(components,"month") && !vm.own(components,"year") {
+        for part in ["year","month","day"] {vm.put(components,part,.Text("numeric"))?}
+    }
+    let need_clock=key=="toLocaleTimeString" && !vm.own(components,"hour") && !vm.own(components,"minute") && !vm.own(components,"second") && !vm.own(components,"dayPeriod") && !vm.own(components,"fractionalSecondDigits")
+    if defaults && key!="toLocaleDateString" || need_clock {
+        if defaults && key=="toLocaleTimeString" {
+            for field in ["year","month","day"] {let _=vm.delete_key(components,field)}
+        }
+        let cycle=vm.heap[i].typed.clone()
+        let twelve=cycle=="h11" || cycle=="h12"
+        vm.put(opts,"hour12",.Bool(twelve))?
+        vm.put(opts,"hourCycle",.Text(move cycle))?
+        vm.put(components,"hour",.Text(if twelve {"numeric"} else {"2-digit"}))?
+        vm.put(components,"minute",.Text("2-digit"))?
+        vm.put(components,"second",.Text("2-digit"))?
+    }
+    let parts=vm.date_parts(tree,i,ms)?
+    let text=""
+    for part in parts {text.push(vm.text(vm.get(part,"value")?)?)}
+    .Text(move text)
+}
+
+fn Vm.date_component(mut vm:Vm,tree:Vec<Node>,opts:Value,local:f64,twelve:bool,zone:str) -> Option<Value> needs {Runtime} fails {Fault} {
+    let field=""
+    let style=""
+    for key in ["weekday","era","year","month","day","dayPeriod","hour","minute","second","fractionalSecondDigits","timeZoneName"] {
+        let option=vm.read_property(tree,opts,key)?
+        if option is .Undefined {continue}
+        if !field.is_empty() {return .None}
+        field=key.clone()
+        style=vm.text(vm.string_arg(tree,option,false)?)?
+    }
+    if field.is_empty() {return .None}
+    let parts=date_components(local)
+    let h=parts[3].to_u64()
+    let text=""
+    if field=="month" && style!="numeric" && style!="2-digit" || field=="weekday" {
+        if field=="month" {
+            let months=["January","February","March","April","May","June","July","August","September","October","November","December"]
+            text=months[parts[1].to_u64()].clone()
+        } else {
+            let weekdays=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"]
+            text=weekdays[iso_weekday((local/86400000.0).floor().to_i64()).to_u64()-1].clone()
+        }
+        if style=="short" {text=text[0..3].clone()}
+        if style=="narrow" {text=text[0..1].clone()}
+    } else if field=="fractionalSecondDigits" {
+        let width=std.num.parse_u64(style) ?? 0u64
+        if width<1 || width>3 {fail Fault {kind:"RangeError",message:"Invalid fractional second precision"}}
+        let digits=padded(parts[6],3)
+        text=digits[0..width].clone()
+    } else if field=="timeZoneName" {text=zone.clone()}
+    else if field=="dayPeriod" {
+        text=if h<6 || h>=21 {"at night"} else if h<12 {"in the morning"} else if h==12 {if style=="narrow" {"n"} else {"noon"}} else if h<18 {"in the afternoon"} else {"in the evening"}
+    } else if field=="era" {text=if parts[0]>0.0 {"AD"} else {"BC"}}
+    else {
+        let n=match field {
+            "year"=>if parts[0]>0.0 {parts[0]} else {1.0-parts[0]}
+            "month"=>parts[1]+1.0
+            "day"=>parts[2]
+            "hour"=>if twelve {((h+11)%12+1).to_f64()} else {parts[3]}
+            "minute"=>parts[4]
+            _=>parts[5]
+        }
+        text=if style=="2-digit" {padded((n.to_u64()%100).to_f64(),2)} else {"${n.to_u64()}"}
+        if field=="hour" && twelve {text.push(if h<12 {" AM"} else {" PM"})}
+    }
+    .Some(.Text(move text))
+}

@@ -1,0 +1,84 @@
+namespace engine
+
+fn Vm.restrict_property(mut vm:Vm,obj:Value,key:str,configurable:bool) fails {Fault} {
+    vm.accessor(obj,key,"get",.Native("ThrowTypeError"),false)?
+    vm.accessor(obj,key,"set",.Native("ThrowTypeError"),false)?
+    if obj is .Ref(i) {vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false,configurable})}
+}
+
+fn Vm.install_restrictions(mut vm:Vm,functions:Value) fails {Fault} {
+    let thrower=vm.storage(.Native("ThrowTypeError"))?
+    if thrower is .Ref(i) {
+        vm.heap[i].prototype=functions.clone()
+        vm.heap[i].extensible=false
+        for key in ["length","name"] {vm.heap[i].attrs.insert(key.clone(),Attributes {writable:false,enumerable:false,configurable:false})}
+    }
+    vm.restrict_property(functions,"caller",true)?
+    vm.restrict_property(functions,"arguments",true)?
+}
+
+fn Vm.arguments_object(mut vm:Vm,tree:Vec<Node>,code:u64,callee:Value,args:Vec<Value>) -> Value fails {Fault} {
+    let obj=vm.alloc(Object {kind:"arguments"})
+    vm.hidden(obj,"length",.Num(args.len().to_f64()))?
+    vm.hidden(obj,"\0Symbol.iterator",.Native("Iterator.values"))?
+    let mapped=!tree[code].strict
+    let count=tree[code].kids.len()-1
+    for j in 0..count {
+        if tree[tree[code].kids[j]].op!="id" {mapped=false;break}
+    }
+    if mapped {vm.hidden(obj,"callee",callee)?}
+    else {vm.restrict_property(obj,"callee",false)?}
+    for j in 0..args.len() {vm.put(obj,"$j",args[j])?}
+    if mapped && obj is .Ref(i) {
+        let names:Vec<str>=[]
+        let j=count
+        while j>0 {
+            j-=1
+            let name=tree[tree[code].kids[j]].text.clone()
+            if j<args.len() && !names.contains(name) {
+                vm.heap[i].fields.insert("$j",.Link {frame:vm.scope,key:name.clone()})
+                vm.frames[vm.scope].mapped_arguments=i+1
+            }
+            names.push(move name)
+        }
+    }
+    obj
+}
+
+// When no closure retains a parameter frame, preserve final argument values
+// before the frame slot is reused by another call.
+fn Vm.detach_arguments(mut vm:Vm,slot:u64) {
+    let keys=vm.heap[slot].fields.keys()
+    for key in keys {
+        if vm.heap[slot].fields.get_cloned(key) is .Some(.Link {frame,key:name}) {
+            let value=vm.frames[frame].vars.get_cloned(name) ?? Value.Undefined
+            vm.heap[slot].fields.insert(key.clone(),move value)
+        }
+    }
+}
+
+fn Vm.legacy_function_property(mut vm:Vm,i:u64,key:str) -> Value fails {Fault} {
+    let fn_node=vm.trees[vm.heap[i].program][vm.heap[i].code].clone()
+    if vm.heap[i].is_class || fn_node.strict || fn_node.generator || fn_node.asynchronous || fn_node.method || fn_node.text=="=>" {
+        fail Fault {kind:"TypeError",message:"Restricted caller"}
+    }
+    let pos=vm.calls.len()
+    while pos>0 {
+        pos-=1
+        if vm.calls[pos]!=i {continue}
+        if key=="arguments" {
+            let args=vm.call_args[pos].clone()
+            let obj=vm.alloc(Object {kind:"arguments"})
+            vm.hidden(obj,"length",.Num(args.len().to_f64()))?
+            vm.hidden(obj,"callee",.Ref(i))?
+            vm.hidden(obj,"\0Symbol.iterator",.Native("Iterator.values"))?
+            for j in 0..args.len() {vm.put(obj,"$j",args[j])?}
+            return obj
+        }
+        if pos==0 {return .Null}
+        let parent=vm.calls[pos-1]
+        if vm.heap[parent].realm!=vm.realm || vm.trees[vm.heap[parent].program][vm.heap[parent].code].strict {return .Null}
+        return .Ref(parent)
+    }
+    .Null
+}

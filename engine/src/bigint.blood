@@ -1,0 +1,108 @@
+namespace engine
+
+fn big_number(n:f64) -> std.bigint.BigInt fails {Fault} {
+    if !n.is_finite() || n.trunc()!=n {fail Fault {kind:"RangeError",message:"Expected an integer"}}
+    let x=n.abs()
+    let shift=0u64
+    while x>9007199254740991.0 {x/=2.0;shift+=1}
+    let v=std.bigint.BigInt.from_u64(x.to_u64()).shl(shift)
+    if n<0.0 {v.neg()} else {v}
+}
+
+fn big_value(v:Value) -> std.bigint.BigInt fails {Fault} {
+    if v is .Big(n) {return n.clone()}
+    if v is .Bool(b) {return if b {std.bigint.BigInt.one()} else {std.bigint.BigInt.zero()}}
+    if v is .Units(data) {
+        let text=std.utf16.utf16_to_utf8_strict(data) ?? {fail Fault {kind:"SyntaxError",message:"Invalid integer"}}
+        return big_value(.Text(move text))?
+    }
+    if v is .Text(s) {
+        let text=trim_numeric(s)
+        if text.is_empty() {return std.bigint.BigInt.zero()}
+        if text.contains("_") || text.len()>2 && (text.starts_with("-0") || text.starts_with("+0")) && letter(text.byte(2)) {
+            fail Fault {kind:"SyntaxError",message:"Invalid integer"}
+        }
+        return std.bigint.BigInt.parse(text) ?? {fail Fault {kind:"SyntaxError",message:"Invalid integer"}}
+    }
+    fail Fault {kind:"TypeError",message:"Cannot convert value to BigInt"}
+}
+
+fn narrow_big(n:std.bigint.BigInt,width:u64,signed:bool) -> std.bigint.BigInt fails {Fault} {
+    if width==0 {return std.bigint.BigInt.zero()}
+    if width>n.bit_len() && (signed || !n.is_neg()) {return n.clone()}
+    if width>1048576 {fail Fault {kind:"RangeError",message:"BigInt too large"}}
+    let modulus=std.bigint.BigInt.one().shl(width)
+    let low=n.bit_and(modulus.sub(std.bigint.BigInt.one()))
+    if signed && low.bit_len()==width {low.sub(modulus)} else {low}
+}
+
+fn big_builtin(name:str,args:Vec<Value>) -> Value fails {Fault} {
+    let a=arg_at(args,0)
+    if name=="BigInt" {
+        if a is .Num(n) {return .Big(big_number(n)?)}
+        return .Big(big_value(a)?)
+    }
+    let width=number(a).trunc()
+    if width<0.0 || width>9007199254740991.0 {fail Fault {kind:"RangeError",message:"Invalid bit width"}}
+    let n=big_value(arg_at(args,1))?
+    .Big(narrow_big(n,if width.is_nan() {0u64} else {width.to_u64()},name=="BigInt.asIntN")?)
+}
+
+fn big_binary(op:str,a:Value,b:Value) -> Value fails {Fault} {
+    if op=="===" || op=="!==" {return .Bool((a==b)==(op=="==="))}
+    if op=="==" || op=="!=" || op=="<" || op=="<=" || op==">" || op==">=" {
+        let left=a is .Big(_)
+        let big=if left {big_value(a)?} else {big_value(b)?}
+        let other=if left {b.clone()} else {a.clone()}
+        let order=0i64
+        if other is .Num(n) {
+            if n.is_nan() {return .Bool(op=="!=")}
+            if !n.is_finite() {order=if n<0.0 {1i64} else {-1i64}}
+            else {
+                let delta=big.sub(big_number(n.trunc())?)
+                if delta.is_neg() || delta.is_zero() && n>n.trunc() {order= -1}
+                if delta.is_pos() || delta.is_zero() && n<n.trunc() {order=1}
+            }
+        } else {
+            if other is .Null && (op=="<" || op==">" || op=="<=" || op==">=") {other=.Bool(false)}
+            let n=big_value(other) catch {Fault {..}=>{return .Bool(op=="!=")}}
+            let delta=big.sub(n)
+            if delta.is_neg() {order= -1}
+            if delta.is_pos() {order=1}
+        }
+        if !left {order= -order}
+        return .Bool(match op {"=="=>order==0,"!="=>order!=0,"<"=>order<0,"<="=>order<=0,">"=>order>0,_=>order>=0})
+    }
+    let .Big(x)=a else {fail Fault {kind:"TypeError",message:"Mixed numeric types"}}
+    let .Big(y)=b else {fail Fault {kind:"TypeError",message:"Mixed numeric types"}}
+    match op {
+        "+"=>.Big(x.add(y))
+        "-"=>.Big(x.sub(y))
+        "*"=> {
+            if x.bit_len()+y.bit_len()>1048576 {fail Fault {kind:"RangeError",message:"BigInt too large"}}
+            .Big(x.mul(y))
+        }
+        "/"=>.Big(x.div(y) ?? {fail Fault {kind:"RangeError",message:"Division by zero"}})
+        "%"=>.Big(x.rem(y) ?? {fail Fault {kind:"RangeError",message:"Division by zero"}})
+        "&"=>.Big(x.bit_and(y))
+        "|"=>.Big(x.bit_or(y))
+        "^"=>.Big(x.bit_xor(y))
+        "<<" | ">>"=> {
+            let shift=y.abs().to_u64_checked() ?? 1048577u64
+            if (op=="<<")==y.is_neg() {return .Big(x.shr(std.num.min(shift,x.bit_len()+1)))}
+            if x.is_zero() {return a.clone()}
+            if shift>1048576 || x.bit_len()+shift>1048576 {fail Fault {kind:"RangeError",message:"BigInt too large"}}
+            .Big(x.shl(shift))
+        }
+        "**"=> {
+            if y.is_neg() {fail Fault {kind:"RangeError",message:"Negative exponent"}}
+            if y.is_zero() {return .Big(std.bigint.BigInt.one())}
+            if x.is_zero() {return a.clone()}
+            if x.bit_len()==1 {return .Big(x.pow((y.to_u64_wrapping()%2).to_u32()))}
+            let exp=y.to_u64_checked() ?? 1048577u64
+            if exp>1048576/x.bit_len() {fail Fault {kind:"RangeError",message:"BigInt too large"}}
+            .Big(x.pow(exp.to_u32()))
+        }
+        _=>fail Fault {kind:"TypeError",message:"Invalid BigInt operator"}
+    }
+}

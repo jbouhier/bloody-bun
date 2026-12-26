@@ -46,15 +46,14 @@ fn escape_units(data:Vec<u16>) -> Value {
 
 fn Vm.string_arg(mut vm:Vm,tree:Vec<Node>,value:Value,path:bool) -> Value needs {Runtime} fails {Fault} {
     if value is .Text(_) | .Units(_) {return value.clone()}
+    if !path && value is .Native(_) {return vm.string_arg(tree,vm.primitive(tree,value,"string")?,false)?}
     if value is .Ref(i) {
         let kind=vm.heap[i].kind.clone()
         if path && kind!="new String" {fail web_error("Expected string path")}
-        if kind=="Symbol" {fail web_error("Cannot convert symbol")}
-        let primitive=vm.option(value,"Symbol.toPrimitive")
-        if primitive is .Ref(_) {return vm.invoke(tree,primitive,[.Text("string")])?}
-        let convert=vm.option(value,"toString")
-        if convert is .Ref(_) {return vm.invoke(tree,convert,[])?}
-        if kind=="new String" {return vm.heap[i].items[0].clone()}
+        let primitive=vm.primitive(tree,value,"string")?
+        if primitive is .Ref(_) {fail web_error("Cannot convert symbol")}
+        if primitive is .Text(_) | .Units(_) {return primitive}
+        return .Text(vm.text(primitive)?)
     }
     if path {fail web_error("Expected string path")}
     .Text(vm.text(value)?)
@@ -89,6 +88,8 @@ fn Vm.loop_body(mut vm:Vm,tree:Vec<Node>,id:u64) -> Value needs {Runtime} fails 
                     .Text(s)=>std.utf16.utf8_to_utf16(s)
                     _=>fail Fault {message:"String binding changed during concatenation"}
                 }
+                let _=vm.frames[scope].units.remove(name)
+                if units.len()+suffix.len()>67108864 {fail Fault {kind:"RangeError",message:"Invalid string length"}}
                 for unit in suffix {units.push(unit)}
                 vm.frames[scope].vars.insert(name.clone(),.Units(move units))
                 return .Undefined
@@ -111,11 +112,125 @@ fn string_position(v: Value, len: u64, fallback: u64) -> u64 {
     n.to_u64()
 }
 
-fn Vm.string_method(mut vm: Vm, receiver: Value, key: str, args: Vec<Value>) -> Value fails { Fault } {
-    let a = arg_at(args,0)
-    let b = arg_at(args,1)
-    let data = vm.units_of(receiver)?
-    let len = data.len()
+fn js_whitespace(c:u16) -> bool {
+    (c>=9 && c<=13) || c==32 || c==160 || c==5760 || (c>=8192 && c<=8202) ||
+        c==8232 || c==8233 || c==8239 || c==8287 || c==12288 || c==65279
+}
+
+fn Vm.string_method(mut vm:Vm,tree:Vec<Node>,raw:Value,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    if key=="valueOf" || key=="toString" {
+        if raw is .Text(_) | .Units(_) {return raw.clone()}
+        if raw is .Ref(i) && vm.heap[i].kind=="new String" {return vm.heap[i].items[0].clone()}
+        if vm.core.get_view("String.prototype") is .Some(proto) && raw==proto {return .Text("")}
+        fail Fault {kind:"TypeError",message:"Expected string receiver"}
+    }
+    let a=arg_at(args,0)
+    let b=arg_at(args,1)
+    let replacing=key=="replace" || key=="replaceAll"
+    if (key=="match" || key=="matchAll" || key=="search" || key=="split" || replacing) && vm.is_object(a) {
+        if (key=="replaceAll" || key=="matchAll") && a is .Ref(i) {
+            let match_flag=vm.read_property(tree,a,"\0Symbol.match")?
+            if truth(match_flag) || match_flag is .Undefined && vm.heap[i].kind=="regex" {
+                let flags=vm.read_property(tree,a,"flags")?
+                if flags is .Null | .Undefined || !vm.text(vm.string_arg(tree,flags,false)?)?.contains("g") {
+                    fail Fault {kind:"TypeError",message:"Expected global RegExp"}
+                }
+            }
+        }
+        let hook=if replacing {"replace"} else {key.clone()}
+        let method=vm.read_property(tree,a,"\0Symbol.$hook")?
+        if !(method is .Undefined | .Null) {
+            let params:Vec<Value>=[raw.clone()]
+            if key=="split" || replacing {params.push(b.clone())}
+            return vm.invoke_with(tree,method,params,a)?
+        }
+    }
+    let receiver=vm.string_arg(tree,raw,false)?
+    if key=="localeCompare" {
+        let right=vm.string_arg(tree,a,false)?
+        let collator=vm.new_format(tree,"Collator",[b.clone(),arg_at(args,2)])?
+        return vm.collate(tree,"Collator.prototype.compare",collator,[receiver.clone(),move right])?
+    }
+    if replacing {return vm.replace_text(tree,receiver,a,b,if key=="replaceAll" {Replacement.All} else {Replacement.First})?}
+    if key=="match" || key=="matchAll" || key=="search" {
+        let pattern=if a is .Undefined {""} else {vm.text(vm.string_arg(tree,a,false)?)?}
+        let re=vm.regexp(pattern,if key=="matchAll" {"g"} else {""})?
+        let method=vm.read_property(tree,re,"\0Symbol.$key")?
+        return vm.invoke_with(tree,method,[receiver.clone()],re)?
+    }
+    if key=="split" {
+        if !(b is .Undefined) {b=.Num(vm.numeric_arg(tree,b)?)}
+        if !(a is .Undefined) {a=vm.string_arg(tree,a,false)?}
+    }
+    let data=vm.units_of(receiver)?
+    let len=data.len()
+    if key=="trim" || key=="trimStart" || key=="trimEnd" {
+        let lo=0u64
+        let hi=len
+        if key!="trimEnd" {while lo<hi && js_whitespace(data[lo]) {lo+=1}}
+        if key!="trimStart" {while hi>lo && js_whitespace(data[hi-1]) {hi-=1}}
+        return string_units(data.slice(lo,hi))
+    }
+    if key=="isWellFormed" || key=="toWellFormed" {
+        let text=std.utf16.utf16_to_utf8_strict(data) ?? {
+            if key=="isWellFormed" {return .Bool(false)}
+            return .Text(std.utf16.utf16_to_utf8_lossy(data))
+        }
+        if key=="isWellFormed" {return .Bool(true)}
+        return .Text(move text)
+    }
+    if key=="concat" {
+        for arg in args {
+            let value=vm.string_arg(tree,arg,false)?
+            for unit in vm.units_of(value)? {data.push(unit)}
+        }
+        return string_units(data)
+    }
+    if key=="padStart" || key=="padEnd" {
+        let size=vm.numeric_arg(tree,a)?.trunc()
+        if !(size>len.to_f64()) {return receiver}
+        let fill=if b is .Undefined {Value.Text(" ")} else {vm.string_arg(tree,b,false)?}
+        let units=vm.units_of(fill)?
+        if units.is_empty() {return receiver}
+        if size>67108864.0 {fail Fault {kind:"RangeError",message:"Invalid string length"}}
+        let out:Vec<u16>=[]
+        if key=="padEnd" {for c in data {out.push(c)}}
+        for i in 0..(size.to_u64()-len) {out.push(units[i%units.len()])}
+        if key=="padStart" {for c in data {out.push(c)}}
+        return string_units(out)
+    }
+    if key=="slice" || key=="substring" || key=="substr" || key=="at" || key=="repeat" ||
+        key=="charAt" || key=="charCodeAt" || key=="codePointAt" {
+        if !(a is .Undefined | .Num(_)) {a=.Num(vm.numeric_arg(tree,a)?)}
+        if (key=="slice" || key=="substring" || key=="substr") && !(b is .Undefined | .Num(_)) {b=.Num(vm.numeric_arg(tree,b)?)}
+    }
+    if key=="substr" {
+        let start=relative_index(a,len,0)
+        let count=string_position(b,len-start,len-start)
+        return string_units(data.slice(start,start+count))
+    }
+    if key=="startsWith" || key=="endsWith" || key=="includes" || key=="indexOf" || key=="lastIndexOf" {
+        if key!="indexOf" && key!="lastIndexOf" && a is .Ref(i) {
+            let flag=vm.read_property(tree,a,"\0Symbol.match")?
+            if (flag is .Undefined && vm.heap[i].kind=="regex") || truth(flag) {fail Fault {kind:"TypeError",message:"Expected non-RegExp search string"}}
+        }
+        a=vm.string_arg(tree,a,false)?
+        if !(b is .Undefined | .Num(_)) {b=.Num(vm.numeric_arg(tree,b)?)}
+    }
+    if key=="lastIndexOf" {
+        let needle=vm.units_of(a)?
+        if needle.len()>len {return .Num(-1.0)}
+        let start=if number(b).is_nan() {len} else {string_position(b,len,len)}
+        let pos=std.num.min(start,len-needle.len())
+        loop {
+            let j=0u64
+            while j<needle.len() && data[pos+j]==needle[j] {j+=1}
+            if j==needle.len() {return .Num(pos.to_f64())}
+            if pos==0 {break}
+            pos-=1
+        }
+        return .Num(-1.0)
+    }
     if key=="slice" || key=="substring" {
         let start = if key=="slice" {relative_index(a,len,0)} else {string_position(a,len,0)}
         let end = if key=="slice" {relative_index(b,len,len)} else {string_position(b,len,len)}
@@ -143,6 +258,7 @@ fn Vm.string_method(mut vm: Vm, receiver: Value, key: str, args: Vec<Value>) -> 
     }
     if key=="repeat" {
         let count = number(a).trunc()
+        if len==0 && count.is_finite() && count>=0.0 {return .Text("")}
         if count<0.0 || count>16777216.0 || count*len.to_f64()>67108864.0 {fail Fault {kind:"RangeError",message:"Invalid repeat count"}}
         if count.is_nan() || len==0 {return .Text("")}
         if receiver is .Text(text) {return .Text(std.text.repeat(text,count.to_u64()))}
@@ -194,12 +310,60 @@ fn Vm.string_method(mut vm: Vm, receiver: Value, key: str, args: Vec<Value>) -> 
         if key=="indexOf" {return .Num(-1.0)}
         return .Bool(false)
     }
-    let text = vm.text(receiver)?
-    match key {
-        "trim" => .Text(text.trim().clone())
-        "toLowerCase" => .Text(std.text.lower(text))
-        "toUpperCase" => .Text(std.text.upper(text))
-        "toString" | "valueOf" => receiver.clone()
-        _ => fail Fault {kind:"TypeError",message:"Unknown string method $key"}
+    if key=="normalize" || key=="toLowerCase" || key=="toUpperCase" || key=="toLocaleLowerCase" || key=="toLocaleUpperCase" {
+        return vm.unicode_string(tree,key,receiver,a)?
     }
+    vm.html_string(tree,key,receiver,a)?
+}
+
+fn Vm.string_codes(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>,points:bool) -> Value needs {Runtime} fails {Fault} {
+    let units:Vec<u16>=[]
+    for item in args {
+        let n=vm.numeric_arg(tree,item)?
+        if !points {units.push((bits(n)%65536).to_u16());continue}
+        if !(n>=0.0 && n<=1114111.0 && n.trunc()==n) {fail Fault {kind:"RangeError",message:"Invalid code point"}}
+        let cp=n.to_u64()
+        if cp<65536 {units.push(cp.to_u16())}
+        else {
+            let value=cp-65536
+            units.push((55296+value/1024).to_u16())
+            units.push((56320+value%1024).to_u16())
+        }
+    }
+    let text=std.utf16.utf16_to_utf8_strict(units) ?? {return .Units(move units)}
+    .Text(move text)
+}
+
+// UTF-8 source cannot represent isolated UTF-16 surrogates. Quote them
+// while tokenizing dynamic source, doubling literal occurrences of the marker.
+fn source_text(data:Vec<u16>) -> str {
+    let out=""
+    let i=0u64
+    while i<data.len() {
+        let c=data[i].to_u32()
+        i+=1
+        if c>=55296 && c<56320 && i<data.len() && data[i]>=56320 && data[i]<57344 {
+            c=65536+(c-55296)*1024+data[i].to_u32()-56320
+            i+=1
+        } else if c>=55296 && c<57344 {
+            out.push(std.text.from_scalar(57344))
+            c+=2049
+        }
+        if c==57344 {out.push(std.text.from_scalar(c))}
+        out.push(std.text.from_scalar(c))
+    }
+    out
+}
+
+fn source_value(s:str) -> Value {
+    let units:Vec<u16>=[]
+    let marked=false
+    for c in std.utf16.utf8_to_utf16(s) {
+        if marked {
+            units.push(if c==57344 {c} else {c-2049})
+            marked=false
+        } else if c==57344 {marked=true}
+        else {units.push(c)}
+    }
+    string_units(units)
 }

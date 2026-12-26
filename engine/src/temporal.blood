@@ -1,0 +1,97 @@
+namespace engine
+
+fn Vm.install_temporal(mut vm:Vm) fails {Fault} {
+    let temporal=vm.alloc(Object {kind:"object"})
+    vm.global("Temporal",temporal)
+    vm.install_duration(temporal)?
+    vm.install_plain_date(temporal)?
+    vm.install_plain_time(temporal)?
+    vm.install_plain_datetime(temporal)?
+    vm.install_partial_dates(temporal)?
+    vm.install_zoned(temporal)?
+    vm.install_prototype("Instant",["toZonedDateTimeISO","add","subtract","since","until","round","equals","toString","toLocaleString","toJSON","valueOf"])?
+    let instant=vm.core.get_cloned("Instant.prototype") ?? Value.Null
+    vm.hidden(temporal,"Instant",.Native("Instant"))?
+    for obj in [temporal.clone(),instant.clone()] {
+        let tag=if obj==temporal {"Temporal"} else {"Temporal.Instant"}
+        vm.hidden(obj,"\0Symbol.toStringTag",.Text(tag.clone()))?
+        if obj is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
+    }
+    if instant is .Ref(i) {
+        for key in ["epochNanoseconds","epochMilliseconds"] {
+            vm.heap[i].getters.insert(key.clone(),.Native("Instant.prototype.get $key"))
+            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+        }
+    }
+}
+
+fn checked_instant(ns:std.bigint.BigInt) -> std.bigint.BigInt fails {Fault} {
+    let limit=std.bigint.BigInt.from_u64(8640000000000000).mul(std.bigint.BigInt.from_u64(1000000))
+    if ns.sub(limit).is_pos() || ns.add(limit).is_neg() {fail Fault {kind:"RangeError",message:"Instant out of range"}}
+    ns.clone()
+}
+
+fn Vm.instant_input(mut vm:Vm,tree:Vec<Node>,input:Value) -> std.bigint.BigInt needs {Runtime} fails {Fault} {
+    if input is .Ref(i) && (vm.heap[i].kind=="instant" || vm.heap[i].kind=="zonedDateTime") && vm.heap[i].items[0] is .Big(n) {return n.clone()}
+    let value=if input is .Native(_) {vm.string_arg(tree,input,false)?} else {vm.primitive(tree,input,"string")?}
+    let .Text(text)=value else {fail Fault {kind:"TypeError",message:"Expected an instant or ISO string"}}
+    checked_instant(parse_instant(text)?)?
+}
+
+fn Vm.instant_call(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let first=arg_at(args,0)
+    if name.starts_with("Instant.prototype.") {
+        let .Ref(i)=receiver else {fail Fault {kind:"TypeError",message:"Expected Instant"}}
+        if vm.heap[i].kind!="instant" {fail Fault {kind:"TypeError",message:"Expected Instant"}}
+        let .Big(ns)=vm.heap[i].items[0].clone() else {fail Fault {kind:"TypeError",message:"Expected instant nanoseconds"}}
+        if name=="Instant.prototype.toZonedDateTimeISO" {let zone=vm.zone_argument(first)?;return vm.make_zoned(ns,zone)?}
+        if name=="Instant.prototype.get epochMilliseconds" {return .Num(instant_ms(ns))}
+        if name=="Instant.prototype.get epochNanoseconds" {return .Big(ns.clone())}
+        if name=="Instant.prototype.equals" {return .Bool(ns.sub(vm.instant_input(tree,first)?).is_zero())}
+        if name=="Instant.prototype.valueOf" {fail Fault {kind:"TypeError",message:"Cannot convert Instant to a number"}}
+        if name=="Instant.prototype.add" || name=="Instant.prototype.subtract" {
+            let fields=vm.duration_input(tree,first,[])?
+            let delta=duration_fixed(fields,4)?
+            let total=if name.ends_with("add") {ns.add(delta)} else {ns.sub(delta)}
+            return vm.instant_call(tree,"Instant.fromEpochNanoseconds",.Undefined,[.Big(move total)])?
+        }
+        if name=="Instant.prototype.since" || name=="Instant.prototype.until" {let other=vm.instant_input(tree,first)?;return vm.time_difference(tree,ns,other,name,arg_at(args,1),6)?}
+        if name=="Instant.prototype.round" {let rounded=vm.time_round(tree,ns,first,"instant")?;return vm.instant_call(tree,"Instant.fromEpochNanoseconds",.Undefined,[.Big(move rounded)])?}
+        if name=="Instant.prototype.toLocaleString" {return vm.temporal_locale(tree,receiver,args)?}
+        if name=="Instant.prototype.toString" {return vm.time_format(tree,ns,first,true)?}
+        return .Text(instant_iso(ns))
+    }
+    let ns=if name=="Instant.fromEpochNanoseconds" {
+        checked_instant(big_value(vm.primitive(tree,first,"number")?)?)?
+    } else if name=="Instant.fromEpochMilliseconds" {
+        let ms=big_number(vm.numeric_arg(tree,first)?)?
+        checked_instant(ms.mul(std.bigint.BigInt.from_u64(1000000)))?
+    } else {vm.instant_input(tree,first)?}
+    if name=="Instant.compare" {
+        let diff=ns.sub(vm.instant_input(tree,arg_at(args,1))?)
+        return .Num(if diff.is_neg() {-1.0} else if diff.is_pos() {1.0} else {0.0})
+    }
+    let proto=vm.core.get_cloned("Instant.prototype") ?? Value.Null
+    vm.alloc(Object {kind:"instant",prototype:move proto,items:[.Big(ns.clone())]})
+}
+
+fn temporal_class(kind:str) -> bool {
+    kind=="ZonedDateTime" || kind=="PlainYearMonth" || kind=="PlainMonthDay" || kind=="Instant" || kind=="Duration" || kind=="PlainDate" || kind=="PlainTime" || kind=="PlainDateTime"
+}
+
+fn Vm.new_temporal(mut vm:Vm,tree:Vec<Node>,kind:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    match kind {
+        "ZonedDateTime"=>vm.zoned_call(tree,"new ZonedDateTime",.Undefined,args)?
+        "PlainYearMonth" | "PlainMonthDay"=>vm.partial_date_call(tree,"new $kind",.Undefined,args)?
+        "Instant"=>vm.instant_call(tree,"Instant.fromEpochNanoseconds",.Undefined,args)?
+        "PlainDate"=>vm.plain_date_call(tree,"new PlainDate",.Undefined,args)?
+        "PlainDateTime"=>vm.datetime_call(tree,"new PlainDateTime",.Undefined,args)?
+        "PlainTime"=>vm.plain_time_call(tree,"new PlainTime",.Undefined,args)?
+        "Duration"=>vm.duration_call(tree,"new Duration",.Undefined,args)?
+        _=>fail Fault {kind:"TypeError",message:"Invalid temporal type"}
+    }
+}
+
+fn calendar_object(kind:str) -> bool {
+    kind=="plainDate" || kind=="plainDateTime" || kind=="plainTime" || kind=="zonedDateTime" || kind=="PlainYearMonth" || kind=="PlainMonthDay"
+}

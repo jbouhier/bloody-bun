@@ -1,0 +1,83 @@
+namespace engine
+
+fn weak_constructor(name:str) -> bool {
+    name=="WeakRef" || name=="FinalizationRegistry"
+}
+
+fn Vm.install_weak_references(mut vm:Vm) fails {Fault} {
+    for name in ["WeakRef","FinalizationRegistry"] {
+        vm.global(name,.Native(name.clone()))
+        let methods:Vec<str>=if name=="WeakRef" {["deref"]} else {["register","unregister"]}
+        vm.install_prototype(name,methods)?
+        let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
+        vm.hidden(proto,"\0Symbol.toStringTag",.Text(name.clone()))?
+        if proto is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
+    }
+}
+
+fn Vm.init_weak(mut vm:Vm,name:str,arg:Value,receiver:Value) -> Value fails {Fault} {
+    if name=="WeakRef" {
+        if !vm.can_hold_weak(arg) {fail Fault {kind:"TypeError",message:"Invalid weak reference target"}}
+    } else if !vm.callable(arg) {fail Fault {kind:"TypeError",message:"Invalid cleanup callback"}}
+    let obj=if receiver is .Undefined {vm.alloc(Object {kind:"object",prototype:vm.core.get_cloned("$name.prototype") ?? Value.Null})} else {receiver.clone()}
+    if obj is .Ref(i) {
+        vm.heap[i].kind=name.clone()
+        vm.heap[i].home=arg.clone()
+    }
+    obj
+}
+
+// The VM retains its heap for the lifetime of an agent. Targets can only be
+// cleared by collection, never by deref or an arbitrary job boundary.
+fn Vm.weak_method(mut vm:Vm,name:str,key:str,obj:Value,args:Vec<Value>) -> Value fails {Fault} {
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Invalid weak reference receiver"}}
+    if vm.heap[i].kind!=name {fail Fault {kind:"TypeError",message:"Invalid weak reference receiver"}}
+    if key=="deref" {return vm.heap[i].home.clone()}
+    let target=arg_at(args,0)
+    if !vm.can_hold_weak(target) {fail Fault {kind:"TypeError",message:"Invalid weak target or token"}}
+    if key=="register" {
+        let holdings=arg_at(args,1)
+        let token=arg_at(args,2)
+        if target==holdings || !(token is .Undefined) && !vm.can_hold_weak(token) {
+            fail Fault {kind:"TypeError",message:"Invalid finalization registration"}
+        }
+        vm.heap[i].items.push(move target)
+        vm.heap[i].items.push(move holdings)
+        vm.heap[i].items.push(move token)
+        return .Undefined
+    }
+    let kept:Vec<Value>=[]
+    let j=0u64
+    while j<vm.heap[i].items.len() {
+        if vm.heap[i].items[j+2]!=target {
+            for k in j..j+3 {kept.push(vm.heap[i].items[k].clone())}
+        }
+        j+=3
+    }
+    let removed=kept.len()!=j
+    vm.heap[i].items=move kept
+    .Bool(removed)
+}
+
+// Weak tables have no observable iteration order. Reclaim deleted pairs
+// and rebuild slot indices without moving object handles. The interpreter
+// still keeps heap objects alive until the VM exits.
+fn Vm.collect_storage(mut vm:Vm) {
+    let dirty=vm.weak_dirty.keys()
+    for i in dirty {
+        let items:Vec<Value>=[]
+        let j=0u64
+        while j<vm.heap[i].items.len() {
+            let key=vm.heap[i].items[j].clone()
+            if !(key is .Hole) {
+                if key is .Ref(id) {vm.weak_slots.insert("$i:$id",items.len())}
+                items.push(move key)
+                items.push(vm.heap[i].items[j+1].clone())
+            }
+            j+=2
+        }
+        vm.heap[i].items=move items
+    }
+    vm.weak_dirty=Map.new()
+    vm.zone_offsets=Map.new()
+}

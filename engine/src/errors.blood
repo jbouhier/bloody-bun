@@ -1,0 +1,92 @@
+namespace engine
+
+fn native_error(name:str) -> bool {
+    match name {
+        "Error" | "TypeError" | "RangeError" | "SyntaxError" | "EvalError" | "ReferenceError" | "URIError" | "AggregateError"=>true
+        _=>false
+    }
+}
+
+fn Vm.install_errors(mut vm:Vm) fails {Fault} {
+    vm.install_prototype("Error",["toString"])?
+    let base=vm.core.get_cloned("Error.prototype") ?? Value.Null
+    vm.accessor(base,"stack","get",.Native("Error.prototype.get stack"),false)?
+    vm.accessor(base,"stack","set",.Native("Error.prototype.set stack"),false)?
+    for name in ["Error","TypeError","RangeError","SyntaxError","ReferenceError","URIError","EvalError","AggregateError"] {
+        if name!="Error" {
+            let proto=vm.alloc(Object {kind:"object",prototype:base.clone()})
+            vm.hidden(proto,"constructor",.Native(name.clone()))?
+            vm.core.insert("$name.prototype",move proto)
+        }
+        let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
+        vm.hidden(proto,"name",.Text(name.clone()))?
+        vm.hidden(proto,"message",.Text(""))?
+    }
+}
+
+fn Vm.error_trace(vm:Vm,label:str) -> str {
+    let trace=label.clone()
+    for j in 0..vm.calls.len() {
+        let index=vm.calls[vm.calls.len()-1-j]
+        let file=vm.paths.get_cloned(vm.heap[index].program) ?? "[eval]"
+        let name=vm.heap[index].fields.get_cloned("name") ?? Value.Undefined
+        if name is .Text(s) && !s.is_empty() {trace.push("\n    at $s ($file)")}
+        else {trace.push("\n    at $file")}
+    }
+    trace
+}
+
+fn Vm.new_error(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>,target:Value) -> Value needs {Runtime} fails {Fault} {
+    let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
+    let error=if target is .Ref(i) {vm.heap[i].kind="error";target.clone()} else {vm.alloc(Object {kind:"error",prototype:move proto})}
+    let pos=if name=="AggregateError" {1u64} else {0u64}
+    let msg=arg_at(args,pos)
+    let label=name.clone()
+    if !(msg is .Undefined) {
+        let message=vm.string_arg(tree,msg,false)?
+        let text=vm.text(message)?
+        if !text.is_empty() {label.push(": $text")}
+        vm.hidden(error,"message",message)?
+    }
+    if error is .Ref(i) {vm.heap[i].items=[.Text(vm.error_trace(label))]}
+    let options=arg_at(args,pos+1)
+    if vm.is_object(options) && truth(vm.reflect_call(tree,"Reflect.has",[options.clone(),.Text("cause")])?) {
+        let cause=vm.read_property(tree,options,"cause")?
+        vm.hidden(error,"cause",cause)?
+    }
+    if name=="AggregateError" {
+        let errors=vm.collect_values(tree,arg_at(args,0))?
+        let list=vm.alloc(Object {kind:"array",items:move errors})
+        vm.hidden(error,"errors",list)?
+    }
+    error
+}
+
+fn Vm.error_method(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,value:Value) -> Value needs {Runtime} fails {Fault} {
+    if !vm.is_object(receiver) {fail Fault {kind:"TypeError",message:"Expected an object"}}
+    if name=="Error.prototype.get stack" {
+        if receiver is .Ref(i) && vm.heap[i].kind=="error" {
+            if !vm.heap[i].items.is_empty() {return vm.heap[i].items[0].clone()}
+            return .Text("Error")
+        }
+        return .Undefined
+    }
+    if name=="Error.prototype.set stack" {
+        if !(value is .Text(_) | .Units(_)) || receiver==(vm.core.get_cloned("Error.prototype") ?? Value.Null) {
+            fail Fault {kind:"TypeError",message:"Invalid stack assignment"}
+        }
+        let desc=vm.reflect_call(tree,"Reflect.getOwnPropertyDescriptor",[receiver.clone(),.Text("stack")])?
+        if desc is .Undefined {
+            let data=vm.alloc(Object {kind:"bare"})
+            vm.put(data,"value",value)?
+            for key in ["enumerable","configurable","writable"] {vm.put(data,key,.Bool(true))?}
+            vm.define_property(tree,receiver,"stack",data)?
+        } else if !vm.set_property(tree,receiver,"stack",value,receiver)? {fail Fault {kind:"TypeError",message:"Cannot assign stack"}}
+        return .Undefined
+    }
+    let title=vm.time_option(tree,receiver,"name","Error")?
+    let message=vm.time_option(tree,receiver,"message","")?
+    if title.is_empty() {return .Text(move message)}
+    if message.is_empty() {return .Text(move title)}
+    .Text("$title: $message")
+}

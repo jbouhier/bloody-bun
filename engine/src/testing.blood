@@ -81,7 +81,7 @@ fn run_tests(args: Vec<str>) -> u8 needs { Runtime }
         let root = parser.block("")?
         let vm = runtime(["bbun",file.clone()])?
         vm.paths.push(file.clone())
-        vm.trees.push(parser.nodes.clone())
+        vm.register_tree(parser)
         let _ = vm.module_frame(file)?
         let _ = vm.eval(parser.nodes,root)?
         let (count,failed) = vm.run_suite(parser.nodes,pattern)?
@@ -201,8 +201,13 @@ fn Vm.table(mut vm:Vm,tree:Vec<Node>,api:str,rows:Vec<Value>,args:Vec<Value>) ->
     .Undefined
 }
 
+fn Vm.run_test_callback(mut vm:Vm,tree:Vec<Node>,callback:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let result=vm.invoke(tree,callback,args)?
+    vm.await_value(tree,result)?
+}
+
 fn Vm.hooks(mut vm:Vm,tree:Vec<Node>,callbacks:Vec<Value>) needs { Runtime } fails { Fault } {
-    for cb in callbacks { let _ = vm.invoke(tree,cb,[])? }
+    for cb in callbacks { let _ = vm.run_test_callback(tree,cb,[])? }
 }
 
 fn Vm.run_suite(mut vm:Vm,tree:Vec<Node>,pattern:str) -> (u64,bool) needs { Runtime } fails { Fault } {
@@ -219,7 +224,7 @@ fn Vm.run_suite(mut vm:Vm,tree:Vec<Node>,pattern:str) -> (u64,bool) needs { Runt
         }
         let scope = vm.scope
         let ok = true
-        let _ = vm.invoke(tree,item.body,item.args) catch {
+        let _ = vm.run_test_callback(tree,item.body,item.args) catch {
             Fault {message,..} => {
                 vm.scope=scope
                 vm.flow=""
@@ -314,7 +319,7 @@ fn Vm.assertion(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,args:Vec<Value>) -> Value
                     Fault {message:msg,kind} => { vm.scope=scope; thrown=true; error_kind=kind.clone(); message=msg.clone(); Value.Undefined }
                 }
             }
-            if b is .Ref(j) && vm.heap[j].kind=="regex" { thrown && matches(vm.heap[j].keys[0],message)? }
+            if b is .Ref(j) && vm.heap[j].kind=="regex" { thrown && matches(vm.text(vm.heap[j].items[0])?,message)? }
             else if b is .Text(part) { thrown && message.contains(part) }
             else if b is .Native(ctor) { thrown && (ctor=="Error" || error_kind==ctor) }
             else { thrown }

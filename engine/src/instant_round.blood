@@ -1,0 +1,135 @@
+namespace engine
+
+fn unit_ns(unit:str) -> u64 fails {Fault} {
+    match unit {
+        "hour" | "hours"=>3600000000000
+        "minute" | "minutes"=>60000000000
+        "second" | "seconds"=>1000000000
+        "millisecond" | "milliseconds"=>1000000
+        "microsecond" | "microseconds"=>1000
+        "nanosecond" | "nanoseconds"=>1
+        _=>fail Fault {kind:"RangeError",message:"Invalid time unit"}
+    }
+}
+
+fn Vm.time_option(mut vm:Vm,tree:Vec<Node>,options:Value,key:str,fallback:str) -> str needs {Runtime} fails {Fault} {
+    let raw=vm.read_property(tree,options,key)?
+    if raw is .Undefined {return fallback.clone()}
+    vm.text(vm.string_arg(tree,raw,false)?)?
+}
+
+// Instant rounding uses a positive time within a day, including before 1970.
+// The step divides a day, so the remainder can be reduced before conversion.
+fn round_instant(ns:std.bigint.BigInt,step:u64,mode:str) -> std.bigint.BigInt fails {Fault} {
+    let scale=std.bigint.BigInt.from_u64(step)
+    let rem=ns.rem(scale) ?? std.bigint.BigInt.zero()
+    let offset=rem.to_f64()
+    if offset<0.0 {offset+=step.to_f64()}
+    let floor=ns.sub(big_number(offset)?)
+    let above=offset*2.0>step.to_f64()
+    let tie=offset*2.0==step.to_f64()
+    let up=match mode {
+        "ceil" | "expand"=>offset!=0.0
+        "floor" | "trunc"=>false
+        "halfCeil" | "halfExpand"=>above || tie
+        "halfFloor" | "halfTrunc"=>above
+        "halfEven"=>{
+            let quotient=floor.div(scale) ?? std.bigint.BigInt.zero()
+            above || tie && quotient.to_u64_wrapping()%2==1
+        }
+        _=>fail Fault {kind:"RangeError",message:"Invalid rounding mode"}
+    }
+    if up {floor.add(scale)} else {floor}
+}
+
+struct ClockPrecision {step:u64, mode:str}
+
+fn Vm.time_round(mut vm:Vm,tree:Vec<Node>,ns:std.bigint.BigInt,options:Value,kind:str) -> std.bigint.BigInt needs {Runtime} fails {Fault} {
+    let precision=vm.clock_precision(tree,options,kind)?
+    round_instant(ns,precision.step,precision.mode)?
+}
+
+fn Vm.clock_precision(mut vm:Vm,tree:Vec<Node>,options:Value,kind:str) -> ClockPrecision needs {Runtime} fails {Fault} {
+    let mode="halfExpand"
+    let increment=1.0
+    let unit=if options is .Text(s) {s.clone()} else {
+        if !vm.is_object(options) {fail Fault {kind:"TypeError",message:"Expected rounding options"}}
+        let raw=vm.read_property(tree,options,"roundingIncrement")?
+        if !(raw is .Undefined) {increment=vm.numeric_arg(tree,raw)?.trunc()}
+        mode=vm.time_option(tree,options,"roundingMode","halfExpand")?
+        let value=vm.read_property(tree,options,"smallestUnit")?
+        if value is .Undefined {fail Fault {kind:"RangeError",message:"Missing smallest unit"}}
+        vm.text(vm.string_arg(tree,value,false)?)?
+    }
+    if kind=="datetime" && (unit=="day" || unit=="days") {
+        if increment!=1.0 {fail Fault {kind:"RangeError",message:"Expected one day increment"}}
+        return ClockPrecision {step:86400000000000,mode:move mode}
+    }
+    let width=unit_ns(unit)?
+    if !(increment>=1.0 && increment<=1000000000.0) || (86400000000000u64/width)%increment.to_u64()!=0 {
+        fail Fault {kind:"RangeError",message:"Invalid rounding increment"}
+    }
+    if kind!="instant" {
+        let max=if width==3600000000000 {24u64} else if width>=1000000000 {60u64} else {1000u64}
+        if increment>=max.to_f64() || max%increment.to_u64()!=0 {fail Fault {kind:"RangeError",message:"Invalid increment for clock unit"}}
+    }
+    ClockPrecision {step:width*increment.to_u64(),mode:move mode}
+}
+
+fn Vm.time_format(mut vm:Vm,tree:Vec<Node>,ns:std.bigint.BigInt,options:Value,instant:bool) -> Value needs {Runtime} fails {Fault} {
+    vm.render_time(tree,ns,options,instant,.Undefined)?
+}
+
+fn Vm.render_time(mut vm:Vm,tree:Vec<Node>,ns:std.bigint.BigInt,options:Value,instant:bool,zoned:Value) -> Value needs {Runtime} fails {Fault} {
+    let has_zone=!(zoned is .Undefined)
+    if options is .Undefined && !has_zone {return .Text(instant_iso(ns))}
+    if options is .Undefined {return vm.render_time(tree,ns,vm.alloc(Object {kind:"bare"}),instant,zoned)?}
+    if !vm.is_object(options) {fail Fault {kind:"TypeError",message:"Expected formatting options"}}
+    let digits=10u64
+    let fraction=vm.read_property(tree,options,"fractionalSecondDigits")?
+    if fraction is .Num(n) {
+        if !(n>=0.0 && n<10.0) {fail Fault {kind:"RangeError",message:"Invalid fractional precision"}}
+        digits=n.to_u64()
+    } else if !(fraction is .Undefined) && vm.string_arg(tree,fraction,false)?!=Value.Text("auto") {
+        fail Fault {kind:"RangeError",message:"Invalid fractional precision"}
+    }
+    let offset=if has_zone {vm.format_option(tree,options,"offset","auto|never")?} else {"auto"}
+    let mode=vm.time_option(tree,options,"roundingMode","trunc")?
+    let unit=vm.time_option(tree,options,"smallestUnit","")?
+    let label=if has_zone {vm.format_option(tree,options,"timeZoneName","auto|never|critical")?} else {"never"}
+    let zone=if has_zone {zoned.clone()} else if instant {vm.read_property(tree,options,"timeZone")?} else {Value.Undefined}
+    let suffix="Z"
+    let step=1u64
+    if !unit.is_empty() {
+        step=unit_ns(unit)?
+        digits=match step {
+            60000000000=>11u64,1000000000=>0u64,1000000=>3u64,1000=>6u64,1=>9u64
+            _=>fail Fault {kind:"RangeError",message:"Invalid precision unit"}
+        }
+    } else if digits<10 {
+        for _ in digits..9 {step*=10}
+    }
+    let rounded=round_instant(ns,step,mode)?
+    if !instant {
+        let wall=zoned_civil(rounded,ZoneOffset {name:"UTC",offset:"+00:00",seconds:0})?
+        if wall.days>100000000 || wall.days< -100000001 || wall.days== -100000001 && wall.ns==0 {fail Fault {kind:"RangeError",message:"Rounded date-time outside range"}}
+    }
+    let local=rounded.clone()
+    if !(zone is .Undefined) {
+        let tz=vm.zone_argument(zone)?
+        tz.select(rounded)
+        local=rounded.add(zone_delta(tz)?)
+        suffix=if offset=="never" {""} else {offset_label(minute_offset(tz.seconds))}
+        if label=="auto" {suffix.push("[${tz.name}]")}
+        if label=="critical" {suffix.push("[!${tz.name}]")}
+    }
+    let iso=instant_iso(local)
+    let without_zone=iso[0..iso.len()-1].clone()
+    let split=without_zone.split(".")
+    let base=split[0].clone()
+    if digits==11 {return .Text("${base[0..base.len()-3]}$suffix")}
+    if digits==10 {return .Text("${iso[0..iso.len()-1]}$suffix")}
+    if digits==0 {return .Text("$base$suffix")}
+    let frac=if split.len()>1 {"${split[1]}000000000"} else {"000000000"}
+    .Text("$base.${frac[0..digits]}$suffix")
+}

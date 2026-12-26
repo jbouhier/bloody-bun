@@ -528,3 +528,21 @@ test("POSIX dirname handles slash runs, embedded NULs and UTF-16 like Bun",()=>{
   expect(actual.exitCode).toBe(0);
   expect(JSON.parse(actual.stdout.toString())).toEqual(JSON.parse(expected.stdout.toString()));
 });
+
+test("suite waits for async test rejection and cleanup before the next case",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"bbun-async-"));
+  try {
+    const path=join(dir,"async.test.js");
+    writeFileSync(path,`
+      import {test,afterEach,expect} from "bun:test";
+      let phase=0;
+      afterEach(async()=>{await 0;phase++});
+      test("delayed",async()=>{await Bun.sleep(1);phase=3;throw new Error("late error")});
+      test("next",()=>expect(phase).toBe(4));
+    `);
+    const result=run("test",path);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("fail delayed");
+    expect(result.stdout.toString()).toContain("pass next");
+  } finally {rmSync(dir,{recursive:true,force:true})}
+});

@@ -1,0 +1,309 @@
+namespace engine
+
+struct PromiseCapability {promise:Value, resolve:Value, reject:Value}
+
+fn Vm.promise_executor(mut vm:Vm,tree:Vec<Node>,promise:Value,executor:Value) needs {Runtime} fails {Fault} {
+    if !vm.callable(executor) {fail Fault {kind:"TypeError",message:"Expected executor"}}
+    let .Ref(id)=promise else {fail Fault {kind:"TypeError",message:"Expected promise"}}
+    vm.heap[id].kind="pending"
+    let pair=vm.promise_pair(id)
+    let _=vm.invoke(tree,executor,pair) catch {
+        e=>{
+            if vm.heap[id].kind=="pending" && vm.heap[id].typed.is_empty() {
+                let reason=vm.exception_value(e)
+                vm.settle(id,true,move reason)
+            }
+            return
+        }
+    }
+}
+
+fn Vm.capability(mut vm:Vm,tree:Vec<Node>,ctor:Value) -> PromiseCapability needs {Runtime} fails {Fault} {
+    if ctor==Value.Native("Promise") {
+        let id=vm.heap.len()
+        let promise=vm.alloc(Object {kind:"pending"})
+        let pair=vm.promise_pair(id)
+        return PromiseCapability {promise:move promise,resolve:pair[0].clone(),reject:pair[1].clone()}
+    }
+    if !vm.constructible(ctor) {fail Fault {kind:"TypeError",message:"Expected constructor"}}
+    let id=vm.heap.len()
+    let executor=vm.alloc(Object {kind:"capability",items:[.Undefined,.Undefined]})
+    vm.promise_function(executor,2.0)
+    let list=vm.alloc(Object {kind:"array",items:[move executor]})
+    let promise=vm.reflect_call(tree,"Reflect.construct",[ctor.clone(),move list])?
+    let resolve=vm.heap[id].items[0].clone()
+    let reject=vm.heap[id].items[1].clone()
+    if !vm.callable(resolve) || !vm.callable(reject) {fail Fault {kind:"TypeError",message:"Invalid promise capability"}}
+    PromiseCapability {promise:move promise,resolve:move resolve,reject:move reject}
+}
+
+fn Vm.promise_static(mut vm:Vm,tree:Vec<Node>,name:str,ctor:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let first=arg_at(args,0)
+    if name=="Promise.resolve" {
+        if !vm.is_object(ctor) {fail Fault {kind:"TypeError",message:"Expected constructor"}}
+        if first is .Ref(i) && promise_kind(vm.heap[i].kind) {
+            if vm.read_property(tree,first,"constructor")?==ctor {return first}
+        }
+    }
+    let cap=vm.capability(tree,ctor)?
+    if name=="Promise.withResolvers" {
+        let obj=vm.alloc(Object {kind:"object"})
+        vm.put(obj,"promise",cap.promise)?
+        vm.put(obj,"resolve",cap.resolve)?
+        vm.put(obj,"reject",cap.reject)?
+        return obj
+    }
+    if name=="Promise.try" {
+        let rest=args.slice(std.num.min(1u64,args.len()),args.len())
+        first=vm.invoke(tree,first,rest) catch {
+            e=>{
+                let reason=vm.exception_value(e)
+                let _=vm.invoke(tree,cap.reject,[move reason])?
+                return cap.promise.clone()
+            }
+        }
+    }
+    if name=="Promise.try" && first is .Ref(i) && promise_kind(vm.heap[i].kind) && vm.read_property(tree,first,"constructor")?==ctor {return first}
+    let action=if name=="Promise.reject" {cap.reject.clone()} else {cap.resolve.clone()}
+    let _=vm.invoke(tree,action,[move first])?
+    cap.promise.clone()
+}
+
+// Reactions stay on an unsettled source. Settling queues them in registration
+// order alongside queueMicrotask callbacks, before ordinary timers.
+fn Vm.enqueue_reaction(mut vm:Vm,source:u64,move job:Value) {
+    if vm.heap[source].kind=="pending" {
+        vm.heap[source].reactions.push(move job)
+    } else {
+        let due=if vm.heap[source].kind=="promise" {vm.heap[source].code} else {0u64}
+        vm.timers.push(Timer {callback:move job,args:[],due})
+    }
+}
+
+fn Vm.settle(mut vm:Vm,id:u64,rejected:bool,move result:Value) {
+    if vm.heap[id].kind!="pending" {return}
+    if !rejected && result==Value.Ref(id) {
+        let err=vm.exception_value(Fault {kind:"TypeError",message:"Promise self resolution"})
+        vm.settle(id,true,move err)
+        return
+    }
+    vm.heap[id].kind=if rejected {"rejected"} else {"promise"}
+    vm.heap[id].items.push(move result)
+    for job in vm.heap[id].reactions {vm.timers.push(Timer {callback:job.clone(),args:[],due:0})}
+    vm.heap[id].reactions=[]
+}
+
+fn Vm.promise_method(mut vm:Vm,tree:Vec<Node>,promise:Value,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let handler=arg_at(args,0)
+    if key=="catch" {
+        let then=vm.read_property(tree,promise,"then")?
+        return vm.invoke_with(tree,then,[.Undefined,handler.clone()],promise)?
+    }
+    if key=="finally" {
+        if !vm.is_object(promise) {fail Fault {kind:"TypeError",message:"Expected object"}}
+        let ctor=vm.species_constructor(tree,promise,.Native("Promise"))?
+        let pair:Vec<Value>=[]
+        for action in ["return","throw"] {
+            if !vm.callable(handler) {pair.push(handler.clone());continue}
+            let closure=vm.alloc(Object {kind:"finallyHandler",typed:action.clone(),items:[handler.clone(),ctor.clone()]})
+            vm.promise_function(closure,1.0)
+            pair.push(move closure)
+        }
+        let then=vm.read_property(tree,promise,"then")?
+        return vm.invoke_with(tree,then,pair,promise)?
+    }
+    let .Ref(i)=promise else {fail Fault {kind:"TypeError",message:"Invalid promise receiver"}}
+    if !promise_kind(vm.heap[i].kind) {fail Fault {kind:"TypeError",message:"Invalid promise receiver"}}
+    let ctor=vm.species_constructor(tree,promise,.Native("Promise"))?
+    let cap=vm.capability(tree,ctor)?
+    let job=vm.alloc(Object {kind:"reaction",scope:i,items:[move handler,arg_at(args,1),cap.resolve.clone(),cap.reject.clone()]})
+    vm.enqueue_reaction(i,move job)
+    cap.promise.clone()
+}
+
+fn Vm.finally_handler(mut vm:Vm,tree:Vec<Node>,i:u64,value:Value) -> Value needs {Runtime} fails {Fault} {
+    let action=vm.heap[i].typed.clone()
+    let stored=vm.heap[i].items[0].clone()
+    if vm.heap[i].kind=="finallyThunk" {
+        if action=="throw" {fail Fault {message:"Promise rejection",thrown:.Some(move stored)}}
+        return stored
+    }
+    let ctor=vm.heap[i].items[1].clone()
+    let result=vm.invoke(tree,stored,[])?
+    let promise=vm.promise_static(tree,"Promise.resolve",ctor,[move result])?
+    let thunk=vm.alloc(Object {kind:"finallyThunk",typed:move action,items:[value.clone()]})
+    vm.promise_function(thunk,0.0)
+    let then=vm.read_property(tree,promise,"then")?
+    vm.invoke_with(tree,then,[move thunk],promise)?
+}
+
+fn Vm.run_reaction(mut vm:Vm,tree:Vec<Node>,i:u64) needs {Runtime} fails {Fault} {
+    let source=vm.heap[i].scope
+    let args=vm.heap[i].items.clone()
+    let rejected=false
+    let value=vm.await_value(tree,.Ref(source)) catch {
+        e=>{rejected=true;vm.exception_value(e)}
+    }
+    let callback=arg_at(args,if rejected {1} else {0})
+    if vm.callable(callback) {
+        rejected=false
+        value=vm.invoke(tree,callback,[value.clone()]) catch {e=>{rejected=true;vm.exception_value(e)}}
+    }
+    let _=vm.invoke(tree,arg_at(args,if rejected {3} else {2}),[move value])?
+}
+
+// A group holds its two capability functions, the result array, and a count
+// with one extra slot until iteration ends. A custom then can settle inline.
+fn Vm.promise_group(mut vm:Vm,tree:Vec<Node>,ctor:Value,kind:str,source:Value) -> Value needs {Runtime} fails {Fault} {
+    let cap=vm.capability(tree,ctor)?
+    let output=vm.alloc(Object {kind:"array"})
+    let group=vm.heap.len()
+    let _=vm.alloc(Object {kind:"group",typed:kind.clone(),code:1,items:[cap.resolve.clone(),cap.reject.clone(),move output]})
+    vm.subscribe_group(tree,ctor,source,group) catch {
+        e=>{
+            let reason=vm.exception_value(e)
+            let _=vm.invoke(tree,cap.reject,[move reason])?
+        }
+    }
+    cap.promise.clone()
+}
+
+fn Vm.subscribe_group(mut vm:Vm,tree:Vec<Node>,ctor:Value,source:Value,group:u64) needs {Runtime} fails {Fault} {
+    let resolve=vm.read_property(tree,ctor,"resolve")?
+    if !vm.callable(resolve) {fail Fault {kind:"TypeError",message:"Expected promise resolve method"}}
+    if vm.heap[group].typed.ends_with("Keyed") {
+        if !vm.is_object(source) {fail Fault {kind:"TypeError",message:"Expected promise dictionary"}}
+        let keys=vm.reflect_call(tree,"Reflect.ownKeys",[source.clone()])?
+        let .Ref(i)=keys else {fail Fault {kind:"TypeError",message:"Expected property keys"}}
+        let names=vm.heap[i].items.clone()
+        for key in names {
+            let desc=vm.reflect_call(tree,"Reflect.getOwnPropertyDescriptor",[source.clone(),key.clone()])?
+            if desc is .Undefined || !truth(vm.get(desc,"enumerable")?) {continue}
+            let prop=vm.to_key(tree,key)?
+            let value=vm.read_property(tree,source,prop)?
+            let index=vm.heap[group].keys.len()
+            vm.heap[group].keys.push(move prop)
+            vm.subscribe_item(tree,group,index,ctor,resolve,value)?
+        }
+        vm.finish_element(tree,group)?
+        return
+    }
+    let iter=vm.iterator(tree,source,false)?
+    let index=0u64
+    loop {
+        let value=vm.next_item(tree,mut iter)? ?? {break}
+        vm.subscribe_item(tree,group,index,ctor,resolve,value) catch {
+            e=>{vm.close_iterator(tree,iter) ?? ();fail e}
+        }
+        index+=1
+    }
+    vm.finish_element(tree,group)?
+}
+
+fn Vm.subscribe_item(mut vm:Vm,tree:Vec<Node>,group:u64,index:u64,ctor:Value,resolve:Value,value:Value) needs {Runtime} fails {Fault} {
+    let kind=vm.heap[group].typed.clone()
+    let promise=vm.invoke_with(tree,resolve,[value.clone()],ctor)?
+    let yes=vm.heap[group].items[0].clone()
+    let no=vm.heap[group].items[1].clone()
+    if kind!="Promise.race" {
+        let output=vm.heap[group].items[2].clone()
+        vm.put(output,"$index",.Hole)?
+        vm.heap[group].code+=1
+        if kind!="Promise.any" {
+            yes=vm.alloc(Object {kind:"elementResolve",scope:group,code:index})
+            vm.promise_function(yes,1.0)
+        }
+        if kind!="Promise.all" && kind!="Promise.allKeyed" {
+            no=vm.alloc(Object {kind:"elementReject",scope:group,code:index})
+            vm.promise_function(no,1.0)
+        }
+    }
+    let then=vm.read_property(tree,promise,"then")?
+    let _=vm.invoke_with(tree,then,[move yes,move no],promise)?
+}
+
+fn Vm.promise_element(mut vm:Vm,tree:Vec<Node>,i:u64,value:Value) needs {Runtime} fails {Fault} {
+    let group=vm.heap[i].scope
+    let index=vm.heap[i].code
+    let output=vm.heap[group].items[2].clone()
+    let .Ref(j)=output else {fail Fault {message:"Invalid promise group"}}
+    if !(vm.heap[j].items[index] is .Hole) {return}
+    let item=if vm.heap[group].typed.starts_with("Promise.allSettled") {
+        let rejected=vm.heap[i].kind=="elementReject"
+        let obj=vm.alloc(Object {kind:"object"})
+        vm.put(obj,"status",.Text(if rejected {"rejected"} else {"fulfilled"}))?
+        vm.put(obj,if rejected {"reason"} else {"value"},value)?
+        obj
+    } else {value.clone()}
+    vm.heap[j].items[index]=move item
+    vm.finish_element(tree,group)?
+}
+
+fn Vm.finish_element(mut vm:Vm,tree:Vec<Node>,group:u64) needs {Runtime} fails {Fault} {
+    vm.heap[group].code-=1
+    if vm.heap[group].code!=0 || vm.heap[group].typed=="Promise.race" {return}
+    let any=vm.heap[group].typed=="Promise.any"
+    let action=vm.heap[group].items[if any {1} else {0}].clone()
+    let out=vm.heap[group].items[2].clone()
+    if vm.heap[group].typed.ends_with("Keyed") && out is .Ref(index) {
+        let result=vm.alloc(Object {kind:"bare"})
+        for j in 0..vm.heap[group].keys.len() {
+            let key=vm.heap[group].keys[j].clone()
+            let item=vm.heap[index].items[j].clone()
+            vm.put(result,key,item)?
+        }
+        out=move result
+    }
+    if any {
+        let error=vm.exception_value(Fault {kind:"AggregateError",message:"All promises were rejected"})
+        vm.hidden(error,"errors",out)?
+        out=move error
+    }
+    let _=vm.invoke(tree,action,[move out])?
+}
+
+// Read then once, synchronously. Calling user code to adopt the value is
+// a separate job, so exceptions reject the result without escaping resolve.
+fn Vm.resolve_into(mut vm:Vm,tree:Vec<Node>,id:u64,move value:Value) needs {Runtime} {
+    if vm.heap[id].kind!="pending" || !vm.heap[id].typed.is_empty() {return}
+    if !(value is .Ref(_) | .Native(_)) || value==Value.Ref(id) {
+        vm.settle(id,false,move value)
+        return
+    }
+    vm.heap[id].typed="resolving"
+    let method=vm.read_property(tree,value,"then") catch {
+        e=>{let reason=vm.exception_value(e);vm.settle(id,true,move reason);return}
+    }
+    if !vm.callable(method) {
+        vm.heap[id].typed=""
+        vm.settle(id,false,move value)
+        return
+    }
+    let job=vm.alloc(Object {kind:"thenable",code:id,items:[move value,move method]})
+    vm.timers.push(Timer {callback:move job,args:[],due:0})
+}
+
+fn Vm.run_thenable(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} {
+    let id=vm.heap[job].code
+    let obj=vm.heap[job].items[0].clone()
+    let method=vm.heap[job].items[1].clone()
+    let pair=vm.promise_pair(id)
+    vm.heap[id].typed=""
+    let _=vm.invoke_with(tree,method,pair,obj) catch {
+        e=>{
+            if vm.heap[id].kind=="pending" && vm.heap[id].typed.is_empty() {
+                let err=vm.exception_value(e)
+                vm.settle(id,true,move err)
+            }
+            return
+        }
+    }
+}
+
+fn Vm.promise_function(mut vm:Vm,func:Value,arity:f64) {
+    vm.hidden(func,"length",.Num(arity)) ?? ()
+    vm.hidden(func,"name",.Text("")) ?? ()
+    if func is .Ref(i) {
+        for key in ["length","name"] {vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false,writable:false})}
+    }
+}

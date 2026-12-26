@@ -1,0 +1,78 @@
+namespace engine
+
+fn js_power(x:f64,y:f64) -> f64 {
+    if y.is_nan() || x.abs()==1.0 && !y.is_finite() {return std.f64.NAN}
+    std.f64.pow(x,y)
+}
+
+fn half_round(x:f64) -> f64 {
+    let a=x.abs()
+    if !a.is_finite() || a==0.0 {return x}
+    let sign=if x<0.0 {-1.0} else {1.0}
+    if a>=65520.0 {return sign*std.f64.INFINITY}
+    // One binary16 ulp, fixed at 2^-24 for subnormals.
+    let exponent=std.num.max(a.to_bits()>>52,1009u64)
+    let unit=std.f64.from_bits((exponent-10)<<52)
+    let scaled=a/unit
+    let low=scaled.floor()
+    let frac=scaled-low
+    if frac>0.5 || frac==0.5 && low.to_u64()%2==1 {low+=1.0}
+    sign*low*unit
+}
+
+fn inverse_hyperbolic(name:str,x:f64) -> f64 {
+    let a=x.abs()
+    if name=="Math.acosh" && x<1.0 {return std.f64.NAN}
+    if x==0.0 {return x}
+    let sign=if x<0.0 {-1.0} else {1.0}
+    if name=="Math.atanh" {
+        if a>1.0 {return std.f64.NAN}
+        return sign*0.5*std.f64.log1p(2.0*a/(1.0-a))
+    }
+    if a>268435456.0 {return sign*(std.f64.ln(a)+0.6931471805599453)}
+    if name=="Math.acosh" {return std.f64.log1p((a-1.0)+std.f64.sqrt((a-1.0)*(a+1.0)))}
+    sign*std.f64.log1p(a+a*a/(1.0+std.f64.sqrt(1.0+a*a)))
+}
+
+fn Vm.sum_precise(mut vm:Vm,tree:Vec<Node>,source:Value) -> Value needs {Runtime} fails {Fault} {
+    let iter=vm.iterator(tree,source,false)?
+    let sum=std.bigint.BigInt.zero()
+    let special=0.0
+    let zero:f64= -0.0
+    let count=0u64
+    loop {
+        let item=vm.next_item(tree,mut iter)? ?? {break}
+        if count>=9007199254740991 {
+            vm.close_iterator(tree,iter)?
+            fail Fault {kind:"RangeError",message:"Too many summands"}
+        }
+        count+=1
+        let .Num(x)=item else {
+            vm.close_iterator(tree,iter) catch {Fault {..}=>{fail Fault {kind:"TypeError",message:"Expected numeric summand"}}}
+            fail Fault {kind:"TypeError",message:"Expected numeric summand"}
+        }
+        if !x.is_finite() {special+=x;continue}
+        if x==0.0 && 1.0/x<0.0 {continue}
+        zero=0.0
+        // Accumulate exact multiples of the smallest binary64 subnormal.
+        let raw=x.abs().to_bits()
+        let exp=raw>>52
+        let hidden=1u64<<52
+        let mantissa=if exp==0 {raw} else {hidden+raw%hidden}
+        let term=std.bigint.BigInt.from_u64(mantissa).shl(if exp==0 {0u64} else {exp-1})
+        sum=if x<0.0 {sum.sub(term)} else {sum.add(term)}
+    }
+    if !special.is_finite() {return .Num(special)}
+    if sum.is_zero() {return .Num(zero)}
+    let sign=if sum.is_neg() {-1.0} else {1.0}
+    let mag=sum.abs()
+    let shift=std.num.max(53u64,mag.bit_len())-53
+    if shift>2045 {return .Num(sign*std.f64.INFINITY)}
+    let high=mag.shr(shift)
+    let rounded=high.to_u64_checked() ?? {fail Fault {message:"Invalid significand"}}
+    if shift>0 {
+        let diff=mag.sub(high.shl(shift)).sub(std.bigint.BigInt.one().shl(shift-1))
+        if diff.is_pos() || diff.is_zero() && rounded%2==1 {rounded+=1}
+    }
+    .Num(sign*std.f64.from_bits((shift<<52)+rounded))
+}

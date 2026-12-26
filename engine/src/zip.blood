@@ -1,0 +1,127 @@
+namespace engine
+
+struct ZipState {
+    keyed:bool
+    mode:str
+    sources:Vec<IteratorRecord>=[]
+    keys:Vec<str>=[]
+    padding:Vec<Value>=[]
+}
+
+// Close every live iterator, preserving the first exception in reverse order.
+priv fn Vm.close_zip(mut vm:Vm,tree:Vec<Node>,sources:Vec<IteratorRecord>) needs {Runtime} fails {Fault} {
+    let error:Option<Fault>=.None
+    for j in 0..sources.len() {
+        let iter=sources[sources.len()-1-j].clone()
+        if iter.source is .Undefined {continue}
+        vm.close_iterator(tree,iter) catch {e=>{if error is .None {error=.Some(e.clone())}}}
+    }
+    if error is .Some(fault) {fail fault.clone()}
+}
+
+priv fn Vm.zip_iterable(mut vm:Vm,tree:Vec<Node>,value:Value) -> IteratorRecord needs {Runtime} fails {Fault} {
+    let method=vm.read_property(tree,value,"\0Symbol.iterator")?
+    if !vm.callable(method) {fail Fault {kind:"TypeError",message:"Expected an iterable"}}
+    vm.sync_iterator(tree,value,method)?
+}
+
+priv fn Vm.zip_inputs(mut vm:Vm,tree:Vec<Node>,mut state:ZipState,source:Value,padding:Value) needs {Runtime} fails {Fault} {
+    if state.keyed {
+        let keys=vm.reflect_call(tree,"Reflect.ownKeys",[source.clone()])?
+        let .Ref(i)=keys else {fail Fault {kind:"TypeError",message:"Missing keys"}}
+        let names=vm.heap[i].items.clone()
+        for key in names {
+            let desc=vm.reflect_call(tree,"Reflect.getOwnPropertyDescriptor",[source.clone(),key.clone()])?
+            if desc is .Undefined || !truth(vm.get(desc,"enumerable")?) {continue}
+            let prop=vm.to_key(tree,key)?
+            let item=vm.read_property(tree,source,prop)?
+            if item is .Undefined {continue}
+            state.sources.push(vm.flattenable(tree,item,false)?)
+            state.keys.push(move prop)
+        }
+    } else {
+        let outer=vm.zip_iterable(tree,source)?
+        loop {
+            let .Some(item)=vm.next_item(tree,mut outer)? else {break}
+            let iter=vm.flattenable(tree,item,false) catch {e=>{
+                vm.close_zip(tree,state.sources) ?? ()
+                state.sources=[]
+                vm.close_iterator(tree,outer) ?? ()
+                fail e
+            }}
+            state.sources.push(move iter)
+        }
+    }
+    if padding is .Undefined {return}
+    if state.keyed {
+        for key in state.keys {state.padding.push(vm.read_property(tree,padding,key)?)}
+    } else {
+        let iter=vm.zip_iterable(tree,padding)?
+        for _ in 0..state.sources.len() {
+            let .Some(item)=vm.next_item(tree,mut iter)? else {return}
+            state.padding.push(item.clone())
+        }
+        vm.close_iterator(tree,iter)?
+    }
+}
+
+fn Vm.iterator_zip(mut vm:Vm,tree:Vec<Node>,keyed:bool,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let source=arg_at(args,0)
+    let opts=arg_at(args,1)
+    if !vm.is_object(source) || !(opts is .Undefined) && !vm.is_object(opts) {fail Fault {kind:"TypeError",message:"Expected object"}}
+    let mode="shortest"
+    let padding=Value.Undefined
+    if !(opts is .Undefined) {
+        let item=vm.read_property(tree,opts,"mode")?
+        if item==Value.Text("longest") {
+            mode="longest"
+            padding=vm.read_property(tree,opts,"padding")?
+            if !(padding is .Undefined) && !vm.is_object(padding) {fail Fault {kind:"TypeError",message:"Expected padding object"}}
+        } else if item==Value.Text("strict") {mode="strict"}
+        else if !(item is .Undefined) && item!=Value.Text("shortest") {fail Fault {kind:"TypeError",message:"Invalid zip mode"}}
+    }
+    let state=ZipState {keyed,mode:move mode}
+    vm.zip_inputs(tree,mut state,source,padding) catch {e=>{vm.close_zip(tree,state.sources) ?? ();fail e}}
+    let index=vm.zips.len()
+    vm.zips.push(move state)
+    vm.wrap_helper(IteratorHelper {kind:"zip",iter:IteratorRecord {source:.Undefined,index}})
+}
+
+fn Vm.zip_step(mut vm:Vm,tree:Vec<Node>,index:u64,closing:bool) -> Option<Value> needs {Runtime} fails {Fault} {
+    let sources=vm.zips[index].sources.clone()
+    if closing {vm.close_zip(tree,sources)?;return .None}
+    let mode=vm.zips[index].mode.clone()
+    let values:Vec<Value>=[]
+    let produced=false
+    let ended=false
+    for i in 0..sources.len() {
+        let iter=sources[i].clone()
+        let value=vm.zips[index].padding.get_cloned(i) ?? Value.Undefined
+        if !(iter.source is .Undefined) {
+            sources[i].source=.Undefined
+            let next=vm.next_item(tree,mut iter) catch {e=>{vm.close_zip(tree,sources) ?? ();fail e}}
+            if next is .Some(v) {
+                value=v.clone()
+                produced=true
+                sources[i]=move iter
+            } else {
+                ended=true
+                if mode=="shortest" {vm.close_zip(tree,sources)?;return .None}
+            }
+            if mode=="strict" && produced && ended {
+                vm.close_zip(tree,sources) ?? ()
+                fail Fault {kind:"TypeError",message:"Iterator lengths differ"}
+            }
+        }
+        values.push(move value)
+    }
+    if !produced {return .None}
+    vm.zips[index].sources=move sources
+    if !vm.zips[index].keyed {return .Some(vm.alloc(Object {kind:"array",items:move values}))}
+    let result=vm.alloc(Object {kind:"bare"})
+    for i in 0..values.len() {
+        let key=vm.zips[index].keys[i].clone()
+        vm.put(result,key,values[i])?
+    }
+    .Some(move result)
+}

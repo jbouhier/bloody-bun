@@ -1,0 +1,216 @@
+namespace engine
+
+fn code_points(data:Vec<u16>) -> Vec<u64> {
+    let result:Vec<u64>=[]
+    let j=0u64
+    while j<data.len() {
+        let cp=data[j].to_u64()
+        j+=1
+        if cp>=55296 && cp<56320 && j<data.len() && data[j]>=56320 && data[j]<57344 {
+            cp=65536+(cp-55296)*1024+data[j].to_u64()-56320
+            j+=1
+        }
+        result.push(cp)
+    }
+    move result
+}
+
+fn points_value(points:Vec<u64>) -> Value {
+    let units:Vec<u16>=[]
+    for cp in points {
+        if cp<65536 {units.push(cp.to_u16())}
+        else {
+            units.push((55296+(cp-65536)/1024).to_u16())
+            units.push((56320+(cp-65536)%1024).to_u16())
+        }
+    }
+    string_units(units)
+}
+
+// Fixed-width entries contain a scalar (or composition pair), offset and count.
+fn unicode_mapping(index:str,values:str,key:u64) -> Vec<u64> {
+    let lo=0u64
+    let hi=index.len()/18
+    let result:Vec<u64>=[]
+    while lo<hi {
+        let mid=(lo+hi)/2
+        let row=mid*18
+        let cp=std.num.parse_u64_radix(index[row..row+11],16) ?? 0u64
+        if cp<key {lo=mid+1}
+        else if cp>key {hi=mid}
+        else {
+            let pos=std.num.parse_u64_radix(index[row+11..row+16],16) ?? 0u64
+            let count=std.num.parse_u64_radix(index[row+16..row+18],16) ?? 0u64
+            for j in pos..pos+count {result.push(std.num.parse_u64_radix(values[j*6..j*6+6],16) ?? 0u64)}
+            break
+        }
+    }
+    move result
+}
+
+fn combining_class(cp:u64) -> u64 {
+    if cp<768 {return 0}
+    unicode_mapping(ccc_index(),ccc_values(),cp).get_cloned(0) ?? 0u64
+}
+
+fn combine_points(a:u64,b:u64) -> u64 {
+    if a>=4352 && a<4371 && b>=4449 && b<4470 {return 44032+((a-4352)*21+b-4449)*28}
+    if a>=44032 && a<=55203 && (a-44032)%28==0 && b>4519 && b<4547 {return a+b-4519}
+    if b<768 {return 0}
+    unicode_mapping(compose_index(),compose_values(),a*1114112+b).get_cloned(0) ?? 0u64
+}
+
+fn normalize_points(points:Vec<u64>,form:str) -> Vec<u64> {
+    let compatibility=form.contains("K")
+    let compose=form.ends_with("C")
+    let ordered:Vec<u64>=[]
+    let classes:Vec<u64>=[]
+    let index=if compatibility {nfkd_index()} else {nfd_index()}
+    let values=if compatibility {nfkd_values()} else {nfd_values()}
+    for cp in points {
+        let expanded:Vec<u64>=[]
+        if cp>=44032 && cp<=55203 {
+            let offset=cp-44032
+            expanded.push(4352+offset/588)
+            expanded.push(4449+offset%588/28)
+            if offset%28!=0 {expanded.push(4519+offset%28)}
+        } else if cp>=128 {expanded=unicode_mapping(index,values,cp)}
+        if expanded.is_empty() {expanded.push(cp)}
+        for scalar in expanded {
+            let rank=combining_class(scalar)
+            let pos=ordered.len()
+            ordered.push(scalar)
+            classes.push(rank)
+            while rank!=0 && pos!=0 && classes[pos-1]>rank {
+                ordered[pos]=ordered[pos-1]
+                classes[pos]=classes[pos-1]
+                pos-=1
+            }
+            ordered[pos]=scalar
+            classes[pos]=rank
+        }
+    }
+    if !compose {return ordered}
+    let out:Vec<u64>=[]
+    let starter=std.u64.MAX
+    let prev=0u64
+    for j in 0..ordered.len() {
+        let rank=classes[j]
+        if starter<out.len() && (prev==0 || prev<rank) {
+            let joined=combine_points(out[starter],ordered[j])
+            if joined!=0 {out[starter]=joined;continue}
+        }
+        if rank==0 {starter=out.len()}
+        prev=rank
+        out.push(ordered[j])
+    }
+    move out
+}
+
+fn cased_neighbor(points:Vec<u64>,at:u64,before:bool) -> bool {
+    let j=at
+    loop {
+        if before {if j==0 {return false};j-=1}
+        else {j+=1;if j==points.len() {return false}}
+        let kind=unicode_mapping(case_context_index(),case_context_values(),points[j]).get_cloned(0) ?? 0u64
+        if kind!=2 {return kind==1}
+    }
+}
+
+fn map_case(points:Vec<u64>,upper:bool,lang:str) -> Vec<u64> {
+    let result:Vec<u64>=[]
+    let turkic=lang=="tr" || lang=="az"
+    let skip=std.u64.MAX
+    let index=if upper {upper_index()} else {lower_index()}
+    let values=if upper {upper_values()} else {lower_values()}
+    for j in 0..points.len() {
+        if j==skip {continue}
+        let cp=points[j]
+        if !upper && cp==931 && cased_neighbor(points,j,true) && !cased_neighbor(points,j,false) {result.push(962);continue}
+        if lang=="lt" {
+            if upper && cp==775 {
+                let k=j
+                while k>0 {
+                    k-=1
+                    let rank=combining_class(points[k])
+                    if rank==0 || rank==230 {break}
+                }
+                if k<j && soft_dotted(points[k]) {continue}
+            }
+            if !upper && (cp==204 || cp==205 || cp==296) {
+                result.push(105)
+                result.push(775)
+                result.push(if cp==204 {768u64} else if cp==205 {769u64} else {771u64})
+                continue
+            }
+            if !upper && (cp==73 || cp==74 || cp==302) {
+                let k=j+1
+                while k<points.len() && combining_class(points[k])!=0 && combining_class(points[k])!=230 {k+=1}
+                if k<points.len() && combining_class(points[k])==230 {
+                    result.push(if cp==302 {303u64} else {cp+32})
+                    result.push(775)
+                    continue
+                }
+            }
+        }
+        if turkic {
+            if upper && cp==105 {result.push(304);continue}
+            if !upper && cp==304 {result.push(105);continue}
+            if !upper && cp==73 {
+                let k=j+1
+                while k<points.len() {
+                    if points[k]==775 {skip=k;break}
+                    let rank=combining_class(points[k])
+                    if rank==0 || rank==230 {break}
+                    k+=1
+                }
+                result.push(if skip>j && skip<points.len() {105u64} else {305u64})
+                continue
+            }
+        }
+        if cp<128 {
+            if upper && cp>=97 && cp<=122 {result.push(cp-32)}
+            else if !upper && cp>=65 && cp<=90 {result.push(cp+32)}
+            else {result.push(cp)}
+            continue
+        }
+        let mapped=unicode_mapping(index,values,cp)
+        if mapped.is_empty() {result.push(cp)}
+        else {for v in mapped {result.push(v)}}
+    }
+    move result
+}
+
+fn Vm.unicode_string(mut vm:Vm,tree:Vec<Node>,key:str,input:Value,option:Value) -> Value needs {Runtime} fails {Fault} {
+    let data=code_points(vm.units_of(input)?)
+    if key=="normalize" {
+        let form=if option is .Undefined {"NFC"} else {vm.text(vm.string_arg(tree,option,false)?)?}
+        if form!="NFD" && form!="NFKD" && form!="NFC" && form!="NFKC" {fail Fault {kind:"RangeError",message:"Invalid normalization form"}}
+        return points_value(normalize_points(data,form))
+    }
+    let lang=""
+    if key.starts_with("toLocale") {
+        let list=vm.intl_call(tree,"Intl.getCanonicalLocales",option)?
+        if list is .Ref(i) && !vm.heap[i].items.is_empty() {lang=vm.text(vm.heap[i].items[0])?.split("-")[0].clone()}
+    }
+    points_value(map_case(data,key.contains("Upper"),lang))
+}
+
+fn Vm.html_string(mut vm:Vm,tree:Vec<Node>,key:str,input:Value,option:Value) -> Value needs {Runtime} fails {Fault} {
+    let tag=match key {"anchor" | "link"=>"a","big"=>"big","blink"=>"blink","bold"=>"b","fixed"=>"tt","fontcolor" | "fontsize"=>"font","italics"=>"i","small"=>"small","strike"=>"strike","sub"=>"sub","sup"=>"sup",_=>fail Fault {kind:"TypeError",message:"Unknown string method $key"}}
+    let attr=match key {"anchor"=>"name","link"=>"href","fontcolor"=>"color","fontsize"=>"size",_=>""}
+    let units=std.utf16.utf8_to_utf16("<$tag")
+    if !attr.is_empty() {
+        let value=vm.string_arg(tree,option,false)?
+        for u in std.utf16.utf8_to_utf16(" $attr=\"") {units.push(u)}
+        for u in vm.units_of(value)? {
+            if u==34 {for v in std.utf16.utf8_to_utf16("&quot;") {units.push(v)}}
+            else {units.push(u)}
+        }
+        units.push(34)
+    }
+    units.push(62)
+    for u in vm.units_of(input)? {units.push(u)}
+    for u in std.utf16.utf8_to_utf16("</$tag>") {units.push(u)}
+    string_units(units)
+}

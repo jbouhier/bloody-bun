@@ -43,9 +43,24 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Fs
         }
         return out
     }
+    if op=="localExports" {
+        let code=""
+        for k in kids {
+            let local=t[k].op.clone()
+            let expr=g.imports.get_cloned(local) ?? local.clone()
+            code.push("Object.defineProperty(exports,'${t[k].text}',{enumerable:true,get:()=>$expr});")
+        }
+        return code
+    }
     if op=="export" {
         let child=kids[0]
         let code=g.emit(t,child,next)?
+        if s!="default" {
+            for key in t[id].exported {
+                code.push(";Object.defineProperty(exports,'$key',{enumerable:true,get:()=>$key})")
+            }
+            return code
+        }
         if t[child].op=="declaration" || t[child].op=="let" || t[child].op=="const" || t[child].op=="var" {
             return "$code;Object.defineProperty(exports,'$s',{enumerable:true,get:()=>${t[child].text}})"
         }
@@ -55,26 +70,49 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Fs
         if kids.len()!=2 || t[kids[1]].op!="str" {fail Fault {message:"Expected a literal module name"}}
         return g.edge(t[kids[1]].text,t[kids[0]].text=="import")?
     }
-    if op=="get" && t[kids[0]].op=="id" && t[kids[0]].text=="import" && t[kids[1]].text=="meta" {
+    if op=="importMeta" {
         return "({main:${g.cursor==0}})"
     }
     if op=="class" {
-        let out="class"
+        let out="class $s"
         if t[kids[0]].op!="empty" {out.push(" extends ${g.emit(t,kids[0],next)?}")}
         out.push("{constructor")
         out.push(g.function_tail(t,kids[1],next)?)
         for i in 2..kids.len() {
             let method=kids[i]
-            if t[method].op=="static" {out.push("static ")}
-            if t[method].op=="getter" {out.push("get ")}
-            out.push(t[method].text)
-            out.push(g.function_tail(t,t[method].kids[0],next)?)
+            let kind=t[method].op.clone()
+            if kind=="staticBlock" {
+                let body=t[t[method].kids[0]].kids[0]
+                out.push("static ${g.emit(t,body,next)?}")
+                continue
+            }
+            if t[method].text=="static" {out.push("static ")}
+            if kind=="get" || kind=="set" {out.push("$kind ")}
+            if kind=="method" {
+                let fn_id=t[method].kids[1]
+                if t[fn_id].asynchronous {out.push("async ")}
+                if t[fn_id].generator {out.push("*")}
+            }
+            let key=t[method].kids[0]
+            if t[key].op=="computed" {out.push("[${g.emit(t,t[key].kids[0],next)?}]")}
+            else {out.push(g.emit(t,key,next)?)}
+            let func=t[method].kids[1]
+            if kind=="field" {
+                let value=t[t[func].kids[0]].kids[0]
+                out.push("=${g.emit(t,value,next)?};")
+            } else {out.push(g.function_tail(t,func,next)?)}
         }
         out.push("}")
         return out
     }
-    if op=="declaration" {return "function $s${g.function_tail(t,kids[0],next)?}"}
-    if op=="fn" && s!="=>" {return "(function $s${g.function_tail(t,id,next)?})"}
+    if op=="declaration" || op=="fn" && s!="=>" {
+        let func=if op=="fn" {id} else {kids[0]}
+        let prefix=if t[func].asynchronous {"async "} else {""}
+        let star=if t[func].generator {"*"} else {""}
+        let code="${prefix}function$star $s${g.function_tail(t,func,next)?}"
+        if op=="declaration" {return code}
+        return "($code)"
+    }
     if op=="switch" {
         let value=g.emit(t,kids[0],next)?
         let out="switch($value){"
@@ -93,24 +131,57 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Fs
         let parts:Vec<str>=[]
         for k in kids {
             if t[k].op=="skip" {parts.push("");continue}
-            if t[k].op=="rest" {parts.push("...${t[k].text}");continue}
+            if t[k].op=="rest" || t[k].op=="restPattern" {parts.push(g.emit(t,k,next)?);continue}
             let binding=g.emit(t,t[k].kids[0],next)?
-            parts.push(if s=="]" {binding.clone()} else {"${t[k].text}:$binding"})
+            if s=="]" {parts.push(move binding)}
+            else if t[k].kids.len()==2 {parts.push("[${g.emit(t,t[k].kids[1],next)?}]:$binding")}
+            else {parts.push("${t[k].text}:$binding")}
         }
         let body=std.text.join(parts,",")
-        if s=="]" {return "[$body]"}
+        if s=="]" {
+            if !kids.is_empty() && t[kids[kids.len()-1]].op=="skip" {body.push(",")}
+            return "[$body]"
+        }
         return "{$body}"
     }
     if op=="object" {
         let parts:Vec<str>=[]
         let i=0u64
         while i<kids.len() {
-            let value=g.emit(t,kids[i+1],next)?
-            if t[kids[i]].op=="spread" {parts.push("...$value")}
+            let rhs=kids[i+1]
+            if t[rhs].op=="accessor" {
+                let key=g.emit(t,kids[i],next)?
+                let tail=g.function_tail(t,t[rhs].kids[0],next)?
+                parts.push("${t[rhs].text} [$key]$tail")
+                i+=2
+                continue
+            }
+            let value=g.emit(t,rhs,next)?
+            if t[kids[i]].op=="prototypeSetter" {parts.push("__proto__:$value")}
+            else if t[kids[i]].op=="spread" {parts.push("...$value")}
             else {parts.push("[${g.emit(t,kids[i],next)?}]:$value")}
             i+=2
         }
         return "({${std.text.join(parts,",")}})"
+    }
+    if op=="template" || op=="tagged" {
+        let literal="`"
+        for j in 0..kids.len() {
+            if j%2==0 {literal.push(t[kids[j]].text)}
+            else {
+                literal.push(r#"$"#)
+                literal.push("{")
+                literal.push(g.emit(t,kids[j],next)?)
+                literal.push("}")
+            }
+        }
+        literal.push("`")
+        return literal
+    }
+    if op=="call" && kids.len()>1 && t[kids[1]].op=="tagged" {
+        let callee=g.emit(t,kids[0],next)?
+        let literal=g.emit(t,kids[1],next)?
+        return "$callee$literal"
     }
     let xs:Vec<str>=[]
     for k in kids { xs.push(g.emit(t,k,next)?) }
@@ -121,8 +192,11 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Fs
         "str" => std.json.encode(s)
         "id" => g.imports.get_cloned(s) ?? s.clone()
         "rest" => "...$s"
-        "regex" => "/$s/"
+        "restPattern" => "...$a"
+        "constructExpr" => "new ($a)"
+        "regex" => "/$s/${t[kids[0]].text}"
         "quoted" => s.clone()
+        "big" => "${s}n"
         "num" => s.clone()
         "hole" => ""
         "array" => {
@@ -136,7 +210,8 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Fs
         "seq" => std.text.join(xs,";")
         "call" => "$a(${std.text.join(xs.slice(1,xs.len()),",")})"
         "comma" => "(${std.text.join(xs,",")})"
-        "template" => "(${std.text.join(xs,"+")})"
+        "newTarget" => "new.target"
+        "with" => "with($a){$b;}"
         "default" => "$a=$b"
         "constructor" => "new ${g.imports.get_cloned(s) ?? s.clone()}"
         "fn" => {
@@ -149,8 +224,10 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Fs
             let name=if t[kids[1]].op=="pattern" {b.clone()} else {s.clone()}
             if t[kids[0]].op=="empty" { "$op $name" } else { "$op $name=$a" }
         }
+        "yield" => "(yield$s $a)"
         "return" | "throw" => "$op $a"
-        "get" => "$a[$b]"
+        "private" => s.clone()
+        "get" => if t[kids[1]].op=="private" {"$a.$b"} else {"$a[$b]"}
         "optional" => "$a?.[$b]"
         "binary" | "assign" => "($a $s $b)"
         "update" => "($a$s)"
@@ -161,13 +238,16 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Fs
         "conditional" => "($a?$b:${xs[2]})"
         "while" => "while($a){$b;}"
         "for" => "for($a;$b;${xs[2]}){${xs[3]};}"
-        "in" | "of" => "for($s ${xs[2]} $op $a){$b;}"
+        "in" | "of" => {
+            let prefix=if t[id].asynchronous {"for await"} else {"for"}
+            "$prefix($s ${xs[2]} $op $a){$b;}"
+        }
         "break" | "continue" => op.clone()
         "do" => "do{$b;}while($a)"
         "try" => {
             let out="try$a"
             if t[kids[1]].op!="empty" {
-                if s.is_empty() {out.push("catch$b")} else {out.push("catch($s)$b")}
+                if t[kids[3]].op=="empty" {out.push("catch$b")} else {out.push("catch(${xs[3]})$b")}
             }
             if t[kids[2]].op!="empty" {out.push("finally${xs[2]}")}
             out

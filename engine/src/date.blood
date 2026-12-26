@@ -1,0 +1,246 @@
+namespace engine
+
+fn date_now() -> f64 needs {std.sys.Clock} {(std.sys.Clock.wall().ns/1000000).to_f64()}
+fn time_clip(n:f64) -> f64 {
+    if n.abs()>8640000000000000.0 {return std.f64.NAN}
+    if n.trunc()==0.0 {return 0.0}
+    n.trunc()
+}
+
+fn zone_ms(n:f64) -> f64 needs {std.sys.Clock} {
+    if !n.is_finite() || n.abs()>9223372036854.0 {return 0.0}
+    let seconds=std.sys.Clock.zone_offset(std.time.Timestamp {ns:n.to_i64()*1000000}) ?? 0i64
+    seconds.to_f64()*1000.0
+}
+
+// Cache only exact instants, so historical changes and DST boundaries
+// never depend on an assumed transition interval.
+priv fn Vm.local_offset(mut vm:Vm,ms:f64) -> f64 needs {std.sys.Clock} {
+    if !ms.is_finite() || ms.abs()>9223372036854.0 {return 0.0}
+    let key=(ms+10000000000000.0).to_u64()
+    if vm.zone_offsets.get_cloned(key) is .Some(offset) {return offset}
+    let offset=zone_ms(ms)
+    if vm.zone_offsets.len()>=1024 {vm.zone_offsets=Map.new()}
+    vm.zone_offsets.insert(key,offset)
+    offset
+}
+
+// Array order follows the Date constructor. The month is zero based.
+fn date_components(ms:f64) -> Vec<f64> {
+    let day=(ms/86400000.0).floor()
+    let date=std.time.civil_from_days(day.to_i64())
+    let rest=(ms-day*86400000.0).to_u64()
+    [date.year.to_f64(),date.month.to_f64()-1.0,date.day.to_f64(),
+        (rest/3600000).to_f64(),(rest/60000%60).to_f64(),(rest/1000%60).to_f64(),(rest%1000).to_f64()]
+}
+
+fn make_date(parts:Vec<f64>,utc:bool) -> f64 needs {std.sys.Clock} {
+    for v in parts {if !v.is_finite() {return std.f64.NAN}}
+    let extra=(parts[1]/12.0).floor()
+    let year=parts[0]+extra
+    let month=parts[1]-extra*12.0+1.0
+    if year.abs()>1000000.0 || !(month>=1.0 && month<=12.0) {return std.f64.NAN}
+    let first=std.time.date(year.to_i32(),std.time.Month(month.to_u8()),1) ?? {return std.f64.NAN}
+    let days=std.time.days_from_civil(first).to_f64()+parts[2]-1.0
+    let clock=((parts[3]*3600000.0+parts[4]*60000.0)+parts[5]*1000.0)+parts[6]
+    let time=days*86400000.0+clock
+    if utc {return time_clip(time)}
+    let approx=time-zone_ms(time)
+    time_clip(time-zone_ms(approx))
+}
+
+fn padded(n:f64,width:u64) -> str {
+    let text="${n.abs().to_u64()}"
+    if text.len()>=width {return text}
+    "${std.text.repeat("0",width-text.len())}$text"
+}
+
+fn iso_date(ms:f64) -> str {
+    let p=date_components(ms)
+    let year=if p[0]<0.0 {"-${padded(p[0],6)}"} else if p[0]>9999.0 {"+${padded(p[0],6)}"} else {padded(p[0],4)}
+    "$year-${padded(p[1]+1.0,2)}-${padded(p[2],2)}T${padded(p[3],2)}:${padded(p[4],2)}:${padded(p[5],2)}.${padded(p[6],3)}Z"
+}
+
+fn parse_date(text:str) -> f64 needs {std.sys.Clock} {
+    let s=text.trim().clone()
+    if s.contains(" GMT") {return parse_display_date(s)}
+    parse_iso_ms(s) ?? std.f64.NAN
+}
+
+fn Vm.date_constructor(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    if name=="Date.now" {return .Num(date_now())}
+    if name=="Date.parse" {return .Num(parse_date(vm.text(vm.string_arg(tree,arg_at(args,0),false)?)?))}
+    if name=="Date" {return .Text(display_date(date_now(),"toString"))}
+    let utc=name=="Date.UTC"
+    let ms=if args.is_empty() {
+        if utc {std.f64.NAN} else {date_now()}
+    } else if args.len()==1 && !utc {
+        let first=arg_at(args,0)
+        if first is .Ref(i) && vm.heap[i].kind=="date" {number(vm.heap[i].items[0])}
+        else {
+            let v=vm.primitive(tree,first,"default")?
+            if v is .Text(_) | .Units(_) {parse_date(vm.text(v)?)} else {time_clip(vm.numeric_arg(tree,v)?)}
+        }
+    } else {
+        let p:Vec<f64>=[0.0,0.0,1.0,0.0,0.0,0.0,0.0]
+        for j in 0..std.num.min(args.len(),7u64) {p[j]=vm.numeric_arg(tree,args[j])?.trunc()}
+        if p[0]>=0.0 && p[0]<=99.0 {p[0]+=1900.0}
+        make_date(p,utc)
+    }
+    if utc {return .Num(ms)}
+    let proto=vm.core.get_cloned("Date.prototype") ?? Value.Null
+    vm.alloc(Object {kind:"date",items:[.Num(ms)],prototype:move proto})
+}
+
+fn Vm.date_method(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    if key=="toPrimitive" {
+        if !vm.is_object(obj) {fail Fault {kind:"TypeError",message:"Expected object"}}
+        let hint=arg_at(args,0)
+        if hint!=Value.Text("string") && hint!=Value.Text("default") && hint!=Value.Text("number") {fail Fault {kind:"TypeError",message:"Invalid primitive hint"}}
+        return vm.ordinary_primitive(tree,obj,hint!=Value.Text("number"))?
+    }
+    if key=="toJSON" {
+        let receiver=vm.boxed(obj)?
+        let primitive=vm.primitive(tree,receiver,"number")?
+        if primitive is .Num(n) && !n.is_finite() {return .Null}
+        let method=vm.read_property(tree,receiver,"toISOString")?
+        return vm.invoke_with(tree,method,[],receiver)?
+    }
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected Date"}}
+    if vm.heap[i].kind!="date" {fail Fault {kind:"TypeError",message:"Expected Date"}}
+    let ms=number(vm.heap[i].items[0])
+    if key.starts_with("toLocale") {return vm.locale_date(tree,ms,key,args)?}
+    if key=="toTemporalInstant" {return vm.instant_call(tree,"Instant.fromEpochMilliseconds",.Undefined,[.Num(ms)])?}
+    if key=="valueOf" || key=="getTime" {return .Num(ms)}
+    if key=="setTime" {
+        let n=time_clip(vm.numeric_arg(tree,arg_at(args,0))?)
+        vm.heap[i].items[0]=.Num(n)
+        return .Num(n)
+    }
+    if key=="toString" || key=="toUTCString" || key=="toDateString" || key=="toTimeString" {return .Text(display_date(ms,key))}
+    if key=="toISOString" {
+        if ms.is_nan() {fail Fault {kind:"RangeError",message:"Invalid time value"}}
+        return .Text(iso_date(ms))
+    }
+    let utc=key.contains("UTC")
+    let offset=if utc {0.0} else {vm.local_offset(ms)}
+    let local=ms+offset
+    let field=key[3..key.len()].clone().replace("UTC","")
+    let index=match field {
+        "FullYear" | "Year"=>0u64,"Month"=>1,"Date"=>2,"Hours"=>3,"Minutes"=>4,"Seconds"=>5,_=>6
+    }
+    if key.starts_with("get") {
+        if ms.is_nan() {return .Num(ms)}
+        if field=="TimezoneOffset" {return .Num((0.0-offset)/60000.0)}
+        if field=="Day" {return .Num((((local/86400000.0).floor().to_i64()+100000002)%7).to_f64())}
+        let parts=date_components(local)
+        if field=="Year" {return .Num(parts[0]-1900.0)}
+        return .Num(parts[index])
+    }
+    let parts=date_components(if ms.is_nan() {0.0} else {local})
+    let count=if field=="Year" {1u64} else if index<3 {3-index} else {7-index}
+    for j in 0..std.num.min(count,std.num.max(args.len(),1u64)) {
+        parts[index+j]=vm.numeric_arg(tree,arg_at(args,j))?.trunc()
+    }
+    if ms.is_nan() && index!=0 {return .Num(ms)}
+    if field=="Year" && parts[0]>=0.0 && parts[0]<=99.0 {parts[0]+=1900.0}
+    let result=make_date(parts,utc)
+    vm.heap[i].items[0]=.Num(result)
+    .Num(result)
+}
+
+priv fn date_month_names() -> Vec<str> {["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]}
+
+fn display_date(ms:f64,key:str) -> str needs {std.sys.Clock} {
+    if !ms.is_finite() {return "Invalid Date"}
+    let utc=key=="toUTCString"
+    let offset=if utc {0.0} else {zone_ms(ms)}
+    let t=ms+offset
+    let p=date_components(t)
+    let names=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"]
+    let day=names[(((t/86400000.0).floor().to_i64()+4)%7+7).to_u64()%7].clone()
+    let month=date_month_names()[p[1].to_u64()].clone()
+    let year=if p[0]<0.0 {"-${padded(p[0],4)}"} else {padded(p[0],4)}
+    let date=padded(p[2],2)
+    let time="${padded(p[3],2)}:${padded(p[4],2)}:${padded(p[5],2)} GMT"
+    if utc {return "$day, $date $month $year $time"}
+    let local="$day $month $date $year"
+    if key=="toDateString" {return local}
+    let sign=if offset<0.0 {"-"} else {"+"}
+    let minutes=(offset.abs()/60000.0).to_u64()
+    time.push("$sign${padded((minutes/60).to_f64(),2)}${padded((minutes%60).to_f64(),2)}")
+    if key=="toTimeString" {return time}
+    "$local $time"
+}
+
+priv fn parse_display_date(s:str) -> f64 needs {std.sys.Clock} {
+    let parts=s.split(" ")
+    if parts.len()<6 || !parts[5].starts_with("GMT") {return std.f64.NAN}
+    let utc=parts[0].ends_with(",")
+    let label=parts[if utc {2u64} else {1u64}].clone()
+    let names=date_month_names()
+    let m=0u64
+    while m<12 && names[m]!=label {m+=1}
+    if m==12 {return std.f64.NAN}
+    let date=parts[if utc {1u64} else {2u64}].clone()
+    let year=std.num.parse_f64(parts[3]) ?? {return std.f64.NAN}
+    if !year.is_finite() || year.abs()>300000.0 {return std.f64.NAN}
+    let y=if year<0.0 {"-${padded(year,6)}"} else if year>9999.0 {"+${padded(year,6)}"} else {padded(year,4)}
+    let offset=if parts[5]=="GMT" {"Z"} else {parts[5][3..parts[5].len()].clone()}
+    parse_iso_ms("$y-${padded((m+1).to_f64(),2)}-${date}T${parts[4]}$offset") ?? std.f64.NAN
+}
+
+priv fn IsoReader.date_pair(mut r:IsoReader,loose:bool) -> u64 fails {Fault} {
+    if loose && r.pos<r.text.len() && (r.pos+1==r.text.len() || !digit(r.text.byte(r.pos+1))) {return r.digits(1)?}
+    r.digits(2)?
+}
+
+priv fn parse_iso_ms(s:str) -> f64 needs {std.sys.Clock} fails {Fault} {
+    let r=IsoReader {text:s.clone()}
+    let loose=s.contains(" ")
+    let minus=r.take(45)
+    let extended=minus || r.take(43)
+    let y=r.digits(if extended {6u64} else {4u64})?.to_f64()
+    if minus && y==0.0 {return std.f64.NAN}
+    if minus {y= -y}
+    let m=1u64
+    let d=1u64
+    if r.take(45) {
+        m=r.date_pair(loose)?
+        if r.take(45) {d=r.date_pair(loose)?}
+    }
+    if m<1 || m>12 || d<1 || d>31 {return std.f64.NAN}
+    let time=r.take(84) || r.take(116) || r.take(32)
+    let p:Vec<f64>=[y,m.to_f64()-1.0,d.to_f64(),0.0,0.0,0.0,0.0]
+    if time {
+        p[3]=r.date_pair(loose)?.to_f64()
+        if !r.take(58) {return std.f64.NAN}
+        p[4]=r.date_pair(loose)?.to_f64()
+        if r.take(58) {
+            p[5]=r.date_pair(loose)?.to_f64()
+            if r.take(46) {
+                if !digit(r.current()) {return std.f64.NAN}
+                let factor=100.0
+                while digit(r.current()) {
+                    p[6]+=r.digits(1)?.to_f64()*factor
+                    factor=(factor/10.0).floor()
+                }
+            }
+        }
+        if p[3]>24.0 || p[4]>=60.0 || p[5]>=60.0 || p[3]==24.0 && p[4]+p[5]+p[6]>0.0 {return std.f64.NAN}
+    }
+    let utc=!time
+    if r.take(90) || r.take(122) {utc=true}
+    else if time && (r.current()==43 || r.current()==45) {
+        let sign=if r.current()==43 {1.0} else {-1.0}
+        r.pos+=1
+        let hh=r.digits(2)?
+        let colon=r.take(58)
+        let mm=if loose && !colon && r.pos==s.len() {0u64} else {r.digits(2)?}
+        if hh>=24 || mm>=60 {return std.f64.NAN}
+        p[4]-=sign*(hh*60+mm).to_f64()
+        utc=true
+    }
+    if r.pos!=s.len() {return std.f64.NAN}
+    make_date(p,utc)
+}

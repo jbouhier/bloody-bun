@@ -1,0 +1,185 @@
+namespace engine
+
+// Apply the same physical allocation limit to creation, growth and transfer.
+// A resizable buffer's declared maximum can exceed its current allocation.
+priv fn buffer_allocation_limit() -> u64 { 256*1024*1024 }
+
+// The byte store is authoritative. Each typed view also keeps decoded elements
+// for the ordinary array iteration paths. A write refreshes overlapping elements.
+struct ByteStore {
+    owner:u64
+    bytes:Vec<u8>
+    views:Vec<u64>=[]
+    maximum:u64=0
+    resizable:bool=false
+    detached:bool=false
+    immutable:bool=false
+}
+
+fn Vm.make_buffer(mut vm:Vm,move data:Vec<u8>,maximum:u64,resizable:bool) -> Value {
+    let owner=vm.heap.len()
+    let proto=vm.core.get_cloned("ArrayBuffer.prototype") ?? Value.Null
+    vm.stores.push(ByteStore {owner:owner,bytes:move data,maximum:maximum,resizable:resizable})
+    vm.alloc(Object {kind:"buffer",typed:"ArrayBuffer",store:vm.stores.len(),prototype:move proto})
+}
+
+fn Vm.buffer_index(mut vm:Vm,tree:Vec<Node>,value:Value) -> u64 needs {Runtime} fails {Fault} {
+    let n=vm.numeric_arg(tree,value)?.trunc()
+    if n<0.0 || n>9007199254740991.0 {fail Fault {kind:"RangeError",message:"Invalid byte index"}}
+    if n.is_nan() {0u64} else {n.to_u64()}
+}
+
+fn Vm.view_valid(vm:Vm,i:u64) -> bool {
+    if vm.heap[i].store==0 {return false}
+    let store=vm.heap[i].store-1
+    let size=vm.stores[store].bytes.len()
+    let offset=vm.heap[i].byte_start
+    let length=vm.heap[i].view_bytes
+    !vm.stores[store].detached && offset<=size && (length==std.u64.MAX || length<=size-offset)
+}
+
+fn Vm.view_length(vm:Vm,i:u64) -> u64 {
+    if !vm.view_valid(i) {return 0}
+    let size=vm.heap[i].view_bytes
+    if size!=std.u64.MAX {return size}
+    let bytes=vm.stores[vm.heap[i].store-1].bytes.len()-vm.heap[i].byte_start
+    let width=std.num.max(1u64,vm.heap[i].code)
+    bytes-bytes%width
+}
+
+fn Vm.resize_store(mut vm:Vm,id:u64,size:u64) fails {Fault} {
+    if size>buffer_allocation_limit() {fail Fault {kind:"RangeError",message:"Buffer too large"}}
+    while vm.stores[id].bytes.len()>size {let _=vm.stores[id].bytes.pop() ?? 0u8}
+    while vm.stores[id].bytes.len()<size {vm.stores[id].bytes.push(0)}
+    for i in vm.stores[id].views {
+        let width=vm.heap[i].code
+        let count=vm.view_length(i)/width
+        while vm.heap[i].items.len()>count {let _=vm.heap[i].items.pop() ?? Value.Undefined}
+        while vm.heap[i].items.len()<count {
+            let pos=vm.heap[i].byte_start+vm.heap[i].items.len()*width
+            let value=vm.read_bytes(id,pos,vm.heap[i].typed,true)?
+            vm.heap[i].items.push(move value)
+        }
+    }
+}
+
+fn Vm.detach_buffer(mut vm:Vm,obj:Value) -> Value fails {Fault} {
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected ArrayBuffer"}}
+    if vm.heap[i].kind!="buffer" || vm.heap[i].typed!="ArrayBuffer" {fail Fault {kind:"TypeError",message:"Expected ArrayBuffer"}}
+    let id=vm.heap[i].store-1
+    if vm.stores[id].immutable {fail Fault {kind:"TypeError",message:"Immutable buffer"}}
+    vm.stores[id].detached=true
+    vm.stores[id].bytes=[]
+    for view in vm.stores[id].views {vm.heap[view].items=[]}
+    .Null
+}
+
+fn Vm.buffer_constructor(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    vm.construct_buffer(tree,name,args,.Undefined)?
+}
+
+fn Vm.construct_buffer(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>,ctor:Value) -> Value needs {Runtime} fails {Fault} {
+    let first=arg_at(args,0)
+    if name=="new ArrayBuffer" || name=="new SharedArrayBuffer" {
+        let len=vm.buffer_index(tree,first)?
+        let options=arg_at(args,1)
+        let option=if vm.is_object(options) {vm.read_property(tree,options,"maxByteLength")?} else {Value.Undefined}
+        let resizable=!(option is .Undefined)
+        let max=if resizable {vm.buffer_index(tree,option)?} else {len}
+        if max<len {fail Fault {kind:"RangeError",message:"Invalid buffer length"}}
+        let proto=if ctor is .Undefined {Value.Undefined} else {
+            let p=vm.read_property(tree,ctor,"prototype")?
+            if vm.is_object(p) {p.clone()} else {vm.realm_prototype(ctor,name[4..name.len()])?}
+        }
+        if max>4294967296 || len>buffer_allocation_limit() {fail Fault {kind:"RangeError",message:"Invalid buffer length"}}
+        let data:Vec<u8>=[]
+        for _ in 0..len {data.push(0)}
+        let result=vm.make_buffer(move data,max,resizable)
+        if name=="new SharedArrayBuffer" && result is .Ref(index) {
+            vm.heap[index].typed="SharedArrayBuffer"
+            vm.heap[index].prototype=vm.core.get_cloned("SharedArrayBuffer.prototype") ?? Value.Null
+        }
+        if result is .Ref(k) {if vm.is_object(proto) {vm.heap[k].prototype=move proto}}
+        return result
+    }
+    let .Ref(i)=first else {fail Fault {kind:"TypeError",message:"Expected ArrayBuffer"}}
+    if vm.heap[i].kind!="buffer" {fail Fault {kind:"TypeError",message:"Expected ArrayBuffer"}}
+    let id=vm.heap[i].store-1
+    let start=vm.buffer_index(tree,arg_at(args,1))?
+    if vm.stores[id].detached {fail Fault {kind:"TypeError",message:"Detached buffer"}}
+    let size=vm.stores[id].bytes.len()
+    if start>size {fail Fault {kind:"RangeError",message:"Invalid offset"}}
+    let length=if arg_at(args,2) is .Undefined {
+        if vm.stores[id].resizable {std.u64.MAX} else {size-start}
+    } else {vm.buffer_index(tree,args[2])?}
+    if vm.stores[id].detached {fail Fault {kind:"TypeError",message:"Detached buffer"}}
+    if length!=std.u64.MAX && (start+length>size || start+length>vm.stores[id].bytes.len()) || start>vm.stores[id].bytes.len() {fail Fault {kind:"RangeError",message:"Invalid view length"}}
+    let proto=vm.core.get_cloned("DataView.prototype") ?? Value.Null
+    vm.alloc(Object {kind:"view",typed:"DataView",store:id+1,byte_start:start,view_bytes:length,prototype:move proto})
+}
+
+fn Vm.buffer_method(mut vm:Vm,tree:Vec<Node>,obj:Value,kind:str,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected ArrayBuffer"}}
+    if vm.heap[i].kind!="buffer" || vm.heap[i].typed!=kind {fail Fault {kind:"TypeError",message:"Wrong buffer type"}}
+    let id=vm.heap[i].store-1
+    let len=vm.stores[id].bytes.len()
+    let max=vm.stores[id].maximum
+    let detached=vm.stores[id].detached
+    let resizable=vm.stores[id].resizable
+    if key=="get byteLength" {return .Num(len.to_f64())}
+    if key=="get maxByteLength" {return .Num(if detached {0.0} else {max.to_f64()})}
+    if key=="get immutable" {return .Bool(vm.stores[id].immutable)}
+    if key=="get detached" {return .Bool(detached)}
+    if key=="get resizable" || key=="get growable" {return .Bool(resizable)}
+    if (key=="resize" || key=="grow") && !resizable {fail Fault {kind:"TypeError",message:"Fixed buffer"}}
+    if key=="slice" || key=="sliceToImmutable" {
+        if detached {fail Fault {kind:"TypeError",message:"Detached buffer"}}
+        let start=vm.edit_index(tree,arg_at(args,0),len,0)?
+        let end=vm.edit_index(tree,arg_at(args,1),len,len)?
+        let size=std.num.max(start,end)-start
+        if key=="sliceToImmutable" {
+            if vm.stores[id].detached {fail Fault {kind:"TypeError",message:"Detached buffer"}}
+            if vm.stores[id].bytes.len()<end {fail Fault {kind:"RangeError",message:"Source shrank during slice"}}
+            let data=vm.stores[id].bytes.slice(std.num.min(start,end),end)
+            let result=vm.make_buffer(move data,size,false)
+            let next=vm.stores.len()-1
+            vm.stores[next].immutable=true
+            return result
+        }
+        let ctor=vm.species_constructor(tree,obj,.Native(kind.clone()))?
+        let params=vm.alloc(Object {kind:"array",items:[.Num(size.to_f64())]})
+        let result=vm.reflect_call(tree,"Reflect.construct",[ctor.clone(),params.clone()])?
+        let .Ref(dest)=result else {fail Fault {kind:"TypeError",message:"Expected buffer"}}
+        if dest==i || vm.heap[dest].typed!=kind || !vm.view_valid(dest) || vm.view_length(dest)<size || vm.stores[id].detached {
+            fail Fault {kind:"TypeError",message:"Invalid slice result"}
+        }
+        let target=vm.heap[dest].store-1
+        if vm.stores[target].immutable {fail Fault {kind:"TypeError",message:"Immutable slice target"}}
+        for j in 0..size {
+            if start+j>=vm.stores[id].bytes.len() {break}
+            let byte=vm.stores[id].bytes[start+j]
+            if vm.stores[target].views.is_empty() {vm.stores[target].bytes[j]=byte}
+            else {vm.write_bytes(target,j,"Uint8Array",.Num(byte.to_f64()),true)?}
+        }
+        return result
+    }
+    let first=arg_at(args,0)
+    let size=if key!="resize" && key!="grow" && first is .Undefined {len} else {vm.buffer_index(tree,first)?}
+    if vm.stores[id].detached {fail Fault {kind:"TypeError",message:"Detached buffer"}}
+    if key=="resize" || key=="grow" {
+        if size>max || key=="grow" && size<vm.stores[id].bytes.len() {fail Fault {kind:"RangeError",message:"Exceeds maximum buffer length"}}
+        vm.resize_store(id,size)?
+        return .Undefined
+    }
+    let growable=key=="transfer" && resizable
+    if size>buffer_allocation_limit() || growable && size>max {fail Fault {kind:"RangeError",message:"Invalid transfer length"}}
+    let data:Vec<u8>=[]
+    for j in 0..size {data.push(vm.stores[id].bytes.get_cloned(j) ?? 0u8)}
+    let _=vm.detach_buffer(obj)?
+    let result=vm.make_buffer(move data,if growable {max} else {size},growable)
+    if key=="transferToImmutable" {
+        let next=vm.stores.len()-1
+        vm.stores[next].immutable=true
+    }
+    result
+}

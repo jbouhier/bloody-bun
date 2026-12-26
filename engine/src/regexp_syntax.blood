@@ -1,0 +1,472 @@
+namespace engine
+
+priv fn pattern_error() -> Fault {Fault {kind:"SyntaxError",message:"Invalid regular expression syntax"}}
+
+@derive(Copy)
+struct PatternBranch {id:u64,alternative:u64=0,assertion:bool=false}
+struct CaptureSite {name:str,branches:Vec<PatternBranch>}
+
+priv fn separate_alternatives(a:Vec<PatternBranch>,b:Vec<PatternBranch>) -> bool {
+    for j in 0..std.num.min(a.len(),b.len()) {
+        if a[j].id!=b[j].id {break}
+        if a[j].alternative!=b[j].alternative {return true}
+    }
+    false
+}
+
+priv fn capture_identifier(s:str,start:u64) -> Token fails {Fault} {
+    let token=scan_identifier_mode(s,start,true) ?? {fail pattern_error()}
+    if token.end>=s.len() || s.byte(token.end)!=62 {fail pattern_error()}
+    token
+}
+
+priv fn braced_repeat(s:str,start:u64) -> u64 fails {Fault} {
+    let i=start
+    while i<s.len() && digit(s.byte(i)) {i+=1}
+    if i==start {return 0}
+    if i<s.len() && s.byte(i)==44 {
+        let lower=std.num.parse_f64(s[start..i]) ?? 0.0
+        i+=1
+        let begin=i
+        while i<s.len() && digit(s.byte(i)) {i+=1}
+        if begin<i && i<s.len() && s.byte(i)==125 && (std.num.parse_f64(s[begin..i]) ?? 0.0)<lower {fail pattern_error()}
+    }
+    if i<s.len() && s.byte(i)==125 {i+1} else {0u64}
+}
+
+fn validate_pattern(s:str,flags:str) fails {Fault} {
+    let sets=flags.contains("v")
+    let unicode=sets || flags.contains("u")
+    let paths:Vec<PatternBranch>=[PatternBranch {id:0}]
+    let captures:Vec<CaptureSite>=[]
+    let references:Vec<u64>=[]
+    let largest=0u64
+    let count=0u64
+    let depth=0u64
+    let repeat=false
+    let i=0u64
+    while i<s.len() {
+        let c=s.byte(i)
+        i+=1
+        if c==92 {
+            if i==s.len() {fail pattern_error()}
+            let e=s.byte(i)
+            i+=1
+            if unicode && depth==0 && (e==65 || e==90 || e==122) {repeat=false;continue}
+            if unicode {
+                if e>=128 {fail pattern_error()}
+                if digit(e) {
+                    if e!=48 && depth==0 {
+                        let end=i
+                        while end<s.len() && digit(s.byte(end)) {end+=1}
+                        largest=std.num.max(largest,std.num.parse_u64(s[i-1..end]) ?? std.u64.MAX)
+                    }
+                    if e==48 && i<s.len() && digit(s.byte(i)) || depth>0 && e!=48 {fail pattern_error()}
+                } else if !r#"^$\.*+?()[]{}|/bcdDfnprPsStuvwWx"#.contains(s[i-1..i]) &&
+                    !(depth==0 && (e==66 || e==107)) && !(depth>0 && (e==45 ||
+                    sets && "!#%&,:;<=>@q`~".contains(s[i-1..i]))) {fail pattern_error()}
+            }
+            if e==107 && depth==0 {references.push(i)}
+            if unicode && e==117 {
+                if i<s.len() && s.byte(i)==123 {
+                    i+=1
+                    let start=i
+                    while i<s.len() && hex_digit(s.byte(i)) {i+=1}
+                    if start==i || i>=s.len() || s.byte(i)!=125 || (std.num.parse_u64_radix(s[start..i],16) ?? 1114112)>1114111 {fail pattern_error()}
+                    i+=1
+                } else {
+                    for _ in 0..4 {
+                        if i>=s.len() || !hex_digit(s.byte(i)) {fail pattern_error()}
+                        i+=1
+                    }
+                }
+            } else if unicode && e==120 {
+                for _ in 0..2 {
+                    if i>=s.len() || !hex_digit(s.byte(i)) {fail pattern_error()}
+                    i+=1
+                }
+            } else if unicode && e==99 {
+                if i==s.len() || !(s.byte(i)>=65 && s.byte(i)<=90 || s.byte(i)>=97 && s.byte(i)<=122) {fail pattern_error()}
+                i+=1
+            } else if unicode && (e==112 || e==80) {
+                if i>=s.len() || s.byte(i)!=123 {fail pattern_error()}
+                i+=1
+                let start=i
+                while i<s.len() && s.byte(i)!=125 {i+=1}
+                if i==start || i==s.len() {fail pattern_error()}
+                i+=1
+            } else if unicode && e<128 && e!=36 && letter(e) && !"bBdDsSwWfnrtvpPk".contains(s[i-1..i]) && !(sets && depth!=0 && e==113) {
+                fail pattern_error()
+            }
+            repeat=depth==0 && e!=98 && e!=66
+            continue
+        }
+        if c==91 && (depth==0 || sets) {depth+=1;continue}
+        if depth!=0 {
+            if c==93 {depth-=1;repeat=true}
+            continue
+        }
+        if c==40 {
+            let branch=PatternBranch {id:i}
+            if i+1<s.len() && s.byte(i)==63 {
+                let next=s.byte(i+1)
+                if next==60 {
+                    i+=2
+                    if i<s.len() && (s.byte(i)==61 || s.byte(i)==33) {branch.assertion=true;i+=1}
+                    else {
+                        let token=capture_identifier(s,i)?
+                        for site in captures {
+                            if site.name==token.word && !separate_alternatives(site.branches,paths) {fail pattern_error()}
+                        }
+                        count+=1
+                        captures.push(CaptureSite {name:token.word.clone(),branches:paths.clone()})
+                        i=token.end+1
+                    }
+                } else if next==61 || next==33 {branch.assertion=unicode;i+=2}
+                else {i=group_modifiers(s,i+1)?}
+            }
+            if branch.id>=s.len() || s.byte(branch.id)!=63 {count+=1}
+            paths.push(branch)
+            repeat=false
+        } else if c==41 {
+            if paths.len()==1 {fail pattern_error()}
+            let branch=paths.pop() ?? {fail pattern_error()}
+            repeat=!branch.assertion
+        } else if c==124 {
+            let index=paths.len()-1
+            paths[index].alternative+=1
+            repeat=false
+        } else if c==42 || c==43 || c==63 || c==123 && braced_repeat(s,i)?!=0 {
+            if !repeat {fail pattern_error()}
+            if c==123 {i=braced_repeat(s,i)?}
+            if i<s.len() && s.byte(i)==63 {i+=1}
+            repeat=false
+        } else if unicode && (c==123 || c==125 || c==93) {fail pattern_error()}
+        else {repeat=c!=94 && c!=36}
+    }
+    if largest>count {fail pattern_error()}
+    if unicode || !captures.is_empty() {
+        for start in references {
+            if start==s.len() || s.byte(start)!=60 {fail pattern_error()}
+            let token=capture_identifier(s,start+1)?
+            let found=for site in captures {if site.name==token.word {break true}} else {false}
+            if !found {fail pattern_error()}
+        }
+    }
+}
+
+fn property_name(name:str) -> str {
+    let parts=name.split("=")
+    if parts.len()!=2 {return name.clone()}
+    match parts[0] {
+        "General_Category" | "gc"=>parts[1].clone()
+        "Script"=>"sc=${parts[1]}"
+        "Script_Extensions"=>"scx=${parts[1]}"
+        _=>name.clone()
+    }
+}
+
+// Expand property escapes to scalar ranges before compiling with the matcher.
+// Preserve escaped backslashes, the source property and the original flags.
+fn matcher_property(name:str,sentinel:u64) -> str {
+    if name=="Cs" || name=="Surrogate" {
+        if sentinel==0 {return "[a&&b]"}
+        return scalar_escape(sentinel)
+    }
+    let ranges=property_ranges(name)
+    if sentinel!=0 && (name=="Co" || name=="Private_Use") {
+        let excluded=scalar_escape(sentinel)
+        return "[[$ranges]--[$excluded]]"
+    }
+    ranges
+}
+
+fn expand_properties(source:str,flags:str,sentinel:u64) -> str {
+    if !(flags.contains("u") || flags.contains("v")) || !source.contains("\\p{") && !source.contains("\\P{") {return source.clone()}
+    let i=0u64
+    let depth=0u64
+    let start=0u64
+    let text=""
+    while i<source.len() {
+        let c=source.byte(i)
+        i+=1
+        if c==91 && (depth==0 || flags.contains("v")) {depth+=1}
+        if c==93 && depth!=0 {depth-=1}
+        if c!=92 || i==source.len() {continue}
+        let e=source.byte(i)
+        i+=1
+        if e!=112 && e!=80 || i==source.len() || source.byte(i)!=123 {continue}
+        let from=i-2
+        i+=1
+        let begin=i
+        while i<source.len() && source.byte(i)!=125 {i+=1}
+        if i==source.len() {break}
+        let name=property_name(source[begin..i].clone())
+        i+=1
+        let ranges=matcher_property(name,sentinel)
+        if ranges.is_empty() {continue}
+        text.push(source[start..from])
+        if e==80 && !ranges.starts_with("[") && (flags.contains("i") || source.contains("(?")) {
+            ranges=invert_ranges(ranges) ?? ranges.clone()
+            e=112
+        }
+        if depth==0 || e==80 {text.push(if e==80 {"[^"} else {"["})}
+        text.push(ranges)
+        if depth==0 || e==80 {text.push("]")}
+        start=i
+    }
+    text.push(source[start..source.len()])
+    text
+}
+
+// Translate assertions and character classes where the underlying matcher
+// uses different line boundaries or treats an empty class as a literal ']'.
+fn regexp_atoms(s:str,flags:str) -> str fails {Fault} {
+    let unicode=flags.contains("u") || flags.contains("v")
+    let multiline=flags.contains("m")
+    let dotall=flags.contains("s")
+    let fold=flags.contains("i")
+    let folds:Vec<bool>=[]
+    let lines:Vec<bool>=[]
+    let dots:Vec<bool>=[]
+    let groups=0u64
+    let refs:Vec<u64>=[]
+    let out=""
+    let bracket=false
+    let i=0u64
+    while i<s.len() {
+        let start=i
+        let c=s.byte(i)
+        i+=std.text.scalar_len(c)
+        if c==92 && i<s.len() {
+            let esc=s.byte(i)
+            i+=std.text.scalar_len(esc)
+            if unicode && esc==99 && i<s.len() && letter(s.byte(i)) {
+                out.push(scalar_escape(s.byte(i).to_u64()%32))
+                i+=1
+                continue
+            }
+            if unicode && esc==48 {out.push(scalar_escape(0));continue}
+            if !unicode && fold && (esc==117 || esc==120) && i<s.len() && s.byte(i)!=123 {
+                let end=i+if esc==117 {4u64} else {2u64}
+                if end<=s.len() && legacy_class(mut out,s,start,end,std.num.parse_u64_radix(s[i..end],16) ?? 0u64,bracket) {
+                    i=end
+                    continue
+                }
+            }
+            if unicode && (esc==100 || esc==68 || esc==119 || esc==87) {
+                let negative=esc==68 || esc==87
+                if negative || !bracket {out.push(if negative {"[^"} else {"["})}
+                out.push(if esc==100 || esc==68 {"0-9"} else if fold {"a-zA-Z0-9_ſK"} else {"a-zA-Z0-9_"})
+                if negative || !bracket {out.push("]")}
+                continue
+            }
+            if unicode && !bracket && (esc==98 || esc==66) {
+                let word=if fold {"[a-zA-Z0-9_ſK]"} else {"[a-zA-Z0-9_]"}
+                if esc==98 {out.push("(?:(?<!$word)(?=$word)|(?<=$word)(?!$word))")}
+                else {out.push("(?:(?<!$word)(?!$word)|(?<=$word)(?=$word))")}
+                continue
+            }
+            if bracket && esc==98 {out.push(r#"\x{08}"#);continue}
+            if !bracket && unicode && esc==90 {out.push(r#"(?=(?:\r\n|[\r\n\x{2028}\x{2029}])?\z)"#);continue}
+            if !bracket && esc>=49 && esc<=57 {
+                while i<s.len() && digit(s.byte(i)) {i+=1}
+                let index=std.num.parse_u64(s[start+1..i]) ?? std.u64.MAX
+                if index>groups && !s.contains("(?<=") && !s.contains("(?<!") {
+                    refs.push(index)
+                    out.push("(?:)")
+                    continue
+                }
+            }
+            out.push(s[start..i])
+            continue
+        }
+        if !unicode && fold && c>=128 && legacy_class(mut out,s,start,i,std.text.scalar_at(s,start).to_u64(),bracket) {continue}
+        if bracket {
+            if c==93 {bracket=false}
+            out.push(s[start..i])
+            continue
+        }
+        if c==91 {
+            if i<s.len() && s.byte(i)==93 {i+=1;out.push("(?!)");continue}
+            if i+1<s.len() && s.byte(i)==94 && s.byte(i+1)==93 {i+=2;out.push("(?s:.)");continue}
+            bracket=true
+        }
+        if c==40 && (i>=s.len() || s.byte(i)!=63 || i+2<s.len() && s.byte(i+1)==60 && s.byte(i+2)!=61 && s.byte(i+2)!=33) {groups+=1}
+        if c==45 && i<s.len() && s.byte(i)==58 {
+            let j=start
+            while j>0 && (s.byte(j-1)==105 || s.byte(j-1)==109 || s.byte(j-1)==115) {j-=1}
+            if j<start && j>=2 && s.byte(j-1)==63 && s.byte(j-2)==40 {continue}
+        }
+        if c==40 {
+            folds.push(fold)
+            lines.push(multiline)
+            dots.push(dotall)
+            if i<s.len() && s.byte(i)==63 {
+                let j=i+1
+                let enable=true
+                while j<s.len() {
+                    let flag=s.byte(j)
+                    if flag==45 {enable=false}
+                    else if flag==109 {multiline=enable}
+                    else if flag==115 {dotall=enable}
+                    else if flag==105 {fold=enable}
+                    else {break}
+                    j+=1
+                }
+            }
+        } else if c==41 {
+            fold=folds.pop() ?? fold
+            multiline=lines.pop() ?? multiline
+            dotall=dots.pop() ?? dotall
+        }
+        if c==46 && !dotall {
+            out.push(r#"[^\r\n\x{2028}\x{2029}]"#)
+        } else if c==94 && multiline {out.push(r#"(?:\A|(?<=[\r\n\x{2028}\x{2029}]))"#)}
+        else if c==36 && multiline {out.push(r#"(?=\z|[\r\n\x{2028}\x{2029}])"#)}
+        else if c==36 {out.push(r#"\z"#)}
+        else {out.push(s[start..i])}
+    }
+    for index in refs {if index>groups {fail pattern_error()}}
+    out
+}
+
+// Capture names live in ECMAScript's identifier space. Keep them separate
+// from the backend's group syntax and lower named references to their slots.
+struct CaptureLayout {pattern:str,names:Vec<str>=[]}
+
+fn capture_layout(source:str) -> CaptureLayout fails {Fault} {
+    if !source.contains("(?<") {return CaptureLayout {pattern:source.clone()}}
+    let names:Vec<str>=[]
+    let slots:Vec<Token>=[]
+    let references:Vec<Token>=[]
+    let bracket=false
+    let i=0u64
+    while i<source.len() {
+        let c=source.byte(i)
+        i+=1
+        if c==92 {
+            if !bracket && i+1<source.len() && source.byte(i)==107 && source.byte(i+1)==60 {
+                references.push(Token {offset:i-1,word:""})
+            }
+            if i<source.len() {i+=1}
+            continue
+        }
+        if c==91 {bracket=true}
+        if c==93 {bracket=false}
+        if c!=40 || bracket {continue}
+        if i==source.len() || source.byte(i)!=63 {names.push("");continue}
+        if i+2<source.len() && source.byte(i+1)==60 && source.byte(i+2)!=61 && source.byte(i+2)!=33 {
+            let token=capture_identifier(source,i+2)?
+            names.push(token.word.clone())
+            slots.push(Token {offset:i,end:token.end+1,word:""})
+            i=token.end+1
+        }
+    }
+    if slots.is_empty() {return CaptureLayout {pattern:source.clone()}}
+    for reference in references {
+        let token=capture_identifier(source,reference.offset+3)?
+        let alternatives:Vec<str>=[]
+        for j in 0..names.len() {
+            if names[j]==token.word {alternatives.push("\\${j+1}")}
+        }
+        if alternatives.is_empty() {fail pattern_error()}
+        let word="(?:${std.text.join(alternatives,"")})"
+        slots.push(Token {offset:reference.offset,end:token.end+1,word:move word})
+        let j=slots.len()-1
+        while j>0 && slots[j-1].offset>slots[j].offset {
+            let temp=slots[j-1].clone()
+            slots[j-1]=slots[j].clone()
+            slots[j]=move temp
+            j-=1
+        }
+    }
+    let pattern=""
+    let start=0u64
+    for slot in slots {
+        pattern.push(source[start..slot.offset])
+        pattern.push(slot.word)
+        start=slot.end
+    }
+    pattern.push(source[start..source.len()])
+    CaptureLayout {pattern:move pattern,names:move names}
+}
+
+// A pair of four-digit escapes denotes one scalar in Unicode mode. Keep
+// unpaired UTF-16 units distinct from every supplementary character.
+fn unicode_pattern_units(source:str) -> str {
+    let i=0u64
+    let out=""
+    while i<source.len() {
+        let start=i
+        let c=source.byte(i)
+        i+=std.text.scalar_len(c)
+        if c==92 && i<source.len() {
+            let e=source.byte(i)
+            i+=std.text.scalar_len(e)
+            if e==117 && i<source.len() {
+                let braced=source.byte(i)==123
+                let begin=if braced {i+1} else {i}
+                if braced {
+                    while i<source.len() && source.byte(i)!=125 {i+=1}
+                } else if i+4<=source.len() {i+=4}
+                let cp=std.num.parse_u64_radix(source[begin..i],16) ?? 0u64
+                if braced && i<source.len() {i+=1}
+                if !braced && cp>=55296 && cp<=56319 && i+6<=source.len() && source.byte(i)==92 && source.byte(i+1)==117 && source.byte(i+2)!=123 {
+                    let tail=std.num.parse_u64_radix(source[i+2..i+6],16) ?? 0u64
+                    if tail>=56320 && tail<=57343 {
+                        i+=6
+                        out.push(scalar_escape(65536+(cp-55296)*1024+tail-56320))
+                        continue
+                    }
+                }
+                if cp>=55296 && cp<=57343 {out.push(scalar_escape(cp+2048));continue}
+                if braced {out.push(scalar_escape(cp));continue}
+            }
+        }
+        out.push(source[start..i])
+    }
+    out
+}
+
+// In u mode the complement of a property is formed before case folding.
+// In v mode SetReader leaves negation to the matcher after case folding.
+priv fn scalar_gap(mut out:str,first:u64,last:u64) {
+    if first>last {return}
+    if first<=57343 && last>=55296 {
+        if first<55296 {scalar_gap(mut out,first,55295)}
+        if last>57343 {scalar_gap(mut out,57344,last)}
+        return
+    }
+    out.push(scalar_escape(first))
+    if first<last {out.push("-");out.push(scalar_escape(last))}
+}
+
+priv fn invert_ranges(ranges:str) -> str fails {Fault} {
+    let reader=SetReader {text:ranges.clone()}
+    let cursor=0u64
+    let out=""
+    while reader.pos<ranges.len() {
+        let start=reader.scalar()?
+        if cursor<start {scalar_gap(mut out,cursor,start-1)}
+        let end=start
+        if reader.peek()==45 {
+            reader.pos+=1
+            end=reader.scalar()?
+        }
+        cursor=end+1
+    }
+    scalar_gap(mut out,cursor,1114111)
+    if out.is_empty() {"[a&&b]"} else {out}
+}
+
+priv fn legacy_class(mut out:str,s:str,start:u64,end:u64,cp:u64,bracket:bool) -> bool {
+    if cp<128 || cp>65535 {return false}
+    if bracket && (start>0 && s.byte(start-1)==45 || end<s.len() && s.byte(end)==45) {return false}
+    let members=unicode_mapping(legacy_fold_index(),legacy_fold_values(),cp)
+    if members.is_empty() {return false}
+    if !bracket {out.push("[")}
+    for point in members {out.push(std.text.from_scalar(point.to_u32()))}
+    if !bracket {out.push("]")}
+    true
+}

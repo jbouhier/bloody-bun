@@ -1,6 +1,23 @@
 namespace engine
 
-fn Vm.consume_loop_control(mut vm: Vm) -> bool {
+// Empty completions preserve the previous statement value. An explicit
+// undefined (for example, void 0) replaces it.
+fn completion_value(move v:Value) -> Value {
+    if v is .Hole {return .Undefined}
+    v
+}
+
+fn statement_result(previous:Value,move value:Value,op:str) -> Value {
+    if value is .Hole || op=="empty" || op=="var" || op=="let" || op=="const" || op=="using" || op=="await using" || op=="break" || op=="continue" {return previous.clone()}
+    value
+}
+
+fn Vm.consume_loop_control(mut vm: Vm,node:Node) -> bool {
+    if vm.flow.starts_with("continue:") || vm.flow.starts_with("break:") {
+        let parts=vm.flow.split(":")
+        if !node.labels.contains(parts[1]) {return true}
+        vm.flow=parts[0].clone()
+    }
     let stop = vm.flow == "break"
     vm.flow = ""
     stop
@@ -11,6 +28,14 @@ fn Vm.switch_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs {
     let parent = vm.scope
     vm.scope = vm.frames.len()
     vm.frames.push(Frame { parent, block: true })
+    for clause in node.kids {
+        if tree[clause].op=="seq" {
+            for child in tree[clause].kids {
+                if tree[child].op=="declaration" {let _=vm.eval(tree,child)?}
+                else {vm.reserve_lexical(tree,child,vm.scope)}
+            }
+        }
+    }
     let start = node.kids.len()
     let i = 1u64
     while i < node.kids.len() {
@@ -24,7 +49,8 @@ fn Vm.switch_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs {
     }
     let result = Value.Undefined
     while start < node.kids.len() {
-        result = vm.eval(tree,node.kids[start+1])?
+        let value=vm.eval(tree,node.kids[start+1])?
+        if !(value is .Hole) {result=move value}
         if !vm.flow.is_empty() { break }
         start += 2
     }
@@ -33,32 +59,71 @@ fn Vm.switch_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs {
     result
 }
 
-fn Vm.each_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs { Runtime } fails { Fault } {
-    let source = vm.eval(tree,node.kids[0])?
-    let items: Vec<Value> = []
-    if node.op == "in" {
-        if source is .Null | .Undefined { return .Undefined }
-        let keys = vm.own_keys(source)?
-        for key in keys { items.push(.Text(key.clone())) }
-    } else { items = vm.iterable(source)? }
-    let saved = vm.scope
-    let pattern = node.kids[2]
-    for item in items {
-        let scope = saved
-        if node.text == "var" {
-            while vm.frames[scope].block { scope = vm.frames[scope].parent }
-        } else {
-            scope = vm.frames.len()
-            vm.scope = scope
-            vm.frames.push(Frame { parent: saved, block: true })
-        }
-        vm.bind_pattern(tree,pattern,item,scope,node.text=="const")?
-        let result = vm.eval(tree,node.kids[1])?
-        if node.text != "var" { vm.leave(saved) }
-        if vm.flow == "return" { return result }
-        if vm.consume_loop_control() { break }
+fn Vm.loop_iterator(mut vm:Vm,tree:Vec<Node>,node:Node) -> IteratorRecord needs {Runtime} fails {Fault} {
+    let saved=vm.scope
+    let lexical=!node.text.is_empty() && node.text!="var"
+    if lexical {
+        vm.scope=vm.frames.len()
+        vm.frames.push(Frame {parent:saved,block:true})
+        vm.reserve_binding(tree,node.kids[2],vm.scope,true)
     }
-    .Undefined
+    let source=vm.eval(tree,node.kids[0]) catch {e=>{vm.scope=saved;fail e}}
+    if lexical {vm.leave(saved)}
+    if node.op=="in" {
+        if !(source is .Null | .Undefined) {source=vm.boxed(source)?}
+        return IteratorRecord {source:move source,enumerating:true}
+    }
+    vm.iterator(tree,source,node.asynchronous)?
+}
+
+fn Vm.loop_binding(mut vm:Vm,tree:Vec<Node>,node:Node,item:Value) needs {Runtime} fails {Fault} {
+    let scope=vm.scope
+    let pattern=node.kids[2]
+    let resource=node.text=="using" || node.text=="await using"
+    if node.text.is_empty() {scope=std.u64.MAX}
+    else if node.text=="var" {
+        scope=std.u64.MAX
+    } else {
+        vm.scope=vm.frames.len()
+        vm.frames.push(Frame {parent:scope,block:true})
+        scope=vm.scope
+        vm.reserve_binding(tree,pattern,scope,true)
+        if resource {vm.register_resource(tree,item,node.text=="await using")?}
+    }
+    vm.bind_pattern(tree,pattern,item,scope,node.text=="const" || resource)?
+}
+
+fn Vm.each_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs { Runtime } fails { Fault } {
+    let iter=vm.loop_iterator(tree,node)?
+    let last=Value.Undefined
+    let saved=vm.scope
+    loop {
+        let item=vm.next_item(tree,mut iter)? ?? {break}
+        vm.loop_binding(tree,node,item) catch {e=>{vm.scope=saved;vm.close_iterator(tree,iter) ?? ();fail e}}
+        let scope=vm.scope
+        let result = vm.eval(tree,node.kids[1]) catch {
+            e=>{
+                if scope!=saved {vm.finish_resources(tree,scope,.Some(e.clone())) catch {err=>{vm.scope=saved;vm.close_iterator(tree,iter) ?? ();fail err}}}
+                vm.scope=saved
+                vm.close_iterator(tree,iter) ?? ()
+                fail e
+            }
+        }
+        if scope!=saved {
+            vm.finish_resources(tree,scope,.None) catch {err=>{vm.scope=saved;vm.close_iterator(tree,iter) ?? ();fail err}}
+            vm.leave(saved)
+        }
+        last=statement_result(last,result.clone(),tree[node.kids[1]].op)
+        if vm.flow=="return" || vm.consume_loop_control(node) {
+            let pending=vm.flow.clone()
+            vm.flow=""
+            vm.close_iterator(tree,iter)?
+            vm.flow=move pending
+            if vm.flow=="return" {return result}
+            break
+        }
+    }
+    last
 }
 
 fn Vm.try_body(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs { Runtime } fails { Fault } {
@@ -66,19 +131,17 @@ fn Vm.try_body(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs { Runtime
         e => {
             if tree[node.kids[1]].op == "empty" { fail e }
             let parent = vm.scope
-            let frame = Frame { parent, block: true }
-            if !node.text.is_empty() {
-                let value = if e.thrown is .Some(v) { v.clone() } else {
-                    let error = vm.alloc(Object {kind:"error"})
-                    vm.put(error,"message",.Text(e.message.clone()))?
-                    vm.put(error,"name",.Text(e.kind.clone()))?
-                    if e.kind=="TypeError" {vm.put(error,"code",.Text("ERR_INVALID_ARG_TYPE"))?}
-                    error
-                }
-                frame.vars.insert(node.text.clone(),move value)
-            }
             vm.scope = vm.frames.len()
-            vm.frames.push(move frame)
+            vm.frames.push(Frame {parent,block:true})
+            let binding=node.kids[3]
+            if tree[binding].op!="empty" {
+                if tree[binding].op=="id" {vm.frames[vm.scope].catch_name=tree[binding].text.clone()}
+                let value=vm.exception_value(e)
+                vm.reserve_binding(tree,binding,vm.scope,true)
+                vm.bind_pattern(tree,binding,value,vm.scope,false) catch {
+                    err=>{vm.leave(parent);fail err}
+                }
+            }
             let result = vm.eval(tree,node.kids[1]) catch {
                 err => { vm.leave(parent); fail err }
             }
@@ -116,7 +179,7 @@ fn Vm.hoist_vars(mut vm: Vm, tree: Vec<Node>, id: u64, scope: u64) {
             if tree[id].text=="var" { vm.reserve_binding(tree,tree[id].kids[2],scope,false) }
             vm.hoist_vars(tree,tree[id].kids[1],scope)
         }
-        "block" | "seq" | "export" | "if" | "try" | "while" | "do" | "for" | "switch" => {
+        "with" | "script" | "block" | "seq" | "export" | "if" | "try" | "while" | "do" | "for" | "switch" => {
             for kid in tree[id].kids { vm.hoist_vars(tree,kid,scope) }
         }
         _ => {}
@@ -126,7 +189,7 @@ fn Vm.hoist_vars(mut vm: Vm, tree: Vec<Node>, id: u64, scope: u64) {
 fn Vm.reserve_binding(mut vm: Vm, tree: Vec<Node>, id: u64, scope: u64, lexical: bool) {
     match tree[id].op {
         "pattern" => { for kid in tree[id].kids { vm.reserve_binding(tree,kid,scope,lexical) } }
-        "default" | "binding" => vm.reserve_binding(tree,tree[id].kids[0],scope,lexical)
+        "default" | "binding" | "restPattern" => vm.reserve_binding(tree,tree[id].kids[0],scope,lexical)
         "id" | "rest" => {
             let name = tree[id].text.clone()
             if !vm.frames[scope].vars.contains(name) {
@@ -139,8 +202,136 @@ fn Vm.reserve_binding(mut vm: Vm, tree: Vec<Node>, id: u64, scope: u64, lexical:
 
 fn Vm.reserve_lexical(mut vm: Vm, tree: Vec<Node>, id: u64, scope: u64) {
     match tree[id].op {
-        "let" | "const" => vm.reserve_binding(tree,tree[id].kids[1],scope,true)
+        "let" | "const" | "using" | "await using" => vm.reserve_binding(tree,tree[id].kids[1],scope,true)
         "seq" | "export" => { for kid in tree[id].kids { vm.reserve_lexical(tree,kid,scope) } }
         _ => {}
     }
+}
+
+fn Vm.split_variables(mut vm:Vm,tree:Vec<Node>,id:u64,parent:u64,scope:u64) {
+    vm.frames[scope].block=false
+    vm.hoist_vars(tree,id,scope)
+    for key in vm.frames[scope].vars.keys() {
+        if vm.frames[scope].vars.get_view(key) is .Some(.Uninitialized) {continue}
+        if vm.frames[parent].vars.get_cloned(key) is .Some(value) {vm.frames[scope].vars.insert(key.clone(),value.clone())}
+    }
+}
+
+// Annex B creates a variable before entering the nested block. The assignment
+// runs only if execution reaches the function declaration.
+fn Vm.reserve_annex(mut vm:Vm,tree:Vec<Node>,id:u64,body:u64,target:u64,blocked:Vec<str>,nested:bool) {
+    let op=tree[id].op.clone()
+    if op=="declaration" {
+        let f=tree[id].kids[0]
+        let name=tree[id].text.clone()
+        if !nested || tree[f].generator || tree[f].asynchronous || blocked.contains(name) {return}
+        let outer=vm.frames[body].parent
+        while outer!=target && vm.frames[outer].block {
+            if vm.frames[outer].vars.contains(name) {return}
+            outer=vm.frames[outer].parent
+        }
+        if target==0 && !vm.frames[target].vars.contains(name) && vm.frames[0].vars.get_cloned("globalThis") is .Some(.Ref(g)) {
+            if !vm.heap[g].extensible {return}
+            let configurable=vm.frames[body].eval_body
+            if configurable {vm.frames[0].deletable.push(name.clone())}
+            else {vm.frames[0].script_vars.push(name.clone())}
+            if !vm.heap[g].keys.contains(name) {vm.heap[g].keys.push(name.clone())}
+            vm.remember_key(g,name)
+            vm.heap[g].attrs.insert(name.clone(),Attributes {configurable})
+        }
+        if !vm.frames[target].vars.contains(name) {
+            if target!=0 && vm.frames[body].eval_body {vm.frames[target].deletable.push(name.clone())}
+            vm.frames[target].vars.insert(name.clone(),.Undefined)
+        }
+        vm.frames[body].annex.insert(id,target)
+        return
+    }
+    match op {
+        "block" | "script" | "seq" | "switch" | "for" | "of" | "in" | "if" | "try" | "with" | "while" | "do" | "label"=>{}
+        _=>{return}
+    }
+    if op=="try" {
+        vm.reserve_annex(tree,tree[id].kids[0],body,target,blocked,true)
+        let handler_names=blocked.clone()
+        let binding=tree[id].kids[3]
+        if tree[binding].op=="pattern" {annex_names(tree,binding,mut handler_names)}
+        vm.reserve_annex(tree,tree[id].kids[1],body,target,handler_names,true)
+        vm.reserve_annex(tree,tree[id].kids[2],body,target,blocked,true)
+        return
+    }
+    let names=blocked.clone()
+    if op=="block" || op=="script" || op=="seq" || op=="for" {
+        for child in tree[id].kids {
+            let kind=tree[child].op.clone()
+            if kind=="let" || kind=="const" || kind=="using" {annex_names(tree,tree[child].kids[1],mut names)}
+        }
+    }
+    if (op=="of" || op=="in") && (tree[id].text=="let" || tree[id].text=="const") {names.push(tree[tree[id].kids[2]].text.clone())}
+    for child in tree[id].kids {
+        if nested && op=="block" && tree[child].op!="declaration" {
+            let inner=names.clone()
+            for sibling in tree[id].kids {
+                if tree[sibling].op=="declaration" {inner.push(tree[sibling].text.clone())}
+            }
+            vm.reserve_annex(tree,child,body,target,inner,true)
+        } else {vm.reserve_annex(tree,child,body,target,names,nested || tree[child].op!="declaration")}
+    }
+}
+
+fn Vm.copy_annex(mut vm:Vm,tree:Vec<Node>,id:u64) {
+    let scope=vm.scope
+    while !vm.frames[scope].body && scope!=0 {scope=vm.frames[scope].parent}
+    if vm.frames[scope].annex.get_cloned(id) is .Some(target) {
+        let name=tree[id].text.clone()
+        if vm.frames[vm.scope].vars.get_cloned(name) is .Some(value) {
+            if target!=scope && vm.frames[scope].vars.contains(name) {
+                vm.frames[scope].vars.insert(name.clone(),value.clone())
+            }
+            vm.frames[target].vars.insert(name.clone(),value.clone())
+        }
+    }
+}
+
+fn annex_names(tree:Vec<Node>,id:u64,mut names:Vec<str>) {
+    match tree[id].op {
+        "id" | "rest"=>names.push(tree[id].text.clone())
+        "binding" | "default" | "restPattern"=>annex_names(tree,tree[id].kids[0],mut names)
+        "pattern"=>{for kid in tree[id].kids {annex_names(tree,kid,mut names)}}
+        _=>{}
+    }
+}
+
+
+fn Vm.run_loop(mut vm:Vm,tree:Vec<Node>,node:Node,index:u64) -> Value needs {Runtime} fails {Fault} {
+    let op=node.op.clone()
+    if index==1 {
+        let init=node.kids[0]
+        let _=vm.eval(tree,init)?
+        let first_decl=if tree[init].op=="seq" {tree[init].kids[0]} else {init}
+        if tree[first_decl].op=="let" && vm.frames[vm.scope].captured {
+            let frame=vm.frames[vm.scope].clone()
+            frame.captured=false
+            vm.scope=vm.frames.len()
+            vm.frames.push(move frame)
+        }
+    }
+    let last=Value.Undefined
+    let first = op == "do"
+    while first || truth(vm.eval(tree,node.kids[index])?) {
+        first = false
+        let result = vm.loop_body(tree,node.kids[node.kids.len()-1])?
+        if vm.flow == "return" { return result }
+        last=statement_result(last,move result,tree[node.kids[node.kids.len()-1]].op)
+        if vm.consume_loop_control(node) { break }
+        if index == 1 {
+            if vm.frames[vm.scope].captured {
+                let frame = vm.frames[vm.scope].clone()
+                frame.captured = false
+                vm.scope = vm.frames.len()
+                vm.frames.push(move frame)
+            }
+            let _ = vm.eval(tree,node.kids[2])?
+        }
+    }
+    last
 }

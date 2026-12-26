@@ -1,0 +1,170 @@
+namespace engine
+
+// Conformance agents run cooperatively in separate realms. A blocked
+// callback retains its continuation while the other agents use the same
+// backing stores and byte-addressed waiter queue.
+struct HostAgent {
+    realm:u64
+    receiver:Value=.Undefined
+    continuation:Value=.Undefined
+    waiting:Value=.Undefined
+    spinning:bool=false
+    left:bool=false
+}
+
+fn Vm.agent_start(mut vm:Vm,source:Value) needs {Runtime} fails {Fault} {
+    let saved=vm.start_realm()?
+    let index=vm.agents.len()
+    vm.agents.push(HostAgent {realm:vm.realm})
+    let previous=vm.active_agent
+    vm.active_agent=index
+    let _=vm.install_conformance()?
+    let _=vm.dynamic([source.clone()],"script",false) catch {e=>{
+        vm.active_agent=previous
+        vm.select_realm(saved)
+        fail e
+    }}
+    vm.active_agent=previous
+    vm.select_realm(saved)
+}
+
+// Lower suspension points in a broadcast callback into the same resumable
+// form as generator yields. Nested functions keep their own execution mode.
+fn agent_suspensions(mut nodes:Vec<Node>,id:u64) {
+    let op=nodes[id].op.clone()
+    if op=="fn" || op=="declaration" {return}
+    let children=nodes[id].kids.clone()
+    for kid in children {agent_suspensions(mut nodes,kid)}
+    if op=="while" {
+        let body=children[1]
+        if nodes[body].op=="empty" || nodes[body].op=="block" && nodes[body].kids.is_empty() {
+            let empty=nodes.len()
+            nodes.push(Node {op:"empty"})
+            nodes[body]=Node {op:"yield",kids:[empty]}
+        }
+    }
+    if op=="await" {nodes[id].op="yield";nodes[id].text="";return}
+    if op!="call" {return}
+    let member=children[0]
+    if nodes[member].op!="get" {return}
+    let base=nodes[member].kids[0]
+    let key=nodes[member].kids[1]
+    if nodes[base].op!="id" || nodes[base].text!="Atomics" || nodes[key].text!="wait" {return}
+    let call=nodes[id].clone()
+    let child=nodes.len()
+    nodes.push(move call)
+    nodes[id]=Node {op:"yield",kids:[child]}
+}
+
+fn Vm.agent_begin(mut vm:Vm,tree:Vec<Node>,index:u64,args:Vec<Value>) needs {Runtime} fails {Fault} {
+    let receiver=vm.agents[index].receiver.clone()
+    let .Ref(f)=receiver else {fail Fault {kind:"TypeError",message:"Expected broadcast receiver"}}
+    let code=vm.heap[f].code
+    let program=vm.heap[f].program
+    let nodes=vm.trees[program].clone()
+    if !nodes[code].generator {
+        let body=nodes[code].kids[nodes[code].kids.len()-1]
+        agent_suspensions(mut nodes,body)
+        nodes[code].generator=true
+        nodes[code].asynchronous=false
+        vm.trees[program]=move nodes
+    }
+    let instance=vm.invoke(tree,receiver,args)?
+    vm.agents[index].continuation=move instance
+}
+
+fn Vm.agent_run(mut vm:Vm,tree:Vec<Node>,index:u64,args:Vec<Value>) needs {Runtime} fails {Fault} {
+    if !args.is_empty() {vm.agent_begin(tree,index,args)?}
+    let .Ref(g)=vm.agents[index].continuation else {return}
+    let slot=vm.heap[g].code
+    loop {
+        let value=vm.agents[index].waiting.clone()
+        vm.agents[index].spinning=false
+        let action="next"
+        if value is .Ref(p) && promise_kind(vm.heap[p].kind) {
+            if vm.heap[p].kind=="pending" {return}
+            if vm.heap[p].kind=="rejected" {action="throw"}
+            value=vm.heap[p].items[0].clone()
+        }
+        vm.agents[index].waiting=.Undefined
+        let step=vm.resume_generator(tree,slot,action,value)?
+        if truth(vm.get(step,"done")?) || vm.agents[index].left {
+            vm.agents[index].continuation=.Undefined
+            return
+        }
+        let next=vm.get(step,"value")?
+        vm.agents[index].waiting=move next
+        if vm.agents[index].waiting is .Undefined {
+            vm.agents[index].spinning=true
+            return
+        }
+    }
+}
+
+fn Vm.agent_dispatch(mut vm:Vm,tree:Vec<Node>,index:u64,args:Vec<Value>) needs {Runtime} fails {Fault} {
+    if vm.agents[index].left || vm.agents[index].receiver is .Undefined {return}
+    let saved=vm.realm
+    let previous=vm.active_agent
+    let blocking=vm.can_block
+    vm.can_block=true
+    vm.active_agent=index
+    vm.select_realm(vm.agents[index].realm)
+    vm.agent_run(tree,index,args) catch {e=>{
+        vm.select_realm(saved)
+        vm.can_block=blocking
+        vm.active_agent=previous
+        fail e
+    }}
+    vm.select_realm(saved)
+    vm.can_block=blocking
+    vm.active_agent=previous
+}
+
+fn Vm.poll_agents(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
+    let now=std.sys.Clock.now()
+    for j in 0..vm.waiters.len() {
+        let timer=vm.waiters[j].timer
+        if vm.waiters[j].active && timer<vm.timers.len() && vm.timers[timer].due<=now {vm.wake_waiter(j,"timed-out")}
+    }
+    for j in 0..vm.agents.len() {
+        if vm.active_agent!=j && (vm.agents[j].spinning || vm.agents[j].waiting is .Ref(p) && vm.heap[p].kind!="pending") {
+            vm.agent_dispatch(tree,j,[])?
+        }
+    }
+}
+
+fn Vm.agent_method(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let input=arg_at(args,0)
+    let current=vm.active_agent
+    match name {
+        "agent.start"=>vm.agent_start(vm.string_arg(tree,input,false)?)?
+        "agent.receiveBroadcast"=>{
+            if current>=vm.agents.len() || !vm.callable(input) {fail Fault {kind:"TypeError",message:"Invalid broadcast receiver"}}
+            vm.agents[current].receiver=input.clone()
+        }
+        "agent.report"=>{
+            let text=vm.string_arg(tree,input,false)?
+            vm.agent_reports.push(move text)
+        }
+        "agent.leaving"=>{if current<vm.agents.len() {vm.agents[current].left=true}}
+        "agent.broadcast"=>{
+            if !(input is .Ref(i) && vm.heap[i].typed=="SharedArrayBuffer") {fail Fault {kind:"TypeError",message:"Expected shared buffer"}}
+            for j in 0..vm.agents.len() {vm.agent_dispatch(tree,j,[input.clone(),arg_at(args,1)])?}
+        }
+        "agent.monotonicNow"=>return .Num(std.sys.Clock.now().to_f64()/1000000.0)
+        "agent.sleep"=>{
+            let ms=vm.numeric_arg(tree,input)?
+            if ms>0.0 && ms<=2147483647.0 {std.sys.Clock.sleep(std.time.millis(ms.ceil().to_i64()))}
+            vm.poll_agents(tree)?
+        }
+        "agent.getReport"=>{
+            vm.poll_agents(tree)?
+            if vm.report_index>=vm.agent_reports.len() {return .Null}
+            let report=vm.agent_reports[vm.report_index].clone()
+            vm.report_index+=1
+            return report
+        }
+        _=>fail Fault {kind:"TypeError",message:"Unknown agent method"}
+    }
+    .Undefined
+}

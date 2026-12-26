@@ -1,0 +1,252 @@
+namespace engine
+
+fn element_size(name: str) -> u64 {
+    match name {
+        "Int8Array" | "Uint8Array" | "Uint8ClampedArray" => 1
+        "Int16Array" | "Uint16Array" | "Float16Array" => 2
+        "Int32Array" | "Uint32Array" | "Float32Array" => 4
+        "Float64Array" | "BigInt64Array" | "BigUint64Array" => 8
+        _ => 0
+    }
+}
+
+fn typed_value(name:str,v:Value) -> Value fails {Fault} {
+    if name=="BigInt64Array" || name=="BigUint64Array" {
+        return .Big(narrow_big(big_value(v)?,64,name=="BigInt64Array")?)
+    }
+    if v is .Big(_) | .Ref(_) {fail Fault {kind:"TypeError",message:"Expected numeric element"}}
+    .Num(typed_number(name,number(v)))
+}
+
+fn typed_number(name:str,n:f64) -> f64 {
+    if name=="Float16Array" {return half_round(n)}
+    if name=="Float64Array" {return n}
+    if name=="Float32Array" {return n.to_f32().to_f64()}
+    if name=="Uint8ClampedArray" {
+        if n.is_nan() || n<=0.0 {return 0.0}
+        if n>=255.0 {return 255.0}
+        let low=n.floor()
+        let diff=n-low
+        if diff>0.5 || diff==0.5 && low.to_u64()%2==1 {return low+1.0}
+        return low
+    }
+    let modulus=1u64 << (element_size(name)*8)
+    let value=bits(n)%modulus
+    if name.starts_with("Int") && value>=modulus/2 {return value.to_f64()-modulus.to_f64()}
+    value.to_f64()
+}
+
+fn Vm.install_typed_arrays(mut vm:Vm) fails {Fault} {
+    vm.install_prototype("TypedArray",["toLocaleString","sort","toSorted","toReversed","with","findLast","findLastIndex","subarray","set","fill","copyWithin","at","includes","indexOf","lastIndexOf","slice","join","map","filter","find","findIndex","forEach","some","every","reduce","reduceRight","reverse","toString"])?
+    let base=vm.core.get_cloned("TypedArray.prototype") ?? Value.Undefined
+    vm.hidden(base,"toString",.Native("Array.prototype.toString"))?
+    if base is .Ref(i) {
+        vm.heap[i].getters.insert("\0Symbol.toStringTag",.Native("TypedArray.prototype.get [Symbol.toStringTag]"))
+        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false})
+        for key in ["byteLength","byteOffset","length","buffer"] {
+            vm.heap[i].getters.insert(key.clone(),.Native("TypedArray.prototype.get $key"))
+            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+        }
+    }
+    for name in ["Int8Array","Uint8Array","Uint8ClampedArray","Int16Array","Uint16Array","Int32Array","Uint32Array","Float16Array","Float32Array","Float64Array","BigInt64Array","BigUint64Array"] {
+        let proto=vm.alloc(Object {kind:"object",prototype:base.clone()})
+        vm.hidden(proto,"constructor",.Native(name.clone()))?
+        if name=="Uint8Array" {
+            for key in ["toHex","toBase64","setFromHex","setFromBase64"] {vm.hidden(proto,key,.Native("Uint8Array.prototype.$key"))?}
+        }
+        vm.hidden(proto,"BYTES_PER_ELEMENT",.Num(element_size(name).to_f64()))?
+        if proto is .Ref(index) {vm.heap[index].attrs.insert("BYTES_PER_ELEMENT",Attributes {enumerable:false,writable:false,configurable:false})}
+        vm.core.insert("$name.prototype",move proto)
+        vm.global(name,.Native(name.clone()))
+    }
+    vm.global("SharedArrayBuffer",.Native("SharedArrayBuffer"))
+    vm.global("ArrayBuffer",.Native("ArrayBuffer"))
+    vm.global("DataView",.Native("DataView"))
+}
+
+fn Vm.typed_array(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let input=arg_at(args,0)
+    let items:Vec<Value>=[]
+    let width=element_size(name)
+    let store=0u64
+    let start=0u64
+    let size=0u64
+    if input is .Ref(i) && vm.heap[i].kind=="buffer" {
+        store=vm.heap[i].store
+        let id=store-1
+        start=vm.buffer_index(tree,arg_at(args,1))?
+        if start%width!=0 {fail Fault {kind:"RangeError",message:"Unaligned offset"}}
+        let omitted=arg_at(args,2) is .Undefined
+        let count=if omitted {0u64} else {vm.buffer_index(tree,args[2])?}
+        if vm.stores[id].detached {fail Fault {kind:"TypeError",message:"Detached buffer"}}
+        let length=vm.stores[id].bytes.len()
+        if start>length || count*width>length-start {fail Fault {kind:"RangeError",message:"Invalid view bounds"}}
+        let remaining=length-start
+        if omitted && !vm.stores[id].resizable && remaining%width!=0 {fail Fault {kind:"RangeError",message:"Unaligned buffer"}}
+        size=if !omitted {count*width} else if vm.stores[id].resizable {std.u64.MAX} else {remaining}
+        let len=if omitted {remaining/width} else {count}
+        for j in 0..len {items.push(vm.read_bytes(id,start+j*width,name,true)?)}
+    } else {
+        if input is .Ref(k) && vm.heap[k].kind=="Symbol" {fail Fault {kind:"TypeError",message:"Invalid Symbol length"}}
+        if input is .Ref(i) {
+            let source=if element_size(vm.heap[i].typed)>0 {
+                if !vm.view_valid(i) || name.starts_with("Big")!=vm.heap[i].typed.starts_with("Big") {fail Fault {kind:"TypeError",message:"Incompatible typed array"}}
+                vm.heap[i].items.clone()
+            } else {
+                let method=vm.read_property(tree,input,"\0Symbol.iterator")?
+                if method is .Undefined | .Null {vm.array_like(tree,input)?}
+                else {
+                    let record=vm.sync_iterator(tree,input,method)?
+                    vm.drain_iterator(tree,mut record)?
+                }
+            }
+            for item in source {
+                let value=vm.primitive(tree,item,"number")?
+                items.push(typed_value(name,value)?)
+            }
+        } else {
+            let n=vm.buffer_index(tree,input)?
+            if n>1000000 {fail Fault {kind:"RangeError",message:"Invalid array length"}}
+            for _ in 0..n {
+                if name.starts_with("Big") {items.push(.Big(std.bigint.BigInt.zero()))}
+                else {items.push(.Num(0.0))}
+            }
+        }
+        let raw:Vec<u8>=[]
+        for item in items {
+            let data=element_bits(name,item)?
+            for j in 0..width {raw.push(((data>>(8*j))%256).to_u8())}
+        }
+        size=raw.len()
+        let _=vm.make_buffer(move raw,size,false)
+        store=vm.stores.len()
+    }
+    let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
+    let index=vm.heap.len()
+    vm.stores[store-1].views.push(index)
+    vm.alloc(Object {kind:"array",items:move items,code:width,typed:name.clone(),prototype:move proto,store:store,byte_start:start,view_bytes:size})
+}
+
+fn Vm.typed_property(vm:Vm,receiver:Value,key:str) -> Value fails {Fault} {
+    if receiver is .Ref(i) && element_size(vm.heap[i].typed)>0 && vm.heap[i].store>0 {
+        if key=="byteLength" {return .Num(vm.view_length(i).to_f64())}
+        if key=="length" {return .Num(vm.heap[i].items.len().to_f64())}
+        if key=="buffer" {return .Ref(vm.stores[vm.heap[i].store-1].owner)}
+        if key=="byteOffset" {return .Num(if vm.view_valid(i) {vm.heap[i].byte_start.to_f64()} else {0.0})}
+    }
+    fail Fault {kind:"TypeError",message:"Expected typed array"}
+}
+
+fn Vm.typed_method(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected typed array"}}
+    let name=vm.heap[i].typed.clone()
+    let len=vm.heap[i].items.len()
+    if key=="reverse" {
+        for j in 0..len/2 {
+            let k=len-1-j
+            let a=vm.heap[i].items[j].clone()
+            let b=vm.heap[i].items[k].clone()
+            vm.put(obj,"$j",b)?
+            vm.put(obj,"$k",a)?
+        }
+        return obj.clone()
+    }
+    if key=="set" {
+        let number_offset=vm.numeric_arg(tree,arg_at(args,1))?.trunc()
+        if number_offset<0.0 {fail Fault {kind:"RangeError",message:"Invalid target offset"}}
+        if !vm.view_valid(i) {fail Fault {kind:"TypeError",message:"Invalid target"}}
+        let capacity=vm.heap[i].items.len()
+        let offset=if number_offset>capacity.to_f64() {capacity+1} else if number_offset>0.0 {number_offset.to_u64()} else {0u64}
+        let input=arg_at(args,0)
+        if input is .Ref(src) && element_size(vm.heap[src].typed)>0 {
+            if !vm.view_valid(src) {fail Fault {kind:"TypeError",message:"Invalid source"}}
+            if offset+vm.heap[src].items.len()>capacity {fail Fault {kind:"RangeError",message:"Source too long"}}
+            if name.starts_with("Big")!=vm.heap[src].typed.starts_with("Big") {fail Fault {kind:"TypeError",message:"Incompatible typed array"}}
+            let values=vm.heap[src].items.clone()
+            for k in 0..values.len() {
+                let j=offset+k
+                vm.put(obj,"$j",values[k])?
+            }
+        } else {
+            let source=vm.boxed(input)?
+            let count=vm.array_length(tree,source)?
+            if offset+count>capacity {fail Fault {kind:"RangeError",message:"Source too long"}}
+            for k in 0..count {
+                let value=vm.read_property(tree,source,"$k")?
+                let item=vm.primitive(tree,value,"number")?
+                let converted=typed_value(name,item)?
+                let j=offset+k
+                vm.put(obj,"$j",converted)?
+            }
+        }
+        return .Undefined
+    }
+    let start=vm.edit_index(tree,arg_at(args,0),len,0)?
+    let end=std.num.max(start,vm.edit_index(tree,arg_at(args,1),len,len)?)
+    let ctor=vm.species_constructor(tree,obj,.Native(name.clone()))?
+    if key=="slice" {
+        let count=end-start
+        let result=vm.typed_create(tree,ctor,[.Num(count.to_f64())],name)?
+        if count==0 {return result}
+        if !vm.view_valid(i) {fail Fault {kind:"TypeError",message:"Invalid source"}}
+        let limit=std.num.min(end,vm.heap[i].items.len())
+        if result is .Ref(dest) && vm.heap[dest].typed==name && limit>start {
+            // Copy the representation directly. A float conversion can quiet
+            // a signaling NaN and change observable backing bytes.
+            let width=vm.heap[i].code
+            let offset=vm.heap[i].byte_start+start*width
+            let from=vm.heap[i].store-1
+            let to=vm.heap[dest].store-1
+            let base=vm.heap[dest].byte_start
+            for j in 0..(limit-start)*width {
+                let byte=vm.stores[from].bytes[offset+j]
+                vm.write_bytes(to,base+j,"Uint8Array",.Num(byte.to_f64()),true)?
+            }
+            return result
+        }
+        for j in start..std.num.max(start,limit) {
+            let item=vm.heap[i].items[j].clone()
+            vm.put(result,"${j-start}",item)?
+        }
+        return result
+    }
+    let offset=vm.heap[i].byte_start+start*vm.heap[i].code
+    let params:Vec<Value>=[vm.typed_property(obj,"buffer")?,.Num(offset.to_f64())]
+    if vm.heap[i].view_bytes!=std.u64.MAX || !(arg_at(args,1) is .Undefined) {params.push(.Num((end-start).to_f64()))}
+    vm.typed_create(tree,ctor,params,name)?
+}
+
+fn Vm.typed_fill(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected typed array"}}
+    let len=vm.heap[i].items.len()
+    let fill=key=="fill"
+    let first=arg_at(args,0)
+    let kind=vm.heap[i].typed.clone()
+    let value=if fill {typed_value(kind,vm.primitive(tree,first,"number")?)?} else {Value.Undefined}
+    let target=if fill {0u64} else {vm.edit_index(tree,first,len,0)?}
+    let start=vm.edit_index(tree,arg_at(args,1),len,0)?
+    let end=vm.edit_index(tree,arg_at(args,2),len,len)?
+    if !fill && (end<=start || target>=len) {return obj.clone()}
+    if !vm.view_valid(i) {fail Fault {kind:"TypeError",message:"Invalid typed array"}}
+    let limit=std.num.min(len,vm.heap[i].items.len())
+    let last=std.num.min(limit,end)
+    if last<=start || target>=limit {return obj.clone()}
+    if fill {
+        for j in start..last {vm.put(obj,"$j",value)?}
+    } else {
+        let count=std.num.min(limit-target,last-start)
+        let width=vm.heap[i].code
+        let base=vm.heap[i].byte_start
+        let id=vm.heap[i].store-1
+        let snapshot=vm.stores[id].bytes.slice(base+start*width,base+(start+count)*width)
+        for j in 0..snapshot.len() {vm.write_bytes(id,base+target*width+j,"Uint8Array",.Num(snapshot[j].to_f64()),true)?}
+    }
+    obj.clone()
+}
+
+fn canonical_index(key:str) -> bool {
+    if property_index(key)<4294967295 || key=="-0" || key=="NaN" || key=="Infinity" || key=="-Infinity" {return true}
+    if key.is_empty() || key.byte(0)!=45 && !digit(key.byte(0)) {return false}
+    let n=std.num.parse_f64(key) ?? {return false}
+    n.is_finite() && finite_decimal(n)==key
+}

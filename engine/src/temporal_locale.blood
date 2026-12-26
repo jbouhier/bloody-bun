@@ -1,0 +1,80 @@
+namespace engine
+
+fn Vm.temporal_date_kind(vm:Vm,value:Value) -> str {
+    if value is .Ref(i) {
+        let kind=vm.heap[i].kind.clone()
+        if kind=="instant" || kind=="plainTime" || kind=="plainDate" || kind=="plainDateTime" || kind=="PlainYearMonth" || kind=="PlainMonthDay" || kind=="zonedDateTime" {return kind}
+    }
+    ""
+}
+
+fn Vm.temporal_locale(mut vm:Vm,tree:Vec<Node>,value:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let formatter=vm.new_format(tree,"DateTimeFormat",args)?
+    let .Ref(i)=formatter else {fail Fault {kind:"TypeError",message:"Missing formatter"}}
+    let parts=vm.temporal_date_parts(tree,i,value,true)?
+    let text=""
+    for part in parts {text.push(vm.text(vm.get(part,"value")?)?)}
+    .Text(move text)
+}
+
+// Derive a per-value field selection. The same DateTimeFormat may be reused
+// for values with different available fields, including ordinary Date.
+fn Vm.temporal_date_parts(mut vm:Vm,tree:Vec<Node>,i:u64,value:Value,method:bool) -> Vec<Value> needs {Runtime} fails {Fault} {
+    let kind=vm.temporal_date_kind(value)
+    if kind.is_empty() {return vm.date_parts(tree,i,vm.format_millis(tree,value)?)?}
+    let .Ref(t)=value else {fail Fault {kind:"TypeError",message:"Expected temporal object"}}
+    let zoned=kind=="zonedDateTime"
+    let instant=kind=="instant"
+    if zoned && (!method || vm.heap[i].code!=1) {fail Fault {kind:"TypeError",message:"ZonedDateTime uses its own time zone"}}
+    let opts=vm.assign_sources(tree,[vm.alloc(Object {kind:"bare"}),vm.heap[i].items[0].clone()])?
+    let components=vm.assign_sources(tree,[vm.alloc(Object {kind:"bare"}),vm.heap[i].home.clone()])?
+    let ym=kind=="PlainYearMonth"
+    let md=kind=="PlainMonthDay"
+    let date=kind!="plainTime"
+    let time=kind=="plainTime" || kind=="plainDateTime" || instant || zoned
+    if method && (!date && vm.own(opts,"dateStyle") || !time && vm.own(opts,"timeStyle")) {
+        fail Fault {kind:"TypeError",message:"Incompatible date or time style"}
+    }
+    let id=vm.heap[t].calendar.clone()
+    if date && !instant && (ym || md || id!="iso8601") && vm.get(opts,"calendar")?!=Value.Text(id.clone()) {
+        fail Fault {kind:"RangeError",message:"Calendar does not match formatter"}
+    }
+    let default_fields=vm.heap[i].calendar=="defaults"
+    let cycle=vm.heap[i].typed.clone()
+    if default_fields && time {
+        vm.put(components,"hour",.Text(if cycle=="h23" || cycle=="h24" {"2-digit"} else {"numeric"}))?
+        vm.put(components,"minute",.Text("2-digit"))?
+        vm.put(components,"second",.Text("2-digit"))?
+        if zoned && !vm.own(components,"timeZoneName") {vm.put(components,"timeZoneName",.Text("short"))?}
+    }
+    let used=false
+    for key in ["year","month","day","weekday","era","hour","minute","second","dayPeriod","fractionalSecondDigits","timeZoneName"] {
+        if !vm.own(components,key) {continue}
+        let valid=match key {
+            "year" | "era"=>date && !md
+            "month"=>date
+            "day"=>date && !ym
+            "weekday"=>date && !ym && !md
+            "timeZoneName"=>instant || zoned
+            _=>time
+        }
+        if valid {used=true} else {let _=vm.delete_key(components,key)}
+    }
+    if !used {fail Fault {kind:"TypeError",message:"No compatible date or time fields"}}
+    vm.put(opts,"hour12",.Bool(vm.own(components,"hour") && (cycle=="h11" || cycle=="h12")))?
+    vm.put(opts,"hourCycle",.Text(move cycle))?
+    let ms=0.0
+    if zoned || instant {
+        let .Big(ns)=vm.heap[t].items[0].clone() else {fail Fault {kind:"TypeError",message:"Invalid instant"}}
+        ms=instant_ms(ns)
+        if zoned {vm.put(opts,"timeZone",.Text(vm.heap[t].typed.clone()))?}
+    } else {
+        // Civil fields already describe local time.
+        vm.put(opts,"timeZone",.Text("UTC"))?
+        if date {ms=number(vm.heap[t].items[0])*86400000.0}
+        if time {ms+=(number(vm.heap[t].items[if date {1u64} else {0u64}])/1000000.0).floor()}
+    }
+    let adapted=vm.alloc(Object {kind:"DateTimeFormat",items:[move opts],home:move components,code:if instant {vm.heap[i].code} else {0u64}})
+    let .Ref(index)=adapted else {fail Fault {message:"Missing date formatter"}}
+    vm.date_parts(tree,index,ms)?
+}

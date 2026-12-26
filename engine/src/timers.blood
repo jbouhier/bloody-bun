@@ -27,37 +27,43 @@ fn Vm.schedule(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtime
         vm.timers.push(Timer {callback:a.clone(),args:move rest,due,repeat})
         return vm.alloc(Object {kind:"timer",code:id})
     }
-    if name=="sleep" || name.starts_with("Promise.") {
-        let due = if name=="sleep" { std.sys.Clock.now()+index_arg(a,0)*1000000 } else { 0u64 }
-        let v = if name=="sleep" { b.clone() } else { a.clone() }
-        let kind = if name=="Promise.reject" { "rejected" } else { "promise" }
-        return vm.alloc(Object {kind:move kind,code:due,scope:if name=="Promise.all" {1} else {0},items:[move v]})
+    if name=="sleep" {
+        let due=std.sys.Clock.now()+index_arg(a,0)*1000000
+        return vm.alloc(Object {kind:"promise",code:due,items:[b.clone()]})
     }
     fail Fault {message:"Unknown function $name"}
 }
 
 fn Vm.await_value(mut vm: Vm, tree: Vec<Node>, value: Value) -> Value needs { Runtime } fails { Fault } {
+    let current=value.clone()
+    if vm.is_object(value) && !(value is .Ref(k) && promise_kind(vm.heap[k].kind)) {
+        let method=vm.read_property(tree,value,"then")?
+        if !vm.callable(method) {return current}
+        let id=vm.heap.len()
+        current=vm.alloc(Object {kind:"pending",typed:"resolving"})
+        let job=vm.alloc(Object {kind:"thenable",code:id,items:[value.clone(),move method]})
+        vm.timers.push(Timer {callback:move job,args:[],due:0})
+    }
+    for _ in 0..256 {
+        let result=vm.await_step(tree,current)?
+        if !(result is .Ref(j) && promise_kind(vm.heap[j].kind)) {return result}
+        current=move result
+    }
+    fail Fault {kind:"TypeError",message:"Promise resolution cycle or excessive nesting"}
+}
+
+priv fn Vm.await_step(mut vm: Vm, tree: Vec<Node>, value: Value) -> Value needs { Runtime } fails { Fault } {
     if value is .Ref(i) {
         if vm.heap[i].kind=="pending" {
             vm.pump(tree,std.u64.MAX,i)?
             if vm.heap[i].kind=="pending" {fail Fault {message:"Unsettled promise"}}
         }
-        if vm.heap[i].kind=="chain" {
-            let base=vm.heap[i].items[0].clone()
-            let cb=vm.heap[i].items[1].clone()
-            let resolved=vm.await_value(tree,base)?
-            return vm.invoke(tree,cb,[move resolved])?
-        }
         if vm.heap[i].kind=="fetch" { return vm.fetch_result(tree,i)? }
-        if vm.heap[i].kind=="promise" && vm.heap[i].scope==1 {
-            let list=vm.heap[i].items[0].clone()
-            let .Ref(j)=list else {fail Fault {message:"Expected an array"}}
-            let items=vm.heap[j].items.clone()
-            let out:Vec<Value>=[]
-            for item in items {out.push(vm.await_value(tree,item)?)}
-            return vm.alloc(Object {kind:"array",items:move out})
+        if vm.heap[i].kind=="rejected" {
+            let reason=vm.heap[i].items[0].clone()
+            let kind=if reason is .Ref(r) && vm.heap[r].kind=="error" {vm.text(vm.get(reason,"name")?)?} else {"Error"}
+            fail Fault {kind:move kind,message:vm.text(reason)?,thrown:.Some(reason.clone())}
         }
-        if vm.heap[i].kind=="rejected" { fail Fault {message:vm.text(vm.heap[i].items[0])?} }
         if vm.heap[i].kind=="promise" {
             let due = vm.heap[i].code
             vm.run_until(tree,due)?
@@ -81,7 +87,10 @@ fn Vm.pump(mut vm: Vm, tree: Vec<Node>, deadline: u64, pending: u64) needs { Run
         let next = vm.timers.len()
         let due = deadline
         let live = deadline != std.u64.MAX
-        for i in 0..vm.timers.len() {
+        // Timer handles are stable indices. Skip the inactive prefix so a
+        // chain of promise jobs does not rescan every completed callback.
+        while vm.first_timer<vm.timers.len() && !vm.timers[vm.first_timer].active {vm.first_timer+=1}
+        for i in vm.first_timer..vm.timers.len() {
             if !vm.timers[i].active { continue }
             if vm.timers[i].referenced { live = true }
             if vm.timers[i].due < due { next=i; due=vm.timers[i].due }
@@ -95,4 +104,32 @@ fn Vm.pump(mut vm: Vm, tree: Vec<Node>, deadline: u64, pending: u64) needs { Run
         else { vm.timers[next].due=std.sys.Clock.now()+timer.repeat }
         let _ = vm.invoke(tree,timer.callback,timer.args)?
     }
+}
+
+fn promise_kind(kind:str) -> bool {
+    kind=="promise" || kind=="rejected" || kind=="pending" || kind=="fetch"
+}
+
+fn Vm.exception_value(mut vm:Vm,e:Fault) -> Value {
+    if e.thrown is .Some(v) {return v.clone()}
+    let proto=vm.core.get_cloned("${e.kind}.prototype") ?? Value.Null
+    let trace=vm.error_trace("${e.kind}: ${e.message}")
+    let error=vm.alloc(Object {kind:"error",prototype:move proto,items:[.Text(move trace)]})
+    vm.hidden(error,"message",.Text(e.message.clone())) ?? ()
+    vm.hidden(error,"name",.Text(e.kind.clone())) ?? ()
+    if e.kind=="TypeError" {vm.hidden(error,"code",.Text("ERR_INVALID_ARG_TYPE")) ?? ()}
+    error
+}
+
+fn Vm.rejection(mut vm:Vm,e:Fault) -> Value {
+    let reason=vm.exception_value(e)
+    vm.alloc(Object {kind:"rejected",items:[move reason]})
+}
+
+fn Vm.promise_pair(mut vm:Vm,id:u64) -> Vec<Value> {
+    let resolve=vm.alloc(Object {kind:"resolve",code:id})
+    let reject=vm.alloc(Object {kind:"reject",code:id})
+    vm.promise_function(resolve,1.0)
+    vm.promise_function(reject,1.0)
+    [move resolve,move reject]
 }

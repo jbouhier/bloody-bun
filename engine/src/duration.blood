@@ -1,0 +1,309 @@
+namespace engine
+
+fn duration_fields() -> Vec<str> {
+    ["years","months","weeks","days","hours","minutes","seconds","milliseconds","microseconds","nanoseconds"]
+}
+
+fn duration_units() -> Vec<u64> {
+    [0,0,0,86400000000000,3600000000000,60000000000,1000000000,1000000,1000,1]
+}
+
+fn duration_total(values:Vec<Value>,first:u64) -> std.bigint.BigInt fails {Fault} {
+    let scale=duration_units()
+    let ns=std.bigint.BigInt.zero()
+    for j in first..10 {
+        let v=big_number(number(values[j]))?
+        ns=ns.add(v.mul(std.bigint.BigInt.from_u64(scale[j])))
+    }
+    ns
+}
+
+fn duration_sign(fields:Vec<Value>) -> f64 {
+    for v in fields {
+        if number(v)>0.0 {return 1.0}
+        if number(v)<0.0 {return -1.0}
+    }
+    0.0
+}
+
+fn duration_valid(fields:Vec<Value>) fails {Fault} {
+    let sign=duration_sign(fields)
+    for j in 0..10 {
+        let v=number(fields[j])
+        if v*sign<0.0 || j<3 && v.abs()>=4294967296.0 {fail Fault {kind:"RangeError",message:"Invalid duration field"}}
+    }
+    let total=duration_total(fields,3)?
+    let limit=std.bigint.BigInt.from_u64(9007199254740992).mul(std.bigint.BigInt.from_u64(1000000000))
+    if !total.abs().sub(limit).is_neg() {fail Fault {kind:"RangeError",message:"Duration exceeds range"}}
+}
+
+fn balance_duration(total:std.bigint.BigInt,first:u64) -> Vec<Value> {
+    let rest=total.clone()
+    let units=duration_units()
+    let result:Vec<Value>=[]
+    for j in 0..10 {
+        if j<first {result.push(.Num(0.0));continue}
+        let scale=std.bigint.BigInt.from_u64(units[j])
+        let count=rest.div(scale) ?? std.bigint.BigInt.zero()
+        rest=rest.rem(scale) ?? std.bigint.BigInt.zero()
+        result.push(.Num(count.to_f64()))
+    }
+    move result
+}
+
+fn parse_duration(text:str) -> Vec<Value> fails {Fault} {
+    let r=IsoReader {text:std.text.upper(text)}
+    let negative=r.take(45)
+    if !negative {let _=r.take(43)}
+    if !r.take(80) {fail Fault {kind:"RangeError",message:"Missing duration prefix"}}
+    let fields=balance_duration(std.bigint.BigInt.zero(),3)
+    let has_time=false
+    let next=0u64
+    let units=duration_units()
+    while r.pos<r.text.len() {
+        if !has_time && r.take(84) {has_time=true}
+        let start=r.pos
+        while digit(r.current()) {r.pos+=1}
+        if r.pos==start {fail Fault {kind:"RangeError",message:"Expected duration digits"}}
+        let n=number(.Text(r.text[start..r.pos].clone()))
+        let fractional=r.take(46) || r.take(44)
+        let fraction=0u64
+        if fractional {
+            fraction=r.digits(1)?
+            for _ in 1..9 {
+                fraction*=10
+                if digit(r.current()) {fraction+=r.digits(1)?}
+            }
+        }
+        let unit=match r.current() {
+            89=>0u64,77=>if has_time {5u64} else {1u64},87=>2u64,68=>3u64,72=>4u64,83=>6u64
+            _=>fail Fault {kind:"RangeError",message:"Invalid duration designator"}
+        }
+        r.pos+=1
+        if (unit>=4)!=has_time || unit<next || fractional && (!has_time || r.pos!=r.text.len()) {fail Fault {kind:"RangeError",message:"Invalid duration order"}}
+        fields[unit]=.Num(if negative && n!=0.0 {-n} else {n})
+        next=unit+1
+        if fractional {
+            let sub=std.bigint.BigInt.from_u64(fraction*(units[unit]/1000000000))
+            let values=balance_duration(if negative {sub.neg()} else {sub.clone()},next)
+            for j in next..10 {fields[j]=values[j].clone()}
+        }
+    }
+    if next==0 {fail Fault {kind:"RangeError",message:"Empty duration"}}
+    move fields
+}
+
+fn duration_iso(fields:Vec<Value>,precision:u64) -> str fails {Fault} {
+    let text=if duration_sign(fields)<0.0 {"-P"} else {"P"}
+    let names:Vec<str>=["Y","M","W","D","H","M"]
+    for i in 0..6 {
+        if i==4 {text.push("T")}
+        let value=number(fields[i]).abs()
+        if value>0.0 {text.push("${value.to_u64()}${names[i]}")}
+    }
+    let ns=duration_total(fields,6)?.abs()
+    if ns.is_zero() && precision==10 {
+        if text=="PT" {return "PT0S"}
+        if text.ends_with("T") {return text[0..text.len()-1].clone()}
+        return text
+    }
+    let scale=std.bigint.BigInt.from_u64(1000000000)
+    let seconds=ns.div(scale) ?? std.bigint.BigInt.zero()
+    let rem=ns.rem(scale) ?? std.bigint.BigInt.zero()
+    text.push(seconds.to_str())
+    if precision!=10 && precision>0 || precision==10 && !rem.is_zero() {
+        let digits=padded(rem.to_f64(),9)
+        let end=std.num.min(precision,9u64)
+        if precision==10 {while end>0 && digits.byte(end-1)==48 {end-=1}}
+        text.push(".${digits[0..end]}")
+    }
+    "${text}S"
+}
+
+fn Vm.duration_number(mut vm:Vm,tree:Vec<Node>,input:Value) -> Value needs {Runtime} fails {Fault} {
+    let n=vm.numeric_arg(tree,input)?
+    if !n.is_finite() || n.trunc()!=n {fail Fault {kind:"RangeError",message:"Expected integer duration field"}}
+    .Num(if n==0.0 {0.0} else {n})
+}
+
+fn Vm.duration_input(mut vm:Vm,tree:Vec<Node>,input:Value,base:Vec<Value>) -> Vec<Value> needs {Runtime} fails {Fault} {
+    if base.is_empty() && input is .Ref(i) && vm.heap[i].kind=="duration" {return vm.heap[i].items.clone()}
+    let fields=if base.is_empty() && input is .Text(s) {parse_duration(s)?} else {
+        if !vm.is_object(input) {fail Fault {kind:"TypeError",message:"Expected duration fields"}}
+        let keys=duration_fields()
+        let values=if base.is_empty() {balance_duration(std.bigint.BigInt.zero(),3)} else {base.clone()}
+        let present=false
+        for j in [3u64,4u64,8u64,7u64,5u64,1u64,9u64,6u64,2u64,0u64] {
+            let value=vm.read_property(tree,input,keys[j])?
+            if value is .Undefined {continue}
+            present=true
+            values[j]=vm.duration_number(tree,value)?
+        }
+        if !present {fail Fault {kind:"TypeError",message:"Missing duration fields"}}
+        move values
+    }
+    duration_valid(fields)?
+    move fields
+}
+
+fn Vm.make_duration(mut vm:Vm,move values:Vec<Value>) -> Value fails {Fault} {
+    duration_valid(values)?
+    let proto=vm.core.get_cloned("Duration.prototype") ?? Value.Null
+    vm.alloc(Object {kind:"duration",prototype:move proto,items:move values})
+}
+
+fn Vm.install_duration(mut vm:Vm,temporal:Value) fails {Fault} {
+    vm.install_prototype("Duration",["round","abs","negated","add","subtract","toString","toLocaleString","toJSON","valueOf","total","with"])?
+    let proto=vm.core.get_cloned("Duration.prototype") ?? Value.Null
+    vm.hidden(temporal,"Duration",.Native("Duration"))?
+    vm.hidden(proto,"\0Symbol.toStringTag",.Text("Temporal.Duration"))?
+    let keys=duration_fields()
+    keys.push("blank")
+    keys.push("sign")
+    if proto is .Ref(i) {
+        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
+        for key in keys {
+            vm.heap[i].getters.insert(key.clone(),.Native("Duration.prototype.get $key"))
+            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+        }
+    }
+}
+
+fn duration_fixed(fields:Vec<Value>,first:u64) -> std.bigint.BigInt fails {Fault} {
+    for i in 0..first {
+        if number(fields[i])!=0.0 {fail Fault {kind:"RangeError",message:"Calendar units require a relative date"}}
+    }
+    duration_total(fields,first)?
+}
+
+fn Vm.duration_call(mut vm:Vm,tree:Vec<Node>,name:str,obj:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let first=arg_at(args,0)
+    if name=="new Duration" {
+        let fields:Vec<Value>=[]
+        for j in 0..10 {
+            let value=arg_at(args,j)
+            if value is .Undefined {fields.push(.Num(0.0))}
+            else {fields.push(vm.duration_number(tree,value)?)}
+        }
+        return vm.make_duration(move fields)?
+    }
+    if name=="Duration.from" || name=="Duration.compare" {
+        let fields=vm.duration_input(tree,first,[])?
+        if name=="Duration.from" {return vm.make_duration(move fields)?}
+        let other=vm.duration_input(tree,arg_at(args,1),[])?
+        let anchor=vm.duration_anchor(tree,arg_at(args,2))?
+        if fields==other {return .Num(0.0)}
+        let fixed=true
+        for j in 0..4 {if number(fields[j])!=0.0 || number(other[j])!=0.0 {fixed=false}}
+        let diff=if fixed {duration_total(fields,4)?.sub(duration_total(other,4)?)} else {vm.duration_endpoint(tree,anchor,fields)?.sub(vm.duration_endpoint(tree,anchor,other)?)}
+        return .Num(if diff.is_neg() {-1.0} else if diff.is_pos() {1.0} else {0.0})
+    }
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected Duration"}}
+    if vm.heap[i].kind!="duration" {fail Fault {kind:"TypeError",message:"Expected Duration"}}
+    let fields=vm.heap[i].items.clone()
+    if name=="Duration.prototype.get sign" {return .Num(duration_sign(fields))}
+    if name=="Duration.prototype.get blank" {return .Bool(duration_sign(fields)==0.0)}
+    if name.starts_with("Duration.prototype.get ") {
+        let keys=duration_fields()
+        for j in 0..10 {if name.ends_with(" ${keys[j]}") {return fields[j].clone()}}
+    }
+    if name=="Duration.prototype.toLocaleString" {
+        let formatter=vm.new_format(tree,"DurationFormat",args)?
+        return vm.duration_format(tree,"DurationFormat.prototype.format",formatter,obj)?
+    }
+    if name=="Duration.prototype.valueOf" {fail Fault {kind:"TypeError",message:"Cannot convert Duration to number"}}
+    if name=="Duration.prototype.round" {return vm.round_duration(tree,fields,first)?}
+    if name=="Duration.prototype.with" {
+        let changed=vm.duration_input(tree,first,fields)?
+        return vm.make_duration(move changed)?
+    }
+    if name=="Duration.prototype.negated" || name=="Duration.prototype.abs" {
+        for j in 0..10 {
+            let n=number(fields[j])
+            if n!=0.0 {fields[j]=.Num(if name.ends_with("abs") {n.abs()} else {-n})}
+        }
+        return vm.make_duration(move fields)?
+    }
+    if name=="Duration.prototype.total" {
+        let anchor=if first is .Text(_) {Value.Undefined} else {vm.duration_anchor(tree,first)?}
+        let unit=if first is .Text(s) {s.clone()} else {
+            if !vm.is_object(first) {fail Fault {kind:"TypeError",message:"Expected total options"}}
+            let input=vm.read_property(tree,first,"unit")?
+            if input is .Undefined {fail Fault {kind:"RangeError",message:"Missing total unit"}}
+            vm.text(vm.string_arg(tree,input,false)?)?
+        }
+        return .Num(vm.relative_total(tree,anchor,fields,duration_unit(unit)?)?)
+    }
+    if name=="Duration.prototype.add" || name=="Duration.prototype.subtract" {
+        let other=vm.duration_input(tree,first,[])?
+        let a=duration_fixed(fields,3)?
+        let b=duration_fixed(other,3)?
+        let sum=if name.ends_with("add") {a.add(b)} else {a.sub(b)}
+        let start=3u64
+        while start<9 && number(fields[start])==0.0 && number(other[start])==0.0 {start+=1}
+        return vm.make_duration(balance_duration(sum,start))?
+    }
+    if name=="Duration.prototype.toString" && !(first is .Undefined) {return vm.duration_string(tree,fields,first)?}
+    .Text(duration_iso(fields,10)?)
+}
+
+fn Vm.time_difference(mut vm:Vm,tree:Vec<Node>,ns:std.bigint.BigInt,other:std.bigint.BigInt,name:str,options:Value,base:u64) -> Value needs {Runtime} fails {Fault} {
+    let first=base
+    let smallest=1u64
+    let increment=1.0
+    let mode="trunc"
+    if !(options is .Undefined) {
+        if !vm.is_object(options) {fail Fault {kind:"TypeError",message:"Expected difference options"}}
+        let largest=vm.time_option(tree,options,"largestUnit","auto")?
+        let raw=vm.read_property(tree,options,"roundingIncrement")?
+        if !(raw is .Undefined) {increment=vm.numeric_arg(tree,raw)?.trunc()}
+        mode=vm.time_option(tree,options,"roundingMode","trunc")?
+        smallest=unit_ns(vm.time_option(tree,options,"smallestUnit","nanosecond")?)?
+        let units=duration_units()
+        let width=if largest=="auto" {std.num.max(smallest,units[base])} else {unit_ns(largest)?}
+        while first>4 && units[first]<width {first-=1}
+        while first<9 && units[first]>width {first+=1}
+        let max=if smallest==3600000000000 {24u64} else if smallest>=1000000000 {60u64} else {1000u64}
+        if width<smallest || !(increment>=1.0 && increment<max.to_f64()) || max%increment.to_u64()!=0 {fail Fault {kind:"RangeError",message:"Invalid difference options"}}
+    }
+    let diff=if name.ends_with("since") {ns.sub(other)} else {other.sub(ns)}
+    if diff.is_neg() {
+        mode=match mode {"floor"=>"ceil","ceil"=>"floor","halfFloor"=>"halfCeil","halfCeil"=>"halfFloor",_=>mode.clone()}
+    }
+    let rounded=round_instant(diff.abs(),smallest*increment.to_u64(),mode)?
+    vm.make_duration(balance_duration(if diff.is_neg() {rounded.neg()} else {rounded.clone()},first))?
+}
+
+fn Vm.duration_string(mut vm:Vm,tree:Vec<Node>,fields:Vec<Value>,options:Value) -> Value needs {Runtime} fails {Fault} {
+    if !vm.is_object(options) {fail Fault {kind:"TypeError",message:"Expected formatting options"}}
+    let fraction=vm.read_property(tree,options,"fractionalSecondDigits")?
+    let digits=10u64
+    if fraction is .Num(n) {
+        if !(n>=0.0 && n<10.0) {fail Fault {kind:"RangeError",message:"Invalid fractional precision"}}
+        digits=n.to_u64()
+    } else if !(fraction is .Undefined) && vm.string_arg(tree,fraction,false)?!=Value.Text("auto") {
+        fail Fault {kind:"RangeError",message:"Invalid fractional precision"}
+    }
+    let mode=vm.time_option(tree,options,"roundingMode","trunc")?
+    let raw=vm.read_property(tree,options,"smallestUnit")?
+    let unit=if raw is .Undefined {""} else {vm.text(vm.string_arg(tree,raw,false)?)?}
+    let _=round_instant(std.bigint.BigInt.zero(),1,mode)?
+    if !(raw is .Undefined) {
+        let width=unit_ns(unit)?
+        digits=match width {
+            1000000000=>0u64,1000000=>3u64,1000=>6u64,1=>9u64
+            _=>fail Fault {kind:"RangeError",message:"Invalid duration precision"}
+        }
+    }
+    if digits>=9 {return .Text(duration_iso(fields,digits)?)}
+    let step=1u64
+    for _ in digits..9 {step*=10}
+    let largest=0u64
+    while largest<6 && number(fields[largest])==0.0 {largest+=1}
+    let rounded=signed_round(duration_total(fields,4)?,step,mode)?
+    let result=balance_duration(rounded,std.num.max(largest,3u64))
+    for j in 0..3 {result[j]=fields[j].clone()}
+    result[3]=.Num(number(result[3])+number(fields[3]))
+    duration_valid(result)?
+    .Text(duration_iso(result,digits)?)
+}

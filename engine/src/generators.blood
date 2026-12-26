@@ -1,0 +1,671 @@
+namespace engine
+
+// Blocks resume at the next child. Loops resume at the update/test step.
+struct GeneratorFrame {
+    step:Option<Value>=.None
+    loop_iter:Option<IteratorRecord> = .None
+    active:u64=std.u64.MAX
+    returning:Option<Value> = .None
+    error:Option<Fault> = .None
+    jump:str=""
+    node: u64
+    parent: u64
+    pc: u64 = 0
+}
+
+struct GeneratorRequest {key:str,arg:Value,promise:u64}
+
+struct GeneratorState {
+    paused:bool=false
+    function_promise:u64=std.u64.MAX
+    requests:Vec<GeneratorRequest>=[]
+    head:u64=0
+    body: u64
+    scope: u64
+    program: u64
+    stack: Vec<GeneratorFrame> = []
+    started: bool = false
+    executing: bool = false
+    done: bool = false
+    asynchronous: bool = false
+    returned:Value=.Undefined
+    wait_node:u64=0
+    pending: Option<u64> = .None
+    delegated: Option<IteratorRecord> = .None
+}
+
+fn Vm.iteration(mut vm:Vm,move value:Value,done:bool) -> Value fails {Fault} {
+    let obj=vm.alloc(Object {kind:"object"})
+    vm.put(obj,"value",value)?
+    vm.put(obj,"done",.Bool(done))?
+    obj
+}
+
+fn Vm.resume_generator(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,arg:Value) -> Value needs {Runtime} fails {Fault} {
+    if vm.generators[i].executing {fail Fault {kind:"TypeError",message:"Generator already executing"}}
+    if (vm.generators[i].done || !vm.generators[i].started) && vm.generators[i].delegated is .None {
+        if key=="throw" {
+            vm.generators[i].done=true
+            fail Fault {message:"Thrown value",thrown:.Some(arg.clone())}
+        }
+        if key=="return" {
+            vm.generators[i].done=true
+            let value=arg.clone()
+            return vm.iteration(move value,true)?
+        }
+    }
+    if vm.generators[i].done {return vm.iteration(.Undefined,true)?}
+    let saved=vm.scope
+    let previous=vm.program
+    vm.scope=vm.generators[i].scope
+    vm.program=vm.generators[i].program
+    vm.generators[i].executing=true
+    let result=vm.advance_program(tree,previous,i,key,arg) catch {
+        e=>{
+            vm.scope=saved
+            vm.program=previous
+            vm.flow=""
+            vm.generators[i].executing=false
+            vm.generators[i].done=true
+            fail e
+        }
+    }
+    vm.generators[i].executing=false
+    vm.generators[i].scope=vm.scope
+    vm.scope=saved
+    vm.program=previous
+    result
+}
+
+fn Vm.advance_generator(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,input:Value) -> Value needs {Runtime} fails {Fault} {
+    let arg=input.clone()
+    let request=key.clone()
+    if vm.generators[i].paused {
+        vm.generators[i].paused=false
+        return .Hole
+    }
+    let body=vm.generators[i].body
+    if !vm.generators[i].started {
+        vm.generators[i].started=true
+        let parent=vm.scope
+        if !vm.frames[parent].split_body {vm.hoist_vars(tree,body,parent)}
+        vm.generator_block(tree,i,body)?
+        if vm.frames[parent].split_body {vm.split_variables(tree,body,parent,vm.scope)}
+    }
+    loop {
+        if vm.generators[i].delegated is .Some(record) {
+            let iter=record.clone()
+            vm.generators[i].delegated=.None
+            let method=if request=="next" {iter.next.clone()} else {vm.read_property(tree,iter.source,request)?}
+            if request!="next" && method is .Undefined | .Null {
+                if request=="throw" {
+                    vm.close_iterator(tree,iter)?
+                    fail Fault {kind:"TypeError",message:"Delegate has no throw method"}
+                }
+                vm.generators[i].done=true
+                if iter.asynchronous {arg=vm.await_value(tree,arg)?}
+                return vm.iteration(move arg,true)?
+            }
+            let step=vm.invoke_with(tree,method,[arg.clone()],iter.source)?
+            if iter.asynchronous && !iter.await_items {step=vm.await_value(tree,step)?}
+            if !vm.is_object(step) {fail Fault {kind:"TypeError",message:"Invalid delegated iterator result"}}
+            let done=truth(vm.read_property(tree,step,"done")?)
+            if !done && !iter.asynchronous {
+                vm.generators[i].delegated=.Some(move iter)
+                return step
+            }
+            arg=vm.read_property(tree,step,"value")?
+            if iter.await_items {
+                arg=vm.generator_await(tree,arg) catch {e=>{
+                    if iter.await_items && !done && request!="return" {vm.close_iterator(tree,iter) ?? ()}
+                    fail e
+                }}
+            }
+            if !done {
+                vm.generators[i].delegated=.Some(move iter)
+                return vm.iteration(move arg,false)?
+            }
+            if request=="return" {
+                vm.generators[i].done=true
+                if iter.asynchronous {arg=vm.await_value(tree,arg)?}
+                return vm.iteration(move arg,true)?
+            }
+        }
+        let task=if vm.generators[i].pending is .Some(id) {
+            let waiting=vm.generators[i].wait_node
+            vm.frames[vm.scope].operands.insert(waiting,arg.clone())
+            vm.generators[i].pending=.None
+            Option.Some(id)
+        } else {vm.generator_statement(tree,i)?}
+        if vm.generators[i].paused {
+            vm.generators[i].paused=false
+            return .Hole
+        }
+        let .Some(stmt)=task else {
+            vm.generators[i].done=true
+            let end=vm.generators[i].returned.clone()
+            vm.generators[i].returned=.Undefined
+            return vm.iteration(move end,true)?
+        }
+        if vm.suspension(tree,stmt)? is .Some(expr) {
+            let value=vm.eval(tree,tree[expr].kids[0])?
+            vm.generators[i].pending=.Some(stmt)
+            vm.generators[i].wait_node=expr
+            if tree[expr].op=="await" {
+                let promise=vm.promise_static(tree,"Promise.resolve",.Native("Promise"),[move value])?
+                let .Ref(id)=promise else {fail Fault {message:"Invalid await promise"}}
+                vm.enqueue_continuation(i,id,"await")
+                return .Hole
+            }
+            if tree[expr].text=="*" {
+                let asynchronous=vm.generators[i].asynchronous
+                let method=if asynchronous {vm.read_property(tree,value,"\0Symbol.asyncIterator")?} else {Value.Undefined}
+                let sync=method is .Null | .Undefined
+                if sync {method=vm.read_property(tree,value,"\0Symbol.iterator")?}
+                let source=vm.invoke_with(tree,method,[],value)?
+                if !vm.is_object(source) {fail Fault {kind:"TypeError",message:"Expected iterator object"}}
+                let next=vm.read_property(tree,source,"next")?
+                let iter=IteratorRecord {source:move source,next:move next,asynchronous,await_items:asynchronous && sync}
+                request="next"
+                arg=.Undefined
+                vm.generators[i].delegated=.Some(move iter)
+                continue
+            }
+            if vm.generators[i].asynchronous {
+                if vm.suspend_promise(tree,i,value,"yield")? {return .Hole}
+                value=vm.generator_await(tree,value)?
+            }
+            return vm.iteration(move value,false)?
+        }
+        let result=vm.eval(tree,stmt)?
+        vm.frames[vm.scope].operands=Map.new()
+        if vm.flow=="return" {
+            vm.flow=""
+            if vm.generators[i].asynchronous && vm.generators[i].function_promise==std.u64.MAX && tree[stmt].op=="return" && tree[tree[stmt].kids[0]].op!="empty" {
+                let promise=vm.promise_static(tree,"Promise.resolve",.Native("Promise"),[move result])?
+                if promise is .Ref(dep) {vm.enqueue_continuation(i,dep,"return")}
+                return .Hole
+            }
+            vm.generators[i].done=true
+            return vm.iteration(move result,true)?
+        }
+    }
+}
+
+fn Vm.generator_call(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,arg:Value) -> Value needs {Runtime} fails {Fault} {
+    if !vm.generators[i].asynchronous {return vm.resume_generator(tree,i,key,arg)?}
+    let id=vm.heap.len()
+    let promise=vm.alloc(Object {kind:"pending"})
+    let ready=vm.generators[i].requests.is_empty()
+    vm.generators[i].requests.push(GeneratorRequest {key:key.clone(),arg:arg.clone(),promise:id})
+    if ready {vm.start_request(tree,i)}
+    promise
+}
+
+priv fn Vm.start_request(mut vm:Vm,tree:Vec<Node>,i:u64) needs {Runtime} {
+    let head=vm.generators[i].head
+    let req=vm.generators[i].requests[head].clone()
+    if req.key=="return" {
+        vm.generator_return(tree,i)
+    } else {vm.run_request(tree,i,req.key,req.arg)}
+}
+
+fn Vm.generator_return(mut vm:Vm,tree:Vec<Node>,i:u64) needs {Runtime} {
+    let head=vm.generators[i].head
+    let arg=vm.generators[i].requests[head].arg.clone()
+    let promise=vm.promise_static(tree,"Promise.resolve",.Native("Promise"),[move arg]) catch {e=>{
+        let reason=vm.exception_value(e)
+        vm.run_request(tree,i,"throw",reason)
+        return
+    }}
+    if promise is .Ref(id) {vm.enqueue_continuation(i,id,"return")}
+}
+
+priv fn Vm.generator_await(mut vm:Vm,tree:Vec<Node>,value:Value) -> Value needs {Runtime} fails {Fault} {
+    if value is .Ref(j) && promise_kind(vm.heap[j].kind) {let _=vm.read_property(tree,value,"constructor")?}
+    vm.await_value(tree,value)?
+}
+
+fn Vm.run_request(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,arg:Value) needs {Runtime} {
+    let rejected=false
+    let result=vm.resume_generator(tree,i,key,arg) catch {e=>{
+        rejected=true
+        vm.exception_value(e)
+    }}
+    if result is .Hole {return}
+    let id=vm.generators[i].function_promise
+    if id!=std.u64.MAX {
+        if rejected {vm.settle(id,true,move result)}
+        else {
+            let value=vm.get(result,"value") ?? Value.Undefined
+            vm.resolve_into(tree,id,move value)
+        }
+        return
+    }
+    let job=vm.alloc(Object {kind:"generatorComplete",code:i,items:[move result,.Bool(rejected)]})
+    if vm.generators[i].done {
+        if job is .Ref(j) {vm.finish_request(tree,j)}
+    } else {vm.timers.push(Timer {callback:move job,args:[],due:0})}
+}
+
+fn Vm.finish_request(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} {
+    let i=vm.heap[job].code
+    let head=vm.generators[i].head
+    let id=vm.generators[i].requests[head].promise
+    let result=vm.heap[job].items[0].clone()
+    if truth(vm.heap[job].items[1]) {vm.settle(id,true,move result)}
+    else {vm.resolve_into(tree,id,move result)}
+    vm.generators[i].head+=1
+    if vm.generators[i].head==vm.generators[i].requests.len() {
+        vm.generators[i].requests=[]
+        vm.generators[i].head=0
+    } else {vm.start_request(tree,i)}
+}
+
+fn Vm.advance_program(mut vm:Vm,tree:Vec<Node>,previous:u64,i:u64,key:str,arg:Value) -> Value needs {Runtime} fails {Fault} {
+    if previous==vm.program {return vm.generator_steps(tree,i,key,arg)?}
+    let other=vm.trees[vm.program].clone()
+    vm.generator_steps(other,i,key,arg)?
+}
+
+
+fn Vm.generator_block(mut vm:Vm,tree:Vec<Node>,i:u64,node:u64) needs {Runtime} fails {Fault} {
+    let parent=vm.scope
+    vm.scope=vm.frames.len()
+    vm.frames.push(Frame {parent,block:true})
+    vm.generators[i].stack.push(GeneratorFrame {node,parent,active:vm.scope})
+    for kid in tree[node].kids {
+        vm.reserve_lexical(tree,kid,vm.scope)
+        if tree[kid].op=="declaration" {let _=vm.eval(tree,kid)?}
+    }
+}
+
+fn Vm.generator_statement(mut vm:Vm,tree:Vec<Node>,i:u64) -> Option<u64> needs {Runtime} fails {Fault} {
+    while !vm.generators[i].stack.is_empty() {
+        let top=vm.generators[i].stack.len()-1
+        let frame=vm.generators[i].stack[top].clone()
+        let node=frame.node
+        let op=tree[node].op.clone()
+        let stmt=0u64
+        if op=="try" {
+            vm.scope=frame.parent
+            if frame.pc!=2 && tree[tree[node].kids[2]].op!="empty" {
+                vm.generators[i].stack[top].pc=2
+                vm.generators[i].stack[top].jump=vm.flow.clone()
+                vm.flow=""
+                vm.generator_block(tree,i,tree[node].kids[2])?
+                continue
+            }
+            let _=vm.generators[i].stack.pop() ?? {break}
+            if vm.flow.is_empty() {
+                if frame.error is .Some(e) {fail e.clone()}
+                if frame.returning is .Some(v) {vm.generators[i].returned=v.clone();return .None}
+                vm.flow=frame.jump.clone()
+            }
+            continue
+        }
+        if op=="with" {
+            if frame.pc!=0 {
+                vm.leave(frame.parent)
+                let _=vm.generators[i].stack.pop() ?? {break}
+                continue
+            }
+            vm.generators[i].stack[top].pc=1
+            stmt=tree[node].kids[1]
+        } else if op=="block" {
+            if frame.pc>=tree[node].kids.len() || !vm.flow.is_empty() {
+                if vm.pause_cleanup(tree,i,frame.active)? {return .None}
+                vm.leave(frame.parent)
+                let _=vm.generators[i].stack.pop() ?? {break}
+                continue
+            }
+            stmt=tree[node].kids[frame.pc]
+            vm.generators[i].stack[top].pc+=1
+        } else if (op=="of" || op=="in") && frame.pc==1 {
+            vm.generators[i].stack[top].pc=0
+            vm.frames[vm.scope].pattern_source=.Undefined
+            stmt=tree[node].kids[1]
+        } else if op=="of" || op=="in" {
+            if frame.active!=std.u64.MAX {
+                if vm.pause_cleanup(tree,i,frame.active)? {return .None}
+                vm.leave(frame.parent)
+                vm.generators[i].stack[top].active=std.u64.MAX
+            }
+            let iter=frame.loop_iter ?? {fail Fault {message:"Missing loop iterator"}}
+            vm.generators[i].stack[top].loop_iter=.None
+            if vm.consume_loop_control(tree[node]) {
+                vm.close_iterator(tree,iter)?
+                let _=vm.generators[i].stack.pop() ?? {break}
+                continue
+            }
+            let item:Option<Value>=.None
+            if iter.await_items {
+                if frame.step is .Some(result) {
+                    vm.generators[i].stack[top].step=.None
+                    if !(result is .Hole) {item=.Some(result.clone())}
+                } else {
+                    iter.await_items=false
+                    let async_flag=iter.asynchronous
+                    iter.asynchronous=false
+                    let value=vm.next_item(tree,mut iter)? ?? Value.Hole
+                    iter.asynchronous=async_flag
+                    iter.await_items=true
+                    let wrapper=vm.heap.len()
+                    let result=vm.alloc(Object {kind:"pending"})
+                    let promise=vm.promise_static(tree,"Promise.resolve",.Native("Promise"),[move value]) catch {e=>{
+                        let reason=vm.exception_value(e)
+                        vm.settle(wrapper,true,move reason)
+                        Value.Undefined
+                    }}
+                    if promise is .Ref(id) {
+                        let job=vm.alloc(Object {kind:"generatorPromise",code:i,scope:id,program:wrapper,typed:"item"})
+                        vm.enqueue_reaction(id,move job)
+                    }
+                    let awaited=vm.promise_static(tree,"Promise.resolve",.Native("Promise"),[move result])?
+                    let .Ref(dep)=awaited else {fail Fault {message:"Invalid item promise"}}
+                    vm.generators[i].stack[top].loop_iter=.Some(move iter)
+                    vm.generators[i].paused=true
+                    vm.enqueue_continuation(i,dep,"itemReady")
+                    return .None
+                }
+            } else if iter.asynchronous && iter.direct {
+                if frame.step is .Some(result) {
+                    vm.generators[i].stack[top].step=.None
+                    if !vm.is_object(result) {fail Fault {kind:"TypeError",message:"Invalid iterator result"}}
+                    if !truth(vm.read_property(tree,result,"done")?) {
+                        item=.Some(vm.read_property(tree,result,"value")?)
+                    }
+                } else {
+                    let result=vm.invoke_with(tree,iter.next,[],iter.source)?
+                    let promise=vm.promise_static(tree,"Promise.resolve",.Native("Promise"),[move result])?
+                    let .Ref(id)=promise else {fail Fault {message:"Invalid iterator promise"}}
+                    vm.generators[i].stack[top].loop_iter=.Some(move iter)
+                    vm.generators[i].paused=true
+                    vm.enqueue_continuation(i,id,"step")
+                    return .None
+                }
+            } else {item=vm.next_item(tree,mut iter)?}
+            let value=item ?? {
+                let _=vm.generators[i].stack.pop() ?? {break}
+                continue
+            }
+            vm.generators[i].stack[top].loop_iter=.Some(move iter)
+            let target=tree[node].kids[2]
+            if tree[node].text.is_empty() && tree[target].op=="pattern" && contains_yield(tree,target) {
+                vm.frames[vm.scope].pattern_source=move value
+                vm.generators[i].stack[top].pc=1
+                return .Some(target)
+            }
+            vm.loop_binding(tree,tree[node],value)?
+            if vm.scope!=frame.parent {vm.generators[i].stack[top].active=vm.scope}
+            stmt=tree[node].kids[1]
+        } else {
+            let stop=frame.pc==2 || vm.consume_loop_control(tree[node])
+            let condition=if op=="for" {1u64} else {0u64}
+            if !stop && op=="for" && frame.pc>0 {
+                if vm.frames[vm.scope].captured {
+                    let copy=vm.frames[vm.scope].clone()
+                    copy.captured=false
+                    vm.scope=vm.frames.len()
+                    vm.frames.push(move copy)
+                    vm.generators[i].stack[top].active=vm.scope
+                }
+                let _=vm.eval(tree,tree[node].kids[2])?
+            }
+            if stop || (!(op=="do" && frame.pc==0) && !truth(vm.eval(tree,tree[node].kids[condition])?)) {
+                if op=="for" {
+                    vm.generators[i].stack[top].pc=2
+                    if vm.pause_cleanup(tree,i,vm.scope)? {return .None}
+                    vm.leave(frame.parent)
+                }
+                let _=vm.generators[i].stack.pop() ?? {break}
+                continue
+            }
+            vm.generators[i].stack[top].pc=1
+            stmt=tree[node].kids[tree[node].kids.len()-1]
+        }
+        while tree[stmt].op=="if" {
+            if truth(vm.eval(tree,tree[stmt].kids[0])?) {stmt=tree[stmt].kids[1]}
+            else if tree[stmt].kids.len()>2 {stmt=tree[stmt].kids[2]}
+            else {break}
+        }
+        match tree[stmt].op {
+            "if" | "declaration" | "import" | "reexport" | "localExports"=>{}
+            "with"=>{
+                let base=vm.boxed(vm.eval(tree,tree[stmt].kids[0])?)?
+                let parent=vm.scope
+                vm.has_with=true
+                vm.scope=vm.frames.len()
+                vm.frames.push(Frame {parent,block:true,with_base:move base})
+                vm.generators[i].stack.push(GeneratorFrame {node:stmt,parent,active:vm.scope})
+            }
+            "block"=>vm.generator_block(tree,i,stmt)?
+            "of" | "in"=>{
+                let parent=vm.scope
+                let iter=vm.loop_iterator(tree,tree[stmt])?
+                vm.generators[i].stack.push(GeneratorFrame {node:stmt,parent,loop_iter:.Some(move iter)})
+            }
+            "try"=>{
+                let parent=vm.scope
+                vm.generators[i].stack.push(GeneratorFrame {node:stmt,parent})
+                vm.generator_block(tree,i,tree[stmt].kids[0])?
+            }
+            "for" | "while" | "do"=>{
+                let parent=vm.scope
+                if tree[stmt].op=="for" {
+                    vm.scope=vm.frames.len()
+                    vm.frames.push(Frame {parent,block:true})
+                    vm.generators[i].stack.push(GeneratorFrame {node:stmt,parent,active:vm.scope})
+                    let _=vm.eval(tree,tree[stmt].kids[0])?
+                } else {vm.generators[i].stack.push(GeneratorFrame {node:stmt,parent})}
+            }
+            _=>return .Some(stmt)
+        }
+    }
+    .None
+}
+
+fn dynamic_kind(name:str) -> bool {
+    name=="GeneratorFunction" || name=="AsyncGeneratorFunction" || name=="AsyncFunction"
+}
+
+fn Vm.install_generators(mut vm:Vm) fails {Fault} {
+    let function=vm.core.get_cloned("Function.prototype") ?? Value.Null
+    let async_iterator=vm.alloc(Object {kind:"object"})
+    vm.hidden(async_iterator,"\0Symbol.asyncIterator",.Native("Iterator.asyncSelf"))?
+    vm.hidden(async_iterator,"\0Symbol.asyncDispose",.Native("Iterator.asyncDispose"))?
+    vm.core.insert("AsyncIterator.prototype",move async_iterator)
+    for kind in ["AsyncFunction","GeneratorFunction","AsyncGeneratorFunction"] {
+        let proto=vm.alloc(Object {kind:"object",prototype:function.clone()})
+        vm.hidden(proto,"constructor",.Native(kind.clone()))?
+        vm.hidden(proto,"\0Symbol.toStringTag",.Text(kind.clone()))?
+        if proto is .Ref(i) {
+            for key in ["constructor","\0Symbol.toStringTag"] {vm.heap[i].attrs.insert(key.clone(),Attributes {writable:false,enumerable:false})}
+        }
+        vm.core.insert("$kind.prototype",proto.clone())
+        if kind=="AsyncFunction" {continue}
+        let name=if kind=="GeneratorFunction" {"Generator"} else {"AsyncGenerator"}
+        let parent=if kind=="GeneratorFunction" {"Iterator.prototype"} else {"AsyncIterator.prototype"}
+        let iter=vm.alloc(Object {kind:"object",prototype:vm.core.get_cloned(parent) ?? Value.Null})
+        for key in ["next","throw","return"] {vm.hidden(iter,key,.Native("$name.prototype.$key"))?}
+        vm.hidden(iter,"constructor",proto)?
+        vm.hidden(iter,"\0Symbol.toStringTag",.Text(name.clone()))?
+        if iter is .Ref(i) {
+            for key in ["constructor","\0Symbol.toStringTag"] {vm.heap[i].attrs.insert(key.clone(),Attributes {writable:false,enumerable:false})}
+        }
+        vm.hidden(proto,"prototype",iter)?
+        if proto is .Ref(j) {vm.heap[j].attrs.insert("prototype",Attributes {writable:false,enumerable:false})}
+        vm.core.insert("$name.prototype",move iter)
+    }
+}
+
+// A suspended try frame is in its body (0), catch (1) or finally (2).
+// Abrupt completion of a finally discards that frame's saved completion.
+fn Vm.unwind_generator(mut vm:Vm,tree:Vec<Node>,i:u64,error:Option<Fault>,value:Value) -> bool needs {Runtime} fails {Fault} {
+    vm.flow=""
+    vm.generators[i].pending=.None
+    vm.frames[vm.scope].operands=Map.new()
+    vm.generators[i].done=false
+    let reason=error.clone()
+    while !vm.frames[vm.scope].patterns.is_empty() {
+        let cursor=vm.frames[vm.scope].patterns.pop() ?? {break}
+        if !cursor.done {vm.close_iterator(tree,cursor.iterator) catch {e=>{if reason is .None {reason=.Some(e.clone())}}}}
+    }
+    vm.frames[vm.scope].pattern_source=.Undefined
+    while !vm.generators[i].stack.is_empty() {
+        let top=vm.generators[i].stack.len()-1
+        let node=vm.generators[i].stack[top].node
+        let parent=vm.generators[i].stack[top].parent
+        let phase=vm.generators[i].stack[top].pc
+        let active=vm.generators[i].stack[top].active
+        if active!=std.u64.MAX && !(vm.frames[active].resources is .Undefined) {
+            vm.scope=active
+            if vm.frames[active].resources is .Ref(stack) && vm.heap[stack].kind=="AsyncDisposableStack" {
+                let promise=vm.start_cleanup(tree,active,reason)?
+                if promise is .Ref(id) {
+                    vm.generators[i].returned=value.clone()
+                    vm.generators[i].paused=true
+                    vm.enqueue_continuation(i,id,"cleanupReturn")
+                    return true
+                }
+            }
+            vm.finish_resources(tree,active,reason) catch {e=>{reason=.Some(e.clone())}}
+        }
+        vm.scope=parent
+        if vm.generators[i].stack[top].loop_iter is .Some(record) {
+            let iter=record.clone()
+            vm.close_iterator(tree,iter) catch {e=>{if reason is .None {reason=.Some(e.clone())}}}
+        }
+        if tree[node].op=="try" && phase!=2 {
+            let handler=tree[node].kids[1]
+            if phase==0 && reason is .Some(e) && tree[handler].op!="empty" {
+                vm.generators[i].stack[top].pc=1
+                vm.scope=vm.frames.len()
+                vm.frames.push(Frame {parent,block:true})
+                let binding=tree[node].kids[3]
+                if tree[binding].op!="empty" {
+                    let caught=vm.exception_value(e)
+                    vm.reserve_binding(tree,binding,vm.scope,true)
+                    vm.bind_pattern(tree,binding,caught,vm.scope,false)?
+                }
+                vm.generator_block(tree,i,handler)?
+                return true
+            }
+            let cleanup=tree[node].kids[2]
+            if tree[cleanup].op!="empty" {
+                vm.generators[i].stack[top].pc=2
+                if reason is .Some(e) {vm.generators[i].stack[top].error=.Some(e.clone())}
+                else {vm.generators[i].stack[top].returning=.Some(value.clone())}
+                vm.generator_block(tree,i,cleanup)?
+                return true
+            }
+        }
+        let _=vm.generators[i].stack.pop() ?? {break}
+    }
+    vm.generators[i].done=true
+    if reason is .Some(e) {fail e.clone()}
+    false
+}
+
+fn Vm.generator_steps(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,input:Value) -> Value needs {Runtime} fails {Fault} {
+    let action=key.clone()
+    let arg=input.clone()
+    if action!="next" && vm.generators[i].delegated is .None {
+        let fault:Option<Fault>=if action=="throw" {.Some(Fault {message:"Thrown value",thrown:.Some(arg.clone())})} else {.None}
+        if !vm.unwind_generator(tree,i,fault,arg)? {
+            if fault is .Some(e) {fail e.clone()}
+            let value=arg.clone()
+            return vm.iteration(move value,true)?
+        }
+        action="next"
+        arg=.Undefined
+    }
+    loop {
+        let result=vm.advance_generator(tree,i,action,arg) catch {e=>{
+            if !vm.unwind_generator(tree,i,.Some(e.clone()),.Undefined)? {fail e}
+            action="next"
+            arg=.Undefined
+            continue
+        }}
+        if !vm.generators[i].done || vm.generators[i].stack.is_empty() {return result}
+        let value=vm.get(result,"value")?
+        if !vm.unwind_generator(tree,i,.None,value)? {return result}
+        action="next"
+        arg=.Undefined
+    }
+}
+
+// Leave the front request pending until its dependency settles. Calling the
+// event loop here could run later requests before the caller regains control.
+priv fn Vm.suspend_promise(mut vm:Vm,tree:Vec<Node>,i:u64,value:Value,action:str) -> bool needs {Runtime} fails {Fault} {
+    let .Ref(id)=value else {return false}
+    if vm.heap[id].kind!="pending" {return false}
+    let _=vm.read_property(tree,value,"constructor")?
+    vm.enqueue_continuation(i,id,action)
+    true
+}
+
+priv fn Vm.enqueue_continuation(mut vm:Vm,i:u64,id:u64,action:str) {
+    let job=vm.alloc(Object {kind:"generatorPromise",code:i,scope:id,typed:action.clone()})
+    vm.enqueue_reaction(id,move job)
+}
+
+priv fn Vm.pause_cleanup(mut vm:Vm,tree:Vec<Node>,i:u64,scope:u64) -> bool needs {Runtime} fails {Fault} {
+    let .Ref(stack)=vm.frames[scope].resources else {return false}
+    if vm.heap[stack].kind!="AsyncDisposableStack" || !vm.flow.is_empty() {
+        vm.finish_resources(tree,scope,.None)?
+        return false
+    }
+    let out=vm.start_cleanup(tree,scope,.None)?
+    let .Ref(id)=out else {return false}
+    vm.generators[i].paused=true
+    vm.enqueue_continuation(i,id,"await")
+    true
+}
+
+fn Vm.resume_promise(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} fails {Fault} {
+    let i=vm.heap[job].code
+    let id=vm.heap[job].scope
+    if vm.heap[id].kind=="fetch" {
+        let response=vm.fetch_result(tree,id) catch {e=>{
+            let reason=vm.exception_value(e)
+            vm.run_request(tree,i,"throw",reason)
+            return
+        }}
+        vm.run_request(tree,i,"next",response)
+        return
+    }
+    let value=vm.heap[id].items[0].clone()
+    if vm.heap[job].typed=="cleanupReturn" {
+        let result=vm.generators[i].returned.clone()
+        vm.generators[i].returned=.Undefined
+        if vm.heap[id].kind=="rejected" {vm.run_request(tree,i,"throw",value)}
+        else {vm.run_request(tree,i,"return",result)}
+        return
+    }
+    if vm.heap[job].typed=="item" {
+        let wrapper=vm.heap[job].program
+        let rejected=vm.heap[id].kind=="rejected"
+        vm.settle(wrapper,rejected,move value)
+        return
+    }
+    if vm.heap[job].typed=="step" || vm.heap[job].typed=="itemReady" {
+        let top=vm.generators[i].stack.len()-1
+        if vm.heap[id].kind=="rejected" {
+            if vm.heap[job].typed=="step" {vm.generators[i].stack[top].loop_iter=.None}
+            vm.run_request(tree,i,"throw",value)
+        } else {
+            vm.generators[i].stack[top].step=.Some(value.clone())
+            vm.run_request(tree,i,"next",.Undefined)
+        }
+        return
+    }
+    if vm.heap[id].kind=="rejected" {vm.run_request(tree,i,"throw",value)}
+    else if vm.heap[job].typed=="return" {vm.run_request(tree,i,"return",value)}
+    else if vm.heap[job].typed=="await" {vm.run_request(tree,i,"next",value)}
+    else {
+        let step=vm.iteration(move value,false)?
+        vm.heap[job].items=[move step,.Bool(false)]
+        vm.finish_request(tree,job)
+    }
+}

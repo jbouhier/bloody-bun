@@ -1,0 +1,460 @@
+namespace engine
+
+// All boundaries use epoch days. Floor division keeps cycles continuous before year 1.
+fn cal_div(n:i64,d:i64) -> i64 {
+    if n<0 {(n+1)/d-1} else {n/d}
+}
+
+fn solar_start(y:i64) -> i64 {
+    let n=y-1
+    365*n+cal_div(n,4)-cal_div(n,100)+cal_div(n,400)-719162
+}
+
+fn hebrew_molad(y:i64) -> i64 {
+    let m=cal_div(235*y-234,19)
+    let d=m*29+cal_div(12084+13753*m,25920)
+    let weekday=3*(d+1)
+    if weekday-cal_div(weekday,7)*7<3 {d+1} else {d}
+}
+
+fn calendar_start(id:str,y:i64) -> i64 {
+    match id {
+        "chinese" | "dangi"=>lunar_boundary(id,y,false)
+        "persian"=> -492268+365*(y-1)+cal_div(8*y+21,33)
+        "islamic-umalqura"=>if y>=1300 && y<=1600 {lunar_value(id,y,0,6)-200000} else {calendar_start("islamic-civil",y)}
+        "roc"=>solar_start(y+1911)
+        "buddhist"=>solar_start(y-543)
+        "indian"=>solar_start(y+78)+80
+        "coptic"=> -615558+365*(y-1)+cal_div(y,4)
+        "ethiopic"=> -716367+365*(y-1)+cal_div(y,4)
+        "ethioaa"=>calendar_start("ethiopic",y-5500)
+        "islamic-civil" | "islamic-tbla"=>{
+            let epoch=if id=="islamic-tbla" {-492149i64} else {-492148i64}
+            epoch+354*(y-1)+cal_div(11*y+3,30)
+        }
+        "hebrew"=>{
+            let d=hebrew_molad(y)
+            let shift=if hebrew_molad(y+1)-d==356 {2i64} else if d-hebrew_molad(y-1)==382 {1i64} else {0i64}
+            d+shift-2092590
+        }
+        _=>solar_start(y)
+    }
+}
+
+fn cal_months(id:str,length:i64) -> i64 {
+    if id=="coptic" || id=="ethiopic" || id=="ethioaa" || (id=="hebrew" || east_asian(id)) && length>360 {13} else {12}
+}
+
+fn cal_month_length(id:str,y:i64,m:i64,length:i64) -> i64 {
+    match id {
+        "coptic" | "ethiopic" | "ethioaa"=>if m==13 {length-360} else {30}
+        "chinese" | "dangi"=>29+lunar_value(id,y,11+m.to_u64(),1)
+        "islamic-umalqura"=>if y>=1300 && y<=1600 {29+lunar_value(id,y,11+m.to_u64(),1)} else {cal_month_length("islamic-civil",y,m,length)}
+        "persian"=>if m<=6 {31} else if m<=11 {30} else {length-336}
+        "indian"=>if m==1 {length-335} else if m<=6 {31} else {30}
+        "islamic-tbla" | "islamic-civil"=>if m==12 {length-325} else {29+m%2}
+        "hebrew"=>{
+            if m==2 {return if length%10==5 {30} else {29}}
+            if m==3 {return if length%10==3 {29} else {30}}
+            if m==6 && length>360 {return 30}
+            let v=if m>6 && length>360 {m-1} else {m}
+            29+v%2
+        }
+        "roc"=>month_days(y+1911,m)
+        "buddhist"=>month_days(y-543,m)
+        _=>month_days(y,m)
+    }
+}
+
+fn cal_code(id:str,y:i64,m:i64,length:i64) -> str {
+    if east_asian(id) {
+        let leap=lunar_value(id,y,10,2)
+        let n=if leap>0 && m>=leap {m-1} else {m}
+        let suffix=if leap==m {"L"} else {""}
+        return "M${padded(n.to_f64(),2)}$suffix"
+    }
+    if id=="hebrew" && length>360 && m==6 {return "M05L"}
+    let n=if id=="hebrew" && length>360 && m>6 {m-1} else {m}
+    "M${padded(n.to_f64(),2)}"
+}
+
+fn cal_era(id:str,y:i64,days:i64) -> str {
+    match id {
+        "japanese"=>{
+            if days>=18017 {return "reiwa"}
+            if days>=6947 {return "heisei"}
+            if days>= -15713 {return "showa"}
+            if days>= -20974 {return "taisho"}
+            if days>= -35428 {return "meiji"}
+            if y>0 {"ce"} else {"bce"}
+        }
+        "gregory"=>if y>0 {"ce"} else {"bce"}
+        "buddhist"=>"be"
+        "roc"=>if y>0 {"roc"} else {"broc"}
+        "ethiopic"=>if y>0 {"am"} else {"aa"}
+        "ethioaa"=>"aa"
+        "coptic" | "hebrew"=>"am"
+        "indian"=>"shaka"
+        "persian"=>"ap"
+        "islamic-civil" | "islamic-tbla" | "islamic-umalqura"=>if y>0 {"ah"} else {"bh"}
+        _=>""
+    }
+}
+
+fn era_offset(id:str,era:str) -> i64 {
+    match era {
+        "reiwa"=>2018
+        "heisei"=>1988
+        "showa"=>1925
+        "taisho"=>1911
+        "meiji"=>1867
+        "aa"=>if id=="ethiopic" {-5500} else {0}
+        _=>0
+    }
+}
+
+fn reverse_era(era:str) -> bool {era=="bh" || era=="bce" || era=="broc"}
+
+fn era_year_input(id:str,label:str,n:f64) -> f64 fails {Fault} {
+    let era=if label=="bc" {"bce"} else if label=="ad" {"ce"} else {label.clone()}
+    if era.is_empty() || era!=cal_era(id,0,-1000000) && era!=cal_era(id,1,-1000000) && !(id=="japanese" && era_offset(id,era)!=0) {
+        fail Fault {kind:"RangeError",message:"Invalid era"}
+    }
+    if reverse_era(era) {1.0-n} else {n+era_offset(id,era).to_f64()}
+}
+
+fn calendar_field(id:str,days:i64,key:str) -> Value fails {Fault} {
+    if id=="iso8601" {return plain_date_field(days,key)?}
+    if key=="calendarId" {return .Text(id.clone())}
+    if key=="dayOfWeek" || key=="daysInWeek" {return plain_date_field(days,key)?}
+    let y=cal_div((days-calendar_start(id,1))*10000,if id.starts_with("islamic") {3543667i64} else {3652425i64})+1
+    while calendar_start(id,y)>days {y-=1}
+    while calendar_start(id,y+1)<=days {y+=1}
+    if key=="year" {return .Num(y.to_f64())}
+    if key=="era" || key=="eraYear" {
+        let era=cal_era(id,y,days)
+        if era.is_empty() {return .Undefined}
+        if key=="era" {return .Text(move era)}
+        return .Num(if reverse_era(era) {(1-y).to_f64()} else {(y-era_offset(id,era)).to_f64()})
+    }
+    let start=calendar_start(id,y)
+    let length=calendar_start(id,y+1)-start
+    let count=cal_months(id,length)
+    if key=="monthsInYear" {return .Num(count.to_f64())}
+    if key=="dayOfYear" {return .Num((days-start+1).to_f64())}
+    if key=="daysInYear" {return .Num(length.to_f64())}
+    if key=="inLeapYear" {return .Bool(if id=="hebrew" || east_asian(id) {count==13} else {length==366 || length==355})}
+    if key=="weekOfYear" || key=="yearOfWeek" {return .Undefined}
+    let m=1i64
+    let day=days-start+1
+    while m<count && day>cal_month_length(id,y,m,length) {day-=cal_month_length(id,y,m,length);m+=1}
+    if key=="monthCode" {return .Text(cal_code(id,y,m,length))}
+    if key=="month" {return .Num(m.to_f64())}
+    if key=="daysInMonth" {return .Num(cal_month_length(id,y,m,length).to_f64())}
+    .Num(day.to_f64())
+}
+
+fn calendar_day(id:str,year:f64,month:f64,code:str,day:f64,constrain:bool) -> i64 fails {Fault} {
+    let result=calendar_epoch_day(id,year,month,code,day,constrain)?
+    if result< -100000001 || result>100000000 {fail Fault {kind:"RangeError",message:"Date out of range"}}
+    result
+}
+
+fn calendar_epoch_day(id:str,year:f64,month:f64,code:str,day:f64,constrain:bool) -> i64 fails {Fault} {
+    if year< -400000.0 || year>400000.0 {fail Fault {kind:"RangeError",message:"Invalid calendar year"}}
+    let y=year.to_i64()
+    let start=calendar_start(id,y)
+    let length=calendar_start(id,y+1)-start
+    let count=cal_months(id,length)
+    let m=month
+    if !code.is_empty() {
+        let index=0i64
+        for j in 1..count.to_u64()+1 {
+            if cal_code(id,y,j.to_i64(),length)==code {index=j.to_i64()}
+        }
+        if index==0 && east_asian(id) && code.len()==4 && code.starts_with("M") && code.ends_with("L") && constrain && digit(code.byte(1)) && digit(code.byte(2)) {
+            let regular=(std.num.parse_u64(code[1..3]) ?? 0u64).to_i64()
+            if regular>=1 && regular<=12 {
+                let leap=lunar_value(id,y,10,2)
+                index=if leap>0 && regular>=leap {regular+1} else {regular}
+            }
+        }
+        if index==0 && id=="hebrew" && code=="M05L" && constrain {index=6}
+        if index==0 || m!=0.0 && m!=index.to_f64() {fail Fault {kind:"RangeError",message:"Invalid calendar month code"}}
+        m=index.to_f64()
+    }
+    if m==0.0 || day==0.0 {fail Fault {kind:"TypeError",message:"Missing calendar field"}}
+    if m>count.to_f64() && constrain {m=count.to_f64()}
+    if m<1.0 || m>count.to_f64() {fail Fault {kind:"RangeError",message:"Invalid calendar month"}}
+    let max=cal_month_length(id,y,m.to_i64(),length).to_f64()
+    let d=if constrain && day>max {max} else {day}
+    if d<1.0 || d>max {fail Fault {kind:"RangeError",message:"Invalid calendar day"}}
+    let result=start+d.to_i64()-1
+    for j in 1..m.to_u64() {result+=cal_month_length(id,y,j.to_i64(),length)}
+    if result< -100000019 || result>100000017 {fail Fault {kind:"RangeError",message:"Date out of range"}}
+    result
+}
+
+fn calendar_id(raw:str) -> str fails {Fault} {
+    for b in std.bytes.of_str(raw) {if b>=128 {fail Fault {kind:"RangeError",message:"Invalid calendar identifier"}}}
+    let id=std.text.lower(raw)
+    if id=="ethiopic-amete-alem" {return "ethioaa"}
+    if id=="islamicc" {return "islamic-civil"}
+    match id {
+        "iso8601" | "japanese" | "gregory" | "roc" | "buddhist" | "indian" | "ethiopic" | "ethioaa" |
+        "coptic" | "islamic-civil" | "islamic-tbla" | "hebrew" | "chinese" | "dangi" | "persian" | "islamic-umalqura"=>id
+        _=>fail Fault {kind:"RangeError",message:"Unsupported calendar"}
+    }
+}
+
+fn Vm.calendar_value(vm:Vm,input:Value) -> str fails {Fault} {
+    if input is .Undefined {return "iso8601"}
+    if input is .Ref(i) && calendar_object(vm.heap[i].kind) && vm.heap[i].kind!="plainTime" {return vm.heap[i].calendar.clone()}
+    let .Text(s)=input else {fail Fault {kind:"TypeError",message:"Expected a calendar"}}
+    if s.contains("[") {
+        let r=IsoReader {text:s.clone()}
+        while r.pos<s.len() && r.current()!=91 {r.pos+=1}
+        let cal=r.annotations()?
+        if !cal.is_empty() {return calendar_id(cal)?}
+    }
+    if s.len()>0 && (digit(s.byte(0)) || s.starts_with("-") || s.starts_with("+") || s.starts_with("T") || s.starts_with("t")) {return "iso8601"}
+    calendar_id(s)?
+}
+
+fn Vm.in_calendar(mut vm:Vm,value:Value,id:str) -> Value {
+    if value is .Ref(i) {vm.heap[i].calendar=id.clone()}
+    value.clone()
+}
+
+fn Vm.calendar_suffix(mut vm:Vm,tree:Vec<Node>,id:str,options:Value) -> str needs {Runtime} fails {Fault} {
+    if !(options is .Undefined) && !vm.is_object(options) {fail Fault {kind:"TypeError",message:"Expected options"}}
+    let show=if options is .Undefined {"auto"} else {vm.time_option(tree,options,"calendarName","auto")?}
+    if show=="always" || show=="auto" && id!="iso8601" {return "[u-ca=$id]"}
+    if show=="critical" {return "[!u-ca=$id]"}
+    if show!="auto" && show!="never" {fail Fault {kind:"RangeError",message:"Invalid calendar display"}}
+    ""
+}
+
+// A month-day uses the latest matching date on or before ISO 1972-12-31.
+fn month_day_reference(id:str,code:str,d:f64,constrain:bool) -> i64 fails {Fault} {
+    // Intl era and monthCode, Table 6. Rare leap months use prescribed
+    // reference years even when the historical ICU series differs.
+    if east_asian(id) && code.len()==4 && code.ends_with("L") {
+        let day=if constrain && d>30.0 {30.0} else {d}
+        let ref_year:f64=match code {
+            "M02L"=>if day==30.0 {0.0} else {1947.0}
+            "M03L"=>if day==30.0 {1955.0} else {1966.0}
+            "M04L"=>if day==30.0 {1944.0} else {1963.0}
+            "M05L"=>if day==30.0 {1952.0} else {1971.0}
+            "M06L"=>if day==30.0 {1941.0} else {1960.0}
+            "M07L"=>if day==30.0 {1938.0} else {1968.0}
+            "M08L"=>if day==30.0 {0.0} else {1957.0}
+            "M09L"=>if day==30.0 {0.0} else {2014.0}
+            "M10L"=>if day==30.0 {0.0} else {1984.0}
+            "M11L"=>if day==30.0 {0.0} else {2033.0}
+            _=>0.0
+        }
+        if ref_year!=0.0 {return calendar_day(id,ref_year,0.0,code,day,false)?}
+        if !constrain {fail Fault {kind:"RangeError",message:"Unknown leap month-day"}}
+        return month_day_reference(id,code[0..3].clone(),day,true)?
+    }
+    let year=number(calendar_field(id,1095,"year")?)
+    let fallback=std.i64.MIN
+    let best=0.0
+    for j in 0..100 {
+        let y=year-j.to_f64()
+        let candidate=calendar_day(id,y,0.0,code,d,true) ?? {continue}
+        if candidate>1095 || calendar_field(id,candidate,"monthCode")?!=Value.Text(code.clone()) {continue}
+        let actual=number(calendar_field(id,candidate,"day")?)
+        if actual==d {return candidate}
+        if actual>best {best=actual;fallback=candidate}
+    }
+    if constrain && fallback!=std.i64.MIN {return fallback}
+    fail Fault {kind:"RangeError",message:"Invalid calendar month-day"}
+}
+
+fn calendar_partial(id:str,days:i64,kind:str) -> i64 fails {Fault} {
+    if id=="iso8601" {return partial_day(days,kind)?}
+    let d=number(calendar_field(id,days,"day")?)
+    if kind=="PlainYearMonth" {return days-d.to_i64()+1}
+    let .Text(code)=calendar_field(id,days,"monthCode")? else {fail Fault {message:"Invalid code"}}
+    month_day_reference(id,code,d,false)?
+}
+
+fn calendar_month_base(id:str,y:i64) -> i64 {
+    if east_asian(id) {return lunar_boundary(id,y,true)}
+    if id=="hebrew" {return cal_div(235*y-234,19)}
+    if id=="coptic" || id=="ethiopic" || id=="ethioaa" {return 13*(y-1)}
+    12*(y-1)
+}
+
+fn calendar_index(id:str,days:i64) -> i64 fails {Fault} {
+    calendar_month_base(id,number(calendar_field(id,days,"year")?).to_i64())+number(calendar_field(id,days,"month")?).to_i64()-1
+}
+
+fn calendar_shift(id:str,days:i64,years:f64,months:f64,constrain:bool) -> i64 fails {Fault} {
+    if years.abs()>700000.0 || months.abs()>8000000.0 {fail Fault {kind:"RangeError",message:"Date out of range"}}
+    if years==0.0 && months==0.0 {return days}
+    let y=number(calendar_field(id,days,"year")?)+years
+    let d=number(calendar_field(id,days,"day")?)
+    let .Text(code)=calendar_field(id,days,"monthCode")? else {fail Fault {message:"Missing month code"}}
+    let index=if years==0.0 {calendar_index(id,days)?} else if !east_asian(id) && id!="hebrew" {
+        calendar_month_base(id,y.to_i64())+number(calendar_field(id,days,"month")?).to_i64()-1
+    } else {
+        let anchor=calendar_day(id,y,0.0,code,1.0,constrain)?
+        calendar_index(id,anchor)?
+    }
+    index+=months.to_i64()
+    let year=if east_asian(id) {1800+cal_div(19*index,235)} else if id=="hebrew" {cal_div(19*index+234,235)} else {cal_div(index,calendar_month_base(id,2))+1}
+    while calendar_month_base(id,year)>index {year-=1}
+    while calendar_month_base(id,year+1)<=index {year+=1}
+    let m=index-calendar_month_base(id,year)+1
+    calendar_day(id,year.to_f64(),m.to_f64(),"",d,constrain)?
+}
+
+priv fn month_rank(id:str,days:i64) -> i64 fails {Fault} {
+    let .Text(code)=calendar_field(id,days,"monthCode")? else {fail Fault {message:"Missing month code"}}
+    (std.num.parse_u64(code[1..3]) ?? 0u64).to_i64()*2+if code.ends_with("L") {1i64} else {0i64}
+}
+
+fn calendar_difference(id:str,a:CivilTime,b:CivilTime,precision:DurationPrecision) -> Vec<Value> fails {Fault} {
+    if precision.largest>=2 {return calendar_balance(a,b,precision)?}
+    if precision.smallest<2 {return round_calendar_units(id,a,b,precision,.None,civil_ns(b)?)?}
+    let diff=civil_ns(b)?.sub(civil_ns(a)?)
+    let sign=if diff.is_neg() {-1i64} else {1i64}
+    let years=0i64
+    let anchor=a.days
+    let day_a=number(calendar_field(id,a.days,"day")?)
+    let day_b=number(calendar_field(id,b.days,"day")?)
+    let short=if sign>0 {day_b<day_a || day_a==day_b && b.ns<a.ns} else {day_b>day_a || day_a==day_b && b.ns>a.ns}
+    let last=calendar_index(id,b.days)?-if short {sign} else {0i64}
+    if precision.largest==0 {
+        years=number(calendar_field(id,b.days,"year")?).to_i64()-number(calendar_field(id,a.days,"year")?).to_i64()
+        if (id=="iso8601" || id=="gregory") && (calendar_index(id,a.days)?+years*12-last)*sign>0 {years-=sign}
+        anchor=calendar_shift(id,a.days,years.to_f64(),0.0,true)?
+        let crosses=(calendar_index(id,anchor)?-last)*sign>0
+        if years!=0 && (east_asian(id) || id=="hebrew") {
+            let first=month_rank(id,a.days)?
+            let second=month_rank(id,b.days)?
+            crosses=crosses || (second-first)*sign<0 || first==second && short
+        }
+        if years!=0 && crosses {
+            years-=sign
+            anchor=calendar_shift(id,a.days,years.to_f64(),0.0,true)?
+        }
+    }
+    let months=last-calendar_index(id,anchor)?
+    let boundary=calendar_shift(id,a.days,years.to_f64(),months.to_f64(),true)?
+    let tail=civil_ns(b)?.sub(civil_ns(CivilTime {days:boundary,ns:a.ns})?)
+    let rest=DurationPrecision {largest:if precision.smallest==2 {2u64} else {3u64},smallest:precision.smallest,mode:precision.mode.clone(),increment:precision.increment,relative:.Undefined}
+    let parts=fixed_balance(tail,rest)?
+    if precision.smallest>3 && number(parts[3]).to_i64()!=b.days-boundary && !tail.is_zero() {
+        let rounded=civil_ns(CivilTime {days:boundary,ns:a.ns})?.add(duration_total(parts,3)?)
+        let exact=precision.clone()
+        exact.smallest=9
+        exact.increment=1
+        if rounded!=civil_ns(b)? {return calendar_difference(id,a,zoned_civil(rounded,ZoneOffset {name:"UTC",offset:"+00:00",seconds:0})?,exact)?}
+    }
+    parts[0]=.Num(years.to_f64())
+    parts[1]=.Num(months.to_f64())
+    move parts
+}
+
+// Each ICU row stores epoch day + 200000, cumulative months, leap month
+// ordinal (zero if absent), then thirteen month lengths minus 29.
+fn lunar_table(id:str) -> str {
+    if id=="chinese" {return months_chinese()}
+    if id=="dangi" {return months_dangi()}
+    months_islamic_umalqura()
+}
+
+fn east_asian(id:str) -> bool {id=="chinese" || id=="dangi"}
+
+fn lunar_row(id:str,y:i64) -> u64 {
+    let first=if east_asian(id) {1800i64} else {1300i64}
+    let year=if y<1800 && east_asian(id) {1800+(y-1800)-cal_div(y-1800,19)*19}
+        else if y>2200 {2182+(y-2182)%19} else {y}
+    (year-first).to_u64()*25
+}
+
+fn lunar_value(id:str,y:i64,offset:u64,width:u64) -> i64 {
+    let data=lunar_table(id)
+    let start=lunar_row(id,y)+offset
+    (std.num.parse_u64(data[start..start+width]) ?? 0u64).to_i64()
+}
+
+// Extrapolate a 19-year cycle outside the computed lunisolar range.
+fn lunar_boundary(id:str,y:i64,serial:bool) -> i64 {
+    let offset=if serial {6u64} else {0u64}
+    let width=if serial {4u64} else {6u64}
+    let result=lunar_value(id,y,offset,width)-if serial {0i64} else {200000i64}
+    if y<1800 || y>2200 {
+        let anchor=if y<1800 {1800i64} else {2182i64}
+        let count=cal_div(y-anchor,19)
+        let span=if y<1800 {
+            lunar_value(id,1819,offset,width)-lunar_value(id,1800,offset,width)
+        } else {
+            let extra=if lunar_value(id,2200,10,2)>0 {13i64} else {12i64}
+            let final=extra
+            if !serial {
+                final=extra*29
+                for j in 0..extra.to_u64() {final+=lunar_value(id,2200,12+j,1)}
+            }
+            lunar_value(id,2200,offset,width)+final-lunar_value(id,2182,offset,width)
+        }
+        result+=span*count
+    }
+    result
+}
+
+fn date_interval(id:str,a:CivilTime,b:CivilTime,precision:DurationPrecision,since:bool) -> Vec<Value> fails {Fault} {
+    let settings=precision.clone()
+    if since {
+        settings.mode=match precision.mode {"floor"=>"ceil","ceil"=>"floor","halfFloor"=>"halfCeil","halfCeil"=>"halfFloor",_=>precision.mode.clone()}
+    }
+    let fields=calendar_difference(id,a,b,settings)?
+    if since {for j in 0..10 {if number(fields[j])!=0.0 {fields[j]=.Num(-number(fields[j]))}}}
+    move fields
+}
+
+// Measure the discarded fraction between actual calendar boundaries. Years
+// and months have variable lengths, including leap months in lunar calendars.
+fn round_calendar_units(id:str,a:CivilTime,b:CivilTime,precision:DurationPrecision,zone:Option<ZoneOffset>,end:std.bigint.BigInt) -> Vec<Value> fails {Fault} {
+    let whole=DurationPrecision {largest:precision.largest,smallest:3,increment:1,mode:"trunc",relative:.Undefined}
+    let parts=calendar_difference(id,a,b,whole)?
+    let years=number(parts[0]).to_i64()
+    let months=number(parts[1]).to_i64()
+    let sign=if b.days<a.days || b.days==a.days && b.ns<a.ns {-1i64} else {1i64}
+    let step=precision.increment.to_i64()
+    let year=precision.smallest==0
+    if year {months=0;years=years/step*step} else {months=months/step*step}
+    let lower=calendar_shift(id,a.days,years.to_f64(),months.to_f64(),true)?
+    let base=CivilTime {days:lower,ns:a.ns}
+    let lower_ns=if zone is .Some(tz) {local_epoch(base,tz)?} else {civil_ns(base)?}
+    let remainder=end.sub(lower_ns)
+    if !remainder.is_zero() || step>1 {
+        let next_y=if year {years+sign*step} else {years}
+        let next_m=if year {0i64} else {months+sign*step}
+        let upper=calendar_shift(id,a.days,next_y.to_f64(),next_m.to_f64(),true)?
+        let limit=CivilTime {days:upper,ns:a.ns}
+        let upper_ns=if zone is .Some(tz) {local_epoch(limit,tz)?} else {civil_ns(limit)?}
+        let remaining=upper_ns.sub(end)
+        let order=remainder.abs().sub(remaining.abs())
+        let mode=precision.mode.clone()
+        let odd=(if year {years} else {months})/step%2!=0
+        let up=mode=="expand" || mode=="ceil" && sign>0 || mode=="floor" && sign<0 ||
+            mode.starts_with("half") && (order.is_pos() || order.is_zero() && (mode=="halfExpand" || mode=="halfCeil" && sign>0 || mode=="halfFloor" && sign<0 || mode=="halfEven" && odd))
+        if up && !remainder.is_zero() {
+            years=next_y
+            months=next_m
+            if !year && precision.largest==0 {
+                let boundary=calendar_shift(id,a.days,(years+sign).to_f64(),0.0,true)?
+                if (upper-boundary)*sign>=0 {years+=sign;months=0}
+            }
+        }
+    }
+    let result=balance_duration(std.bigint.BigInt.zero(),3)
+    result[0]=.Num(years.to_f64())
+    result[1]=.Num(months.to_f64())
+    move result
+}

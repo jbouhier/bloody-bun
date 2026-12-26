@@ -1,0 +1,133 @@
+namespace engine
+
+// Execution contexts share an agent, heap and symbol registry. Each realm
+// owns its global bindings, intrinsic objects and template registry.
+struct Realm {
+    global:Frame=Frame {}
+    modules:Map<str,Value>=Map.new()
+    deferred:Map<str,Value>=Map.new()
+    core:Map<str,Value>=Map.new()
+    natives:Map<str,Value>=Map.new()
+    templates:Map<str,Value>=Map.new()
+}
+
+fn Vm.select_realm(mut vm:Vm,index:u64) {
+    if index==vm.realm {return}
+    vm.realms[vm.realm]=Realm {modules:vm.modules.clone(),deferred:vm.deferred_modules.clone(),global:vm.frames[0].clone(),core:vm.core.clone(),natives:vm.native_objects.clone(),templates:vm.template_sites.clone()}
+    vm.frames[0]=vm.realms[index].global.clone()
+    vm.modules=vm.realms[index].modules.clone()
+    vm.deferred_modules=vm.realms[index].deferred.clone()
+    vm.core=vm.realms[index].core.clone()
+    vm.native_objects=vm.realms[index].natives.clone()
+    vm.template_sites=vm.realms[index].templates.clone()
+    vm.realms[index]=Realm {}
+    vm.realm=index
+}
+
+fn Vm.install_conformance(mut vm:Vm) -> Value fails {Fault} {
+    vm.global("print",.Native("console.log"))
+    let host=vm.alloc(Object {kind:"object"})
+    let global=vm.frames[0].vars.get_cloned("globalThis") ?? Value.Undefined
+    for name in ["IsHTMLDDA","detachArrayBuffer","evalScript","createRealm","gc"] {vm.put(host,name,.Native(name.clone()))?}
+    let agent=vm.alloc(Object {kind:"object"})
+    for key in ["start","receiveBroadcast","broadcast","report","getReport","sleep","monotonicNow","leaving"] {
+        vm.put(agent,key,.Native("agent.$key"))?
+    }
+    vm.put(host,"agent",agent)?
+    vm.install_prototype("AbstractModuleSource",[])?
+    let source=vm.core.get_cloned("AbstractModuleSource.prototype") ?? Value.Null
+    vm.accessor(source,"\0Symbol.toStringTag","get",.Native("moduleSourceTag"),false)?
+    // Test262 INTERPRETING.md defines a virtual source-bearing module.
+    let proto=vm.alloc(Object {kind:"object",prototype:source.clone()})
+    let module=vm.alloc(Object {kind:"moduleSource",prototype:move proto})
+    vm.core.insert("source:<module source>",move module)
+    vm.put(host,"AbstractModuleSource",.Native("AbstractModuleSource"))?
+    vm.put(host,"global",global)?
+    vm.global(r#"$262"#,host)
+    host
+}
+
+fn Vm.start_realm(mut vm:Vm) -> u64 needs {Runtime} fails {Fault} {
+    if vm.realms.is_empty() {vm.realms.push(Realm {})}
+    let saved=vm.realm
+    vm.realms.push(Realm {})
+    vm.select_realm(vm.realms.len()-1)
+    vm.install_global([]) catch {e=>{vm.select_realm(saved);fail e}}
+    saved
+}
+
+fn Vm.create_realm(mut vm:Vm) -> Value needs {Runtime} fails {Fault} {
+    let saved=vm.start_realm()?
+    let host=vm.install_conformance() catch {e=>{vm.select_realm(saved);fail e}}
+    vm.select_realm(saved)
+    host
+}
+
+fn Vm.realm_prototype(vm:Vm,ctor:Value,kind:str) -> Value fails {Fault} {
+    let target=ctor.clone()
+    while target is .Ref(i) {
+        if vm.heap[i].kind=="proxy" {target=vm.proxy_target(i)?;continue}
+        if vm.heap[i].kind=="bound" {target=vm.heap[i].items[0].clone();continue}
+        let index=vm.heap[i].realm
+        if index!=vm.realm {return vm.realms[index].core.get_cloned("$kind.prototype") ?? .Null}
+        break
+    }
+    vm.core.get_cloned("$kind.prototype") ?? .Null
+}
+
+fn Vm.export_value(mut vm:Vm,value:Value) -> Value fails {Fault} {
+    if value is .Native(name) {
+        let data=vm.storage(value)?
+        if data is .Ref(i) {
+            vm.heap[i].kind="realmNative"
+            vm.heap[i].typed=name.clone()
+            vm.heap[i].prototype=vm.core.get_cloned("Function.prototype") ?? Value.Null
+        }
+        return data
+    }
+    value.clone()
+}
+
+fn Vm.realm_failure(mut vm:Vm,saved:u64,e:Fault) -> Fault {
+    let thrown=vm.exception_value(e)
+    vm.select_realm(saved)
+    Fault {kind:e.kind.clone(),message:e.message.clone(),thrown:.Some(move thrown)}
+}
+
+fn Vm.realm_read(mut vm:Vm,tree:Vec<Node>,i:u64,key:str) -> Value needs {Runtime} fails {Fault} {
+    let saved=vm.realm
+    vm.select_realm(vm.heap[i].realm)
+    let obj=if vm.heap[i].kind=="realmNative" {Value.Native(vm.heap[i].typed.clone())} else {Value.Ref(i)}
+    let value=vm.read_property(tree,obj,key) catch {e=>{fail vm.realm_failure(saved,e)}}
+    let result=vm.export_value(value) catch {e=>{fail vm.realm_failure(saved,e)}}
+    vm.select_realm(saved)
+    if result is .Ref(j) && vm.heap[j].realm==saved && vm.heap[j].kind=="realmNative" {return .Native(vm.heap[j].typed.clone())}
+    result
+}
+
+fn Vm.realm_call(mut vm:Vm,tree:Vec<Node>,i:u64,args:Vec<Value>,receiver:Value,new_target:Value,construct:bool) -> Value needs {Runtime} fails {Fault} {
+    let saved=vm.realm
+    let items:Vec<Value>=[]
+    for arg in args {items.push(vm.export_value(arg)?)}
+    let context=vm.export_value(receiver)?
+    vm.select_realm(vm.heap[i].realm)
+    let func=if vm.heap[i].kind=="realmNative" {Value.Native(vm.heap[i].typed.clone())} else {Value.Ref(i)}
+    let value=if construct {
+        let params=vm.alloc(Object {kind:"array",items:move items})
+        let ctor=if new_target==Value.Ref(i) {func.clone()} else {new_target.clone()}
+        vm.reflect_call(tree,"Reflect.construct",[func.clone(),move params,move ctor]) catch {e=>{fail vm.realm_failure(saved,e)}}
+    } else {
+        vm.invoke_target(tree,func,items,context,new_target) catch {
+            e=>{
+                if e.caller_error {
+                    vm.select_realm(saved)
+                    fail Fault {kind:e.kind.clone(),message:e.message.clone()}
+                }
+                fail vm.realm_failure(saved,e)
+            }
+        }
+    }
+    let result=vm.export_value(value) catch {e=>{fail vm.realm_failure(saved,e)}}
+    vm.select_realm(saved)
+    result
+}

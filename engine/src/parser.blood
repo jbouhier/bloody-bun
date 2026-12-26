@@ -1,18 +1,25 @@
 namespace engine
 
-struct Fault { message: str, kind: str = "Error", thrown: Option<Value> = .None }
+struct Fault { caller_error:bool=false, resolution:bool=false, message: str, kind: str = "Error", thrown: Option<Value> = .None }
 
 priv fn digit(c: u8) -> bool { c >= 48 && c <= 57 }
+priv fn hex_digit(c:u8) -> bool {digit(c) || c>=65 && c<=70 || c>=97 && c<=102}
 priv fn letter(c: u8) -> bool {
     c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 95 || c == 36
 }
 
 // Retain the byte offset so syntax errors refer to the original source.
-struct Token { word: str, offset: u64, newline: bool = false }
+struct Token { html:bool=false,legacy:bool=false, escaped:bool=false, end:u64=0, word: str, offset: u64, newline: bool = false }
+
+fn line_end_at(s:str,i:u64) -> bool {
+    let c=s.byte(i)
+    c==10 || c==13 || c==226 && i+2<s.len() && s.byte(i+1)==128 && (s.byte(i+2)==168 || s.byte(i+2)==169)
+}
 
 fn lex(s: str) -> Vec<Token> fails { Fault } {
     let tokens: Vec<Token> = []
     let i = 0u64
+    let html=false
     let newline = false
     let braces = 0u64
     let templates: Vec<u64> = []
@@ -20,48 +27,57 @@ fn lex(s: str) -> Vec<Token> fails { Fault } {
         let start = i
         let c = s.byte(i)
         i += 1
+        if c==35 && start==0 && i<s.len() && s.byte(i)==33 {
+            while i<s.len() && !line_end_at(s,i) {i+=1}
+            continue
+        }
+        if c==194 && i<s.len() && s.byte(i)==160 {i+=1;continue}
+        if c>=224 && i+1<s.len() {
+            let u=s.byte(i)
+            let v=s.byte(i+1)
+            if c==226 && u==128 && (v==168 || v==169) {newline=true;i+=2;continue}
+            if c==239 && u==187 && v==191 || c==226 && u==128 && (v>=128 && v<=138 || v==175) ||
+                c==226 && u==129 && v==159 || c==227 && u==128 && v==128 || c==225 && u==154 && v==128 {i+=2;continue}
+        }
         if c == 10 || c == 13 { newline = true; continue }
         if c == 32 || c == 9 || c == 11 || c == 12 { continue }
-        if c == 47 && i < s.len() && s.byte(i) == 47 {
-            while i < s.len() && s.byte(i) != 10 && s.byte(i) != 13 { i += 1 }
+        let opening=c==60 && s[start..s.len()].starts_with("<!--")
+        let closing=c==45 && (tokens.is_empty() || newline) && s[start..s.len()].starts_with("-->")
+        if c==47 && i<s.len() && s.byte(i)==47 || opening || closing {
+            if opening || closing {html=true}
+            while i<s.len() && !line_end_at(s,i) {i+=1}
             continue
         }
         if c == 47 && i < s.len() && s.byte(i) == 42 {
             i += 1
-            while i+1 < s.len() && !(s.byte(i) == 42 && s.byte(i+1) == 47) { i += 1 }
+            while i+1 < s.len() && !(s.byte(i) == 42 && s.byte(i+1) == 47) {
+                if line_end_at(s,i) {newline=true}
+                i+=1
+            }
             if i+1 >= s.len() { fail Fault { message: "Unterminated comment at $start" } }
-            if s[start..i+2].contains("\n") { newline = true }
             i += 2
+            continue
+        }
+        if c==47 && (regex_position(tokens) || newline && !tokens.is_empty() && (tokens[tokens.len()-1].word=="break" || tokens[tokens.len()-1].word=="continue")) {
+            i=regex_end(s,i)?
+            tokens.push(Token {end:i,word:s[start..i].clone(),offset:start,newline})
+            newline=false
             continue
         }
         if c == 96 || c == 125 && !templates.is_empty() && templates[templates.len()-1] == braces {
             if c == 125 { let _ = templates.pop() ?? 0 }
-            let chunk = "\""
-            loop {
-                if i >= s.len() { fail Fault { message: "Unterminated template" } }
-                let ch = s.byte(i)
-                if ch == 96 || ch == 36 && i+1 < s.len() && s.byte(i+1) == 123 { break }
-                if ch == 92 && i+1 < s.len() {
-                    i += 1
-                    if s.byte(i) != 96 && s.byte(i) != 36 && s.byte(i) != 39 { chunk.push("\\") }
-                } else if ch == 34 { chunk.push("\\") }
-                else if ch == 10 || ch == 13 {
-                    chunk.push("\\n")
-                    i += 1
-                    if ch == 13 && i < s.len() && s.byte(i) == 10 { i += 1 }
-                    continue
-                }
-                let begin = i
-                i += 1
-                while i < s.len() && s.byte(i) >= 128 && s.byte(i) < 192 { i += 1 }
-                chunk.push(s[begin..i])
+            let begin=i
+            while i<s.len() && s.byte(i)!=96 && !(s.byte(i)==36 && i+1<s.len() && s.byte(i+1)==123) {
+                if s.byte(i)==92 {i+=1}
+                i+=1
             }
-            chunk.push("\"")
+            if i>=s.len() {fail Fault {message:"Unterminated template"}}
+            let chunk=s[begin..i].clone().replace("\r\n","\n").replace("\r","\n")
             let more = s.byte(i) == 36
             let tag = if c == 96 { if more { "`head" } else { "`only" } }
                 else if more { "`middle" } else { "`tail" }
-            tokens.push(Token { word: move tag, offset: start, newline })
-            tokens.push(Token { word: move chunk, offset: start })
+            tokens.push(Token {end:i, word: move tag, offset: start, newline })
+            tokens.push(Token {end:i+1, word: move chunk, offset: start })
             if more { templates.push(braces); i += 1 }
             i += 1
             newline = false
@@ -69,8 +85,16 @@ fn lex(s: str) -> Vec<Token> fails { Fault } {
         }
         if c == 123 { braces += 1 }
         if c == 125 && braces > 0 { braces -= 1 }
-        if letter(c) {
+        if letter(c) || c>=128 || c==92 {
             while i < s.len() && (letter(s.byte(i)) || digit(s.byte(i))) { i += 1 }
+            if c>=128 || c==92 || i<s.len() && (s.byte(i)>=128 || s.byte(i)==92) {
+                let token=scan_identifier(s,start)?
+                token.newline=newline
+                i=token.end
+                tokens.push(move token)
+                newline=false
+                continue
+            }
         } else if digit(c) || c == 46 && i < s.len() && digit(s.byte(i)) {
             while i < s.len() && (digit(s.byte(i)) || s.byte(i)==95) { i += 1 }
             if c == 48 && i == start+1 && i < s.len() && s.byte(i) < 128 && "xXbBoO".contains(s[i..i+1]) {
@@ -78,11 +102,34 @@ fn lex(s: str) -> Vec<Token> fails { Fault } {
                 i += 1
                 while i < s.len() && (digit(s.byte(i)) || letter(s.byte(i))) { i += 1 }
                 let raw=s[start+2..i].clone()
+                if raw.ends_with("n") && !raw.ends_with("_n") && !raw.starts_with("_") && !raw.contains("__") {
+                    let digits=s[start..i-1].clone().replace("_","")
+                    let _=std.bigint.BigInt.parse(digits) ?? {fail Fault {message:"Invalid integer literal"}}
+                    tokens.push(Token {end:i,word:"${digits}n",offset:start,newline})
+                    newline=false
+                    continue
+                }
                 if raw.starts_with("_") || raw.ends_with("_") || raw.contains("__") {fail Fault {message:"Invalid numeric separator"}}
-                let n = std.num.parse_u64_radix(raw.replace("_",""),radix.to_u8()) ?? { fail Fault { message: "Invalid numeric literal" } }
-                tokens.push(Token { word: "$n", offset: start, newline })
+                let n = radix_decimal(raw.replace("_",""),radix.to_u8()) ?? { fail Fault { message: "Invalid numeric literal" } }
+                tokens.push(Token {end:i, word:move n, offset: start, newline })
                 newline = false
                 continue
+            }
+            let legacy=c==48 && i>start+1
+            if legacy {
+                let octal=true
+                let n:f64=0.0
+                for j in start..i {
+                    if s.byte(j)==95 {fail Fault {message:"Invalid numeric separator"}}
+                    if s.byte(j)>55 {octal=false}
+                    n=n*8.0+s.byte(j).to_u64().to_f64()-48.0
+                }
+                if octal {
+                    if i<s.len() && (letter(s.byte(i)) || s.byte(i)==92 || s.byte(i)==46 && i+1<s.len() && digit(s.byte(i+1))) {fail Fault {message:"Invalid octal literal"}}
+                    tokens.push(Token {end:i,word:"$n",offset:start,newline,legacy})
+                    newline=false
+                    continue
+                }
             }
             if c != 46 && i < s.len() && s.byte(i) == 46 {
                 i += 1
@@ -91,20 +138,34 @@ fn lex(s: str) -> Vec<Token> fails { Fault } {
             if i < s.len() && (s.byte(i) == 101 || s.byte(i) == 69) {
                 i += 1
                 if i < s.len() && (s.byte(i) == 43 || s.byte(i) == 45) { i += 1 }
+                if i==s.len() || !digit(s.byte(i)) {fail Fault {message:"Missing exponent"}}
                 while i < s.len() && (digit(s.byte(i)) || s.byte(i)==95) { i += 1 }
             }
             let raw=s[start..i].clone()
-            if raw.contains("_") {
+            if i<s.len() && s.byte(i)==110 {
+                if raw.contains(".") || raw.contains("e") || raw.contains("E") || raw.starts_with("0") && raw.len()>1 || raw.ends_with("_") || raw.contains("__") {
+                    fail Fault {message:"Invalid BigInt literal"}
+                }
+                i+=1
+                if i<s.len() && (letter(s.byte(i)) || s.byte(i)==92 || digit(s.byte(i))) {fail Fault {message:"Invalid BigInt boundary"}}
+                tokens.push(Token {end:i,word:s[start..i].clone().replace("_",""),offset:start,newline})
+                newline=false
+                continue
+            }
+            if i<s.len() && (letter(s.byte(i)) || s.byte(i)==92) {fail Fault {message:"Invalid numeric boundary"}}
+            if c==46 {raw="0$raw"}
+            if legacy || c==46 || raw.contains("_") {
                 for j in 0..raw.len() {
                     if raw.byte(j)==95 && (j==0 || j+1==raw.len() || !digit(raw.byte(j-1)) || !digit(raw.byte(j+1))) {
                         fail Fault {message:"Invalid numeric separator"}
                     }
                 }
-                tokens.push(Token {word:raw.replace("_",""),offset:start,newline})
+                tokens.push(Token {end:i,word:raw.replace("_",""),offset:start,newline,legacy})
                 newline=false
                 continue
             }
         } else if c == 34 || c == 39 {
+            let legacy=false
             let json = "\""
             let begin = i
             while i < s.len() && s.byte(i) != c {
@@ -112,9 +173,59 @@ fn lex(s: str) -> Vec<Token> fails { Fault } {
                     json.push(s[begin..i])
                     i += 1
                     if i == s.len() { break }
-                    if s.byte(i) == 48 { json.push("\\u000"); }
-                    else if s.byte(i) != 39 { json.push("\\") }
-                    begin = i
+                    let esc=s.byte(i)
+                    if esc==10 || esc==13 {
+                        if esc==13 && i+1<s.len() && s.byte(i+1)==10 {i+=1}
+                        begin=i+1
+                    } else if esc==226 && i+2<s.len() && s.byte(i+1)==128 && (s.byte(i+2)==168 || s.byte(i+2)==169) {
+                        i+=2
+                        begin=i+1
+                    } else if digit(esc) {
+                        if esc!=48 || i+1<s.len() && digit(s.byte(i+1)) {legacy=true}
+                        let n=(esc-48).to_u32()
+                        if esc<56 {
+                            let stop=i+if esc<52 {3u64} else {2u64}
+                            while i+1<stop && i+1<s.len() && s.byte(i+1)>=48 && s.byte(i+1)<56 {
+                                i+=1
+                                n=n*8+(s.byte(i)-48).to_u32()
+                            }
+                        } else {n=esc.to_u32()}
+                        let quoted=std.json.encode(std.text.from_scalar(n))
+                        json.push(quoted[1..quoted.len()-1])
+                        begin=i+1
+                    } else if esc==120 {
+                        if i+2>=s.len() || !hex_digit(s.byte(i+1)) || !hex_digit(s.byte(i+2)) {fail Fault {message:"Invalid hex escape"}}
+                        json.push("\\u00")
+                        begin=i+1
+                    } else if esc==118 {json.push("\\u000b");begin=i+1}
+                    else if esc==117 && i+1<s.len() && s.byte(i+1)==123 {
+                        i+=2
+                        let at=i
+                        while i<s.len() && hex_digit(s.byte(i)) {i+=1}
+                        if i==s.len() || s.byte(i)!=125 {fail Fault {message:"Invalid code point"}}
+                        let n=std.num.parse_u64_radix(s[at..i],16) ?? {fail Fault {message:"Invalid code point"}}
+                        if n>1114111 {fail Fault {message:"Invalid code point"}}
+                        if n>=55296 && n<=57343 {json.push("\\u");json.push(s[i-4..i])}
+                        else {
+                            let quoted=std.json.encode(std.text.from_scalar(n.to_u32()))
+                            json.push(quoted[1..quoted.len()-1])
+                        }
+                        begin=i+1
+                    } else {
+                        if esc==117 {
+                            for j in 1..5 {
+                                if i+j>=s.len() || !hex_digit(s.byte(i+j)) {fail Fault {message:"Invalid Unicode escape"}}
+                            }
+                        }
+                        if esc==34 || esc==92 || esc==110 || esc==114 || esc==116 || esc==98 || esc==102 || esc==117 {json.push("\\")}
+                        begin=i
+                    }
+                } else if s.byte(i)<32 {
+                    if s.byte(i)==10 || s.byte(i)==13 {fail Fault {message:"Line break in string literal"}}
+                    json.push(s[begin..i])
+                    let quoted=std.json.encode(std.text.from_scalar(s.byte(i).to_u32()))
+                    json.push(quoted[1..quoted.len()-1])
+                    begin=i+1
                 } else if s.byte(i) == 34 {
                     json.push(s[begin..i])
                     json.push("\\")
@@ -125,26 +236,27 @@ fn lex(s: str) -> Vec<Token> fails { Fault } {
             if i == s.len() { fail Fault { message: "Unterminated string at $start" } }
             json.push(s[begin..i])
             json.push("\"")
-            tokens.push(Token { word: move json, offset: start, newline })
+            tokens.push(Token {end:i+1, word: move json, offset: start, newline, legacy })
             newline = false
             i += 1
             continue
         } else {
             if c >= 128 { fail Fault { message: "Unsupported identifier at $start" } }
             for op in [">>>=",">>>","<<=",">>=","**=","&&=","||=","??=","<<",">>","%=","&=","|=","^=","...","?.","===","!==","=>","==","!=","<=",">=","&&","||","??","**","++","--","+=","-=","*=","/="] {
+                if op=="?." && start+2<s.len() && digit(s.byte(start+2)) {continue}
                 if s[start..s.len()].starts_with(op) { i = start+op.len(); break }
             }
         }
-        tokens.push(Token { word: s[start..i].clone(), offset: start, newline })
+        tokens.push(Token {end:i, word: s[start..i].clone(), offset: start, newline })
         newline = false
     }
-    tokens.push(Token { word: "", offset: i })
+    tokens.push(Token {html,end:i, word: "", offset: i })
     move tokens
 }
 
 // Flat syntax tree. Function bodies and recursive calls reuse node indices.
-struct Node { grouped: bool = false, op: str, text: str = "", kids: Vec<u64> = [] }
-struct Parser { loops: u64 = 0, switches: u64 = 0, functions: u64 = 0, source: str, tokens: Vec<Token>, pos: u64 = 0, nodes: Vec<Node> = [], depth: u64 = 0 }
+struct Node { encoded_source:bool=false, tail:bool=false, decorators:Vec<u64>=[], exported:Vec<str>=[],attributes:Vec<str>=[],labels:Vec<str>=[], needs_arguments:bool=true,body:bool=false,eval_root:bool=false,initializer:bool=false, start:u64=0, end:u64=0, method:bool=false, deferred:bool=false, generator: bool = false, asynchronous: bool = false, strict: bool = false, grouped: bool = false, op: str, text: str = "", kids: Vec<u64> = [] }
+struct Parser { encoded_source:bool=false, typescript:bool=false, script_only:bool=false, labels:Map<str,bool>=Map.new(), new_target:u64=0, module:bool=false, private_uses:Vec<str>=[], in_async: bool = false, classes: u64 = 0, generator: bool = false, strict: bool = false, loops: u64 = 0, switches: u64 = 0, functions: u64 = 0, source: str, tokens: Vec<Token>, pos: u64 = 0, nodes: Vec<Node> = [], depth: u64 = 0 }
 
 fn Parser.peek(p: Parser) -> str { p.tokens[p.pos].word.clone() }
 fn Parser.take(mut p: Parser, word: str) -> bool {
@@ -157,11 +269,13 @@ fn Parser.expect(mut p: Parser, word: str) fails { Fault } {
 }
 fn Parser.name(mut p: Parser) -> str fails { Fault } {
     let word = p.peek()
-    if word.is_empty() || !letter(word.byte(0)) { fail Fault { message: "Expected identifier at byte ${p.tokens[p.pos].offset}" } }
+    if word.is_empty() || word.byte(0)<128 && !letter(word.byte(0)) { fail Fault { message: "Expected identifier at byte ${p.tokens[p.pos].offset}" } }
     p.pos += 1
     word
 }
 fn Parser.add(mut p: Parser, move node: Node) -> u64 {
+    node.encoded_source=p.encoded_source
+    node.strict=p.strict
     p.nodes.push(move node)
     p.nodes.len()-1
 }
@@ -201,32 +315,96 @@ fn Parser.items(mut p: Parser, end: str) -> Vec<u64> fails { Fault } {
     let ids: Vec<u64> = []
     while !p.take(end) {
         if end=="]" && p.take(",") { ids.push(p.add(Node {op:"hole"})); continue }
-        ids.push(p.expr(1)?)
+        let spread=p.take("...")
+        let value=p.expr(1)?
+        ids.push(if spread {p.add(Node {op:"...",text:"...",kids:[value]})} else {value})
         if !p.take(",") { p.expect(end)?; break }
     }
     move ids
 }
-fn Parser.function_body(mut p: Parser, move params: Vec<u64>, arrow: bool) -> u64 fails { Fault } {
+fn Parser.function_kind(mut p: Parser, move params: Vec<u64>, kind:str,start:u64) -> u64 fails { Fault } {
+    let arrow=kind=="arrow" || kind=="asyncArrow"
+    let generator=p.generator
+    p.generator=kind.ends_with("*")
+    let outer=p.strict
+    let outer_async=p.in_async
+    p.in_async=kind.starts_with("async")
+    let directive=p.peek()=="{" && strict_prologue(p.tokens,p.pos+1)
+    if directive {p.strict=true}
+    p.check_params(params,kind,directive)?
+    if arrow && generator {for param in params {p.check_yield_parameter(param)?}}
+    if arrow && outer_async {for param in params {p.check_async_parameter(param)?}}
+    let labels=p.labels.clone()
+    p.labels=Map.new()
     let loops = p.loops
     let switches = p.switches
     p.loops = 0
     p.switches = 0
+    if !arrow {p.new_target+=1}
     p.functions += 1
-    let body = if p.take("{") { p.block("}")? } else if arrow {
+    let body = if p.take("{") { p.block_inner("}",true)? } else if arrow {
         let result = p.expr(1)?
-        p.add(Node { op: "return", kids: [result] })
+        let ret=p.add(Node { op: "return", kids: [result] })
+        if p.in_async {p.add(Node {op:"block",kids:[ret],body:true})} else {ret}
     } else { fail Fault { message: "Expected function body" } }
+    p.labels=move labels
     p.loops = loops
     p.switches = switches
+    if !arrow {p.new_target-=1}
     p.functions -= 1
+    if !params.is_empty() && p.nodes[body].op=="block" {
+        let names:Vec<str>=[]
+        let lexical:Vec<str>=[]
+        let vars:Vec<str>=[]
+        for param in params {p.bound_names(param,mut names)}
+        for kid in p.nodes[body].kids {
+            let tag=p.nodes[kid].op.clone()
+            if tag=="let" || tag=="const" || tag=="seq" || tag=="using" || tag=="await using" {
+                p.declaration_names(kid,false,mut lexical,mut vars)
+            }
+        }
+        for key in lexical {if names.contains(key) {fail Fault {message:"Lexical declaration conflicts with parameter $key"}}}
+    }
+    if p.strict && !p.generator && !p.in_async {p.tail_statements(body)}
     params.push(body)
-    p.add(Node { op: "fn", text: if arrow { "=>" } else { "" }, kids: move params })
+    let id=p.add(Node {start,end:p.tokens[p.pos-1].end,op: "fn", text: if arrow { "=>" } else { "" }, kids: move params })
+    if !arrow {
+        let needed=for part in p.nodes[id].kids {if p.uses_arguments(part) {break true}} else {false}
+        p.nodes[id].needs_arguments=needed
+    }
+    p.nodes[id].generator=p.generator
+    p.nodes[id].asynchronous=kind.starts_with("async")
+    p.generator=generator
+    p.in_async=outer_async
+    p.strict=outer
+    id
 }
+fn Parser.formals(mut p:Parser,kind:str) -> Vec<u64> fails {Fault} {
+    let gen=p.generator
+    let async_context=p.in_async
+    p.generator=kind.ends_with("*")
+    p.in_async=kind.starts_with("async")
+    let params=p.function_parameters()?
+    p.generator=gen
+    p.in_async=async_context
+    move params
+}
+
+fn Parser.function_parameters(mut p:Parser) -> Vec<u64> fails {Fault} {
+    p.new_target+=1
+    let params=p.parameters()?
+    p.new_target-=1
+    move params
+}
+
 fn Parser.parameters(mut p: Parser) -> Vec<u64> fails { Fault } {
     let params: Vec<u64> = []
     while !p.take(")") {
         let rest = p.take("...")
-        let param = if p.peek() == "{" || p.peek() == "[" { p.pattern()? } else {
+        let param = if p.peek() == "{" || p.peek() == "[" {
+            let pattern=p.pattern()?
+            if rest {p.add(Node {op:"restPattern",kids:[pattern]})} else {pattern}
+        } else {
             let name = p.name()?
             p.add(Node { op: if rest { "rest" } else { "id" }, text: move name })
         }
@@ -243,44 +421,129 @@ fn Parser.parameters(mut p: Parser) -> Vec<u64> fails { Fault } {
 }
 
 fn Parser.primary(mut p: Parser) -> u64 fails { Fault } {
+    p.primary_kind(false)?
+}
+
+fn Parser.primary_kind(mut p:Parser,asynchronous:bool) -> u64 fails {Fault} {
+    let start=p.tokens[if asynchronous {p.pos-1} else {p.pos}].offset
     let word = p.peek()
+    if p.strict && p.tokens[p.pos].legacy {fail Fault {message:"Invalid strict numeric escape"}}
+    p.check_escape(word)?
     if word.is_empty() { fail Fault { message: "Unexpected end of input" } }
-    if p.take("`only") || p.take("`head") {
-        let parts: Vec<u64> = [p.primary()?]
-        if word == "`head" {
-            loop {
-                parts.push(p.sequence()?)
-                let tail = p.take("`tail")
-                if !tail { p.expect("`middle")? }
-                parts.push(p.primary()?)
-                if tail { break }
-            }
-        }
-        return p.add(Node { op: "template", kids: move parts })
+    if word=="`only" || word=="`head" {return p.template_literal(false)?}
+    if p.take("#") {
+        if p.tokens[p.pos].offset!=p.tokens[p.pos-1].offset+1 {fail Fault {message:"Invalid private name"}}
+        if p.classes==0 {fail Fault {message:"Private name outside class"}}
+        let name=p.name()?
+        p.private_uses.push(name.clone())
+        if p.peek()!="in" {fail Fault {message:"Expected in after private name"}}
+        return p.add(Node {op:"private",text:"#$name"})
+    }
+    if p.generator && p.take("yield") {
+        if p.tokens[p.pos].newline && p.peek()=="*" {fail Fault {message:"Unexpected star after yield"}}
+        let delegate=!p.tokens[p.pos].newline && p.take("*")
+        let value=if !delegate && (p.tokens[p.pos].newline || p.peek()==";" || p.peek()=="}" || p.peek()=="]" || p.peek()==")" || p.peek()=="," || p.peek()==":" || p.peek()=="`middle" || p.peek()=="`tail" || p.peek().is_empty()) {
+            p.add(Node {op:"empty"})
+        } else {p.expr(1)?}
+        return p.add(Node {op:"yield",text:if delegate {"*"} else {""},kids:[value]})
     }
     if p.take("function") {
+        let kind=if p.take("*") {"*"} else {""}
+        if asynchronous {kind="async$kind"}
         let name = if p.peek() == "(" { "" } else { p.name()? }
         p.expect("(")?
-        let params = p.parameters()?
-        let id = p.function_body(move params,false)?
+        let params = p.formals(kind)?
+        let id = p.function_kind(move params,kind,start)?
+        p.check_method_super(id,"function")?
+        if reserved_word(name,p.nodes[id].strict) || p.nodes[id].strict && (name=="eval" || name=="arguments") ||
+            p.nodes[id].generator && name=="yield" || (asynchronous || p.module) && name=="await" {
+            fail Fault {message:"Invalid function expression name"}
+        }
         p.nodes[id].text = move name
         return id
     }
     if p.take("<") { return p.jsx()? }
-    if p.take("/") {
-        let pattern = ""
-        while !p.take("/") {
-            if p.peek().is_empty() { fail Fault {message:"Missing regex terminator"} }
-            pattern.push(p.peek())
-            p.pos += 1
-        }
-        return p.add(Node {op:"regex",text:move pattern})
+    if word.starts_with("/") && word.len()>1 && word!="/=" {
+        let split=word.len()
+        while word.byte(split-1)!=47 {split-=1}
+        let flags=regex_flags(word[split..word.len()])?
+        let pattern=word[1..split-1].clone()
+        check_regexp(pattern,flags)?
+        let options=p.add(Node {op:"str",text:move flags})
+        p.pos+=1
+        return p.add(Node {op:"regex",text:move pattern,kids:[options]})
     }
-    if p.take("class") { return p.class_body()? }
-    if p.take("async") { if p.peek()=="async" {fail Fault {message:"Duplicate async"}}; return p.primary()? }
+    let decorators=p.decorators()?
+    if p.take("class") {
+        let name=if p.peek()=="{" || p.peek()=="extends" {""} else {p.name()?}
+        if reserved_word(name,true) || name=="await" && (p.module || p.in_async) || name=="eval" || name=="arguments" {fail Fault {message:"Invalid class name"}}
+        let id=p.class_body(start)?
+        p.nodes[id].decorators=move decorators
+        p.nodes[id].text=move name
+        return id
+    }
+    if !decorators.is_empty() {fail Fault {message:"Expected decorated class"}}
+    if word=="async" && !p.tokens[p.pos+1].newline && (p.tokens[p.pos+1].word=="function" || p.tokens[p.pos+1].word=="(" && p.after_parens(p.pos+1)=="=>" || p.pos+2<p.tokens.len() && p.tokens[p.pos+2].word=="=>") {
+        if p.tokens[p.pos].escaped {fail Fault {message:"Escaped async keyword"}}
+        p.pos+=1
+        return p.primary_kind(true)?
+    }
     if p.take("new") {
-        let name = p.name()?
-        let id = p.add(Node { op:"constructor",text:name.clone() })
+        if p.take(".") {
+            if p.new_target==0 || p.tokens[p.pos].escaped {fail Fault {message:"Invalid new.target"}}
+            p.expect("target")?
+            return p.add(Node {op:"newTarget",text:"[[NewTarget]]"})
+        }
+        let operand=p.peek()
+        if operand=="await" && (p.module || p.in_async) {fail Fault {message:"Invalid constructor"}}
+        let literal=!operand.is_empty() && (digit(operand.byte(0)) || operand.starts_with("\"") || operand.starts_with("/") || operand.starts_with("`") || operand.starts_with("."))
+        let id=if literal || operand=="new" || operand=="true" || operand=="false" || operand=="null" || operand=="this" || operand=="[" || operand=="{" || p.peek()=="class" || p.peek()=="(" || p.peek()=="function" || p.peek()=="import" && p.tokens[p.pos+1].word=="." && p.pos+2<p.tokens.len() && p.tokens[p.pos+2].word=="meta" {
+            if p.depth>=128 {fail Fault {message:"Constructor nesting too deep"}}
+            p.depth+=1
+            let target=p.primary()?
+            p.depth-=1
+            while p.peek()=="." || p.peek()=="[" {
+                let key=if p.take(".") {
+                    let prop=p.name()?
+                    p.add(Node {op:"str",text:move prop})
+                } else {
+                    p.expect("[")?
+                    let expr=p.sequence()?
+                    p.expect("]")?
+                    expr
+                }
+                target=p.add(Node {op:"get",kids:[target,key]})
+            }
+            p.add(Node {op:"constructExpr",kids:[target]})
+        } else {
+            let name = p.name()?
+            if name=="import" {fail Fault {message:"Cannot construct import"}}
+            if p.peek()=="." || p.peek()=="[" {
+                let target=p.add(Node {op:"id",text:move name})
+                while p.peek()=="." || p.peek()=="[" {
+                    let key=if p.take(".") {
+                        let prop=p.name()?
+                        p.add(Node {op:"str",text:move prop})
+                    } else {
+                        p.expect("[")?
+                        let expr=p.sequence()?
+                        p.expect("]")?
+                        expr
+                    }
+                    target=p.add(Node {op:"get",kids:[target,key]})
+                }
+                p.add(Node {op:"constructExpr",kids:[target]})
+            } else {p.add(Node { op:"constructor",text:move name })}
+        }
+        while p.peek()=="`head" || p.peek()=="`only" {
+            let tag=if p.nodes[id].op=="constructor" {
+                p.nodes[id].op="id"
+                id
+            } else {p.nodes[id].kids[0]}
+            let result=p.tag_call(tag)?
+            id=p.add(Node {op:"constructExpr",kids:[result]})
+        }
+        if p.peek()=="?." {fail Fault {message:"Invalid optional constructor"}}
         let kids: Vec<u64> = [id]
         if p.take("(") {
             let args = p.items(")")?
@@ -288,8 +551,34 @@ fn Parser.primary(mut p: Parser) -> u64 fails { Fault } {
         }
         return p.add(Node {op:"call",kids:move kids})
     }
-    if p.take("++") || p.take("--") || p.take("delete") || p.take("await") || p.take("...") {
-        let id = p.expr(if word == "..." { 1 } else { 14 })?
+    if word=="await" && p.module && !p.in_async && p.functions>0 {fail Fault {message:"Await outside async function"}}
+    if word=="await" && !p.in_async && !p.module {
+        let next=p.tokens[p.pos+1].word.clone()
+        if p.script_only || p.functions>0 || next==")" || next=="]" || next=="}" || next==";" || next=="," || next.is_empty() {
+            p.pos+=1
+            // In a non-async context await can be a binding. Re-lex a
+            // following slash with the division lexical goal.
+            if next.starts_with("/") && next.len()>1 && next!="/=" {
+                let start=p.tokens[p.pos].offset
+                let tokens=lex("0$next")?
+                let revised=p.tokens.slice(0,p.pos)
+                for j in 1..tokens.len()-1 {
+                    let token=tokens[j].clone()
+                    token.offset+=start-1
+                    token.end+=start-1
+                    revised.push(move token)
+                }
+                for j in p.pos+1..p.tokens.len() {revised.push(p.tokens[j].clone())}
+                p.tokens=move revised
+            }
+            return p.add(Node {op:"id",text:"await"})
+        }
+    }
+    if p.take("++") || p.take("--") || p.take("delete") || p.take("await") {
+        let id = p.expr(14)?
+        if word=="++" || word=="--" {p.check_update(id)?}
+        if word=="delete" && p.nodes[id].op=="get" && p.nodes[p.nodes[id].kids[1]].op=="private" {fail Fault {message:"Cannot delete private field"}}
+        if p.strict && word=="delete" && p.nodes[id].op=="id" && !non_reference_word(p.nodes[id].text) {fail Fault {message:"Cannot delete binding in strict mode"}}
         return p.add(Node { op: if word=="++" || word=="--" { "prefix" } else { word.clone() }, text: move word, kids: [id] })
     }
     if p.take("(") {
@@ -303,21 +592,27 @@ fn Parser.primary(mut p: Parser) -> u64 fails { Fault } {
             if nesting == 0 { break }
         }
         if nesting == 0 && p.tokens[i].word == "=>" {
+            if p.tokens[i].newline {fail Fault {message:"Unexpected line break before arrow"}}
+            let outer_async=p.in_async
+            if asynchronous {p.in_async=true}
             let params = p.parameters()?
+            p.in_async=outer_async
             p.expect("=>")?
-            return p.function_body(move params,true)?
+            return p.function_kind(move params,if asynchronous {"asyncArrow"} else {"arrow"},start)?
         }
         let id = p.sequence()?
         p.expect(")")?
         p.nodes[id].grouped = true
         return id
     }
+    if (word=="[" || word=="{") && p.pattern_assignment() {return p.pattern_target(true)?}
     if p.take("[") {
         let kids = p.items("]")?
         return p.add(Node { op: "array", kids: move kids })
     }
     if p.take("{") {
         let kids: Vec<u64> = []
+        let has_proto=false
         while !p.take("}") {
             if p.take("...") {
                 kids.push(p.add(Node { op: "spread" }))
@@ -325,8 +620,12 @@ fn Parser.primary(mut p: Parser) -> u64 fails { Fault } {
                 if !p.take(",") { p.expect("}")?; break }
                 continue
             }
-            let _ = p.take("async")
+            let method_start=p.tokens[p.pos].offset
+            let modifier=p.member_modifier()
+            if p.take("*") {modifier.push("*")}
             let key = ""
+            let literal=p.peek().starts_with("\"") || !p.peek().is_empty() && digit(p.peek().byte(0))
+            let numeric=false
             if p.take("[") {
                 kids.push(p.expr(1)?)
                 p.expect("]")?
@@ -335,15 +634,32 @@ fn Parser.primary(mut p: Parser) -> u64 fails { Fault } {
                 if token.starts_with("\"") {
                     key = std.json.decode<str>(token) ?? { fail Fault { message: "Invalid key" } }
                     p.pos += 1
-                } else if !token.is_empty() && digit(token.byte(0)) { key = token.clone(); p.pos += 1 }
+                } else if !token.is_empty() && digit(token.byte(0)) {numeric=true;kids.push(p.primary()?)}
                 else { key = p.name()? }
-                kids.push(p.add(Node { op: "str", text: key.clone() }))
+                if !numeric {kids.push(p.add(Node { op: "str", text: key.clone() }))}
             }
-            if p.take(":") { kids.push(p.expr(1)?) }
+            if !modifier.is_empty() && p.peek()!="(" {fail Fault {message:"Expected method parameters"}}
+            if p.take(":") {
+                if key=="__proto__" {
+                    if has_proto {fail Fault {message:"Duplicate prototype setter"}}
+                    has_proto=true
+                    p.nodes[kids[kids.len()-1]].op="prototypeSetter"
+                }
+                kids.push(p.expr(1)?)
+            }
             else if p.take("(") {
-                let params = p.parameters()?
-                kids.push(p.function_body(move params,false)?)
-            } else { kids.push(p.add(Node { op: "id", text: move key })) }
+                let params = p.formals(modifier)?
+                if modifier=="get" && !params.is_empty() || modifier=="set" && (params.len()!=1 || p.nodes[params[0]].op=="rest") {fail Fault {message:"Invalid accessor parameters"}}
+                let method=p.function_kind(move params,if modifier.is_empty() {"method"} else {modifier.clone()},method_start)?
+                p.check_method_super(method,"method")?
+                p.nodes[method].method=true
+                if modifier=="get" || modifier=="set" {
+                    kids.push(p.add(Node {op:"accessor",text:move modifier,kids:[method]}))
+                } else {kids.push(method)}
+            } else {
+                if literal || key.is_empty() || reserved_word(key,p.strict) || key=="await" && (p.module || p.in_async) || key=="yield" && p.generator {fail Fault {message:"Invalid shorthand property"}}
+                kids.push(p.add(Node { op:"id",text:move key }))
+            }
             if !p.take(",") { p.expect("}")?; break }
         }
         return p.add(Node { op: "object", kids: move kids })
@@ -358,27 +674,60 @@ fn Parser.primary(mut p: Parser) -> u64 fails { Fault } {
         let s = std.json.decode<str>(word) ?? { fail Fault { message: "Invalid string" } }
         return p.add(Node { op: "str", text: move s })
     }
-    if digit(word.byte(0)) || word.starts_with(".") {
+    if digit(word.byte(0)) || word.len()>1 && word.starts_with(".") && digit(word.byte(1)) {
         p.pos += 1
-        if p.tokens[p.pos].offset==p.tokens[p.pos-1].offset+word.len() { let _ = p.take("n") }
+        if word.ends_with("n") {return p.add(Node {op:"big",text:word[0..word.len()-1].clone()})}
         return p.add(Node { op: "num", text: move word })
     }
     let name = p.name()?
+    if name=="debugger" || name=="case" || name=="catch" || name=="default" || name=="else" || name=="finally" || name=="in" || name=="instanceof" {
+        fail Fault {message:"Invalid identifier reference $name"}
+    }
+    if p.strict && (name=="yield" || name=="implements" || name=="interface" || name=="package" ||
+        name=="private" || name=="protected" || name=="public" || name=="static" || name=="let") {
+        fail Fault {message:"Invalid strict identifier"}
+    }
+    if name=="super" && p.peek()!="(" && p.peek()!="." && p.peek()!="[" {fail Fault {message:"Invalid bare super reference"}}
+    if name=="import" {
+        if p.peek()=="." {
+            let member=p.tokens[p.pos+1].word.clone()
+            if p.tokens[p.pos+1].escaped {fail Fault {message:"Escaped import member"}}
+            if member=="meta" {
+                if p.script_only {fail Fault {message:"import.meta outside module"}}
+                p.pos+=2
+                return p.add(Node {op:"importMeta"})
+            }
+            if member!="meta" && member!="source" && member!="defer" {fail Fault {message:"Invalid import member"}}
+            if member!="meta" && (p.pos+2>=p.tokens.len() || p.tokens[p.pos+2].word!="(") {fail Fault {message:"Expected import arguments"}}
+        } else if p.peek()!="(" {fail Fault {message:"Expected import call"}}
+    }
     let id = p.add(Node { op: "id", text: move name })
-    if p.take("=>") { return p.function_body([id],true)? }
+    if p.peek()=="=>" && p.tokens[p.pos].newline {fail Fault {message:"Unexpected line break before arrow"}}
+    if p.take("=>") { return p.function_kind([id],if asynchronous {"asyncArrow"} else {"arrow"},start)? }
     id
 }
 
 fn Parser.expr(mut p: Parser, min: u64) -> u64 fails { Fault } {
     if p.depth >= 128 { fail Fault { message: "Expression too deep" } }
     p.depth += 1
+    if min>1 && p.generator && p.peek()=="yield" {fail Fault {message:"Yield must be parenthesized"}}
+    if p.peek()=="#" && min>priority("in") {fail Fault {message:"Invalid private membership test"}}
     let left = p.primary()?
+    if p.nodes[left].op=="fn" && p.nodes[left].text=="=>" && !p.nodes[left].grouped {
+        p.depth-=1
+        return left
+    }
     let chain = false
     loop {
         let optional = p.take("?.")
         if optional { chain = true }
         let op = p.peek()
-        if optional && op != "(" && op != "[" {
+        if op=="`only" || op=="`head" {
+            if chain {fail Fault {message:"Invalid optional template tag"}}
+            left=p.tag_call(left)?
+            continue
+        }
+        if optional && op != "(" && op != "[" && op!="#" {
             let name = p.name()?
             let key = p.add(Node {op:"str",text:move name})
             left = p.add(Node {op:"optional",kids:[left,key]})
@@ -386,6 +735,11 @@ fn Parser.expr(mut p: Parser, min: u64) -> u64 fails { Fault } {
         }
         if p.take("(") {
             let args = p.items(")")?
+            if p.nodes[left].op=="id" && p.nodes[left].text=="import" ||
+                p.nodes[left].op=="get" && p.nodes[p.nodes[left].kids[0]].text=="import" && p.nodes[p.nodes[left].kids[1]].text!="meta" {
+                if args.is_empty() || args.len()>2 {fail Fault {message:"Invalid import arguments"}}
+                for arg in args {if p.nodes[arg].op=="..." {fail Fault {message:"Invalid spread in import"}}}
+            }
             let kids: Vec<u64> = [left]
             for a in args { kids.push(a) }
             left = p.add(Node { op: if optional { "optionalCall" } else { "call" }, kids: move kids })
@@ -393,15 +747,23 @@ fn Parser.expr(mut p: Parser, min: u64) -> u64 fails { Fault } {
             p.pos += 3
         } else if p.take("as") || p.take("satisfies") { p.type_name()? }
         else if p.take("!") { continue }
-        else if p.take(".") {
+        else if optional && op=="#" || p.take(".") {
+            if p.peek()=="#" && p.nodes[left].op=="id" && p.nodes[left].text=="super" {fail Fault {message:"Invalid private super access"}}
+            let private_key=p.take("#")
+            if private_key && p.tokens[p.pos].offset!=p.tokens[p.pos-1].offset+1 {fail Fault {message:"Invalid private name"}}
+            if private_key && p.classes==0 {fail Fault {message:"Private name outside class"}}
             let name = p.name()?
-            let key = p.add(Node { op: "str", text: move name })
+            if private_key {p.private_uses.push(name.clone())}
+            let key = if private_key {p.add(Node {op:"private",text:"#$name"})}
+                else {p.add(Node { op: "str", text: move name })}
             left = p.add(Node { op: if optional { "optional" } else { "get" }, kids: [left,key] })
         } else if p.take("[") {
-            let key = p.expr(1)?
+            let key = p.sequence()?
             p.expect("]")?
             left = p.add(Node { op: if optional { "optional" } else { "get" }, kids: [left,key] })
         } else if !p.tokens[p.pos].newline && (p.take("++") || p.take("--")) {
+            p.check_update(left)?
+            if chain {fail Fault {message:"Invalid optional chain update"}}
             left = p.add(Node { op: "update", text: move op, kids: [left] })
         } else {
             if chain {
@@ -418,10 +780,15 @@ fn Parser.expr(mut p: Parser, min: u64) -> u64 fails { Fault } {
                 left = p.add(Node { op: "conditional", kids: [left,yes,no] })
             } else {
                 let right = p.expr(if level == 1 || op == "**" { level } else { level+1 })?
-                if op=="**" && p.nodes[left].op=="unary" && !p.nodes[left].grouped {
+                if op=="in" && p.nodes[right].op=="fn" && p.nodes[right].text=="=>" && !p.nodes[right].grouped {fail Fault {message:"Arrow operand requires parentheses"}}
+                if op=="**" && (p.nodes[left].op=="unary" || p.nodes[left].op=="delete" || p.nodes[left].op=="await") && !p.nodes[left].grouped {
                     fail Fault {message:"Parenthesize unary expression before **"}
                 }
-                if level==1 && p.nodes[left].op!="id" && p.nodes[left].op!="get" {
+                if level==1 && p.nodes[left].op=="id" && reserved_word(p.nodes[left].text,p.strict) {fail Fault {message:"Invalid assignment target"}}
+                if level==1 && p.strict && p.nodes[left].op=="id" && (p.nodes[left].text=="eval" || p.nodes[left].text=="arguments") {
+                    fail Fault {message:"Invalid strict mode assignment"}
+                }
+                if level==1 && p.nodes[left].op!="id" && p.nodes[left].op!="get" && !(op=="=" && p.nodes[left].op=="pattern") && !(p.legacy_call_target(left) && op!="&&=" && op!="||=" && op!="??=") {
                     fail Fault {message:"Invalid assignment target"}
                 }
                 if op=="??" || op=="&&" || op=="||" {
@@ -462,63 +829,159 @@ fn Parser.statement(mut p: Parser) -> u64 fails { Fault } {
 }
 fn Parser.loop_statement(mut p: Parser) -> u64 fails { Fault } {
     p.loops += 1
-    let body = p.statement()?
+    let body = p.single_statement(false)?
     p.loops -= 1
     body
 }
 
+fn Parser.take_let(mut p:Parser) -> bool {
+    if p.peek()!="let" || p.tokens[p.pos].escaped {return false}
+    let next=p.tokens[p.pos+1].word.clone()
+    if next=="in" || next.is_empty() {return false}
+    if next=="[" || next=="{" || next.byte(0)>=128 || letter(next.byte(0)) {p.pos+=1;return true}
+    false
+}
+
+fn Parser.resource_declaration(p:Parser) -> bool {
+    let pos=p.pos
+    if p.tokens[pos].word=="await" {
+        pos+=1
+        if pos>=p.tokens.len() || p.tokens[pos].newline {return false}
+    }
+    if p.tokens[pos].word!="using" || p.tokens[pos].escaped || pos+1>=p.tokens.len() || p.tokens[pos+1].newline {return false}
+    let next=p.tokens[pos+1].word.clone()
+    !next.is_empty() && (next.byte(0)>=128 || letter(next.byte(0)))
+}
+
 fn Parser.statement_inner(mut p: Parser) -> u64 fails { Fault } {
+    let start=p.tokens[p.pos].offset
     let word = p.peek()
+    p.check_escape(word)?
+    if !word.is_empty() && p.tokens[p.pos+1].word==":" && (letter(word.byte(0)) || word.byte(0)>=128) {
+        let labels:Vec<str>=[]
+        while p.pos+1<p.tokens.len() && p.tokens[p.pos+1].word==":" {
+            let name=p.name()?
+            if reserved_word(name,p.strict) || name=="yield" && p.generator || name=="await" && (p.module || p.in_async) || p.labels.contains(name) {fail Fault {message:"Invalid label"}}
+            p.labels.insert(name.clone(),false)
+            labels.push(move name)
+            p.pos+=1
+        }
+        if p.peek()=="export" || p.peek()=="import" && p.tokens[p.pos+1].word!="(" && p.tokens[p.pos+1].word!="." {fail Fault {message:"Labelled module declaration"}}
+        let looping=p.peek()=="while" || p.peek()=="do" || p.peek()=="for"
+        if looping {for name in labels {p.labels.insert(name.clone(),true)}}
+        let declared=p.peek()=="function" && !p.strict && p.tokens[p.pos+1].word!="*"
+        let body=if declared {p.statement()?} else {p.single_statement(true)?}
+        for name in labels {let _=p.labels.remove(name) ?? false}
+        if looping || declared {p.nodes[body].labels=move labels;return body}
+        return p.add(Node {op:"label",labels:move labels,kids:[body]})
+    }
     if p.take("{") { return p.block("}")? }
     if p.take(";") { return p.add(Node { op: "empty" }) }
-    if p.take("type") || p.take("interface") {
+    if (word=="type" || word=="interface" && (!p.strict || p.typescript)) && p.pos+1<p.tokens.len() && !p.tokens[p.pos+1].word.is_empty() && letter(p.tokens[p.pos+1].word.byte(0)) {
+        p.pos+=1
         p.skip_type(word=="interface")?
         return p.add(Node { op: "empty" })
     }
     if word == "import" && p.tokens[p.pos+1].word != "(" && p.tokens[p.pos+1].word != "." {
+        if p.depth!=1 || p.script_only {fail Fault {message:"Import declaration outside module body"}}
         p.pos += 1
         return p.imports(false)?
     }
     if p.take("export") {
+        if p.depth!=1 || p.script_only {fail Fault {message:"Export declaration outside module body"}}
         if p.peek() == "{" || p.peek() == "*" { return p.imports(true)? }
+        if p.peek()=="default" && p.tokens[p.pos].escaped {fail Fault {message:"Escaped export keyword"}}
         let defaulted = p.take("default")
-        let id = if defaulted && p.peek() != "function" && (p.peek() != "class" || p.tokens[p.pos+1].word == "{") {
-            let value = p.expr(1)?
-            let _ = p.take(";")
+        let async_fn=p.peek()=="async" && p.tokens[p.pos+1].word=="function" && !p.tokens[p.pos+1].newline
+        let function=async_fn || p.peek()=="function"
+        let declaration=function || p.peek()=="class"
+        let id=if defaulted && declaration {
+            let index=p.pos+if async_fn {2u64} else {1u64}
+            if function && p.tokens[index].word=="*" {index+=1}
+            if index>=p.tokens.len() {fail Fault {message:"Expected default export"}}
+            let next=p.tokens[index].word.clone()
+            if next=="(" || next=="{" || next=="extends" {p.primary()?} else {p.statement()?}
+        } else if defaulted {
+            let value=p.expr(1)?
+            if !p.take(";") && !p.peek().is_empty() && !p.tokens[p.pos].newline {fail Fault {message:"Expected end of default export"}}
             value
-        } else { p.statement()? }
+        } else {
+            if !declaration && p.peek()!="let" && p.peek()!="const" && p.peek()!="var" && p.peek()!="type" && p.peek()!="interface" {
+                fail Fault {message:"Expected exported declaration"}
+            }
+            p.statement()?
+        }
         if p.nodes[id].op == "empty" { return id }
         let name = if defaulted { "default" } else { p.nodes[id].text.clone() }
-        return p.add(Node { op: "export", text: move name, kids: [id] })
+        let exported:Vec<str>=[]
+        let vars:Vec<str>=[]
+        if !defaulted {
+            p.declaration_names(id,true,mut exported,mut vars)
+            for key in vars {exported.push(key.clone())}
+        }
+        return p.add(Node { body:defaulted && function,exported:move exported,op: "export", text: move name, kids: [id] })
     }
+    let decorators=p.decorators()?
+    if !decorators.is_empty() && p.peek()!="class" {fail Fault {message:"Expected decorated class"}}
     if p.take("class") {
         let name = p.name()?
-        let id = p.class_body()?
+        if reserved_word(name,true) || name=="await" && (p.module || p.in_async) || name=="eval" || name=="arguments" {fail Fault {message:"Invalid class name"}}
+        let id = p.class_body(start)?
+        p.nodes[id].decorators=move decorators
+        p.nodes[id].text=name.clone()
         let binding = p.add(Node {op:"id",text:name.clone()})
         return p.add(Node {op:"let",text:move name,kids:[id,binding]})
     }
     if p.take("try") {
         p.expect("{")?
         let body = p.block("}")?
-        let name = ""
+        let binding=p.add(Node {op:"empty"})
         let handler = if p.take("catch") {
-            if p.take("(") { name = p.name()?; p.expect(")")? }
+            if p.take("(") {
+                binding=p.pattern()?
+                p.expect(")")?
+                let names:Vec<str>=[]
+                p.bound_names(binding,mut names)
+                let seen:Vec<str>=[]
+                for name in names {
+                    if seen.contains(name) {fail Fault {message:"Duplicate catch binding"}}
+                    seen.push(name.clone())
+                }
+            }
             p.expect("{")?
             p.block("}")?
         } else { p.add(Node { op: "empty" }) }
         let cleanup = if p.take("finally") { p.expect("{")?; p.block("}")? } else { p.add(Node { op: "empty" }) }
         if p.nodes[handler].op == "empty" && p.nodes[cleanup].op == "empty" { fail Fault { message: "Expected catch or finally" } }
-        return p.add(Node { op: "try", text: move name, kids: [body,handler,cleanup] })
+        let names:Vec<str>=[]
+        p.bound_names(binding,mut names)
+        let lexical:Vec<str>=[]
+        let vars:Vec<str>=[]
+        for kid in p.nodes[handler].kids {p.declaration_names(kid,true,mut lexical,mut vars)}
+        for name in names {
+            if lexical.contains(name) || p.nodes[binding].op=="pattern" && vars.contains(name) {fail Fault {message:"Duplicate catch declaration"}}
+        }
+        return p.add(Node { op: "try", kids: [body,handler,cleanup,binding] })
     }
+    let asynchronous=word=="async" && p.tokens[p.pos+1].word=="function" && !p.tokens[p.pos+1].newline
+    if asynchronous {p.pos+=1}
     if p.take("function") {
+        let kind=if p.take("*") {"*"} else {""}
         let name = p.name()?
+        p.check_binding(name)?
         if p.take("<") {
             while !p.take(">") { let _ = p.name()? }
         }
         p.expect("(")?
-        let params = p.parameters()?
+        let params = p.formals(if asynchronous {"async$kind"} else {kind.clone()})?
         p.annotation()?
-        let id = p.function_body(move params,false)?
+        if asynchronous {kind="async$kind"}
+        let id = p.function_kind(move params,kind,start)?
+        p.check_method_super(id,"function")?
+        if p.nodes[id].strict && (reserved_word(name,true) || name=="eval" || name=="arguments") {
+            fail Fault {message:"Invalid strict function name"}
+        }
+        p.nodes[id].asynchronous=asynchronous
         return p.add(Node { op: "declaration", text: move name, kids: [id] })
     }
     if p.take("do") {
@@ -549,60 +1012,164 @@ fn Parser.statement_inner(mut p: Parser) -> u64 fails { Fault } {
             p.expect(":")?
             let body: Vec<u64> = []
             while p.peek() != "case" && p.peek() != "default" && p.peek() != "}" {
+                if p.resource_declaration() {fail Fault {message:"Resource declaration requires a case block"}}
                 body.push(p.statement()?)
             }
             kids.push(p.add(Node { op: "seq", kids: move body }))
         }
+        let statements:Vec<u64>=[]
+        for idx in 1..kids.len() {if idx%2==0 {for item in p.nodes[kids[idx]].kids {statements.push(item)}}}
+        p.check_scope(statements,true)?
         p.switches -= 1
         return p.add(Node { op: "switch", kids: move kids })
+    }
+    if p.take("with") {
+        if p.strict {fail Fault {message:"with is forbidden in strict code"}}
+        p.expect("(")?
+        let base=p.sequence()?
+        p.expect(")")?
+        let body=p.single_statement(false)?
+        return p.add(Node {op:"with",kids:[base,body]})
     }
     if p.take("if") || p.take("while") {
         p.expect("(")?
         let condition = p.sequence()?
         p.expect(")")?
-        let body = if word=="if" {p.statement()?} else {p.loop_statement()?}
+        let body = if word=="if" {p.single_statement(true)?} else {p.loop_statement()?}
         let kids: Vec<u64> = [condition,body]
-        if word == "if" && p.take("else") { kids.push(p.statement()?) }
+        if word == "if" && p.take("else") { kids.push(p.single_statement(true)?) }
         return p.add(Node { op: move word, kids: move kids })
     }
     if p.take("for") {
+        let async_loop=p.take("await")
+        if async_loop && !p.in_async && !(p.module && p.functions==0) {fail Fault {message:"Invalid for await context"}}
         p.expect("(")?
         let saved = p.pos
         let kind = p.peek()
-        if p.take("let") || p.take("const") || p.take("var") {
-            let pattern = p.pattern()?
+        let resource=p.resource_declaration() && !(kind=="using" && (p.tokens[p.pos+1].word=="of" && p.tokens[p.pos+2].word!="=" || p.tokens[p.pos+1].word=="in"))
+        if resource {
+            if kind=="await" {
+                if !p.in_async && !(p.module && p.functions==0) {fail Fault {message:"Async disposal requires an async context"}}
+                kind="await using"
+                p.pos+=1
+            }
+            p.pos+=1
+        }
+        let declaration=resource || p.take_let() || p.take("const") || p.take("var")
+        let member_loop=false
+        if !declaration {
+            let cursor=p.pos
+            while cursor+1<p.tokens.len() && p.tokens[cursor+1].word=="." {
+                cursor+=2
+                if cursor<p.tokens.len() && p.tokens[cursor].word=="#" {cursor+=1}
+            }
+            while cursor+1<p.tokens.len() && p.tokens[cursor+1].word=="[" {
+                cursor+=2
+                let brackets=1u64
+                while cursor<p.tokens.len() && brackets!=0 {
+                    if p.tokens[cursor].word=="[" {brackets+=1}
+                    if p.tokens[cursor].word=="]" {brackets-=1}
+                    if brackets!=0 {cursor+=1}
+                }
+            }
+            if cursor+1<p.tokens.len() && p.tokens[cursor+1].word=="(" {
+                let next=p.after_parens(cursor+1)
+                member_loop=next=="of" || next=="in"
+            } else {member_loop=cursor>p.pos && cursor+1<p.tokens.len() && (p.tokens[cursor+1].word=="of" || p.tokens[cursor+1].word=="in")}
+        }
+        let async_arrow=kind=="async" && p.pos+2<p.tokens.len() && p.tokens[p.pos+1].word=="of" && p.tokens[p.pos+2].word=="=>"
+        if !async_loop && !p.tokens[saved].escaped && kind=="async" && p.tokens[p.pos+1].word=="of" && !async_arrow {fail Fault {message:"Invalid async loop target"}}
+        if p.peek()=="(" {
+            let after=p.after_parens(p.pos)
+            member_loop=after=="in" || after=="of"
+        }
+        if declaration || member_loop || p.peek()=="[" || p.peek()=="{" || !async_arrow && p.pos+1<p.tokens.len() && (p.tokens[p.pos+1].word=="of" || p.tokens[p.pos+1].word=="in") {
+            let pattern=if !declaration && member_loop {
+                let id=p.expr(14)?
+                p.check_update(id)?
+                id
+            } else {p.pattern_target(!declaration)?}
+            let initializer=std.u64.MAX
+            if declaration && kind=="var" && !p.strict && !async_loop && p.nodes[pattern].op=="id" && p.peek()=="=" {
+                let cursor=p.pos+1
+                let depth=0u64
+                while cursor<p.tokens.len() {
+                    let token=p.tokens[cursor].word.clone()
+                    if depth==0 && (token==";" || token=="," || token==")") {break}
+                    if depth==0 && token=="in" {
+                        p.tokens[cursor].word=";"
+                        p.pos+=1
+                        let value=p.expr(1)?
+                        p.tokens[cursor].word="in"
+                        initializer=p.add(Node {op:"var",text:p.nodes[pattern].text.clone(),kids:[value,pattern]})
+                        break
+                    }
+                    if token=="(" || token=="[" || token=="{" {depth+=1}
+                    if token==")" || token=="]" || token=="}" {if depth==0 {break};depth-=1}
+                    cursor+=1
+                }
+            }
             let mode = p.peek()
-            if p.take("of") || p.take("in") {
-                let list = p.expr(1)?
+            if p.tokens[p.pos].escaped && (mode=="of" || mode=="in") {fail Fault {message:"Invalid loop separator"}}
+            if resource && (mode=="in" || p.nodes[pattern].op!="id" || p.nodes[pattern].text=="let" || mode=="of" && kind=="using" && p.nodes[pattern].text=="of") {fail Fault {message:"Invalid loop resource"}}
+            if p.take("of") || !async_loop && p.take("in") {
+                let list = if mode=="in" {p.sequence()?} else {p.expr(1)?}
+                if initializer!=std.u64.MAX {list=p.add(Node {op:"seq",kids:[initializer,list]})}
                 p.expect(")")?
                 let body = p.loop_statement()?
-                return p.add(Node { op: move mode, text: move kind, kids: [list,body,pattern] })
+                if declaration && kind!="var" {p.check_loop_names(pattern,body)?}
+                return p.add(Node {op:move mode,text:if declaration {kind.clone()} else {""},kids:[list,body,pattern],asynchronous:async_loop})
             }
             p.pos = saved
         }
+        if async_loop {fail Fault {message:"Expected for await of"}}
         let init = p.statement()?
+        p.check_loop_init(init)?
         let condition = if p.peek() == ";" { p.add(Node { op: "num", text: "1" }) } else { p.sequence()? }
         p.expect(";")?
         let step = if p.peek() == ")" { p.add(Node { op: "empty" }) } else { p.sequence()? }
         p.expect(")")?
         let body = p.loop_statement()?
+        if p.nodes[init].op=="let" || p.nodes[init].op=="const" {p.check_loop_names(p.nodes[init].kids[1],body)?}
+        if p.nodes[init].op=="seq" {
+            for d in p.nodes[init].kids {if p.nodes[d].op=="let" || p.nodes[d].op=="const" {p.check_loop_names(p.nodes[d].kids[1],body)?}}
+        }
         return p.add(Node { op: "for", kids: [init,condition,step,body] })
     }
-    let id = if p.take("let") || p.take("var") || p.take("const") {
+    let resource=p.resource_declaration()
+    if resource {
+        if p.depth==1 && !p.module {fail Fault {message:"Resource declaration outside a block"}}
+        if word=="await" {
+            if !p.in_async && !(p.module && p.functions==0) {fail Fault {message:"Async disposal requires an async context"}}
+            p.pos+=1
+            word="await using"
+        }
+        p.pos+=1
+    }
+    let id = if resource || p.take_let() || p.take("var") || p.take("const") {
         let declarations: Vec<u64> = []
         loop {
             let pattern = p.pattern()?
             p.annotation()?
-            if word == "const" && p.peek() != "=" { fail Fault { message: "Missing const initializer" } }
+            if resource && (p.nodes[pattern].op!="id" || p.nodes[pattern].text=="let") {fail Fault {message:"Invalid resource binding"}}
+            if (resource || word == "const") && p.peek() != "=" { fail Fault { message: "Missing const initializer" } }
             let value = if p.take("=") { p.expr(1)? } else { p.add(Node { op: "empty" }) }
             let name = p.nodes[pattern].text.clone()
+            if p.in_async && name=="await" || (p.generator || p.strict) && name=="yield" {fail Fault {message:"Invalid binding $name"}}
+            if p.strict && (name=="eval" || name=="arguments") {fail Fault {message:"Invalid strict mode binding"}}
             declarations.push(p.add(Node { op: word.clone(), text: move name, kids: [value,pattern] }))
             if !p.take(",") { break }
         }
         if declarations.len()==1 { declarations[0] } else { p.add(Node { op: "seq", kids: move declarations }) }
-    } else if p.take("break") || p.take("continue") {
-        if p.loops==0 && (word=="continue" || p.switches==0) { fail Fault {message:"Illegal $word"} }
-        p.add(Node { op: move word })
+    } else if p.take("debugger") {p.add(Node {op:"empty"})}
+    else if p.take("break") || p.take("continue") {
+        let target=""
+        if !p.tokens[p.pos].newline && !p.peek().is_empty() && p.peek()!=";" && p.peek()!="}" {
+            target=p.name()?
+            let looping=p.labels.get_cloned(target) ?? {fail Fault {message:"Missing label"}}
+            if word=="continue" && !looping {fail Fault {message:"Expected iteration label"}}
+        } else if p.loops==0 && (word=="continue" || p.switches==0) { fail Fault {message:"Illegal $word"} }
+        p.add(Node {op:move word,text:move target})
     } else if p.take("return") || p.take("throw") {
         if word=="return" && p.functions==0 {fail Fault {message:"Illegal return outside function"}}
         if word=="throw" && (p.tokens[p.pos].newline || p.peek()==";" || p.peek()=="}" || p.peek().is_empty()) {
@@ -617,16 +1184,42 @@ fn Parser.statement_inner(mut p: Parser) -> u64 fails { Fault } {
     id
 }
 fn Parser.block(mut p: Parser, end: str) -> u64 fails { Fault } {
+    p.block_inner(end,false)?
+}
+fn Parser.block_inner(mut p: Parser, end: str,function_body:bool) -> u64 fails { Fault } {
     let kids: Vec<u64> = []
     while p.peek() != end { kids.push(p.statement()?) }
     if end != "" { p.expect(end)? }
-    p.add(Node { op: "block", kids: move kids })
+    p.check_scope(kids,end!="" && !function_body)?
+    if end=="" {
+        let module=p.module
+        for k in kids {
+            if p.nodes[k].op=="import" || p.nodes[k].op=="export" || p.nodes[k].op=="localExports" || p.nodes[k].op=="reexport" {module=true}
+        }
+        if module {
+            if p.tokens[p.tokens.len()-1].html {fail Fault {message:"HTML comment in module"}}
+            p.check_module_names(kids)?
+        }
+    }
+    p.add(Node {body:function_body || end=="",text:if function_body {"function"} else {""}, op: "block", kids: move kids })
 }
 
 fn Parser.pattern(mut p: Parser) -> u64 fails { Fault } {
+    p.pattern_target(false)?
+}
+
+fn Parser.pattern_target(mut p:Parser,assignment:bool) -> u64 fails {Fault} {
+    if assignment && (p.peek()!="{" && p.peek()!="[" || p.literal_member_target()) {
+        let id=p.expr(14)?
+        p.check_update(id)?
+        if p.nodes[id].op=="call" && p.depth>1 {fail Fault {message:"Invalid destructuring target"}}
+        if p.nodes[id].op=="id" {p.check_binding(p.nodes[id].text)?}
+        return id
+    }
     let object = p.take("{")
     if !object && !p.take("[") {
         let name = p.name()?
+        p.check_binding(name)?
         return p.add(Node { op: "id", text: move name })
     }
     if p.depth >= 128 { fail Fault { message: "Binding too deep" } }
@@ -636,19 +1229,37 @@ fn Parser.pattern(mut p: Parser) -> u64 fails { Fault } {
     while !p.take(end) {
         if !object && p.take(",") { kids.push(p.add(Node { op: "skip" })); continue }
         if p.take("...") {
-            let name = p.name()?
-            kids.push(p.add(Node { op: "rest", text: move name }))
+            if assignment || !object && (p.peek()=="[" || p.peek()=="{") {
+                let child=p.pattern_target(assignment)?
+                if object && p.nodes[child].op=="pattern" {fail Fault {message:"Invalid object rest target"}}
+                kids.push(p.add(Node {op:"restPattern",kids:[child]}))
+            } else {
+                let name = p.name()?
+                p.check_binding(name)?
+                kids.push(p.add(Node { op: "rest", text: move name }))
+            }
             p.expect(end)?
             break
         }
-        let key = if object { p.name()? } else { "${kids.len()}" }
-        let binding = if !object || p.take(":") { p.pattern()? }
-            else { p.add(Node { op: "id", text: key.clone() }) }
+        let computed:Option<u64> = .None
+        let key = if !object {"${kids.len()}"} else if p.take("[") {
+            computed=.Some(p.expr(1)?)
+            p.expect("]")?
+            ""
+        } else if p.peek().starts_with("\"") || !p.peek().is_empty() && (digit(p.peek().byte(0)) || p.peek().starts_with(".")) {
+            computed=.Some(p.primary()?)
+            ""
+        } else {p.name()?}
+        if computed is .Some(_) && p.peek()!=":" {fail Fault {message:"Expected property binding"}}
+        let binding = if !object || p.take(":") { p.pattern_target(assignment)? }
+            else { p.check_binding(key)?; p.add(Node { op: "id", text: key.clone() }) }
         if p.take("=") {
             let fallback = p.expr(1)?
             binding = p.add(Node { op: "default", kids: [binding,fallback] })
         }
-        kids.push(p.add(Node { op: "binding", text: move key, kids: [binding] }))
+        let parts:Vec<u64>=[binding]
+        if computed is .Some(expr) {parts.push(expr)}
+        kids.push(p.add(Node {op:"binding",text:move key,kids:move parts}))
         if !p.take(",") { p.expect(end)?; break }
     }
     p.depth -= 1
@@ -668,7 +1279,22 @@ fn Parser.skip_type(mut p: Parser, interface_decl: bool) fails { Fault } {
     if level!=0 { fail Fault {message:"Unclosed type declaration"} }
 }
 
+fn Parser.module_name(mut p:Parser) -> str fails {Fault} {
+    if !p.peek().starts_with("\"") {return p.name()?}
+    let .Text(text)=quoted(p.peek())? else {fail Fault {message:"Invalid module export name"}}
+    p.pos+=1
+    text
+}
+
 fn Parser.imports(mut p: Parser, reexport: bool) -> u64 fails { Fault } {
+    let string_binding=false
+    let source_phase=!reexport && p.peek()=="source" && p.pos+2<p.tokens.len() && p.tokens[p.pos+2].word=="from" && p.tokens[p.pos+1].word!=","
+    if source_phase {
+        if p.tokens[p.pos].escaped {fail Fault {message:"Escaped source keyword"}}
+        p.pos+=1
+    }
+    let deferred=!reexport && p.peek()=="defer" && p.tokens[p.pos+1].word=="*"
+    if deferred {if p.tokens[p.pos].escaped {fail Fault {message:"Escaped defer"}};p.pos+=1}
     if p.take("type") { p.skip_type(false)?; return p.add(Node { op: "empty" }) }
     let kids: Vec<u64> = []
     if !p.peek().starts_with("\"") {
@@ -678,52 +1304,167 @@ fn Parser.imports(mut p: Parser, reexport: bool) -> u64 fails { Fault } {
             let _ = p.take(",")
         }
         if p.take("*") {
-            let name = if p.take("as") { p.name()? } else { "*" }
+            if p.tokens[p.pos].escaped || !reexport && p.peek()!="as" {fail Fault {message:"Expected namespace alias"}}
+            let name = if p.take("as") {if reexport {p.module_name()?} else {p.name()?}} else { "*" }
             kids.push(p.add(Node { op: "*", text: move name }))
         } else if p.take("{") {
             while !p.take("}") {
-                let erased = p.take("type")
-                let key = p.name()?
-                let alias = if p.take("as") { p.name()? } else { key.clone() }
-                if !erased { kids.push(p.add(Node { op: move key, text: move alias })) }
+                let erased = p.peek()=="type" && p.tokens[p.pos+1].word!="as" && p.tokens[p.pos+1].word!="," && p.tokens[p.pos+1].word!="}"
+                if erased {p.pos+=1}
+                let quoted=p.peek().starts_with("\"")
+                if quoted {string_binding=true}
+                let key=p.module_name()?
+                if p.peek()=="as" && p.tokens[p.pos].escaped {fail Fault {message:"Escaped as"}}
+                let alias=if p.take("as") {if reexport {p.module_name()?} else {p.name()?}} else {
+                    if quoted && !reexport {fail Fault {message:"Expected local import name"}}
+                    key.clone()
+                }
+                if !erased { kids.push(p.add(Node { grouped:quoted,op: move key, text: move alias })) }
                 if !p.take(",") { p.expect("}")?; break }
             }
         }
+        if reexport && p.peek()!="from" && (kids.is_empty() || p.nodes[kids[0]].op!="*") {
+            if !p.take(";") && !p.tokens[p.pos].newline && !p.peek().is_empty() {fail Fault {message:"Expected end of export"}}
+            if string_binding {fail Fault {message:"Expected local export identifier"}}
+            return p.add(Node {op:"localExports",kids:move kids})
+        }
+        if p.tokens[p.pos].escaped {fail Fault {message:"Escaped from"}}
         p.expect("from")?
     }
     let path = std.json.decode<str>(p.peek()) ?? { fail Fault { message: "Expected module path" } }
     p.pos += 1
-    let _ = p.take(";")
-    p.add(Node { op: if reexport { "reexport" } else { "import" }, text: move path, kids: move kids })
+    let attributes:Vec<str>=[]
+    if p.take("with") {
+        p.expect("{")?
+        let seen:Vec<str>=[]
+        while !p.take("}") {
+            let name=p.module_name()?
+            if seen.contains(name) {fail Fault {message:"Duplicate import attribute"}}
+            seen.push(name.clone())
+            p.expect(":")?
+            if !p.peek().starts_with("\"") {fail Fault {message:"Expected string attribute"}}
+            let value=p.module_name()?
+            attributes.push(move name)
+            attributes.push(move value)
+            if !p.take(",") {p.expect("}")?;break}
+        }
+    }
+    if !p.take(";") && !p.peek().is_empty() && !p.tokens[p.pos].newline {fail Fault {message:"Expected end of module declaration"}}
+    p.add(Node {body:source_phase,attributes:move attributes,deferred, op: if reexport { "reexport" } else { "import" }, text: move path, kids: move kids })
 }
 
 fn new_parser(source:str) -> Parser fails {Fault} {
-    Parser {source:source.clone(),tokens:lex(source)?}
+    let tokens=lex(source)?
+    let strict=strict_prologue(tokens,0)
+    Parser {source:source.clone(),tokens:move tokens,strict}
 }
 
-fn Parser.class_body(mut p: Parser) -> u64 fails { Fault } {
+fn Parser.class_body(mut p: Parser,start:u64) -> u64 fails { Fault } {
+    let outer=p.strict
+    p.strict=true
     let base = if p.take("extends") { p.expr(14)? } else { p.add(Node {op:"empty"}) }
+    if p.nodes[base].op=="fn" && p.nodes[base].text=="=>" && !p.nodes[base].grouped {fail Fault {message:"Arrow heritage requires parentheses"}}
     p.expect("{")?
+    let first_use=p.private_uses.len()
+    p.classes+=1
+    let private_names:Map<str,str> = Map.new()
     let ctor = p.add(Node {op:"empty"})
     let kids: Vec<u64> = [base,ctor]
     while !p.take("}") {
         if p.take(";") { continue }
-        let mode = if p.peek()=="static" && p.tokens[p.pos+1].word!="(" {
-            p.pos += 1
+        let decorators=p.decorators()?
+        let prefix=if !p.tokens[p.pos].escaped && p.peek()=="static" && p.pos+1<p.tokens.len() &&
+            p.tokens[p.pos+1].word!="(" && p.tokens[p.pos+1].word!="=" && p.tokens[p.pos+1].word!=";" && p.tokens[p.pos+1].word!="}" {
+            p.pos+=1
             "static"
-        } else if p.peek()=="get" && p.tokens[p.pos+1].word!="(" {
-            p.pos += 1
-            "getter"
-        } else { "method" }
-        let name = p.name()?
-        p.expect("(")?
-        let params = p.parameters()?
-        let method = p.function_body(move params,false)?
-        if mode=="method" && name=="constructor" {
-            if p.nodes[kids[1]].op!="empty" { fail Fault {message:"Duplicate constructor"} }
-            kids[1] = method
+        } else {""}
+        if prefix=="static" && p.take("{") {
+            if !decorators.is_empty() {fail Fault {message:"Decorated static block"}}
+            p.new_target+=1
+            let functions=p.functions
+            let labels=p.labels.clone()
+            p.labels=Map.new()
+            let loops=p.loops
+            let switches=p.switches
+            p.functions=0
+            p.loops=0
+            p.switches=0
+            let outer_async=p.in_async
+            p.in_async=true
+            let outer_generator=p.generator
+            p.generator=false
+            let body=p.block("}")?
+            p.generator=outer_generator
+            p.in_async=outer_async
+            p.functions=functions
+            p.labels=move labels
+            p.loops=loops
+            p.switches=switches
+            p.new_target-=1
+            p.check_initializer(body)?
+            let fn_id=p.add(Node {op:"fn",initializer:true,kids:[body]})
+            kids.push(p.add(Node {op:"staticBlock",kids:[fn_id]}))
+            continue
+        }
+        let method_start=p.tokens[p.pos].offset
+        let auto=false
+        if p.peek()=="accessor" && !p.tokens[p.pos].escaped && !p.tokens[p.pos+1].newline {
+            let next=p.tokens[p.pos+1].word.clone()
+            if next!="(" && next!=";" && next!="=" && next!="}" {auto=true;p.pos+=1}
+        }
+        let mode=if auto {""} else {p.member_modifier()}
+        if p.take("*") {mode.push("*")}
+        let key=if p.take("#") {
+            if p.tokens[p.pos].offset!=p.tokens[p.pos-1].offset+1 {fail Fault {message:"Invalid private name"}}
+            let name=p.name()?
+            if name=="constructor" {fail Fault {message:"Invalid private name"}}
+            let pair=if mode=="get" {"${prefix}set"} else if mode=="set" {"${prefix}get"} else {"-"}
+            if private_names.get_cloned(name) is .Some(previous) {
+                if previous!=pair {fail Fault {message:"Duplicate private name"}}
+                private_names.insert(name.clone(),"pair")
+            } else {private_names.insert(name.clone(),"$prefix$mode")}
+            p.add(Node {op:"private",text:"#$name"})
+        } else if p.take("[") {
+            let expr=p.expr(1)?
+            p.expect("]")?
+            p.add(Node {op:"computed",kids:[expr]})
+        } else if p.peek().starts_with("\"") || !p.peek().is_empty() && digit(p.peek().byte(0)) {
+            p.primary()?
         } else {
-            kids.push(p.add(Node {op:move mode,text:move name,kids:[method]}))
+            let name=p.name()?
+            p.add(Node {op:"str",text:move name})
+        }
+        let ctor_name=p.nodes[key].op=="str" && p.nodes[key].text=="constructor"
+        if prefix=="static" && p.nodes[key].text=="prototype" {fail Fault {message:"Invalid static property"}}
+        if p.take("(") {
+            if auto {fail Fault {message:"Unexpected auto-accessor parameters"}}
+            let params=p.formals(mode)?
+            if mode=="get" && !params.is_empty() || mode=="set" && params.len()!=1 {fail Fault {message:"Invalid accessor parameters"}}
+            let method=p.function_kind(move params,mode,method_start)?
+            p.check_method_super(method,if prefix=="" && ctor_name && p.nodes[base].op!="empty" {"derived"} else {"method"})?
+            if prefix=="" && ctor_name {
+                if !decorators.is_empty() || !mode.is_empty() || p.nodes[kids[1]].op!="empty" {fail Fault {message:"Invalid constructor"}}
+                kids[1]=method
+            } else {
+                let kind=if mode=="set" || mode=="get" {mode.clone()} else {"method"}
+                kids.push(p.add(Node {decorators:move decorators,op:move kind,text:move prefix,kids:[key,method]}))
+            }
+        } else {
+            if ctor_name || !mode.is_empty() {fail Fault {message:"Invalid class field"}}
+            p.new_target+=1
+            let async_context=p.in_async
+            let generator_context=p.generator
+            p.in_async=false
+            p.generator=false
+            let value=if p.take("=") {p.expr(1)?} else {p.add(Node {op:"empty"})}
+            p.in_async=async_context
+            p.generator=generator_context
+            p.new_target-=1
+            if !p.take(";") && !p.tokens[p.pos].newline && p.peek()!="}" {fail Fault {message:"Expected class field terminator"}}
+            p.check_initializer_scope(value,!p.script_only || p.module)?
+            let result=p.add(Node {op:"return",kids:[value]})
+            let init=p.add(Node {op:"fn",initializer:true,kids:[result]})
+            kids.push(p.add(Node {decorators:move decorators,op:if auto {"autoAccessor"} else {"field"},text:move prefix,kids:[key,init]}))
         }
     }
     if p.nodes[kids[1]].op=="empty" {
@@ -737,5 +1478,175 @@ fn Parser.class_body(mut p: Parser) -> u64 fails { Fault } {
         let block = p.add(Node {op:"block",kids:move body})
         kids[1] = p.add(Node {op:"fn",kids:[block]})
     }
-    p.add(Node {op:"class",kids:move kids})
+    let pending:Vec<str>=[]
+    while p.private_uses.len()>first_use {
+        let name=p.private_uses.pop() ?? {break}
+        if private_names.contains(name) {continue}
+        if p.classes==1 {fail Fault {message:"Undeclared private name #$name"}}
+        pending.push(move name)
+    }
+    for name in pending {p.private_uses.push(name.clone())}
+    p.classes-=1
+    p.nodes[kids[1]].start=start
+    p.nodes[kids[1]].end=p.tokens[p.pos-1].end
+    let id=p.add(Node {op:"class",kids:move kids})
+    p.strict=outer
+    id
+}
+
+fn Parser.member_modifier(mut p:Parser) -> str {
+    let word=p.peek()
+    if p.tokens[p.pos].escaped || word=="async" && p.tokens[p.pos+1].newline || word!="get" && word!="set" && word!="async" {return ""}
+    let next=p.tokens[p.pos+1].word.clone()
+    if next=="*" && word!="async" || next=="(" || next==":" || next=="," || next=="}" || next=="=" || next==";" {return ""}
+    p.pos+=1
+    word
+}
+
+fn Parser.literal_member_target(p:Parser) -> bool {
+    let open=p.peek()
+    let end=if open=="[" {"]"} else {"}"}
+    let depth=0u64
+    for i in p.pos..p.tokens.len()-1 {
+        if p.tokens[i].word==open {depth+=1}
+        if p.tokens[i].word==end {
+            depth-=1
+            if depth==0 {
+                let next=p.tokens[i+1].word.clone()
+                return next=="." || next=="[" || next=="("
+            }
+        }
+    }
+    false
+}
+
+fn Parser.pattern_assignment(p:Parser) -> bool {
+    let open=p.peek()
+    let end=if open=="[" {"]"} else {"}"}
+    let depth=0u64
+    for i in p.pos..p.tokens.len()-1 {
+        if p.tokens[i].word==open {depth+=1}
+        if p.tokens[i].word==end {
+            depth-=1
+            if depth==0 {return p.tokens[i+1].word=="="}
+        }
+    }
+    false
+}
+
+priv fn in_ranges(data:str,cp:u64) -> bool {
+    let lo=0u64
+    let hi=data.len()/6
+    while lo<hi {
+        let mid=(lo+hi)/2
+        let boundary=std.num.parse_u64_radix(data[mid*6..mid*6+6],16) ?? 0
+        if cp<boundary {hi=mid} else {lo=mid+1}
+    }
+    lo%2==1
+}
+
+priv fn identifier_char(cp:u64,first:bool) -> bool {
+    if cp<128 {return letter(cp.to_u8()) || !first && digit(cp.to_u8())}
+    in_ranges(identifier_starts(),cp) || !first && (cp==8204 || cp==8205 || in_ranges(identifier_extra(),cp))
+}
+
+priv fn scan_identifier(s:str,start:u64) -> Token fails {Fault} {
+    scan_identifier_mode(s,start,false)?
+}
+
+priv fn scan_identifier_mode(s:str,start:u64,capture:bool) -> Token fails {Fault} {
+    let i=start
+    let value=""
+    let escaped=false
+    while i<s.len() {
+        let c=s.byte(i)
+        if c==92 {
+            escaped=true
+            if i+1>=s.len() || s.byte(i+1)!=117 {fail Fault {message:"Invalid identifier escape"}}
+            i+=2
+            let brace=i<s.len() && s.byte(i)==123
+            if brace {i+=1}
+            let begin=i
+            while i<s.len() && hex_digit(s.byte(i)) && (brace || i-begin<4) {i+=1}
+            if begin==i || !brace && i-begin!=4 || brace && (i>=s.len() || s.byte(i)!=125) {
+                fail Fault {message:"Invalid Unicode escape"}
+            }
+            let cp=std.num.parse_u64_radix(s[begin..i],16) ?? {fail Fault {message:"Invalid Unicode escape"}}
+            if capture && !brace && cp>=55296 && cp<56320 && i+6<=s.len() && s.byte(i)==92 && s.byte(i+1)==117 {
+                let low=std.num.parse_u64_radix(s[i+2..i+6],16) ?? 0
+                if low>=56320 && low<57344 {cp=65536+(cp-55296)*1024+low-56320;i+=6}
+            }
+            if cp>1114111 || !identifier_char(cp,value.is_empty()) {fail Fault {message:"Invalid escaped identifier"}}
+            value.push(std.text.from_scalar(cp.to_u32()))
+            if brace {i+=1}
+        } else {
+            if !identifier_char(std.text.scalar_at(s,i).to_u64(),i==start) {break}
+            let next=i+std.text.scalar_len(c)
+            value.push(s[i..next])
+            i=next
+        }
+    }
+    if i==start {fail Fault {message:"Invalid identifier at $start"}}
+    Token {word:move value,offset:start,end:i,escaped}
+}
+
+fn non_reference_word(word:str) -> bool {
+    word=="this" || word=="true" || word=="false" || word=="null"
+}
+
+fn Parser.decorators(mut p:Parser) -> Vec<u64> fails {Fault} {
+    let result:Vec<u64>=[]
+    while p.take("@") {
+        if p.take("(") {
+            result.push(p.sequence()?)
+            p.expect(")")?
+            continue
+        }
+        let name=p.name()?
+        if reserved_word(name,p.strict) || name=="yield" && p.generator || name=="await" && (p.module || p.in_async) {
+            fail Fault {message:"Invalid decorator identifier"}
+        }
+        let id=p.add(Node {op:"id",text:move name})
+        while p.take(".") {
+            let private_key=p.take("#")
+            if private_key && (p.classes==0 || p.tokens[p.pos].offset!=p.tokens[p.pos-1].offset+1) {fail Fault {message:"Invalid private name"}}
+            let key=p.name()?
+            if private_key {p.private_uses.push(key.clone())}
+            let prop=if private_key {p.add(Node {op:"private",text:"#$key"})} else {p.add(Node {op:"str",text:move key})}
+            id=p.add(Node {op:"get",kids:[id,prop]})
+        }
+        if p.take("(") {
+            let args=p.items(")")?
+            let kids:Vec<u64>=[id]
+            for arg in args {kids.push(arg)}
+            id=p.add(Node {op:"call",kids:move kids})
+        }
+        result.push(id)
+    }
+    result
+}
+
+fn Parser.after_parens(p:Parser,open:u64) -> str {
+    let depth=0u64
+    for i in open..p.tokens.len()-1 {
+        if p.tokens[i].word=="(" {depth+=1}
+        if p.tokens[i].word==")" {
+            depth-=1
+            if depth==0 {return p.tokens[i+1].word.clone()}
+        }
+    }
+    ""
+}
+
+priv fn strict_prologue(tokens:Vec<Token>,start:u64) -> bool {
+    let i=start
+    while i+1<tokens.len() && tokens[i].word.starts_with("\"") {
+        let next=tokens[i+1].word.clone()
+        if next!=";" && next!="}" && !next.is_empty() {
+            if !tokens[i+1].newline || next=="(" || next=="[" || next=="." || next=="?." || next.starts_with("`") || priority(next)>0 {return false}
+        }
+        if tokens[i].word=="\"use strict\"" && tokens[i].end-tokens[i].offset==12 {return true}
+        i+=if next==";" {2u64} else {1u64}
+    }
+    false
 }

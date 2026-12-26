@@ -1,0 +1,277 @@
+namespace engine
+
+fn duration_unit(key:str) -> u64 fails {Fault} {
+    let names=duration_fields()
+    for j in 0..names.len() {
+        if names[j]==key || names[j]=="${key}s" {return j}
+    }
+    fail Fault {kind:"RangeError",message:"Invalid duration unit"}
+}
+
+struct DurationPrecision {
+    largest:u64
+    smallest:u64
+    increment:u64
+    mode:str
+    relative:Value
+}
+
+fn Vm.duration_precision(mut vm:Vm,tree:Vec<Node>,options:Value,default_unit:u64,kind:str) -> DurationPrecision needs {Runtime} fails {Fault} {
+    let rounding=kind=="round"
+    let largest=""
+    let smallest=""
+    let increment=1.0
+    let mode=if rounding {"halfExpand"} else {"trunc"}
+    let relative=Value.Undefined
+    if rounding && options is .Text(unit) {smallest=unit.clone()}
+    else if rounding || !(options is .Undefined) {
+        if !vm.is_object(options) {fail Fault {kind:"TypeError",message:"Expected options"}}
+        largest=vm.time_option(tree,options,"largestUnit","")?
+        if rounding {relative=vm.duration_anchor(tree,options)?}
+        let raw=vm.read_property(tree,options,"roundingIncrement")?
+        if !(raw is .Undefined) {increment=vm.numeric_arg(tree,raw)?.trunc()}
+        mode=vm.time_option(tree,options,"roundingMode",mode)?
+        smallest=vm.time_option(tree,options,"smallestUnit","")?
+    }
+    if rounding && smallest.is_empty() && largest.is_empty() {fail Fault {kind:"RangeError",message:"Missing rounding unit"}}
+    let small=if smallest.is_empty() {if kind=="date" {3u64} else if kind=="yearMonth" {1u64} else {9u64}} else {duration_unit(smallest)?}
+    let large=if largest.is_empty() || largest=="auto" {std.num.min(default_unit,small)} else {duration_unit(largest)?}
+    if large>small || kind=="yearMonth" && small>1 || kind=="date" && small>3 || !(increment>=1.0 && increment<=1000000000.0) {fail Fault {kind:"RangeError",message:"Invalid duration precision"}}
+    if rounding && small<=3 && large<small && increment>1.0 {fail Fault {kind:"RangeError",message:"Calendar increments cannot be balanced to a larger unit"}}
+    let limits=clock_limits()
+    if small>=4 && (increment>=limits[small-4].to_f64() || limits[small-4]%increment.to_u64()!=0) {fail Fault {kind:"RangeError",message:"Invalid time increment"}}
+    let _=round_instant(std.bigint.BigInt.zero(),1,mode)?
+    DurationPrecision {largest:large,smallest:small,increment:increment.to_u64(),mode:move mode,relative:move relative}
+}
+
+fn signed_round(value:std.bigint.BigInt,step:u64,mode:str) -> std.bigint.BigInt fails {Fault} {
+    if !value.is_neg() {return round_instant(value,step,mode)?}
+    let inverse=match mode {"floor"=>"ceil","ceil"=>"floor","halfFloor"=>"halfCeil","halfCeil"=>"halfFloor",_=>mode.clone()}
+    round_instant(value.abs(),step,inverse)?.neg()
+}
+
+fn duration_step(precision:DurationPrecision) -> u64 fails {Fault} {
+    let units=duration_units()
+    let width=if precision.smallest==2 {604800000000000u64} else {units[precision.smallest]}
+    if width==0 || precision.increment>std.u64.MAX/width {fail Fault {kind:"RangeError",message:"Calendar rounding requires an anchor"}}
+    width*precision.increment
+}
+
+fn fixed_balance(value:std.bigint.BigInt,precision:DurationPrecision) -> Vec<Value> fails {Fault} {
+    let rounded=if precision.smallest==2 || precision.smallest==3 {duration_day_round(value,precision)} else {signed_round(value,duration_step(precision)?,precision.mode)?}
+    let fields=balance_duration(rounded,std.num.max(precision.largest,3u64))
+    if precision.largest==2 {
+        let days=number(fields[3]).to_i64()
+        fields[2]=.Num((days/7).to_f64())
+        fields[3]=.Num((days%7).to_f64())
+    }
+    move fields
+}
+
+fn month_anchor(date:CivilTime,months:i64) -> CivilTime fails {Fault} {
+    let origin=std.time.civil_from_days(date.days)
+    let index=months+origin.month.to_i64()-1
+    let carry=(index.to_f64()/12.0).floor()
+    let day=iso_day(origin.year.to_f64()+carry,index.to_f64()-carry*12.0+1.0,origin.day.to_f64(),true)?
+    CivilTime {days:day,ns:date.ns}
+}
+
+// Split whole calendar months off first. The shorter final month may
+// constrain the day, so compare candidate instants before balancing the rest.
+fn calendar_balance(a:CivilTime,b:CivilTime,precision:DurationPrecision) -> Vec<Value> fails {Fault} {
+    let end=civil_ns(b)?
+    let diff=end.sub(civil_ns(a)?)
+    if precision.largest>=2 {return fixed_balance(diff,precision)?}
+    let start=std.time.civil_from_days(a.days)
+    let finish=std.time.civil_from_days(b.days)
+    let count=(finish.year.to_i64()-start.year.to_i64())*12+finish.month.to_i64()-start.month.to_i64()
+    let sign=if diff.is_neg() {-1i64} else {1i64}
+    let last=month_anchor(a,count)?
+    let tail=end.sub(civil_ns(last)?)
+    if !tail.is_zero() && tail.is_neg()!=diff.is_neg() {
+        count-=sign
+        last=month_anchor(a,count)?
+        tail=end.sub(civil_ns(last)?)
+    }
+    let parts=balance_duration(std.bigint.BigInt.zero(),3)
+    if precision.smallest<2 {
+        let step=precision.increment.to_i64()*if precision.smallest==0 {12i64} else {1i64}
+        let lower=(count/step)*step
+        let remainder=end.sub(civil_ns(month_anchor(a,lower)?)?)
+        count=lower
+        if !remainder.is_zero() {
+            let upper=lower+sign*step
+            let remain=civil_ns(month_anchor(a,upper)?)?.sub(end)
+            let order=remainder.abs().sub(remain.abs())
+            let mode=precision.mode.clone()
+            let up=mode=="expand" || mode=="ceil" && sign>0 || mode=="floor" && sign<0 ||
+                mode.starts_with("half") && (order.is_pos() || order.is_zero() && (mode=="halfExpand" || mode=="halfCeil" && sign>0 || mode=="halfFloor" && sign<0 || mode=="halfEven" && (lower/step)%2!=0))
+            if up {count=upper}
+        }
+    } else {
+        let rest=DurationPrecision {largest:if precision.smallest==2 {2u64} else {3u64},smallest:precision.smallest,mode:precision.mode.clone(),increment:precision.increment,relative:.Undefined}
+        parts=fixed_balance(tail,rest)?
+    }
+    if precision.largest==0 {
+        parts[0]=.Num((count/12).to_f64())
+        parts[1]=.Num((count%12).to_f64())
+    } else {parts[1]=.Num(count.to_f64())}
+    move parts
+}
+
+fn Vm.round_duration(mut vm:Vm,tree:Vec<Node>,fields:Vec<Value>,options:Value) -> Value needs {Runtime} fails {Fault} {
+    let first=0u64
+    while first<9 && number(fields[first])==0.0 {first+=1}
+    let precision=vm.duration_precision(tree,options,first,"round")?
+    if precision.relative is .Undefined {
+        if precision.largest<3 {fail Fault {kind:"RangeError",message:"Calendar units require a relative date"}}
+        return vm.make_duration(fixed_balance(duration_fixed(fields,3)?,precision)?)?
+    }
+    let date=precision.relative.clone()
+    if first==9 && number(fields[9])==0.0 {
+        if date is .Ref(i) && vm.heap[i].kind=="zonedDateTime" && precision.largest<=3 && precision.smallest>3 && (precision.smallest!=9 || precision.increment!=1) {
+            let local=vm.local_slots(date)?
+            let _=checked_instant(local_epoch(CivilTime {days:local.days+1,ns:local.ns},vm.zone_argument(date)?)?)?
+        }
+        return vm.make_duration(fields.clone())?
+    }
+    date=vm.anchor_datetime(date)?
+    if date is .Ref(i) && vm.heap[i].kind=="zonedDateTime" {
+        let start=vm.instant_input(tree,date)?
+        let end=vm.duration_endpoint(tree,date,fields)?
+        let zone=vm.zone_argument(date)?
+        zone.select(start)
+        let a=zoned_civil(start,zone)?
+        zone.select(end)
+        let b=zoned_civil(end,zone)?
+        let id=vm.heap[i].calendar.clone()
+        return vm.make_duration(zoned_difference(id,start,end,zone,a,b,precision)?)?
+    }
+    let days=vm.civil_input(tree,date,.Undefined,.Undefined)?.days
+    let duration=vm.make_duration(fields.clone())?
+    let end=vm.datetime_call(tree,"PlainDateTime.prototype.add",date,[move duration])?
+    let b=vm.civil_input(tree,end,.Undefined,.Undefined)?
+    vm.make_duration(calendar_balance(CivilTime {days,ns:0},b,precision)?)?
+}
+
+fn Vm.duration_anchor(mut vm:Vm,tree:Vec<Node>,options:Value) -> Value needs {Runtime} fails {Fault} {
+    if options is .Undefined {return .Undefined}
+    if !vm.is_object(options) {fail Fault {kind:"TypeError",message:"Expected duration options"}}
+    let relative=vm.read_property(tree,options,"relativeTo")?
+    if relative is .Undefined {return .Undefined}
+    if relative is .Ref(i) && vm.heap[i].kind=="zonedDateTime" {return relative}
+    if relative is .Text(s) {
+        let parts=s.split("[")
+        if parts.len()>1 && !parts[1].contains("=") {return vm.zoned_input(tree,relative,.Undefined)?}
+    } else {
+        if !vm.is_object(relative) {fail Fault {kind:"TypeError",message:"Expected a relative date"}}
+        if relative is .Ref(i) && (vm.heap[i].kind=="plainDate" || vm.heap[i].kind=="plainDateTime") {
+            return vm.in_calendar(vm.make_plain_date(number(vm.heap[i].items[0]).to_i64())?,vm.heap[i].calendar.clone())
+        }
+        let local=vm.civil_fields(tree,relative,.Undefined,.Undefined,true)?
+        if !(local.zone is .Undefined) {
+            let tz=vm.zone_argument(local.zone)?
+            return vm.resolve_zoned_fields(local,tz)?
+        }
+        return vm.in_calendar(vm.make_plain_date(local.time.days)?,local.calendar)
+    }
+    let parsed=vm.date_input(tree,relative,.Undefined,.Undefined,"iso8601")?
+    vm.in_calendar(vm.make_plain_date(parsed.days)?,parsed.calendar)
+}
+
+fn Vm.anchor_datetime(mut vm:Vm,date:Value) -> Value fails {Fault} {
+    if date is .Ref(i) && vm.heap[i].kind=="plainDate" {
+        let id=vm.heap[i].calendar.clone()
+        return vm.in_calendar(vm.make_datetime(number(vm.heap[i].items[0]).to_i64(),0)?,id)
+    }
+    date.clone()
+}
+
+fn Vm.duration_endpoint(mut vm:Vm,tree:Vec<Node>,anchor:Value,fields:Vec<Value>) -> std.bigint.BigInt needs {Runtime} fails {Fault} {
+    if anchor is .Undefined {return duration_fixed(fields,3)?}
+    let duration=vm.make_duration(fields.clone())?
+    if anchor is .Ref(i) && vm.heap[i].kind=="zonedDateTime" {
+        let result=vm.zoned_call(tree,"ZonedDateTime.prototype.add",anchor,[move duration])?
+        return vm.instant_input(tree,result)?
+    }
+    let result=vm.datetime_call(tree,"PlainDateTime.prototype.add",vm.anchor_datetime(anchor)?,[move duration])?
+    civil_ns(vm.civil_input(tree,result,.Undefined,.Undefined)?)?
+}
+
+fn Vm.relative_total(mut vm:Vm,tree:Vec<Node>,anchor:Value,fields:Vec<Value>,unit:u64) -> f64 needs {Runtime} fails {Fault} {
+    if anchor is .Undefined && unit<3 {fail Fault {kind:"RangeError",message:"Missing relative date"}}
+    let blank=for field in fields {if number(field)!=0.0 {break false}} else {true}
+    if blank {
+        if anchor is .Ref(i) && vm.heap[i].kind=="zonedDateTime" && unit==3 {
+            let local=vm.local_slots(anchor)?
+            let _=checked_instant(local_epoch(CivilTime {days:local.days+1,ns:local.ns},vm.zone_argument(anchor)?)?)?
+        }
+        return 0.0
+    }
+    let end=vm.duration_endpoint(tree,anchor,fields)?
+    let units=duration_units()
+    if anchor is .Undefined {return duration_ratio(end,std.bigint.BigInt.from_u64(units[unit]))}
+    let values=balance_duration(std.bigint.BigInt.zero(),3)
+    let start=vm.duration_endpoint(tree,anchor,values)?
+    let delta=end.sub(start)
+    if delta.is_zero() {return 0.0}
+    if unit>=4 {return duration_ratio(delta,std.bigint.BigInt.from_u64(units[unit]))}
+    let zone=fixed_zone("UTC")?
+    if anchor is .Ref(i) && vm.heap[i].kind=="zonedDateTime" {zone=vm.zone_argument(anchor)?}
+    zone.select(start)
+    let a=zoned_civil(start,zone)?
+    zone.select(end)
+    let b=zoned_civil(end,zone)?
+    let count=if unit<2 {
+        let first=std.time.civil_from_days(a.days)
+        let last=std.time.civil_from_days(b.days)
+        let months=(last.year.to_i64()-first.year.to_i64())*12+last.month.to_i64()-first.month.to_i64()
+        if unit==0 {months/12} else {months}
+    } else if unit==2 {(b.days-a.days)/7} else {b.days-a.days}
+    let sign=if delta.is_neg() {-1i64} else {1i64}
+    values[unit]=.Num(count.to_f64())
+    let lower=vm.duration_endpoint(tree,anchor,values)?
+    if lower==end {return count.to_f64()}
+    if end.sub(lower).is_neg()!=delta.is_neg() {
+        count-=sign
+        values[unit]=.Num(count.to_f64())
+        lower=vm.duration_endpoint(tree,anchor,values)?
+    }
+    values[unit]=.Num((count+sign).to_f64())
+    let upper=vm.duration_endpoint(tree,anchor,values)?
+    let scale=upper.sub(lower).abs()
+    duration_ratio(big_number(count.to_f64())?.mul(scale).add(end.sub(lower)),scale)
+}
+
+// Duration ratios stay in the normal binary64 range. Scale the exact
+// numerator and denominator so that the quotient has 53 significant bits.
+fn duration_ratio(value:std.bigint.BigInt,scale:std.bigint.BigInt) -> f64 {
+    if value.is_zero() {return 0.0}
+    let a=value.abs()
+    let b=scale.clone()
+    let exponent=a.bit_len().to_i64()-b.bit_len().to_i64()
+    if exponent<52 {a=a.shl((52-exponent).to_u64())} else {b=b.shl((exponent-52).to_u64())}
+    if a.sub(b.shl(52)).is_neg() {a=a.shl(1);exponent-=1}
+    let quotient=a.div(b) ?? std.bigint.BigInt.zero()
+    let rem=a.rem(b) ?? std.bigint.BigInt.zero()
+    let cmp=rem.shl(1).sub(b)
+    let mantissa=quotient.to_u64_wrapping()
+    if cmp.is_pos() || cmp.is_zero() && mantissa%2!=0 {mantissa+=1}
+    let result=std.f64.from_bits(((exponent+1022).to_u64()<<52)+mantissa)
+    if value.is_neg() {-result} else {result}
+}
+
+fn duration_day_round(value:std.bigint.BigInt,precision:DurationPrecision) -> std.bigint.BigInt {
+    let width=std.bigint.BigInt.from_u64(if precision.smallest==2 {604800000000000u64} else {86400000000000u64})
+    let step=width.mul(std.bigint.BigInt.from_u64(precision.increment))
+    let count=value.abs().div(step) ?? std.bigint.BigInt.zero()
+    let rest=value.abs().rem(step) ?? std.bigint.BigInt.zero()
+    let cmp=rest.shl(1).sub(step)
+    let mode=precision.mode.clone()
+    let neg=value.is_neg()
+    let up=mode=="expand" || mode=="ceil" && !neg || mode=="floor" && neg ||
+        mode.starts_with("half") && (cmp.is_pos() || cmp.is_zero() && (mode=="halfExpand" || mode=="halfCeil" && !neg || mode=="halfFloor" && neg || mode=="halfEven" && count.to_u64_wrapping()%2==1))
+    if up && !rest.is_zero() {count=count.add(std.bigint.BigInt.one())}
+    let rounded=count.mul(step)
+    if neg {rounded.neg()} else {rounded}
+}

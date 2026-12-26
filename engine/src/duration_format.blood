@@ -1,0 +1,131 @@
+namespace engine
+
+fn duration_numeric(style:str) -> bool {style=="numeric" || style=="2-digit"}
+
+fn Vm.new_duration_format(mut vm:Vm,tree:Vec<Node>,options:Value,tag:str) -> Value needs {Runtime} fails {Fault} {
+    let out=vm.alloc(Object {kind:"bare"})
+    let requested=split_locale(tag).keywords.get_cloned("nu") ?? ""
+    let base=format_locale(tag)
+    let system=vm.time_option(tree,options,"numberingSystem",if requested.is_empty() {"latn"} else {requested.clone()})?
+    let _=display_code("calendar",system)?
+    if number_digits(system).is_empty() {system=if number_digits(requested).is_empty() {"latn"} else {requested.clone()}}
+    vm.put(out,"locale",.Text(if system==requested {"$base-u-nu-$system"} else {base.clone()}))?
+    vm.put(out,"numberingSystem",.Text(move system))?
+    let style=vm.format_option(tree,options,"style","short|long|narrow|digital")?
+    vm.put(out,"style",.Text(style.clone()))?
+    let fields=duration_fields()
+    let numeric=false
+    for j in 0..10 {
+        let key=fields[j].clone()
+        let raw=vm.read_property(tree,options,key)?
+        let mode=if raw is .Undefined {
+            if numeric || style=="digital" && j>=4 {"numeric"} else if style=="digital" {"short"} else {style.clone()}
+        } else {vm.text(vm.string_arg(tree,raw,false)?)?}
+        if duration_numeric(mode) {
+            if j<4 || j>=7 && mode=="2-digit" {fail invalid_duration_style()}
+        } else if numeric || mode!="long" && mode!="short" && mode!="narrow" {fail invalid_duration_style()}
+        if numeric && (j==5 || j==6) {mode="2-digit"}
+        numeric=duration_numeric(mode)
+        let fractional=numeric && j>=7
+        let always=!fractional && (!(raw is .Undefined) || numeric)
+        let display=vm.format_option(tree,options,"${key}Display",if always {"always|auto"} else {"auto|always"})?
+        if fractional && display=="always" {fail invalid_duration_style()}
+        vm.put(out,key,.Text(move mode))?
+        vm.put(out,"${key}Display",.Text(move display))?
+    }
+    let fraction=vm.read_property(tree,options,"fractionalDigits")?
+    if !(fraction is .Undefined) {vm.put(out,"fractionalDigits",.Num(vm.digit_option(tree,fraction,0.0,9.0,0.0)?))?}
+    let proto=vm.core.get_cloned("DurationFormat.prototype") ?? Value.Null
+    vm.alloc(Object {kind:"DurationFormat",prototype:move proto,items:[move out]})
+}
+
+fn invalid_duration_style() -> Fault {Fault {kind:"RangeError",message:"Invalid duration unit style"}}
+
+fn duration_decimal(values:Vec<Value>,j:u64,combine:bool,precision:Value) -> DecimalParts fails {Fault} {
+    let total=if combine {duration_total(values,j)?.abs()} else {big_number(number(values[j]).abs())?}
+    let digits=total.to_str()
+    let scale=if combine {(9-j)*3} else {0u64}
+    if digits.len()<=scale {digits="${std.text.repeat("0",scale+1-digits.len())}$digits"}
+    let at=digits.len()-scale
+    let fraction=digits[at..digits.len()].clone()
+    if combine && precision is .Num(n) {
+        let cut=n.to_u64()
+        if fraction.len()<cut {fraction.push(std.text.repeat("0",cut-fraction.len()))}
+        fraction=fraction[0..cut].clone()
+    } else {
+        let end=fraction.len()
+        while end>0 && fraction.byte(end-1)==48 {end-=1}
+        fraction=fraction[0..end].clone()
+    }
+    DecimalParts {whole:digits[0..at].clone(),fraction:move fraction,zero:total.is_zero()}
+}
+
+fn Vm.unit_label(mut vm:Vm,mut parts:Vec<Value>,n:DecimalParts,lang:str,unit:u64,style:str) fails {Fault} {
+    let table=duration_labels(lang).split("|")
+    let width=if style=="long" {0u64} else if style=="short" {1u64} else {2u64}
+    let form=if !n.fraction.is_empty() {5u64} else {match plural_category(lang,false,n) {
+        "zero"=>0u64,"one"=>1u64,"two"=>2u64,"few"=>3u64,"many"=>4u64,_=>3u64
+    }}
+    let at=unit*36+width*12+form*2
+    if !table[at].is_empty() {parts.push(vm.format_part("literal",.Text(table[at].clone()))?)}
+    if !table[at+1].is_empty() {parts.push(vm.format_part("unit",.Text(table[at+1].clone()))?)}
+}
+
+fn Vm.duration_format(mut vm:Vm,tree:Vec<Node>,name:str,obj:Value,input:Value) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected DurationFormat"}}
+    if vm.heap[i].kind!="DurationFormat" {fail Fault {kind:"TypeError",message:"Expected DurationFormat"}}
+    let opts=vm.heap[i].items[0].clone()
+    if name.ends_with(".resolvedOptions") {return vm.resolved_options(tree,opts)?}
+    let values=vm.duration_input(tree,input,[])?
+    let names=duration_fields()
+    let locale=vm.text(vm.get(opts,"locale")?)?
+    let lang=locale.split("-")[0].clone()
+    let labels=duration_labels(lang).split("|")
+    let style=vm.text(vm.get(opts,"style")?)?
+    let precision=vm.get(opts,"fractionalDigits")?
+    let number_opts=vm.alloc(Object {kind:"bare"})
+    vm.put(number_opts,"locale",.Text(locale.clone()))?
+    vm.put(number_opts,"numberingSystem",vm.get(opts,"numberingSystem")?)?
+    let groups:Vec<Vec<Value>>=[]
+    let previous=false
+    for j in 0..10 {
+        let key=names[j].clone()
+        let unit=key[0..key.len()-1].clone()
+        let mode=vm.text(vm.get(opts,key)?)?
+        let numeric=duration_numeric(mode)
+        let combine=j>=6 && j<9 && vm.get(opts,names[j+1])?==Value.Text("numeric")
+        let value=duration_decimal(values,j,combine,precision)?
+        let required=j==5 && previous && (vm.get(opts,"secondsDisplay")?==Value.Text("always") || !duration_total(values,6)?.is_zero())
+        if required || !value.zero || vm.get(opts,"${key}Display")?==Value.Text("always") {
+            value.negative=groups.is_empty() && duration_sign(values)<0.0
+            if mode=="2-digit" && value.whole.len()==1 {value.whole="0${value.whole}"}
+            vm.put(number_opts,"useGrouping",if numeric {Value.Bool(false)} else {Value.Text("auto")})?
+            let parts=vm.number_parts(number_opts,value)?
+            if !numeric {vm.unit_label(mut parts,value,lang,j,mode)?}
+            for part in parts {vm.put(part,"unit",.Text(unit.clone()))?}
+            if previous {
+                let last=groups.len()-1
+                groups[last].push(vm.format_part("literal",.Text(labels[360].clone()))?)
+                for part in parts {groups[last].push(part.clone())}
+            } else {groups.push(move parts)}
+            previous=numeric
+        }
+        if combine {break}
+    }
+    let data=list_patterns(locale)
+    if data.is_empty() {data=list_patterns(lang)}
+    let sep=data.split("|")
+    let base=if style=="long" {24u64} else if style=="narrow" {32u64} else {28u64}
+    let parts:Vec<Value>=[]
+    for j in 0..groups.len() {
+        if j>0 {
+            let k=if groups.len()==2 {0u64} else if j+1==groups.len() {3u64} else if j==1 {1u64} else {2u64}
+            if !sep[base+k].is_empty() {parts.push(vm.format_part("literal",.Text(sep[base+k].clone()))?)}
+        }
+        for part in groups[j] {parts.push(part.clone())}
+    }
+    if name.ends_with(".formatToParts") {return vm.alloc(Object {kind:"array",items:move parts})}
+    let result=""
+    for part in parts {result.push(vm.text(vm.get(part,"value")?)?)}
+    .Text(move result)
+}

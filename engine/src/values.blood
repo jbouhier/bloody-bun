@@ -3,16 +3,36 @@ namespace engine
 @derive(Eq)
 enum Value {
     // Internal markers. A missing element differs from an explicit undefined.
-    Hole, ShortCircuit, Uninitialized,
+    Hole, ShortCircuit, Uninitialized, Big { integer: std.bigint.BigInt },
     Units { data:Vec<u16> }, Undefined, Null, Bool { b: bool }, Num { n: f64 }, Text { s: str },
     Link { frame: u64, key: str }, Ref { index: u64 }, Native { name: str }
 }
 
+struct PrivateSlot {value:Value = .Undefined, getter:Value = .Undefined, setter:Value = .Undefined, kind:str="field"}
+struct FieldInitializer {transforms:Vec<Value>=[], inferred:str="",key:str, func:Value, block:bool=false, private_kind:str=""}
+
 struct Object {
+    evaluation:u64=0
+    order:Vec<str>=[]
+    sparse_length:u64=0
+    realm:u64=0
+    calendar:str="iso8601"
+    store:u64=0
+    byte_start:u64=0
+    view_bytes:u64=std.u64.MAX
+    raw_json: bool = false
+    reactions: Vec<Value> = []
+    extensible: bool = true
+    private_slots: Map<str,PrivateSlot> = Map.new()
+    initializers: Vec<FieldInitializer> = []
+    typed: str = ""
     prototype: Value = .Null
     home: Value = .Undefined
+    derived:bool=false
     is_class: bool = false
     kind: str
+    attrs: Map<str,Attributes> = Map.new()
+    setters: Map<str,Value> = Map.new()
     getters: Map<str,Value> = Map.new()
     fields: Map<str,Value> = Map.new()
     keys: Vec<str> = []
@@ -23,6 +43,24 @@ struct Object {
 }
 
 struct Frame {
+    function_binding:bool=false
+    eval_body:bool=false
+    explicit_arguments:bool=false
+    script_vars:Vec<str>=[]
+    global_lexical:u64=0
+    patterns:Vec<PatternCursor>=[]
+    pattern_source:Value=.Undefined
+    deletable:Vec<str>=[]
+    mapped_arguments:u64=0
+    operands:Map<u64,Value>=Map.new()
+    catch_name:str=""
+    parameter_names:Vec<str>=[]
+    body:bool=false
+    annex:Map<u64,u64>=Map.new()
+    split_body:bool=false
+    with_base:Value=.Undefined
+    initializer:bool=false
+    resources:Value=.Undefined
     parent: u64 = 0
     block: bool = false
     captured: bool = false
@@ -32,23 +70,72 @@ struct Frame {
 }
 
 struct Vm {
+    tail_call:Option<TailCall>=.None
+    zone_offsets:Map<u64,f64>=Map.new()
+    realm:u64=0
+    realms:Vec<Realm>=[]
+    zips:Vec<ZipState>=[]
+    calls:Vec<u64>=[]
+    call_args:Vec<Vec<Value>>=[]
+    has_with:bool=false
+    import_metadata:Map<u64,Value>=Map.new()
+    template_sites:Map<str,Value>=Map.new()
+    weak_dirty:Map<u64,bool>=Map.new()
+    weak_slots:Map<str,u64>=Map.new()
+    joining:Vec<Value>=[]
+    stores:Vec<ByteStore>=[]
+    agents:Vec<HostAgent>=[]
+    active_agent:u64=std.u64.MAX
+    agent_reports:Vec<Value>=[]
+    report_index:u64=0
+    waiters:Vec<AtomicWaiter>=[]
+    can_block:bool=true
+    first_timer:u64=0
+    async_arrays: Vec<AsyncArray> = []
+    helpers: Vec<IteratorHelper> = []
+    generators: Vec<GeneratorState> = []
     heap: Vec<Object> = []
     frames: Vec<Frame> = []
     scope: u64 = 0
     flow: str = ""
+    super_depth:u64=0
     depth: u64 = 0
     suite: Suite = Suite {}
     web: Web = Web {}
     timers: Vec<Timer> = []
     started: u64 = 0
     program: u64 = 0
+    sources:Vec<str>=[]
     trees: Vec<Vec<Node>> = []
     paths: Vec<str> = []
+    deferred_modules: Map<str,Value> = Map.new()
     modules: Map<str,Value> = Map.new()
+    registry: Map<str,Value> = Map.new()
+    symbol_keys: Map<str,Value> = Map.new()
+    native_objects: Map<str,Value> = Map.new()
     core: Map<str,Value> = Map.new()
 }
 
+fn Vm.register_tree(mut vm:Vm,parser:Parser) {
+    vm.sources.push(parser.source.clone())
+    vm.trees.push(parser.nodes.clone())
+}
+
 fn Vm.alloc(mut vm: Vm, move obj: Object) -> Value {
+    if obj.prototype is .Null && obj.kind!="bare" {
+        let key=match obj.kind {
+            "Symbol"=>"Symbol.prototype"
+            "pending" | "promise" | "rejected" | "fetch"=>"Promise.prototype"
+            "elementResolve" | "elementReject" | "resolve" | "reject" | "finallyThunk" | "finallyHandler" | "capability"=>"Function.prototype"
+            "helper"=>if vm.helpers[obj.code].kind=="from" {"WrapForValidIterator.prototype"} else {"IteratorHelper.prototype"}
+            "iterator"=>if obj.typed=="Iterator.string" {"StringIterator.prototype"} else {"ArrayIterator.prototype"}
+            "generator"=>if vm.generators[obj.code].asynchronous {"AsyncGenerator.prototype"} else {"Generator.prototype"}
+            "array"=>"Array.prototype","revoker" | "fn" | "bound"=>"Function.prototype","map"=>"Map.prototype",
+            "set"=>"Set.prototype","error"=>"Error.prototype",_=>"Object.prototype"
+        }
+        obj.prototype=vm.core.get_cloned(key) ?? Value.Null
+    }
+    obj.realm=vm.realm
     vm.heap.push(move obj)
     .Ref(vm.heap.len()-1)
 }
@@ -57,15 +144,20 @@ fn Vm.find(vm: Vm, name: str) -> u64 fails { Fault } {
     let i = vm.scope
     loop {
         if vm.frames[i].vars.contains(name) { return i }
-        if i == 0 { fail Fault { kind:"ReferenceError", message: "ReferenceError: $name is not defined" } }
+        if i==0 {
+            if vm.frames[0].vars.get_view("globalThis") is .Some(.Ref(g)) && vm.heap[g].getters.contains(name) {return 0}
+            fail Fault {kind:"ReferenceError",message:"ReferenceError: $name is not defined"}
+        }
         i = vm.frames[i].parent
     }
 }
 
 fn truth(v: Value) -> bool {
     match v {
+        .Native(name) if name=="IsHTMLDDA"=>false
         .Undefined | .Null => false
         .Bool(b) => b
+        .Big(n) => !n.is_zero()
         .Num(n) => n != 0.0 && !n.is_nan()
         .Units(data) => !data.is_empty()
         .Text(s) => !s.is_empty()
@@ -73,23 +165,42 @@ fn truth(v: Value) -> bool {
     }
 }
 
+// Keep power-of-two radix input exact until binary64 conversion. Once
+// overflow is certain, still validate the remaining digits.
+fn radix_decimal(digits:str,radix:u8) -> Option<str> {
+    let start=digits.len()
+    for i in 0..digits.len() {
+        let c=digits.byte(i)
+        let n=if digit(c) {c-48} else if c>=65 && c<=70 {c-55} else if c>=97 && c<=102 {c-87} else {return .None}
+        if n>=radix {return .None}
+        if start==digits.len() && n!=0 {start=i}
+    }
+    if digits.is_empty() {return .None}
+    if start==digits.len() {return .Some("0")}
+    if digits.len()-start>1024 {return .Some("1e999")}
+    let n=std.bigint.BigInt.parse_radix(digits[start..digits.len()],radix.to_u32()) ?? {return .None}
+    .Some(n.to_str())
+}
+
 fn numeric_text(input: str) -> f64 {
-    let s = input.trim().clone()
+    let s = trim_numeric(input)
     if s.is_empty() { return 0.0 }
     if s=="Infinity" || s=="+Infinity" { return std.f64.INFINITY }
     if s=="-Infinity" { return -std.f64.INFINITY }
     if s.len()>2 && s.byte(0)==48 {
         let radix = match s.byte(1) { 88 | 120 => 16u8, 66 | 98 => 2u8, 79 | 111 => 8u8, _ => 0u8 }
         if radix!=0 {
-            let n = std.num.parse_u64_radix(s[2..s.len()],radix) ?? { return std.f64.NAN }
-            return n.to_f64()
+            let text=radix_decimal(s[2..s.len()],radix) ?? {return std.f64.NAN}
+            return std.num.parse_f64(text) ?? std.f64.NAN
         }
     }
+    for b in std.bytes.of_str(s) {if !digit(b) && b!=43 && b!=45 && b!=46 && b!=69 && b!=101 {return std.f64.NAN}}
     std.num.parse_f64(s) ?? std.f64.NAN
 }
 
 fn number(v: Value) -> f64 {
     match v {
+        .Big(n) => n.to_f64()
         .Num(n) => n
         .Units(data) => {
             let s = std.utf16.utf16_to_utf8_lossy(data)
@@ -114,25 +225,37 @@ fn Vm.omitted(vm: Vm, value: Value) -> bool {
 fn Vm.render(vm: Vm, v: Value, json: bool, depth: u64) -> str fails { Fault } {
     if depth > 64 { fail Fault { message: "Nested or circular value" } }
     match v {
-        .Units(data) => {
-            let text=std.utf16.utf16_to_utf8_lossy(data)
-            if json {std.json.encode(text)} else {text.clone()}
-        }
+        .Units(data) => if json {json_units(data)} else {std.utf16.utf16_to_utf8_lossy(data)}
         .Link { .. } => vm.render(vm.deref(v),json,depth+1)?
         .Uninitialized => fail Fault {kind:"ReferenceError",message:"Binding is not initialized"}
         .Hole | .ShortCircuit | .Undefined => if json { "null" } else { "undefined" }
         .Null => "null"
         .Bool(b) => if b { "true" } else { "false" }
+        .Big(n) => {
+            if json {fail Fault {kind:"TypeError",message:"Cannot serialize BigInt"}}
+            n.to_str()
+        }
         .Num(n) => {
             if n == 0.0 { return "0" }
             if n >= -9007199254740991.0 && n <= 9007199254740991.0 && n.trunc() == n { return "${n.to_i64()}" }
-            if n.is_finite() { return std.json.Value.from_f64(n).encode() }
+            if n.is_finite() { return finite_decimal(n) }
             if json { return "null" }
             if n.is_nan() { "NaN" } else if n < 0.0 { "-Infinity" } else { "Infinity" }
         }
         .Text(s) => if json { std.json.encode(s) } else { s.clone() }
         .Native(name) => name.clone()
         .Ref(i) => {
+            if vm.heap[i].kind=="Symbol" {
+                let desc=vm.heap[i].items[0].clone()
+                if desc is .Undefined {return "Symbol()"}
+                return "Symbol(${vm.text(desc)?})"
+            }
+            if vm.heap[i].kind=="date" {
+                let ms=number(vm.heap[i].items[0])
+                if ms.is_nan() {return if json {"null"} else {"Invalid Date"}}
+                let iso=iso_date(ms)
+                return if json {std.json.encode(iso)} else {iso}
+            }
             if !json && vm.heap[i].kind == "error" {
                 let name = vm.render(vm.get(v,"name")?,false,depth+1)?
                 let message = vm.render(vm.get(v,"message")?,false,depth+1)?
@@ -165,7 +288,45 @@ fn Vm.text(vm: Vm, v: Value) -> str fails { Fault } { vm.render(v,false,0)? }
 
 fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
     if v is .Null | .Undefined { fail Fault { kind:"TypeError", message: "Cannot read property $key" } }
+    if v is .Native(name) {
+        if vm.native_objects.get_cloned(name) is .Some(.Ref(i)) {
+            if vm.heap[i].fields.contains(key) || intrinsic_statics(name).contains(key) || key=="name" || key=="length" || key=="prototype" {
+                return vm.get(.Ref(i),key)?
+            }
+        }
+        if name=="ThrowTypeError" && key=="name" {return .Text("")}
+        if name=="Error" && key=="isError" {return .Native("Error.isError")}
+        if key=="\0Symbol.species" && (name=="Array" || name=="Promise" || name=="RegExp" || name=="Map" || name=="Set" || name=="ArrayBuffer" || name=="SharedArrayBuffer" || name=="TypedArray" || element_size(name)>0) {return v.clone()}
+        if vm.symbol_keys.contains(key) {return .Undefined}
+        if name=="import" && (key=="source" || key=="defer") {return .Native("import.$key")}
+        if name=="RegExp" && key=="escape" {return .Native("RegExp.escape")}
+        if name=="Proxy" && key=="revocable" {return .Native("Proxy.revocable")}
+        if (format_class(name) || temporal_class(name)) && intrinsic_statics(name).contains(key) {return .Native("$name.$key")}
+        if name=="Date" && (key=="now" || key=="parse" || key=="UTC") {return .Native("Date.$key")}
+        if name=="Promise" && intrinsic_statics(name).contains(key) {return .Native("Promise.$key")}
+        if name=="Iterator" && intrinsic_statics(name).contains(key) {return .Native("Iterator.$key")}
+        if (key=="from" || key=="of") && (element_size(name)>0 || name=="TypedArray") {return .Native("TypedArray.$key")}
+        if name=="Uint8Array" && (key=="fromHex" || key=="fromBase64") {return .Native("Uint8Array.$key")}
+        if key=="BYTES_PER_ELEMENT" && element_size(name)>0 {return .Num(element_size(name).to_f64())}
+        if key=="isView" && name=="ArrayBuffer" {return .Native("ArrayBuffer.isView")}
+        if key=="prototype" {return vm.core.get_cloned("$name.prototype") ?? .Undefined}
+        if key=="name" {return native_function_name(name)}
+        if key=="length" {return .Num(intrinsic_arity(name).to_f64())}
+        if vm.core.get_cloned("Function.prototype") is .Some(.Ref(proto)) {
+            let owner=vm.property_owner(proto,key)
+            if vm.heap[owner].fields.get_cloned(key) is .Some(method) {return method.clone()}
+        }
+    }
+    if v is .Num(_) | .Bool(_) | .Big(_) {
+        let kind=if v is .Num(_) {"Number"} else if v is .Bool(_) {"Boolean"} else {"BigInt"}
+        if vm.core.get_cloned("$kind.prototype") is .Some(proto) {return vm.get(proto,key)?}
+    }
+    if v is .Big(_) && (key=="toString" || key=="valueOf") {return .Native("BigInt.prototype.$key")}
+    if v is .Native(name) && name=="BigInt" && (key=="asIntN" || key=="asUintN") {return .Native("$name.$key")}
     if v is .Native(name) && name=="Number" {
+        if key=="parseInt" || key=="parseFloat" {return .Native(key.clone())}
+        if key=="MAX_VALUE" {return .Num(std.f64.from_bits(9218868437227405311u64))}
+        if key=="MIN_VALUE" {return .Num(std.f64.from_bits(1))}
         if key=="MAX_SAFE_INTEGER" {return .Num(9007199254740991.0)}
         if key=="MIN_SAFE_INTEGER" {return .Num(-9007199254740991.0)}
         if key=="NaN" {return .Num(std.f64.NAN)}
@@ -173,12 +334,16 @@ fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
         if key=="NEGATIVE_INFINITY" {return .Num(-std.f64.INFINITY)}
         if key=="EPSILON" {return .Num(2.220446049250313e-16)}
     }
-    if v is .Native(name) && (name=="Array" || name=="Number") { return .Native("$name.$key") }
-    if v is .Native(name) && name=="Symbol" && key=="toPrimitive" { return .Text("Symbol.toPrimitive") }
-    if v is .Native(name) && name=="Object" {return .Native("Object.$key")}
+    if v is .Native(name) && (name=="Array" || name=="Number" || name=="Object" || name=="Map") && intrinsic_statics(name).contains(key) {return .Native("$name.$key")}
     if v is .Native(name) && name=="String" {
-        if key=="fromCharCode" {return .Native("fromCharCode")}
+        if key=="raw" || key=="fromCharCode" || key=="fromCodePoint" {return .Native("String.$key")}
         if key=="prototype" {return vm.core.get_cloned("String.prototype") ?? .Undefined}
+    }
+    if v is .Text(_) | .Units(_) && key!="length" && (key.is_empty() || !digit(key.byte(0))) {
+        if vm.core.get_cloned("String.prototype") is .Some(.Ref(i)) {
+            let owner=vm.property_owner(i,key)
+            return vm.heap[owner].fields.get_cloned(key) ?? .Undefined
+        }
     }
     if v is .Units(data) {
         if key=="length" {return .Num(data.len().to_f64())}
@@ -187,19 +352,42 @@ fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
         return .Undefined
     }
     if v is .Native(name) && (name=="test" || name=="it" || name=="describe") { return .Native("$name.$key") }
-    if v is .Native(name) && name == "import" && key == "meta" { return .Native("import.meta") }
-    if v is .Native(name) && name == "import.meta" && key == "main" { return .Bool(vm.program==0) }
     if v is .Ref(i) {
-        if key=="size" && (vm.heap[i].kind=="map" || vm.heap[i].kind=="set") { return .Num((vm.heap[i].items.len()/2).to_f64()) }
-        if vm.heap[i].kind == "global" { return vm.frames[0].vars.get_cloned(key) ?? .Undefined }
+        if vm.heap[i].kind=="new Symbol" && key=="description" {return vm.get(vm.heap[i].items[0],key)?}
+        if vm.heap[i].kind=="Symbol" && key=="description" {return vm.heap[i].items[0].clone()}
+        if vm.heap[i].kind=="new String" && (key=="length" || property_index(key)<4294967295) && !vm.heap[i].fields.contains(key) {
+            return vm.get(vm.heap[i].items[0],key)?
+        }
+        if vm.heap[i].kind=="global" && vm.heap[i].realm!=vm.realm {return vm.realms[vm.heap[i].realm].global.vars.get_cloned(key) ?? .Undefined}
+        if vm.heap[i].kind=="global" && vm.frames[0].vars.get_cloned(key) is .Some(value) {return value.clone()}
         if vm.heap[i].kind == "array" {
-            if key == "buffer" { return v.clone() }
-            if key == "length" { return .Num(vm.heap[i].items.len().to_f64()) }
+            if vm.heap[i].code!=0 && vm.heap[i].fields.get_cloned(key) is .Some(own) {return own}
+            if vm.heap[i].code!=0 && (key=="buffer" || key=="byteOffset" || key=="byteLength") {
+                return vm.typed_property(v,key)?
+            }
+            if key == "length" { return .Num(vm.indexed_length(i).to_f64()) }
             let n = std.num.parse_u64(key) ?? vm.heap[i].items.len()
-            if n < vm.heap[i].items.len() && key=="$n" { return element(vm.heap[i].items[n]) }
+            if n < vm.heap[i].items.len() && key=="$n" && !(vm.heap[i].items[n] is .Hole) { return vm.heap[i].items[n].clone() }
         }
         let owner = vm.property_owner(i,key)
-        return vm.deref(vm.heap[owner].fields.get_cloned(key) ?? .Undefined)
+        if owner!=i && vm.heap[owner].kind=="array" {return vm.get(.Ref(owner),key)?}
+        if vm.heap[i].kind=="fn" && owner==i && !vm.own(v,key) && vm.heap[i].prototype is .Ref(base) && vm.heap[base].kind=="fn" {
+            let current=base
+            while vm.heap[current].prototype is .Ref(next) && vm.heap[next].kind=="fn" {current=next}
+            if vm.heap[current].prototype is .Native(parent) {
+                let inherited=vm.get(.Native(parent.clone()),key)?
+                if key=="\0Symbol.species" && inherited==Value.Native(parent.clone()) {return v.clone()}
+                return inherited
+            }
+        }
+        if vm.heap[i].kind=="fn" && !vm.heap[owner].fields.contains(key) && vm.heap[i].prototype is .Native(parent) {
+            let inherited=vm.get(.Native(parent.clone()),key)?
+            if key=="\0Symbol.species" && inherited==Value.Native(parent.clone()) {return v.clone()}
+            return inherited
+        }
+        let member=vm.deref(vm.heap[owner].fields.get_cloned(key) ?? .Undefined)
+        if member is .Uninitialized {fail Fault {kind:"ReferenceError",message:"Cannot access $key before initialization"}}
+        return member
     }
     if v is .Text(s) {
         if key!="length" && (key.is_empty() || !digit(key.byte(0))) {return .Undefined}
@@ -212,30 +400,57 @@ fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
 }
 
 fn Vm.put(mut vm: Vm, v: Value, key: str, value: Value) fails { Fault } {
-    let .Ref(i) = v else { fail Fault { message: "Invalid assignment" } }
+    if v is .Native(_) {
+        let data=vm.storage(v)?
+        vm.put(data,key,value)?
+        return
+    }
+    let .Ref(i) = v else { fail Fault { kind:"TypeError",message: "Invalid assignment" } }
+    if vm.heap[i].attrs.get_view(key) is .Some(attr) && !attr.writable {return}
+    if vm.heap[i].kind=="arguments" && vm.heap[i].fields.get_cloned(key) is .Some(.Link {frame,key:name}) {
+        let _=vm.frames[frame].units.remove(name)
+        vm.frames[frame].vars.insert(name.clone(),value.clone())
+        return
+    }
     if vm.heap[i].kind == "env" {
         let text = vm.text(value)?
         vm.heap[i].fields.insert(key.clone(),.Text(move text))
         return
     }
+    if vm.heap[i].kind=="global" && vm.heap[i].realm!=vm.realm {vm.realms[vm.heap[i].realm].global.vars.insert(key.clone(),value.clone());return}
     if vm.heap[i].kind == "global" { vm.global(key,value); return }
-    if vm.heap[i].kind == "array" && key == "length" {
+    if vm.heap[i].kind == "array" && vm.heap[i].code==0 && key == "length" {
         let n = number(value)
-        if !(n>=0.0 && n<=1000000.0 && n==n.trunc()) { fail Fault {kind:"RangeError",message:"Invalid array length"} }
-        while vm.heap[i].items.len() > n.to_u64() { let _ = vm.heap[i].items.pop() ?? Value.Undefined }
-        while vm.heap[i].items.len() < n.to_u64() { vm.heap[i].items.push(.Hole) }
+        if !(n>=0.0 && n<=4294967295.0 && n==n.trunc()) { fail Fault {kind:"RangeError",message:"Invalid array length"} }
+        if !vm.resize_array(i,n.to_u64())? {fail Fault {kind:"TypeError",message:"Cannot truncate array"}}
         return
     }
     if vm.heap[i].kind == "array" {
         let n = property_index(key)
         if n < 4294967295 {
-            if n > 1000000 { fail Fault { message: "Array index too large" } }
-            while vm.heap[i].items.len() <= n { vm.heap[i].items.push(.Hole) }
-            vm.heap[i].items[n] = value.clone()
-            return
+            if element_size(vm.heap[i].typed)>0 {
+                if n<vm.heap[i].items.len() {
+                    let converted=typed_value(vm.heap[i].typed,value)?
+                    if vm.heap[i].store==0 {vm.heap[i].items[n]=move converted}
+                    else {
+                        let kind=vm.heap[i].typed.clone()
+                        let offset=vm.heap[i].byte_start+n*vm.heap[i].code
+                        let id=vm.heap[i].store-1
+                        vm.write_bytes(id,offset,kind,converted,true)?
+                    }
+                }
+                return
+            }
+            if n<1000000 {
+                while vm.heap[i].items.len() <= n { vm.heap[i].items.push(.Hole) }
+                vm.heap[i].items[n] = value.clone()
+                return
+            }
+            if n>=vm.indexed_length(i) {vm.heap[i].sparse_length=n+1}
         }
     }
     if !vm.heap[i].fields.contains(key) && !vm.heap[i].getters.contains(key) {
+        if !vm.heap[i].order.is_empty() {vm.remember_key(i,key)}
         // Canonical integer indices precede the remaining insertion-ordered keys.
         let n = property_index(key)
         let j = vm.heap[i].keys.len()
@@ -254,17 +469,19 @@ fn Vm.put(mut vm: Vm, v: Value, key: str, value: Value) fails { Fault } {
 
 fn Vm.binary(vm: Vm, op: str, a: Value, b: Value) -> Value fails { Fault } {
     if op == "instanceof" {
-        if b is .Native(name) && name.ends_with("Error") {
-            if a is .Ref(i) && vm.heap[i].kind=="error" {
-                return .Bool(name=="Error" || vm.get(a,"name")? == Value.Text(name.clone()))
-            }
-            return .Bool(false)
+        if b is .Native(name) && (element_size(name)>0 || name=="SharedArrayBuffer" || name=="ArrayBuffer" || name=="DataView") {
+            return .Bool(a is .Ref(i) && vm.heap[i].typed==name)
         }
+        if b==Value.Native("Symbol") {return .Bool(a is .Ref(i) && vm.heap[i].kind=="new Symbol")}
+        if b==Value.Native("Promise") {return .Bool(a is .Ref(i) && promise_kind(vm.heap[i].kind))}
+        if b==Value.Native("Date") {return .Bool(a is .Ref(i) && vm.heap[i].kind=="date")}
+        if b == Value.Native("RegExp") {return .Bool(a is .Ref(i) && vm.heap[i].kind=="regex")}
         if b == Value.Native("Map") { return .Bool(a is .Ref(i) && vm.heap[i].kind=="map") }
         if b == Value.Native("Set") { return .Bool(a is .Ref(i) && vm.heap[i].kind=="set") }
-        if b == Value.Native("Array") { return .Bool(a is .Ref(i) && vm.heap[i].kind=="array") }
-        if b == Value.Native("Object") { return .Bool(a is .Ref(_) | .Native(_)) }
-        if !(b is .Ref(j) && vm.heap[j].kind=="fn") { fail Fault {kind:"TypeError",message:"Expected constructor"} }
+        if b == Value.Native("Array") { return .Bool(a is .Ref(i) && vm.heap[i].kind=="array" && vm.heap[i].code==0) }
+        if b==Value.Native("Object") && a is .Native(_) {return .Bool(true)}
+        if b==Value.Native("Object") && a is .Ref(i) && vm.heap[i].kind=="Symbol" {return .Bool(false)}
+        if !(b is .Native(kind) && vm.core.contains("$kind.prototype")) && !(b is .Ref(j) && vm.heap[j].kind=="fn") { fail Fault {kind:"TypeError",message:"Expected constructor"} }
         let proto = vm.get(b,"prototype")?
         if !(proto is .Ref(_)) { fail Fault {kind:"TypeError",message:"Invalid constructor prototype"} }
         let current = a.clone()
@@ -276,10 +493,20 @@ fn Vm.binary(vm: Vm, op: str, a: Value, b: Value) -> Value fails { Fault } {
     }
     if op == "in" {
         let .Ref(i) = b else { fail Fault { kind: "TypeError", message: "Expected object after in" } }
-        let key = vm.text(a)?
+        let key = vm.property_key(a)?
         if vm.heap[i].kind == "array" && key == "length" { return .Bool(true) }
         let owner = vm.property_owner(i,key)
-        return .Bool(vm.heap[owner].fields.contains(key) || vm.heap[owner].getters.contains(key) || vm.own_keys(b)?.contains(key))
+        return .Bool(vm.own(.Ref(owner),key))
+    }
+    if (op=="<" || op=="<=" || op==">" || op==">=") && a is .Units(_) | .Text(_) && b is .Units(_) | .Text(_) {
+        let left=vm.units_of(a)?
+        let right=vm.units_of(b)?
+        let equal=left.len()==right.len()
+        let less=left.len()<right.len()
+        for i in 0..std.num.min(left.len(),right.len()) {
+            if left[i]!=right[i] {less=left[i]<right[i];equal=false;break}
+        }
+        return .Bool(if op=="<" {less} else if op=="<=" {less || equal} else if op==">" {!less && !equal} else {!less})
     }
     if (a is .Units(_) || b is .Units(_)) && (op == "+" || (a is .Text(_) | .Units(_) && b is .Text(_) | .Units(_))) {
         let x=vm.units_of(a)?
@@ -293,14 +520,10 @@ fn Vm.binary(vm: Vm, op: str, a: Value, b: Value) -> Value fails { Fault } {
         x.push(vm.text(b)?)
         return .Text(move x)
     }
+    if op=="&&" || op=="||" || op=="??" {return b.clone()}
+    if a is .Big(_) || b is .Big(_) {return big_binary(op,a,b)?}
     let x = number(a)
     let y = number(b)
-    if a is .Text(left) && b is .Text(right) {
-        if op == "<" { return .Bool(left < right) }
-        if op == ">" { return .Bool(left > right) }
-        if op == "<=" { return .Bool(left <= right) }
-        if op == ">=" { return .Bool(left >= right) }
-    }
     match op {
         "&" => .Num(signed_bits(bits(x) & bits(y)))
         "|" => .Num(signed_bits(bits(x) | bits(y)))
@@ -312,8 +535,8 @@ fn Vm.binary(vm: Vm, op: str, a: Value, b: Value) -> Value fails { Fault } {
         "-" => .Num(x-y)
         "*" => .Num(x*y)
         "/" => .Num(x/y)
-        "%" => .Num(x-(x/y).trunc()*y)
-        "**" => .Num(std.f64.pow(x,y))
+        "%" => .Num(x%y)
+        "**" => .Num(js_power(x,y))
         "<" => .Bool(x<y)
         ">" => .Bool(x>y)
         "<=" => .Bool(x<=y)
@@ -321,8 +544,8 @@ fn Vm.binary(vm: Vm, op: str, a: Value, b: Value) -> Value fails { Fault } {
         "===" => .Bool(a==b)
         "!==" => .Bool(a!=b)
         "==" | "!=" => {
-            let equal = if a is .Null | .Undefined { b is .Null | .Undefined }
-                else if b is .Null | .Undefined { false }
+            let equal = if a is .Null | .Undefined { b is .Null | .Undefined || b==Value.Native("IsHTMLDDA") }
+                else if b is .Null | .Undefined { a==Value.Native("IsHTMLDDA") }
                 else if a is .Text(_) && b is .Text(_) { a == b }
                 else { a == b || x == y }
             .Bool(equal == (op == "=="))
@@ -347,20 +570,67 @@ fn signed_bits(n: u64) -> f64 {
     if low >= 2147483648.0 { low - 4294967296.0 } else { low }
 }
 
-fn Vm.own_keys(vm: Vm, value: Value) -> Vec<str> fails { Fault } {
-    let keys: Vec<str> = []
+// Keep creation order when a property's enumerable flag changes. Ordinary
+// objects with only enumerable data use their existing key list directly.
+fn Vm.remember_key(mut vm:Vm,i:u64,key:str) {
+    if vm.heap[i].kind=="array" && property_index(key)<1000000 {return}
+    if vm.heap[i].order.is_empty() {vm.heap[i].order=vm.heap[i].keys.clone()}
+    if !vm.heap[i].order.contains(key) {vm.heap[i].order.push(key.clone())}
+}
+
+fn Vm.property_keys(vm:Vm,value:Value,all:bool) -> Vec<str> fails {Fault} {
+    let keys:Vec<str>=[]
     if value is .Ref(i) {
-        if vm.heap[i].kind == "array" {
+        let array=vm.heap[i].kind=="array"
+        let string=vm.heap[i].kind=="new String"
+        if array {
             for j in 0..vm.heap[i].items.len() {
-                if !(vm.heap[i].items[j] is .Hole) { keys.push("$j") }
+                if (!(vm.heap[i].items[j] is .Hole) || vm.heap[i].getters.contains("$j")) && (all || vm.attributes(value,"$j").enumerable) {keys.push("$j")}
             }
         }
-        for key in vm.heap[i].keys { keys.push(key.clone()) }
+        if string {
+            let data=vm.units_of(vm.heap[i].items[0])?
+            for j in 0..data.len() {keys.push("$j")}
+        }
+        let ordered=!vm.heap[i].order.is_empty() && vm.heap[i].kind!="namespace"
+        let names=if ordered {vm.heap[i].order.clone()} else {vm.heap[i].keys.clone()}
+        if all {
+            for key in vm.heap[i].attrs.keys() {
+                if array && property_index(key)<vm.heap[i].items.len() {continue}
+                if !names.contains(key) {names.push(key.clone())}
+            }
+        }
+        let ordinary:Vec<str>=[]
+        let symbols:Vec<str>=[]
+        if all && (array && vm.heap[i].code==0 || string) {ordinary.push("length")}
+        for key in names {
+            if ordered && !vm.own(value,key) {continue}
+            if !all && !vm.attributes(value,key).enumerable {continue}
+            if vm.symbol_keys.contains(key) {symbols.push(key.clone());continue}
+            let index=property_index(key)
+            if index<4294967295 && vm.heap[i].kind!="namespace" {
+                if array && index<vm.heap[i].items.len() {continue}
+                let j=keys.len()
+                keys.push(key.clone())
+                while j>0 && property_index(keys[j-1])>index {
+                    keys[j]=keys[j-1].clone()
+                    j-=1
+                }
+                keys[j]=key.clone()
+            } else if key!="length" || !(array && vm.heap[i].code==0 || string) {ordinary.push(key.clone())}
+        }
+        for key in ordinary {keys.push(key.clone())}
+        for key in symbols {keys.push(key.clone())}
     } else if value is .Text(_) | .Units(_) {
-        let data = vm.units_of(value)?
-        for j in 0..data.len() { keys.push("$j") }
-    } else if value is .Null | .Undefined { fail Fault { message: "Expected object", kind: "TypeError" } }
+        let data=vm.units_of(value)?
+        for j in 0..data.len() {keys.push("$j")}
+        if all {keys.push("length")}
+    } else if value is .Null | .Undefined {fail Fault {message:"Expected object",kind:"TypeError"}}
     move keys
+}
+
+fn Vm.own_keys(vm:Vm,value:Value) -> Vec<str> fails {Fault} {
+    vm.property_keys(value,false)?
 }
 
 fn Vm.iterable(mut vm: Vm, value: Value) -> Vec<Value> fails { Fault } {
@@ -404,4 +674,27 @@ fn property_index(key: str) -> u64 {
     if key.is_empty() || key.len()>10 || !digit(key.byte(0)) { return 4294967295 }
     let n = std.num.parse_u64(key) ?? 4294967295u64
     if n<4294967295 && key=="$n" {n} else {4294967295}
+}
+
+fn native_function_name(name:str) -> Value {
+    if name.starts_with("RegExp.get ") {
+        let slot=std.num.parse_u64(name[11..name.len()]) ?? 14u64
+        let keys=["input","lastMatch","lastParen","leftContext","rightContext","$1","$2","$3","$4","$5","$6","$7","$8","$9"]
+        if slot<keys.len() {return .Text("get ${keys[slot]}")}
+    }
+    let parts=name.split(".")
+    if name=="Symbol.prototype.toPrimitive" || name=="Date.prototype.toPrimitive" {return .Text("[Symbol.toPrimitive]")}
+    if name.starts_with("speciesGetter.") {return .Text("get [Symbol.species]")}
+    if name=="TypedArray.prototype.get [Symbol.toStringTag]" {return .Text("get [Symbol.toStringTag]")}
+    if name=="Iterator.asyncSelf" {return .Text("[Symbol.asyncIterator]")}
+    if name=="Iterator.asyncDispose" {return .Text("[Symbol.asyncDispose]")}
+    if name=="Iterator.dispose" {return .Text("[Symbol.dispose]")}
+    if name.starts_with("Iterator.get ") || name.starts_with("Iterator.set ") {return .Text(name[9..name.len()].clone())}
+    if name=="Function.hasInstance" {return .Text("[Symbol.hasInstance]")}
+    if name=="Segments.iterator" || name=="Iterator.string" || name=="Iterator.self" {return .Text("[Symbol.iterator]")}
+    let method=parts[parts.len()-1].clone()
+    if name.starts_with("RegExp.prototype.") && (method=="match" || method=="matchAll" || method=="search" || method=="split" || method=="replace") {
+        return .Text("[Symbol.$method]")
+    }
+    .Text(method.clone())
 }

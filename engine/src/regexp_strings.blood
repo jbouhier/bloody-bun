@@ -1,0 +1,159 @@
+namespace engine
+
+fn Vm.is_object(vm:Vm,value:Value) -> bool {
+    value is .Native(_) || value is .Ref(i) && vm.heap[i].kind!="Symbol"
+}
+
+fn Vm.species_constructor(mut vm:Vm,tree:Vec<Node>,obj:Value,fallback:Value) -> Value needs {Runtime} fails {Fault} {
+    let ctor=vm.read_property(tree,obj,"constructor")?
+    if ctor is .Undefined {return fallback.clone()}
+    if !vm.is_object(ctor) {fail Fault {kind:"TypeError",message:"Invalid constructor"}}
+    let species=vm.read_property(tree,ctor,"\0Symbol.species")?
+    if species is .Undefined | .Null {return fallback.clone()}
+    if !vm.constructible(species) {fail Fault {kind:"TypeError",message:"Invalid species"}}
+    species
+}
+
+fn Vm.regexp_exec(mut vm:Vm,tree:Vec<Node>,obj:Value,input:Value) -> Value needs {Runtime} fails {Fault} {
+    let method=vm.read_property(tree,obj,"exec")?
+    if !vm.callable(method) || method==Value.Native("RegExp.prototype.exec") {
+        return vm.regex_call(tree,obj,"exec",input)?
+    }
+    let result=vm.invoke_with(tree,method,[input.clone()],obj)?
+    if !(result is .Null) && !vm.is_object(result) {fail Fault {kind:"TypeError",message:"Invalid exec result"}}
+    result
+}
+
+fn Vm.regexp_set_index(mut vm:Vm,tree:Vec<Node>,obj:Value,value:Value) needs {Runtime} fails {Fault} {
+    if !vm.set_property(tree,obj,"lastIndex",value,obj)? {fail Fault {kind:"TypeError",message:"Cannot assign lastIndex"}}
+}
+
+fn advance_string_index(units:Vec<u16>,i:u64,unicode:bool) -> u64 {
+    if unicode && i+1<units.len() && units[i]>=55296 && units[i]<=56319 && units[i+1]>=56320 && units[i+1]<=57343 {return i+2}
+    i+1
+}
+
+fn Vm.regexp_string(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    if !vm.is_object(obj) {fail Fault {kind:"TypeError",message:"Expected object"}}
+    let input=vm.string_arg(tree,arg_at(args,0),false)?
+    if key=="matchAll" {return vm.regexp_match_all(tree,obj,input)?}
+    if key=="replace" {return vm.replace_text(tree,input,obj,arg_at(args,1),.Pattern)?}
+    if key=="test" {
+        let exec=vm.read_property(tree,obj,"exec")?
+        if !vm.callable(exec) || exec==Value.Native("RegExp.prototype.exec") {
+            return vm.regex_call(tree,obj,"test",input)?
+        }
+        let v=vm.invoke_with(tree,exec,[input.clone()],obj)?
+        if !(v is .Null) && !vm.is_object(v) {fail Fault {kind:"TypeError",message:"Invalid exec result"}}
+        return .Bool(!(v is .Null))
+    }
+    if key=="search" {
+        let saved=vm.read_property(tree,obj,"lastIndex")?
+        if !(saved is .Num(n) && n.to_bits()==0) {vm.regexp_set_index(tree,obj,.Num(0.0))?}
+        let result=vm.regexp_exec(tree,obj,input)?
+        let current=vm.read_property(tree,obj,"lastIndex")?
+        let equal=if saved is .Num(x) && current is .Num(y) {x.to_bits()==y.to_bits()} else {saved==current}
+        if !equal {vm.regexp_set_index(tree,obj,saved)?}
+        if result is .Null {return .Num(-1.0)}
+        return vm.read_property(tree,result,"index")?
+    }
+    if key=="split" {return vm.regexp_split(tree,obj,input,arg_at(args,1))?}
+    let flags=vm.text(vm.string_arg(tree,vm.read_property(tree,obj,"flags")?,false)?)?
+    let unicode=flags.contains("u") || flags.contains("v")
+    if !flags.contains("g") {return vm.regexp_exec(tree,obj,input)?}
+    vm.regexp_set_index(tree,obj,.Num(0.0))?
+    let data=vm.units_of(input)?
+    let hits:Vec<Value>=[]
+    loop {
+        let result=vm.regexp_exec(tree,obj,input)?
+        if result is .Null {break}
+        let value=vm.string_arg(tree,vm.read_property(tree,result,"0")?,false)?
+        if vm.units_of(value)?.is_empty() {
+            let n=vm.numeric_arg(tree,vm.read_property(tree,obj,"lastIndex")?)?
+            let pos=if n>0.0 {std.num.min(n.to_u64(),9007199254740991u64)} else {0u64}
+            let next=advance_string_index(data,pos,unicode)
+            vm.regexp_set_index(tree,obj,.Num(next.to_f64()))?
+        }
+        hits.push(move value)
+        if hits.len()>1000000 {fail Fault {kind:"RangeError",message:"Too many matches"}}
+    }
+    if hits.is_empty() {return .Null}
+    vm.alloc(Object {kind:"array",items:move hits})
+}
+
+fn Vm.regexp_split(mut vm:Vm,tree:Vec<Node>,obj:Value,input:Value,bound:Value) -> Value needs {Runtime} fails {Fault} {
+    let ctor=vm.species_constructor(tree,obj,.Native("RegExp"))?
+    let flags=vm.text(vm.string_arg(tree,vm.read_property(tree,obj,"flags")?,false)?)?
+    let sticky=if flags.contains("y") {flags.clone()} else {"${flags}y"}
+    let params=vm.alloc(Object {kind:"array",items:[obj.clone(),.Text(sticky.clone())]})
+    let splitter=vm.reflect_call(tree,"Reflect.construct",[move ctor,move params])?
+    let limit=if bound is .Undefined {4294967295u64} else {bits(vm.numeric_arg(tree,bound)?)}
+    let parts:Vec<Value>=[]
+    if limit==0 {return vm.alloc(Object {kind:"array"})}
+    let data=vm.units_of(input)?
+    if data.is_empty() {
+        if vm.regexp_exec(tree,splitter,input)? is .Null {parts.push(input.clone())}
+        return vm.alloc(Object {kind:"array",items:move parts})
+    }
+    let start=0u64
+    let pos=0u64
+    let unicode=flags.contains("u") || flags.contains("v")
+    while pos<data.len() {
+        vm.regexp_set_index(tree,splitter,.Num(pos.to_f64()))?
+        let found=vm.regexp_exec(tree,splitter,input)?
+        if found is .Null {pos=advance_string_index(data,pos,unicode);continue}
+        let last=vm.numeric_arg(tree,vm.read_property(tree,splitter,"lastIndex")?)?
+        let end=string_position(.Num(last),data.len(),0)
+        if end<=start {pos=advance_string_index(data,pos,unicode);continue}
+        parts.push(string_units(data.slice(start,pos)))
+        if parts.len()==limit {break}
+        let n=vm.numeric_arg(tree,vm.read_property(tree,found,"length")?)?
+        let count=string_position(.Num(n),1000000,0)
+        for i in 1..count {
+            parts.push(vm.read_property(tree,found,"$i")?)
+            if parts.len()==limit {break}
+        }
+        if parts.len()==limit {break}
+        start=end
+        pos=end
+    }
+    if parts.len()<limit {parts.push(string_units(data.slice(start,data.len())))}
+    vm.alloc(Object {kind:"array",items:move parts})
+}
+
+fn Vm.regexp_match_all(mut vm:Vm,tree:Vec<Node>,obj:Value,input:Value) -> Value needs {Runtime} fails {Fault} {
+    let ctor=vm.species_constructor(tree,obj,.Native("RegExp"))?
+    let flags=vm.text(vm.string_arg(tree,vm.read_property(tree,obj,"flags")?,false)?)?
+    let params=vm.alloc(Object {kind:"array",items:[obj.clone(),.Text(flags.clone())]})
+    let matcher=vm.reflect_call(tree,"Reflect.construct",[move ctor,move params])?
+    let last=vm.numeric_arg(tree,vm.read_property(tree,obj,"lastIndex")?)?
+    let pos=string_position(.Num(last),9007199254740991u64,0)
+    vm.regexp_set_index(tree,matcher,.Num(pos.to_f64()))?
+    let proto=vm.core.get_cloned("RegExpStringIterator.prototype") ?? Value.Null
+    vm.alloc(Object {kind:"regexp iterator",prototype:move proto,typed:flags.clone(),items:[move matcher,input.clone()]})
+}
+
+fn Vm.regexp_next(mut vm:Vm,tree:Vec<Node>,obj:Value) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected RegExp iterator"}}
+    if vm.heap[i].kind!="regexp iterator" {fail Fault {kind:"TypeError",message:"Expected RegExp iterator"}}
+    if vm.heap[i].code!=0 {return vm.iteration(.Undefined,true)?}
+    let matcher=vm.heap[i].items[0].clone()
+    let input=vm.heap[i].items[1].clone()
+    let flags=vm.heap[i].typed.clone()
+    let hit=vm.regexp_exec(tree,matcher,input)?
+    if hit is .Null {
+        vm.heap[i].code=1
+        return vm.iteration(.Undefined,true)?
+    }
+    if !flags.contains("g") {vm.heap[i].code=1}
+    else {
+        let value=vm.string_arg(tree,vm.read_property(tree,hit,"0")?,false)?
+        if vm.units_of(value)?.is_empty() {
+            let last=vm.numeric_arg(tree,vm.read_property(tree,matcher,"lastIndex")?)?
+            let pos=string_position(.Num(last),9007199254740991u64,0)
+            let next=advance_string_index(vm.units_of(input)?,pos,flags.contains("u") || flags.contains("v"))
+            vm.regexp_set_index(tree,matcher,.Num(next.to_f64()))?
+        }
+    }
+    vm.iteration(move hit,false)?
+}

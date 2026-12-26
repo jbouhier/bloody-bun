@@ -1,0 +1,105 @@
+namespace engine
+
+fn shadow_error() -> Fault {
+    Fault {kind:"TypeError",message:"Cannot transfer value across a ShadowRealm boundary"}
+}
+
+fn Vm.new_shadow(mut vm:Vm,receiver:Value) -> Value needs {Runtime} fails {Fault} {
+    let saved=vm.start_realm()?
+    let id=vm.realm
+    for name in ["process","Bun","console","require","setTimeout","setInterval","clearTimeout","clearInterval","queueMicrotask","fetch","Response","Request","Headers","URL"] {
+        let _=vm.frames[0].vars.remove(name)
+    }
+    for name in ["fs","fs/promises","path","path/posix","bun:test","timers","timers/promises"] {let _=vm.core.remove(name)}
+    vm.select_realm(saved)
+    let obj=if receiver is .Undefined {vm.alloc(Object {kind:"object",prototype:vm.core.get_cloned("ShadowRealm.prototype") ?? Value.Null})} else {receiver.clone()}
+    if obj is .Ref(i) {vm.heap[i].kind="ShadowRealm";vm.heap[i].code=id}
+    obj
+}
+
+fn Vm.shadow_transfer(mut vm:Vm,tree:Vec<Node>,value:Value,destination:u64) -> Value needs {Runtime} fails {Fault} {
+    if !vm.is_object(value) {return value.clone()}
+    if !vm.callable(value) {fail shadow_error()}
+    let target=vm.export_value(value)?
+    let length=0.0
+    let desc=vm.reflect_call(tree,"Reflect.getOwnPropertyDescriptor",[target.clone(),.Text("length")])?
+    if !(desc is .Undefined) && vm.read_property(tree,target,"length")? is .Num(n) && n>0.0 {length=n.trunc()}
+    let name=if vm.read_property(tree,target,"name")? is .Text(s) {s.clone()} else {""}
+    let source=vm.realm
+    vm.select_realm(destination)
+    let wrapper=vm.alloc(Object {kind:"wrapped",home:move target,code:source,prototype:vm.core.get_cloned("Function.prototype") ?? Value.Null})
+    vm.function_name(wrapper,name) catch {_=>{vm.select_realm(source);fail shadow_error()}}
+    vm.hidden(wrapper,"length",.Num(length)) catch {_=>{vm.select_realm(source);fail shadow_error()}}
+    if wrapper is .Ref(i) {vm.heap[i].attrs.insert("length",Attributes {enumerable:false,writable:false})}
+    vm.select_realm(source)
+    wrapper
+}
+
+fn Vm.shadow_result(mut vm:Vm,tree:Vec<Node>,value:Value,saved:u64) -> Value needs {Runtime} fails {Fault} {
+    let wrapped=vm.shadow_transfer(tree,value,saved) catch {_=>{vm.select_realm(saved);fail shadow_error()}}
+    vm.select_realm(saved)
+    wrapped
+}
+
+fn Vm.shadow_call(mut vm:Vm,tree:Vec<Node>,i:u64,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let saved=vm.realm
+    let destination=vm.heap[i].code
+    let target=vm.heap[i].home.clone()
+    let params:Vec<Value>=[]
+    for arg in args {params.push(vm.shadow_transfer(tree,arg,destination) catch {_=>{fail shadow_error()}})}
+    let context=vm.shadow_transfer(tree,receiver,destination) catch {_=>{fail shadow_error()}}
+    vm.select_realm(destination)
+    let result=vm.invoke_with(tree,target,params,context) catch {_=>{vm.select_realm(saved);fail shadow_error()}}
+    vm.shadow_result(tree,result,saved)?
+}
+
+fn Vm.shadow_method(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=receiver else {fail shadow_error()}
+    if vm.heap[i].kind!="ShadowRealm" {fail shadow_error()}
+    let arg=arg_at(args,0)
+    if name.ends_with(".importValue") {
+        let request=vm.string_arg(tree,arg,false)?
+        let key=arg_at(args,1)
+        if !(key is .Text(_) | .Units(_)) {fail shadow_error()}
+        let promise=vm.alloc(Object {kind:"pending"})
+        if promise is .Ref(id) {
+            let job=vm.alloc(Object {kind:"shadowImport",program:vm.program,code:id,scope:vm.heap[i].code,items:[move request,move key]})
+            vm.timers.push(Timer {callback:move job,args:[],due:0})
+        }
+        return promise
+    }
+    if !(arg is .Text(_) | .Units(_)) {fail shadow_error()}
+    let saved=vm.realm
+    let programs=vm.trees.len()
+    vm.select_realm(vm.heap[i].code)
+    let result=vm.dynamic(args,"indirect",false) catch {
+        e=>{
+            vm.select_realm(saved)
+            if programs==vm.trees.len() && e.kind=="SyntaxError" {fail Fault {kind:"SyntaxError",message:e.message.clone()}}
+            fail shadow_error()
+        }
+    }
+    vm.shadow_result(tree,result,saved)?
+}
+
+fn Vm.shadow_export(mut vm:Vm,job:u64) -> Value needs {Runtime} fails {Fault} {
+    let request=vm.text(vm.heap[job].items[0])?
+    let key=vm.text(vm.heap[job].items[1])?
+    let exports=vm.load(request,true)?
+    if !vm.own(exports,key) {fail shadow_error()}
+    vm.get(exports,key)?
+}
+
+fn Vm.shadow_import(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} {
+    let parent=vm.program
+    let saved=vm.realm
+    let id=vm.heap[job].code
+    vm.program=vm.heap[job].program
+    vm.select_realm(vm.heap[job].scope)
+    let result=vm.shadow_export(job) catch {
+        Fault { .. }=>{vm.select_realm(saved);vm.program=parent;vm.settle(id,true,vm.exception_value(shadow_error()));return}
+    }
+    vm.program=parent
+    let value=vm.shadow_result(tree,result,saved) catch {Fault { .. }=>{vm.settle(id,true,vm.exception_value(shadow_error()));return}}
+    vm.resolve_into(tree,id,move value)
+}

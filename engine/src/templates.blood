@@ -1,0 +1,110 @@
+namespace engine
+
+fn Parser.template_literal(mut p:Parser,tagged:bool) -> u64 fails {Fault} {
+    let parts:Vec<u64>=[]
+    loop {
+        let marker=p.peek()
+        p.pos+=1
+        let raw=p.peek()
+        p.pos+=1
+        if !tagged {let _=cook_template(raw)?}
+        parts.push(p.add(Node {op:"chunk",text:move raw}))
+        if marker=="`only" || marker=="`tail" {break}
+        parts.push(p.sequence()?)
+        if p.peek()!="`middle" && p.peek()!="`tail" {fail Fault {message:"Expected template continuation"}}
+    }
+    p.add(Node {op:if tagged {"tagged"} else {"template"},kids:move parts})
+}
+
+fn cook_template(raw:str) -> Value fails {Fault} {
+    if !raw.contains("\\") {return .Text(raw.clone())}
+    let units:Vec<u16>=[]
+    let i=0u64
+    while i<raw.len() {
+        let start=i
+        while i<raw.len() && raw.byte(i)!=92 {i+=1}
+        for unit in std.utf16.utf8_to_utf16(raw[start..i]) {units.push(unit)}
+        if i==raw.len() {break}
+        i+=1
+        if i>=raw.len() {fail Fault {message:"Missing escape character"}}
+        let c=raw.byte(i)
+        i+=1
+        if c==10 {continue}
+        if c==226 && i+1<raw.len() && raw.byte(i)==128 && (raw.byte(i+1)==168 || raw.byte(i+1)==169) {i+=2;continue}
+        if c==120 || c==117 {
+            let braced=c==117 && i<raw.len() && raw.byte(i)==123
+            if braced {i+=1}
+            let begin=i
+            let size=if c==120 {2u64} else {4u64}
+            let n=0u64
+            while i<raw.len() && (braced || i-begin<size) && hex_digit(raw.byte(i)) {
+                let digit=std.num.parse_u64_radix(raw[i..i+1],16) ?? 0
+                n=n*16+digit
+                if n>1114111 {fail Fault {message:"Invalid code point"}}
+                i+=1
+            }
+            if braced {
+                if begin==i || i>=raw.len() || raw.byte(i)!=125 {fail Fault {message:"Invalid Unicode escape"}}
+                i+=1
+            } else if i-begin!=size {fail Fault {message:"Invalid escape"}}
+            if n<65536 {units.push(n.to_u16())}
+            else {units.push((55296+(n-65536)/1024).to_u16());units.push((56320+n%1024).to_u16())}
+        } else if c>=128 {i-=1}
+        else if digit(c) && (c!=48 || i<raw.len() && digit(raw.byte(i))) {fail Fault {message:"Invalid numeric escape"}}
+        else {units.push(match c {48=>0,98=>8,102=>12,110=>10,114=>13,116=>9,118=>11,_=>c.to_u16()})}
+    }
+    let text=std.utf16.utf16_to_utf8_strict(units) ?? {return .Units(move units)}
+    .Text(move text)
+}
+
+fn Vm.template_object(mut vm:Vm,tree:Vec<Node>,id:u64) -> Value needs {Runtime} fails {Fault} {
+    let program=vm.program
+    let key="$program:$id"
+    if vm.template_sites.get_cloned(key) is .Some(site) {return site.clone()}
+    let raw:Vec<Value>=[]
+    let cooked:Vec<Value>=[]
+    let i=0u64
+    while i<tree[id].kids.len() {
+        let text=tree[tree[id].kids[i]].text.clone()
+        let value=cook_template(text) catch {Fault {..}=>{Value.Undefined}}
+        cooked.push(move value)
+        raw.push(.Text(move text))
+        i+=2
+    }
+    let strings=vm.alloc(Object {kind:"array",items:move cooked})
+    let source=vm.alloc(Object {kind:"array",items:move raw})
+    let _=vm.integrity("Object.freeze",source)?
+    vm.hidden(strings,"raw",source)?
+    let _=vm.integrity("Object.freeze",strings)?
+    vm.template_sites.insert(key,strings.clone())
+    strings
+}
+
+fn Vm.string_raw(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let template=vm.boxed(arg_at(args,0))?
+    let raw=vm.boxed(vm.read_property(tree,template,"raw")?)?
+    let count=vm.array_length(tree,raw)?
+    let data:Vec<u16>=[]
+    for i in 0..count {
+        if i>0 && i<args.len() {
+            let sub=vm.string_arg(tree,args[i],false)?
+            for unit in vm.units_of(sub)? {data.push(unit)}
+        }
+        let piece=vm.read_property(tree,raw,"$i")?
+        let text=vm.string_arg(tree,piece,false)?
+        for unit in vm.units_of(text)? {data.push(unit)}
+    }
+    let result=std.utf16.utf16_to_utf8_strict(data) ?? {return .Units(move data)}
+    .Text(move result)
+}
+
+fn Parser.tag_call(mut p:Parser,tag:u64) -> u64 fails {Fault} {
+    let literal=p.template_literal(true)?
+    let kids:Vec<u64>=[tag,literal]
+    let index=1u64
+    while index<p.nodes[literal].kids.len() {
+        kids.push(p.nodes[literal].kids[index])
+        index+=2
+    }
+    p.add(Node {op:"call",kids:move kids})
+}

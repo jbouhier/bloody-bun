@@ -1,0 +1,459 @@
+namespace engine
+
+fn Vm.install_intl(mut vm:Vm) fails {Fault} {
+    let intl=vm.alloc(Object {kind:"object"})
+    vm.global("Intl",intl)
+    vm.install_formats(intl)?
+    vm.install_prototype("Locale",["toString","maximize","minimize","getCalendars","getTimeZones","getHourCycles","getCollations","getNumberingSystems","getTextInfo","getWeekInfo"])?
+    vm.hidden(intl,"Locale",.Native("Locale"))?
+    let proto=vm.core.get_cloned("Locale.prototype") ?? Value.Null
+    vm.hidden(proto,"\0Symbol.toStringTag",.Text("Intl.Locale"))?
+    if proto is .Ref(i) {
+        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {writable:false,enumerable:false})
+        let keys=locale_keys()
+        keys.push("baseName")
+        for key in keys {
+            vm.heap[i].getters.insert(key.clone(),.Native("Locale.prototype.get $key"))
+            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+        }
+    }
+    for key in ["getCanonicalLocales","supportedValuesOf"] {vm.hidden(intl,key,.Native("Intl.$key"))?}
+    vm.hidden(intl,"\0Symbol.toStringTag",.Text("Intl"))?
+    if intl is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
+}
+
+fn Vm.intl_call(mut vm:Vm,tree:Vec<Node>,name:str,input:Value) -> Value needs {Runtime} fails {Fault} {
+    let items:Vec<Value>=[]
+    if name=="Intl.supportedValuesOf" {
+        let key=vm.text(vm.string_arg(tree,input,false)?)?
+        let data=match key {
+            "currency"=>locale_values_currency()
+            "unit"=>locale_values_unit()
+            "calendar"=>locale_values_calendar()
+            "timeZone"=>locale_values_timeZone()
+            "numberingSystem"=>locale_values_numberingSystem()
+            "collation"=>locale_values_collation()
+            _=>fail Fault {kind:"RangeError",message:"Invalid Intl key"}
+        }
+        for item in data.split(" ") {items.push(.Text(item.clone()))}
+    } else if !(input is .Undefined) {
+        let single=input is .Text(_) | .Units(_) || input is .Ref(k) && vm.heap[k].kind=="locale"
+        let obj=if single {vm.alloc(Object {kind:"array",items:[input.clone()]})} else {vm.boxed(input)?}
+        let len=vm.array_length(tree,obj)?
+        for j in 0..len {
+            if !single && !truth(vm.reflect_call(tree,"Reflect.has",[obj.clone(),.Text("$j")])?) {continue}
+            let item=vm.read_property(tree,obj,"$j")?
+            if !(item is .Text(_) | .Units(_)) && !vm.is_object(item) {fail Fault {kind:"TypeError",message:"Expected language tag"}}
+            let raw=if item is .Ref(i) && vm.heap[i].kind=="locale" {vm.text(vm.heap[i].items[0])?} else {vm.text(vm.string_arg(tree,item,false)?)?}
+            let tag=Value.Text(canonical_tag(raw)?)
+            if !items.contains(tag) {items.push(move tag)}
+        }
+    }
+    vm.alloc(Object {kind:"array",items:move items})
+}
+
+fn invalid_tag() -> Fault {Fault {kind:"RangeError",message:"Invalid language tag"}}
+
+fn locale_letters(s:str) -> bool {
+    for c in std.bytes.of_str(s) {if !(c>=97 && c<=122 || c>=65 && c<=90) {return false}}
+    !s.is_empty()
+}
+
+fn locale_region(s:str) -> bool {
+    s.len()==2 && locale_letters(s) || s.len()==3 && digit(s.byte(0)) && digit(s.byte(1)) && digit(s.byte(2))
+}
+
+priv fn locale_alias(s:str,data:str) -> str {
+    let prefix="$s="
+    for pair in data.split(" ") {
+        if pair.starts_with(prefix) {return pair[prefix.len()..pair.len()].clone()}
+    }
+    s.clone()
+}
+
+priv fn locale_base(parts:Vec<str>) -> str fails {Fault} {
+    if parts.is_empty() {fail invalid_tag()}
+    let language=parts[0].clone()
+    if !locale_letters(language) || language.len()<2 || language.len()==4 || language.len()>8 {fail invalid_tag()}
+    let i=1u64
+    let script=""
+    let territory=""
+    if i<parts.len() && parts[i].len()==4 && locale_letters(parts[i]) {
+        script=std.text.upper(parts[i][0..1])
+        script.push(parts[i][1..4])
+        if script=="Qaai" {script="Zinh"}
+        i+=1
+    }
+    if i<parts.len() && locale_region(parts[i]) {
+        territory=std.text.upper(parts[i])
+        i+=1
+    }
+    let variants:Vec<str>=[]
+    while i<parts.len() {
+        let v=parts[i].clone()
+        if !(v.len()>=5 || v.len()==4 && digit(v.byte(0))) || variants.contains(v) {fail invalid_tag()}
+        variants.push(move v)
+        i+=1
+    }
+    let retained:Vec<str>=[]
+    for variant in variants {
+        let alias=match "$language-$variant" {
+            "art-lojban"=>"jbo","cel-gaulish"=>"xtg","zh-guoyu"=>"zh","zh-hakka"=>"hak","zh-xiang"=>"hsn"
+            "hy-arevmda"=>"hyw","hy-arevela"=>"hy","no-bokmal"=>"nb","no-nynorsk"=>"nn","aa-saaho"=>"ssy",_=>""
+        }
+        if !alias.is_empty() {language=alias.clone();continue}
+        if variant=="aaland" {if territory.is_empty() {territory="AX"};continue}
+        if variant=="hepburn" && variants.contains("heploc") {continue}
+        let v=match variant {"polytoni"=>"polyton","heploc"=>"alalc97",_=>variant.clone()}
+        if !retained.contains(v) {retained.push(move v)}
+    }
+    if language=="sgn" && !territory.is_empty() {
+        let sign=locale_record(sign_languages(),territory)
+        if !sign.is_empty() {language=sign.clone();territory=""}
+    }
+    let aliases=locale_alias(language,language_aliases()).split("-")
+    language=aliases[0].clone()
+    for j in 1..aliases.len() {
+        if aliases[j].len()==4 && script.is_empty() {script=aliases[j].clone()}
+        if locale_region(aliases[j]) && territory.is_empty() {territory=aliases[j].clone()}
+    }
+    let out=language.clone()
+    if !script.is_empty() {out.push("-$script")}
+    if !territory.is_empty() {
+        let special=territory_alias_overrides()
+        let replacement=locale_record(special,"$language-$territory")
+        if replacement.is_empty() && language=="und" && !script.is_empty() {replacement=locale_record(special,"und-$script-$territory")}
+        territory=if replacement.is_empty() {locale_alias(territory,region_aliases())} else {replacement.clone()}
+        out.push("-$territory")
+    }
+    retained.sort()
+    for v in retained {out.push("-$v")}
+    out
+}
+
+priv fn canonical_keyword(key:str,value:str) -> str {
+    if value=="true" {return ""}
+    if key=="sd" || key=="rg" {return locale_alias(value,subdivision_aliases())}
+    if key=="tz" {return locale_alias(value,timezone_aliases())}
+    if value=="yes" && (key=="kb" || key=="kc" || key=="kh" || key=="kk" || key=="kn") {return ""}
+    if key=="ca" {
+        if value=="islamicc" {return "islamic-civil"}
+        if value=="ethiopic-amete-alem" {return "ethioaa"}
+    }
+    if key=="ks" && value=="primary" {return "level1"}
+    if key=="ks" && value=="tertiary" {return "level3"}
+    if key=="ms" && value=="imperial" {return "uksystem"}
+    value.clone()
+}
+
+priv fn locale_extension(kind:str,parts:Vec<str>) -> str fails {Fault} {
+    let result=kind.clone()
+    if kind!="u" && kind!="t" {
+        for part in parts {result.push("-$part")}
+        return result
+    }
+    let i=0u64
+    if kind=="t" {
+        while i<parts.len() && !(parts[i].len()==2 && digit(parts[i].byte(1))) {i+=1}
+        if i>0 {
+            let base=std.text.lower(locale_base(parts.slice(0,i))?)
+            result.push("-$base")
+        }
+    } else {
+        let attrs:Vec<str>=[]
+        while i<parts.len() && parts[i].len()>2 {
+            if !attrs.contains(parts[i]) {attrs.push(parts[i].clone())}
+            i+=1
+        }
+        attrs.sort()
+        for attr in attrs {result.push("-$attr")}
+    }
+    let keys:Vec<str>=[]
+    let fields:Vec<str>=[]
+    while i<parts.len() {
+        let key=parts[i].clone()
+        if key.len()!=2 || kind=="u" && digit(key.byte(1)) || kind=="t" && (digit(key.byte(0)) || !digit(key.byte(1))) {fail invalid_tag()}
+        i+=1
+        let start=i
+        while i<parts.len() && parts[i].len()>2 {i+=1}
+        if kind=="t" && i==start {fail invalid_tag()}
+        if kind=="u" && keys.contains(key) {continue}
+        keys.push(key.clone())
+        let value=std.text.join(parts.slice(start,i),"-")
+        if kind=="u" {value=canonical_keyword(key,value)}
+        else if key=="m0" && value=="names" {value="prprname"}
+        fields.push(if value.is_empty() {key.clone()} else {"$key-$value"})
+    }
+    fields.sort()
+    for field in fields {result.push("-$field")}
+    result
+}
+
+fn canonical_tag(input:str) -> str fails {Fault} {
+    for c in std.bytes.of_str(input) {
+        if c!=45 && !digit(c) && !(c>=65 && c<=90 || c>=97 && c<=122) {fail invalid_tag()}
+    }
+    let parts=std.text.lower(input).split("-")
+    for part in parts {if part.is_empty() || part.len()>8 {fail invalid_tag()}}
+    let i=0u64
+    while i<parts.len() && parts[i].len()>1 {i+=1}
+    let result=locale_base(parts.slice(0,i))?
+    let keys:Vec<str>=[]
+    let extensions:Vec<str>=[]
+    let suffix=""
+    while i<parts.len() {
+        let key=parts[i].clone()
+        if keys.contains(key) {fail invalid_tag()}
+        keys.push(key.clone())
+        i+=1
+        let start=i
+        while i<parts.len() && (key=="x" || parts[i].len()>1) {i+=1}
+        if start==i {fail invalid_tag()}
+        let ext=locale_extension(key,parts.slice(start,i))?
+        if key=="x" {suffix="-$ext"} else {extensions.push(move ext)}
+    }
+    extensions.sort()
+    for ext in extensions {result.push("-$ext")}
+    result.push(suffix)
+    result
+}
+
+struct LocaleParts {
+    language:str
+    script:str=""
+    territory:str=""
+    variants:str=""
+    attributes:Vec<str>=[]
+    keywords:Map<str,str>=Map.new()
+    extensions:str=""
+}
+
+fn split_locale(tag:str) -> LocaleParts {
+    let parts=tag.split("-")
+    let out=LocaleParts {language:parts[0].clone()}
+    let i=1u64
+    if i<parts.len() && parts[i].len()==4 && locale_letters(parts[i]) {out.script=parts[i].clone();i+=1}
+    if i<parts.len() && locale_region(parts[i]) {out.territory=parts[i].clone();i+=1}
+    let first=i
+    while i<parts.len() && parts[i].len()>1 {i+=1}
+    out.variants=std.text.join(parts.slice(first,i),"-")
+    while i<parts.len() {
+        let kind=parts[i].clone()
+        i+=1
+        if kind=="u" {
+            while i<parts.len() && parts[i].len()>2 {out.attributes.push(parts[i].clone());i+=1}
+            while i<parts.len() && parts[i].len()==2 {
+                let key=parts[i].clone()
+                i+=1
+                let start=i
+                while i<parts.len() && parts[i].len()>2 {i+=1}
+                out.keywords.insert(move key,std.text.join(parts.slice(start,i),"-"))
+            }
+        } else {
+            out.extensions.push("-$kind")
+            while i<parts.len() && (kind=="x" || parts[i].len()>1) {out.extensions.push("-${parts[i]}");i+=1}
+        }
+    }
+    out
+}
+
+fn LocaleParts.base(parts:LocaleParts) -> str {
+    let out=parts.language.clone()
+    for val in [parts.script.clone(),parts.territory.clone(),parts.variants.clone()] {
+        if !val.is_empty() {out.push("-$val")}
+    }
+    out
+}
+
+priv fn LocaleParts.tag(parts:LocaleParts) -> str fails {Fault} {
+    let out=parts.base()
+    let keys=parts.keywords.keys()
+    if !keys.is_empty() || !parts.attributes.is_empty() {
+        out.push("-u")
+        for attr in parts.attributes {out.push("-$attr")}
+        for key in keys {
+            out.push("-$key")
+            let value=parts.keywords.get_cloned(key) ?? ""
+            if !value.is_empty() {out.push("-$value")}
+        }
+    }
+    out.push(parts.extensions)
+    canonical_tag(out)?
+}
+
+priv fn locale_keys() -> Vec<str> {
+    ["language","script","region","variants","calendar","collation","firstDayOfWeek","hourCycle","caseFirst","numeric","numberingSystem"]
+}
+
+priv fn keyword_id(key:str) -> str {
+    match key {
+        "calendar"=>"ca","collation"=>"co","firstDayOfWeek"=>"fw","hourCycle"=>"hc"
+        "caseFirst"=>"kf","numeric"=>"kn","numberingSystem"=>"nu",_=>""
+    }
+}
+
+priv fn locale_option(key:str,raw:str) -> str fails {Fault} {
+    if key=="hourCycle" && raw!="h11" && raw!="h12" && raw!="h23" && raw!="h24" {fail invalid_tag()}
+    if key=="caseFirst" && raw!="upper" && raw!="lower" && raw!="false" {fail invalid_tag()}
+    if key=="firstDayOfWeek" && raw.len()==1 && digit(raw.byte(0)) && raw.byte(0)<=55 {
+        let days=["sun","mon","tue","wed","thu","fri","sat","sun"]
+        return days[raw.byte(0).to_u64()-48].clone()
+    }
+    for part in raw.split("-") {
+        if part.len()<3 || part.len()>8 {fail invalid_tag()}
+        if key=="variants" && !(part.len()>=5 || part.len()==4 && digit(part.byte(0))) {fail invalid_tag()}
+    }
+    std.text.lower(raw)
+}
+
+fn Vm.new_locale(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let input=arg_at(args,0)
+    if !(input is .Text(_) | .Units(_)) && !vm.is_object(input) {fail Fault {kind:"TypeError",message:"Expected locale identifier"}}
+    let tag=if input is .Ref(i) && vm.heap[i].kind=="locale" {vm.text(vm.heap[i].items[0])?} else {vm.text(vm.string_arg(tree,input,false)?)?}
+    let options=arg_at(args,1)
+    if !(options is .Undefined) {options=vm.boxed(options)?}
+    let canonical=canonical_tag(tag)?
+    if !(options is .Undefined) {
+        let parts=split_locale(canonical)
+        for key in locale_keys() {
+            let option=vm.read_property(tree,options,key)?
+            if option is .Undefined {continue}
+            let value=if key=="numeric" {if truth(option) {"true"} else {"false"}} else {vm.text(vm.string_arg(tree,option,false)?)?}
+            if key=="language" {
+                if !locale_letters(value) || value.len()<2 || value.len()==4 || value.len()>8 {fail invalid_tag()}
+                parts.language=value.clone()
+            } else if key=="script" {
+                if !locale_letters(value) || value.len()!=4 {fail invalid_tag()}
+                parts.script=value.clone()
+            } else if key=="region" {
+                if !locale_region(value) {fail invalid_tag()}
+                parts.territory=value.clone()
+            } else if key=="variants" {parts.variants=locale_option(key,value)?}
+            else {parts.keywords.insert(keyword_id(key),locale_option(key,value)?)}
+        }
+        canonical=parts.tag()?
+    }
+    let proto=vm.core.get_cloned("Locale.prototype") ?? Value.Null
+    vm.alloc(Object {kind:"locale",items:[.Text(move canonical)],prototype:move proto})
+}
+
+fn Vm.locale_method(mut vm:Vm,name:str,receiver:Value) -> Value fails {Fault} {
+    let .Ref(i)=receiver else {fail Fault {kind:"TypeError",message:"Expected Locale"}}
+    if vm.heap[i].kind!="locale" {fail Fault {kind:"TypeError",message:"Expected Locale"}}
+    let tag=vm.text(vm.heap[i].items[0])?
+    if name=="Locale.prototype.toString" {return .Text(move tag)}
+    let parts=split_locale(tag)
+    if !name.starts_with("Locale.prototype.get ") {return vm.locale_details(parts,name)?}
+    let key=name[21..name.len()].clone()
+    if key=="numeric" {return .Bool(parts.keywords.get_view("kn") is .Some(v) && v.is_empty())}
+    let value=match key {
+        "baseName"=>parts.base(),"language"=>parts.language.clone(),"region"=>parts.territory.clone()
+        "script"=>parts.script.clone(),"variants"=>parts.variants.clone()
+        _=>{
+            let .Some(item)=parts.keywords.get_cloned(keyword_id(key)) else {return .Undefined}
+            return .Text(item.clone())
+        }
+    }
+    if value.is_empty() {Value.Undefined} else {Value.Text(move value)}
+}
+
+fn locale_record(data:str,key:str) -> str {
+    let prefix="$key="
+    let start=0u64
+    if !data.starts_with(prefix) {
+        let pos=data.find(" $prefix") ?? {return ""}
+        start=pos+1
+    }
+    start+=prefix.len()
+    let end=start
+    while end<data.len() && data.byte(end)!=32 {end+=1}
+    data[start..end].clone()
+}
+
+priv fn likely_base(lang:str,script:str,territory:str) -> str {
+    let parts=LocaleParts {language:lang.clone(),script:script.clone(),territory:territory.clone()}
+    if parts.script=="Zzzz" {parts.script=""}
+    if parts.territory=="ZZ" {parts.territory=""}
+    let data=likely_table(lang.byte(0))
+    let tag=locale_record(data,parts.base())
+    if tag.is_empty() && !parts.territory.is_empty() {tag=locale_record(data,"$lang-$territory")}
+    if tag.is_empty() && !parts.script.is_empty() {tag=locale_record(data,"$lang-$script")}
+    if tag.is_empty() {tag=locale_record(data,lang)}
+    if tag.is_empty() {return parts.base()}
+    let extra=split_locale(tag)
+    if lang=="und" {parts.language=extra.language.clone()}
+    if parts.script.is_empty() {parts.script=extra.script.clone()}
+    if parts.territory.is_empty() {parts.territory=extra.territory.clone()}
+    parts.base()
+}
+
+priv fn Vm.locale_details(mut vm:Vm,parts:LocaleParts,name:str) -> Value fails {Fault} {
+    let maximal=likely_base(parts.language,parts.script,parts.territory)
+    let full=split_locale(maximal)
+    if name.ends_with(".maximize") || name.ends_with(".minimize") {
+        if name.ends_with(".minimize") {
+            if likely_base(full.language,"","")==maximal {full.script="";full.territory=""}
+            else if likely_base(full.language,"",full.territory)==maximal {full.script=""}
+            else if likely_base(full.language,full.script,"")==maximal {full.territory=""}
+        }
+        let copy=parts.clone()
+        copy.language=full.language.clone()
+        copy.script=full.script.clone()
+        copy.territory=full.territory.clone()
+        let proto=vm.core.get_cloned("Locale.prototype") ?? Value.Null
+        let tag=copy.tag()?
+        return vm.alloc(Object {kind:"locale",items:[.Text(move tag)],prototype:move proto})
+    }
+    if name.ends_with(".getTextInfo") {
+        let obj=vm.alloc(Object {kind:"object"})
+        let script=if parts.script.is_empty() {full.script.clone()} else {parts.script.clone()}
+        let direction=if rtl_scripts().split(" ").contains(script) {"rtl"} else {"ltr"}
+        let known=script!="Brai" && known_scripts().split(" ").contains(script)
+        vm.put(obj,"direction",if known {.Text(move direction)} else {.Undefined})?
+        return obj
+    }
+    let territory=parts.territory.clone()
+    let override_code=parts.keywords.get_cloned("rg") ?? ""
+    if override_code.len()==6 && override_code.ends_with("zzzz") {territory=std.text.upper(override_code[0..2])}
+    let subdivision=parts.keywords.get_cloned("sd") ?? ""
+    if territory.is_empty() && subdivision.len()>2 {territory=std.text.upper(subdivision[0..2])}
+    if territory.is_empty() {territory=full.territory.clone()}
+    let data=locale_record(territory_info(),territory)
+    if data.is_empty() {data="1|6,7|h23|gregory|-"}
+    let info=data.split("|")
+    if name.ends_with(".getWeekInfo") {
+        let obj=vm.alloc(Object {kind:"object"})
+        let start=std.num.parse_f64(info[0]) ?? 1.0
+        let days=["mon","tue","wed","thu","fri","sat","sun"]
+        let first=parts.keywords.get_cloned("fw") ?? ""
+        for i in 0..7 {if days[i]==first {start=(i+1).to_f64()}}
+        let items:Vec<Value>=[]
+        for day in info[1].split(",") {items.push(.Num(std.num.parse_f64(day) ?? 0.0))}
+        vm.put(obj,"firstDay",.Num(start))?
+        let weekend=vm.alloc(Object {kind:"array",items:move items})
+        vm.put(obj,"weekend",weekend)?
+        return obj
+    }
+    let lang=locale_record(locale_info(),parts.language)
+    let regional="${parts.language}-$territory"
+    let hours=locale_record(regional_hours(),regional)
+    if hours.is_empty() {hours=info[2].clone()}
+    if lang.is_empty() {lang="latn/emoji,eor"}
+    let options=lang.split("/")
+    let systems=locale_record(regional_numbers(),regional)
+    if systems.is_empty() || parts.territory.is_empty() {
+        systems=options[0].clone()
+        if parts.language=="ar" {systems="latn,arab"}
+        if parts.language=="hi" {systems="latn,deva"}
+    }
+    let values=if name.ends_with(".getTimeZones") {
+        if parts.territory.is_empty() {return .Undefined}
+        info[4].clone()
+    } else if name.ends_with(".getHourCycles") {parts.keywords.get_cloned("hc") ?? hours.clone()}
+    else if name.ends_with(".getCalendars") {parts.keywords.get_cloned("ca") ?? info[3].clone()}
+    else if name.ends_with(".getCollations") {parts.keywords.get_cloned("co") ?? options[1].clone()}
+    else {parts.keywords.get_cloned("nu") ?? systems.clone()}
+    let items:Vec<Value>=[]
+    if values!="-" {for item in values.split(",") {items.push(.Text(item.clone()))}}
+    vm.alloc(Object {kind:"array",items:move items})
+}

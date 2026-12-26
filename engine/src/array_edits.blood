@@ -1,0 +1,269 @@
+namespace engine
+
+fn Vm.edit_index(mut vm:Vm,tree:Vec<Node>,v:Value,len:u64,fallback:u64) -> u64 needs {Runtime} fails {Fault} {
+    if v is .Undefined {return fallback}
+    relative_index(.Num(vm.numeric_arg(tree,v)?),len,0)
+}
+
+fn Vm.edit_read(mut vm:Vm,tree:Vec<Node>,obj:Value,index:u64) -> Value needs {Runtime} fails {Fault} {
+    let key="$index"
+    let current=obj.clone()
+    loop {
+        if current is .Ref(p) && vm.heap[p].kind=="proxy" {
+            if !truth(vm.proxy_access(tree,p,"has",key,.Undefined,.Undefined)?) {return .Hole}
+            return vm.proxy_access(tree,p,"get",key,.Undefined,obj)?
+        }
+        if vm.own(current,key) {return vm.read_property(tree,obj,key)?}
+        let .Ref(i)=current else {break}
+        current=vm.heap[i].prototype.clone()
+    }
+    .Hole
+}
+
+fn Vm.edit_write(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,v:Value) needs {Runtime} fails {Fault} {
+    let ok=if !(v is .Hole) {vm.set_property(tree,obj,key,v,obj)?}
+        else if obj is .Ref(p) && vm.heap[p].kind=="proxy" {truth(vm.proxy_access(tree,p,"deleteProperty",key,.Undefined,.Undefined)?)}
+        else {vm.delete_key(obj,key)}
+    if !ok {fail Fault {kind:"TypeError",message:"Cannot modify property $key"}}
+}
+
+fn Vm.array_edit(mut vm:Vm,tree:Vec<Node>,obj:Value,method:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let size=vm.read_property(tree,obj,"length")?
+    let n=vm.numeric_arg(tree,size)?.trunc()
+    let len=if !(n>0.0) {0u64} else if n>=9007199254740991.0 {9007199254740991u64} else {n.to_u64()}
+    let first=arg_at(args,0)
+    if method=="with" || method=="toReversed" {
+        let at=len
+        if method=="with" {
+            let k=vm.numeric_arg(tree,first)?.trunc()
+            if k.is_nan() {k=0.0}
+            if k<0.0 {k+=len.to_f64()}
+            if k<0.0 || k>=len.to_f64() {fail Fault {kind:"RangeError",message:"Invalid array index"}}
+            at=k.to_u64()
+        }
+        if len>1000000 {fail Fault {kind:"RangeError",message:"Array too large"}}
+        let items:Vec<Value>=[]
+        for j in 0..len {
+            let index=if method=="with" {j} else {len-1-j}
+            if j==at {items.push(arg_at(args,1))}
+            else {items.push(vm.read_property(tree,obj,"$index")?)}
+        }
+        return vm.alloc(Object {kind:"array",items:move items})
+    }
+    if method=="fill" || method=="copyWithin" {
+        let target=if method=="fill" {0u64} else {vm.edit_index(tree,first,len,0)?}
+        let start=vm.edit_index(tree,arg_at(args,1),len,0)?
+        let end=vm.edit_index(tree,arg_at(args,2),len,len)?
+        let count=std.num.min(std.num.max(start,end)-start,len-target)
+        for i in 0..count {
+            if method=="fill" {vm.edit_write(tree,obj,"${start+i}",first)?;continue}
+            // Copy from the right when the destination overlaps later entries.
+            let offset=if start<target && target<start+count {count-1-i} else {i}
+            let v=vm.edit_read(tree,obj,start+offset)?
+            vm.edit_write(tree,obj,"${target+offset}",v)?
+        }
+        return obj.clone()
+    }
+    let start=vm.edit_index(tree,first,len,0)?
+    let remove=if args.is_empty() {0u64} else {len-start}
+    if args.len()>=2 {
+        let count=vm.numeric_arg(tree,args[1])?.trunc()
+        if !(count>0.0) {remove=0}
+        else if count<remove.to_f64() {remove=count.to_u64()}
+    }
+    let add=std.num.max(args.len(),2u64)-2
+    let length=len-remove+add
+    if length>9007199254740991 {fail Fault {kind:"TypeError",message:"Invalid length"}}
+    if method=="toSpliced" && length>1000000 {fail Fault {kind:"RangeError",message:"Array too large"}}
+    let items:Vec<Value>=[]
+    if method=="toSpliced" {
+        for j in 0..start {items.push(vm.read_property(tree,obj,"$j")?)}
+        for j in 0..add {items.push(args[j+2].clone())}
+        for j in (start+remove)..len {items.push(vm.read_property(tree,obj,"$j")?)}
+    } else {
+        let result=vm.splice_result(tree,obj,start,remove)?
+        if add!=remove {
+            let tail=len-start-remove
+            if tail>1000000 || remove>add+1000000 {fail Fault {kind:"RangeError",message:"Too many array edits"}}
+            for i in 0..tail {
+                let j=if add>remove {tail-1-i} else {i}
+                let v=vm.edit_read(tree,obj,start+remove+j)?
+                vm.edit_write(tree,obj,"${start+add+j}",v)?
+            }
+            if add<remove {
+                for j in 0..(remove-add) {vm.edit_write(tree,obj,"${len-1-j}",.Hole)?}
+            }
+        }
+        for j in 0..add {vm.edit_write(tree,obj,"${start+j}",args[j+2])?}
+        vm.edit_write(tree,obj,"length",.Num(length.to_f64()))?
+        return result
+    }
+    vm.alloc(Object {kind:"array",items:move items})
+}
+
+fn Vm.array_species(mut vm:Vm,tree:Vec<Node>,obj:Value) -> Value needs {Runtime} fails {Fault} {
+    let species=Value.Undefined
+    let target=obj.clone()
+    while target is .Ref(p) && vm.heap[p].kind=="proxy" {target=vm.proxy_target(p)?}
+    if target is .Ref(i) && vm.heap[i].kind=="array" && vm.heap[i].code==0 {
+        let ctor=vm.read_property(tree,obj,"constructor")?
+        if ctor is .Ref(c) && vm.heap[c].kind=="realmNative" && vm.heap[c].realm!=vm.realm && vm.heap[c].typed=="Array" {return .Native("Array")}
+        if vm.is_object(ctor) {
+            species=vm.read_property(tree,ctor,"\0Symbol.species")?
+        } else if !(ctor is .Undefined) {fail Fault {kind:"TypeError",message:"Invalid array constructor"}}
+    }
+    if species is .Null | .Undefined {return .Native("Array")}
+    species
+}
+
+fn Vm.splice_result(mut vm:Vm,tree:Vec<Node>,obj:Value,start:u64,count:u64) -> Value needs {Runtime} fails {Fault} {
+    let species=vm.array_species(tree,obj)?
+    if species==Value.Native("Array") {
+        if count>1000000 {fail Fault {kind:"RangeError",message:"Invalid array length"}}
+        let items:Vec<Value>=[]
+        for j in 0..count {items.push(vm.edit_read(tree,obj,start+j)?)}
+        return vm.alloc(Object {kind:"array",items:move items})
+    }
+    let args=vm.alloc(Object {kind:"array",items:[.Num(count.to_f64())]})
+    let result=vm.reflect_call(tree,"Reflect.construct",[species.clone(),move args])?
+    for j in 0..count {
+        if j>=1000000 {fail Fault {kind:"RangeError",message:"Too many array edits"}}
+        let value=vm.edit_read(tree,obj,start+j)?
+        if value is .Hole {continue}
+        vm.create_element(tree,result,j,value,true)?
+    }
+    vm.edit_write(tree,result,"length",.Num(count.to_f64()))?
+    result
+}
+
+fn Vm.sort_before(mut vm:Vm,tree:Vec<Node>,cmp:Value,a:Value,b:Value,numeric:bool) -> bool needs {Runtime} fails {Fault} {
+    if a is .Undefined {return false}
+    if b is .Undefined {return true}
+    if !(cmp is .Undefined) {
+        let result=vm.invoke(tree,cmp,[a.clone(),b.clone()])?
+        return vm.numeric_arg(tree,result)?<0.0
+    }
+    if numeric {
+        if a is .Big(x) && b is .Big(y) {return x.sub(y).is_neg()}
+        let first=number(a)
+        let second=number(b)
+        if first.is_nan() {return false}
+        if second.is_nan() {return true}
+        if first==0.0 && second==0.0 {return first.to_bits()>second.to_bits()}
+        return first<second
+    }
+    let left=vm.primitive(tree,a,"string")?
+    if left is .Ref(_) {fail Fault {kind:"TypeError",message:"Cannot convert symbol"}}
+    let x=vm.units_of(left)?
+    let right=vm.primitive(tree,b,"string")?
+    if right is .Ref(_) {fail Fault {kind:"TypeError",message:"Cannot convert symbol"}}
+    let y=vm.units_of(right)?
+    for j in 0..std.num.min(x.len(),y.len()) {
+        if x[j]!=y[j] {return x[j]<y[j]}
+    }
+    x.len()<y.len()
+}
+
+fn Vm.sort_array(mut vm:Vm,tree:Vec<Node>,obj:Value,cmp:Value,method:str,numeric:bool) -> Value needs {Runtime} fails {Fault} {
+    let copy=method=="toSorted"
+    if !(cmp is .Undefined) && !vm.callable(cmp) {fail Fault {kind:"TypeError",message:"Invalid comparator"}}
+    let target=vm.boxed(obj)?
+    let size=if numeric && target is .Ref(i) {Value.Num(vm.heap[i].items.len().to_f64())} else {vm.read_property(tree,target,"length")?}
+    let n=vm.numeric_arg(tree,size)?.trunc()
+    if n>1000000.0 {fail Fault {kind:"RangeError",message:"Array too large"}}
+    let len=if n>0.0 {n.to_u64()} else {0u64}
+    if !copy && len<2 {return target}
+    let items:Vec<Value>=[]
+    for i in 0..len {
+        let item=if copy {vm.read_property(tree,target,"$i")?} else {vm.edit_read(tree,target,i)?}
+        if !(item is .Hole) {items.push(move item)}
+    }
+    // Stable bottom-up merge. Snapshot before invoking user comparators.
+    let width=1u64
+    while width<items.len() {
+        let merged:Vec<Value>=[]
+        let start=0u64
+        while start<items.len() {
+            let mid=std.num.min(start+width,items.len())
+            let end=std.num.min(mid+width,items.len())
+            let a=start
+            let b=mid
+            while a<mid || b<end {
+                if a==mid || b<end && vm.sort_before(tree,cmp,items[b],items[a],numeric)? {
+                    merged.push(items[b].clone())
+                    b+=1
+                } else {
+                    merged.push(items[a].clone())
+                    a+=1
+                }
+            }
+            start=end
+        }
+        items=move merged
+        width*=2
+    }
+    if copy {return vm.alloc(Object {kind:"array",items:move items})}
+    for j in 0..items.len() {vm.edit_write(tree,target,"$j",items[j])?}
+    for j in items.len()..len {vm.edit_write(tree,target,"$j",.Hole)?}
+    target
+}
+
+// Each level snapshots its length, while index reads remain observable.
+struct FlattenFrame {
+    source:Value
+    length:u64
+    index:u64=0
+    depth:f64
+}
+
+fn Vm.array_visit(mut vm:Vm,tree:Vec<Node>,receiver:Value,method:str,args:Vec<Value>,typed:bool) -> Value needs {Runtime} fails {Fault} {
+    let obj=vm.boxed(receiver)?
+    let size=if typed && obj is .Ref(i) {vm.heap[i].items.len().to_f64()} else {vm.numeric_arg(tree,vm.read_property(tree,obj,"length")?)?.trunc()}
+    let len=if !(size>0.0) {0u64} else if size>=9007199254740991.0 {9007199254740991u64} else {size.to_u64()}
+    let first=arg_at(args,0)
+    let this_arg=arg_at(args,1)
+    if method!="flat" && !vm.callable(first) {fail Fault {kind:"TypeError",message:"Expected callback"}}
+    if method=="findLast" || method=="findLastIndex" {
+        let i=len
+        while i>0 {
+            i-=1
+            let item=vm.read_property(tree,obj,"$i")?
+            let matched=vm.invoke_with(tree,first,[item.clone(),.Num(i.to_f64()),obj.clone()],this_arg)?
+            if truth(matched) {return if method=="findLast" {item.clone()} else {Value.Num(i.to_f64())}}
+        }
+        return if method=="findLast" {Value.Undefined} else {Value.Num(-1.0)}
+    }
+    let depth=if method=="flatMap" || first is .Undefined {1.0} else {vm.numeric_arg(tree,first)?.trunc()}
+    let species=vm.array_species(tree,obj)?
+    let custom=species!=Value.Native("Array")
+    let result=if custom {
+        let params=vm.alloc(Object {kind:"array",items:[.Num(0.0)]})
+        vm.reflect_call(tree,"Reflect.construct",[species.clone(),move params])?
+    } else {vm.alloc(Object {kind:"array"})}
+    let frames:Vec<FlattenFrame>=[FlattenFrame {source:obj.clone(),length:len,depth:depth}]
+    let dest=0u64
+    while !frames.is_empty() {
+        let top=frames.len()-1
+        let index=frames[top].index
+        if index>=frames[top].length {
+            let _=frames.pop() ?? {break}
+            continue
+        }
+        frames[top].index+=1
+        let item=vm.edit_read(tree,frames[top].source,index)?
+        if item is .Hole {continue}
+        if top==0 && method=="flatMap" {
+            item=vm.invoke_with(tree,first,[item.clone(),.Num(index.to_f64()),obj.clone()],this_arg)?
+        }
+        let remaining=frames[top].depth
+        if remaining>0.0 && item is .Ref(_) && truth(vm.invoke(tree,.Native("Array.isArray"),[item.clone()])?) {
+            if frames.len()>=10000 {fail Fault {kind:"RangeError",message:"Excessive array nesting"}}
+            let length=vm.array_length(tree,item)?
+            frames.push(FlattenFrame {source:move item,length:length,depth:remaining-1.0})
+            continue
+        }
+        vm.create_element(tree,result,dest,item,custom)?
+        dest+=1
+    }
+    result
+}

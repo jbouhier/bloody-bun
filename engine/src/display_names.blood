@@ -1,0 +1,70 @@
+namespace engine
+
+fn Vm.new_display_names(mut vm:Vm,tree:Vec<Node>,options:Value,tag:str) -> Value needs {Runtime} fails {Fault} {
+    let style=vm.format_option(tree,options,"style","long|short|narrow")?
+    let raw=vm.read_property(tree,options,"type")?
+    if raw is .Undefined {fail Fault {kind:"TypeError",message:"Missing display name type"}}
+    let kind=vm.text(vm.string_arg(tree,raw,false)?)?
+    let allowed:Vec<str>=["language","region","script","currency","calendar","dateTimeField"]
+    if !allowed.contains(kind) {fail Fault {kind:"RangeError",message:"Invalid display name type"}}
+    let fallback=vm.format_option(tree,options,"fallback","code|none")?
+    let mode=vm.format_option(tree,options,"languageDisplay","dialect|standard")?
+    let proto=vm.core.get_cloned("DisplayNames.prototype") ?? Value.Null
+    vm.alloc(Object {kind:"DisplayNames",prototype:move proto,items:[.Text(tag.clone()),.Text(move style),.Text(move kind),.Text(move fallback),.Text(move mode)]})
+}
+
+fn display_code(kind:str,input:str) -> str fails {Fault} {
+    if kind=="language" {
+        for part in input.split("-") {if part.len()==1 {fail invalid_tag()}}
+        return canonical_tag(input)?
+    }
+    if kind=="region" && locale_region(input) || kind=="currency" && input.len()==3 && locale_letters(input) {return std.text.upper(input)}
+    if kind=="script" && input.len()==4 && locale_letters(input) {
+        return "${std.text.upper(input[0..1])}${std.text.lower(input[1..4])}"
+    }
+    if kind=="calendar" {
+        for part in input.split("-") {
+            if part.len()<3 || part.len()>8 {fail invalid_tag()}
+            for b in std.bytes.of_str(part) {if !digit(b) && !(b>=65 && b<=90 || b>=97 && b<=122) {fail invalid_tag()}}
+        }
+        return std.text.lower(input)
+    }
+    if kind=="dateTimeField" && "era year quarter month weekOfYear weekday day dayPeriod hour minute second timeZoneName".split(" ").contains(input) {return input.clone()}
+    fail invalid_tag()
+}
+
+priv fn display_lookup(key_name:str,code:str) -> str {
+    let key="|$code="
+    let data=display_labels(key_name)
+    let pos=data.find(key) ?? {return ""}
+    let at=pos+key.len()
+    let end=at
+    while end<data.len() && data.byte(end)!=124 {end+=1}
+    data[at..end].clone()
+}
+
+fn Vm.display_name(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,input:Value) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=receiver else {fail Fault {kind:"TypeError",message:"Expected DisplayNames"}}
+    if vm.heap[i].kind!="DisplayNames" {fail Fault {kind:"TypeError",message:"Expected DisplayNames"}}
+    let fields=vm.heap[i].items.clone()
+    let kind=vm.text(fields[2])?
+    if name.ends_with(".resolvedOptions") {
+        let out=vm.alloc(Object {kind:"object"})
+        vm.put(out,"locale",fields[0])?
+        vm.put(out,"style",fields[1])?
+        vm.put(out,"type",fields[2])?
+        vm.put(out,"fallback",fields[3])?
+        if kind=="language" {vm.put(out,"languageDisplay",fields[4])?}
+        return out
+    }
+    let code=display_code(kind,vm.text(vm.string_arg(tree,input,false)?)?)?
+    let lang=vm.text(fields[0])?.split("-")[0].clone()
+    let style=vm.text(fields[1])?
+    let mode=if kind=="language" {vm.text(fields[4])?} else {"dialect"}
+    let label=display_lookup("$lang/$kind/$style/$mode",code)
+    if label.is_empty() && mode=="standard" {label=display_lookup("$lang/$kind/long/$mode",code)}
+    if label.is_empty() {label=display_lookup("$lang/$kind/long/dialect",code)}
+    if !label.is_empty() {return .Text(move label)}
+    if fields[3]==Value.Text("none") {return .Undefined}
+    .Text(move code)
+}

@@ -1,0 +1,109 @@
+namespace engine
+
+fn Vm.new_collator(mut vm:Vm,tree:Vec<Node>,opts:Value,tag:str) -> Value needs {Runtime} fails {Fault} {
+    let out=vm.alloc(Object {kind:"bare"})
+    let extensions=split_locale(tag)
+    let usage=vm.format_option(tree,opts,"usage","sort|search")?
+    let collation=vm.time_option(tree,opts,"collation",extensions.keywords.get_cloned("co") ?? "default")?
+    for part in collation.split("-") {
+        if part.len()<3 || part.len()>8 {fail Fault {kind:"RangeError",message:"Invalid collation"}}
+        for c in std.bytes.of_str(part) {if !digit(c) && !(c>=65 && c<=90 || c>=97 && c<=122) {fail Fault {kind:"RangeError",message:"Invalid collation"}}}
+    }
+    let requested=extensions.keywords.get_cloned("co") ?? ""
+    let data=locale_record(locale_info(),extensions.language)
+    let supported=if data.is_empty() {"emoji,eor"} else {data.split("/")[1].clone()}
+    let values=supported.split(",")
+    if !values.contains(collation) {collation=requested.clone()}
+    if usage=="search" || !values.contains(collation) {collation="default"}
+    let numeric=vm.read_property(tree,opts,"numeric")?
+    let kn=extensions.keywords.get_cloned("kn") ?? "false"
+    let sort_numbers=if numeric is .Undefined {kn=="" || kn=="true"} else {truth(numeric)}
+    let order=vm.date_choice(tree,opts,"caseFirst","upper|lower|false")?
+    if order.is_empty() {order=extensions.keywords.get_cloned("kf") ?? "false"}
+    if order!="lower" && order!="upper" {order="false"}
+    let sensitivity=vm.format_option(tree,opts,"sensitivity","variant|base|accent|case")?
+    let ignore=vm.read_property(tree,opts,"ignorePunctuation")?
+    let locale=format_locale(tag)
+    if locale.is_empty() {locale=extensions.language.clone()}
+    let suffix=""
+    if collation!="default" && requested==collation {suffix.push("-co-$collation")}
+    if extensions.keywords.get_view("kf") is .Some(raw) && raw==order {suffix.push("-kf-$order")}
+    if extensions.keywords.contains("kn") {
+        if sort_numbers && (kn=="" || kn=="true") {suffix.push("-kn")}
+        if !sort_numbers && kn=="false" {suffix.push("-kn-false")}
+    }
+    if !suffix.is_empty() {locale.push("-u$suffix")}
+    vm.put(out,"locale",.Text(move locale))?
+    vm.put(out,"usage",.Text(move usage))?
+    vm.put(out,"sensitivity",.Text(move sensitivity))?
+    vm.put(out,"ignorePunctuation",.Bool(if ignore is .Undefined {extensions.language=="th"} else {truth(ignore)}))?
+    vm.put(out,"collation",.Text(move collation))?
+    vm.put(out,"numeric",.Bool(sort_numbers))?
+    vm.put(out,"caseFirst",.Text(move order))?
+    let proto=vm.core.get_cloned("Collator.prototype") ?? Value.Null
+    vm.alloc(Object {kind:"Collator",prototype:move proto,items:[move out]})
+}
+
+struct SortLevels {primary:Vec<u64>=[], accents:Vec<u64>=[], casing:Vec<u64>=[]}
+
+fn Vm.sort_levels(vm:Vm,opts:Value,input:Value) -> SortLevels fails {Fault} {
+    let levels=SortLevels {}
+    let lang=vm.text(vm.get(opts,"locale")?)?.split("-")[0].clone()
+    let ignore=truth(vm.get(opts,"ignorePunctuation")?)
+    let phone=vm.get(opts,"collation")?==Value.Text("phonebk") || lang=="de" && vm.get(opts,"usage")?==Value.Text("search")
+    let upper_first=vm.get(opts,"caseFirst")?==Value.Text("upper")
+    let points=normalize_points(code_points(vm.units_of(input)?),"NFD")
+    let lower=map_case(points,false,lang)
+    for j in 0..lower.len() {
+        let cp=lower[j]
+        if ignore && !unicode_mapping(punct_index(),punct_values(),cp).is_empty() {continue}
+        if combining_class(cp)!=0 {
+            if phone && cp==776 && !levels.primary.is_empty() {levels.primary.push(101)}
+            levels.accents.push(levels.primary.len())
+            levels.accents.push(cp)
+            continue
+        }
+        let upper=j<points.len() && cp!=points[j]
+        levels.casing.push(if upper==upper_first {0u64} else {1u64})
+        if cp==223 {levels.primary.push(115);levels.primary.push(115);levels.accents.push(levels.primary.len());levels.accents.push(cp)}
+        else {levels.primary.push(cp)}
+    }
+    move levels
+}
+
+fn compare_level(a:Vec<u64>,b:Vec<u64>,numeric:bool) -> f64 {
+    let i=0u64
+    let j=0u64
+    while i<a.len() && j<b.len() {
+        if numeric && a[i]>=48 && a[i]<=57 && b[j]>=48 && b[j]<=57 {
+            while i<a.len() && a[i]==48 {i+=1}
+            while j<b.len() && b[j]==48 {j+=1}
+            let x=i
+            let y=j
+            while i<a.len() && a[i]>=48 && a[i]<=57 {i+=1}
+            while j<b.len() && b[j]>=48 && b[j]<=57 {j+=1}
+            if i-x!=j-y {return if i-x<j-y {-1.0} else {1.0}}
+            for k in 0..i-x {if a[x+k]!=b[y+k] {return if a[x+k]<b[y+k] {-1.0} else {1.0}}}
+            continue
+        }
+        if a[i]!=b[j] {return if a[i]<b[j] {-1.0} else {1.0}}
+        i+=1
+        j+=1
+    }
+    if i<a.len() {1.0} else if j<b.len() {-1.0} else {0.0}
+}
+
+fn Vm.collate(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=receiver else {fail Fault {kind:"TypeError",message:"Expected Collator"}}
+    if vm.heap[i].kind!="Collator" {fail Fault {kind:"TypeError",message:"Expected Collator"}}
+    let opts=vm.heap[i].items[0].clone()
+    if name.ends_with(".get compare") {return vm.bound_format(i,"Collator.prototype.compare",2.0)?}
+    if name.ends_with(".resolvedOptions") {return vm.resolved_options(tree,opts)?}
+    let a=vm.sort_levels(opts,vm.string_arg(tree,arg_at(args,0),false)?)?
+    let b=vm.sort_levels(opts,vm.string_arg(tree,arg_at(args,1),false)?)?
+    let value=compare_level(a.primary,b.primary,truth(vm.get(opts,"numeric")?))
+    let sensitivity=vm.text(vm.get(opts,"sensitivity")?)?
+    if value==0.0 && (sensitivity=="variant" || sensitivity=="accent") {value=compare_level(a.accents,b.accents,false)}
+    if value==0.0 && (sensitivity=="variant" || sensitivity=="case") {value=compare_level(a.casing,b.casing,false)}
+    .Num(value)
+}

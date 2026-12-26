@@ -1,0 +1,41 @@
+namespace engine
+
+struct TailCall {callee:Value,receiver:Value,args:Vec<Value>}
+
+// Only operands whose result is returned unchanged can transfer control.
+fn Parser.tail_expression(mut p:Parser,id:u64) {
+    let node=p.nodes[id].clone()
+    match node.op {
+        "call" | "optionalCall"=>p.nodes[id].tail=true
+        "chain" | "comma"=>p.tail_expression(node.kids[node.kids.len()-1])
+        "conditional"=>{p.tail_expression(node.kids[1]);p.tail_expression(node.kids[2])}
+        "binary"=>{if node.text=="&&" || node.text=="||" || node.text=="??" {p.tail_expression(node.kids[1])}}
+        _=>{}
+    }
+}
+
+priv fn Parser.requires_cleanup(p:Parser,id:u64) -> bool {
+    let op=p.nodes[id].op.clone()
+    if op=="using" || op=="await using" {return true}
+    if op=="seq" {
+        for child in p.nodes[id].kids {if p.requires_cleanup(child) {return true}}
+    }
+    false
+}
+
+fn Parser.tail_statements(mut p:Parser,id:u64) {
+    let op=p.nodes[id].op.clone()
+    if op=="fn" || op=="declaration" || op=="class" || op=="of" {return}
+    let kids=p.nodes[id].kids.clone()
+    if op=="return" {p.tail_expression(kids[0]);return}
+    if op=="try" {
+        // A protected call must finish before catch or finally can run.
+        if p.nodes[kids[2]].op=="empty" {p.tail_statements(kids[1])}
+        else {p.tail_statements(kids[2])}
+        return
+    }
+    if op=="block" || op=="for" {
+        for kid in kids {if p.requires_cleanup(kid) {return}}
+    }
+    for kid in kids {p.tail_statements(kid)}
+}

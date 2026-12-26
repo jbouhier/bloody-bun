@@ -1,0 +1,344 @@
+namespace engine
+
+struct IteratorRecord {
+    enumerating:bool=false
+    listed:bool=false
+    levels:u64=0
+    names:Vec<str>=[]
+    visited:Map<str,bool>=Map.new()
+    direct:bool = false
+    source:Value
+    next:Value = .Undefined
+    index:u64 = 0
+    asynchronous:bool = false
+    await_items:bool = false
+}
+
+fn Vm.iterator(mut vm:Vm,tree:Vec<Node>,source:Value,asynchronous:bool) -> IteratorRecord needs {Runtime} fails {Fault} {
+    if source is .Null | .Undefined {fail Fault {kind:"TypeError",message:"Expected iterable"}}
+    let method=if asynchronous {vm.read_property(tree,source,"\0Symbol.asyncIterator")?} else {Value.Undefined}
+    let sync=method is .Undefined | .Null
+    if sync {method=vm.read_property(tree,source,"\0Symbol.iterator")?}
+    vm.iterator_method(tree,source,method,asynchronous,sync)?
+}
+
+priv fn Vm.iterator_method(mut vm:Vm,tree:Vec<Node>,source:Value,method:Value,asynchronous:bool,sync:bool) -> IteratorRecord needs {Runtime} fails {Fault} {
+    if method==Value.Native("Iterator.values") && source is .Ref(i) && vm.heap[i].kind=="array" {
+        if vm.core.get_cloned("ArrayIterator.prototype") is .Some(.Ref(proto)) &&
+            vm.heap[proto].fields.get_cloned("next") is .Some(.Native(next)) && next=="Iterator.Array.next" &&
+            !vm.heap[proto].getters.contains("next") {
+            return IteratorRecord {source:source.clone(),await_items:asynchronous}
+        }
+    }
+    if !(method is .Undefined | .Null) {
+        let iterator=vm.invoke_with(tree,method,[],source)?
+        if !vm.is_object(iterator) {fail Fault {kind:"TypeError",message:"Iterator must be an object"}}
+        let next=vm.read_property(tree,iterator,"next")?
+        return IteratorRecord {source:move iterator,direct:true,next:move next,asynchronous,await_items:asynchronous && sync}
+    }
+    if source is .Ref(i) {
+        if vm.heap[i].kind=="generator" {
+            let idx=vm.heap[i].code
+            if vm.generators[idx].asynchronous && !asynchronous {fail Fault {kind:"TypeError",message:"Expected synchronous iterator"}}
+            return IteratorRecord {source:source.clone(),asynchronous,await_items:asynchronous}
+        }
+        if vm.heap[i].kind=="array" {fail Fault {kind:"TypeError",message:"Array has no iterator"}}
+    }
+    let items=vm.iterable(source)?
+    let array=vm.alloc(Object {kind:"array",items:move items})
+    IteratorRecord {source:move array,await_items:asynchronous}
+}
+
+fn Vm.next_item(mut vm:Vm,tree:Vec<Node>,mut iter:IteratorRecord) -> Option<Value> needs {Runtime} fails {Fault} {
+    if iter.enumerating {return vm.enumerate_next(tree,mut iter)?}
+    let i=if iter.source is .Ref(index) {index} else if iter.source is .Native(_) && (iter.direct || !(iter.next is .Undefined)) {0u64} else {fail Fault {kind:"TypeError",message:"Invalid iterator"}}
+    let value=if iter.direct || !(iter.next is .Undefined) {
+        let step=vm.invoke_with(tree,iter.next,[],iter.source)?
+        if iter.asynchronous && !iter.await_items {step=vm.await_value(tree,step)?}
+        if !vm.is_object(step) {fail Fault {kind:"TypeError",message:"Invalid iterator result"}}
+        if truth(vm.read_property(tree,step,"done")?) {return .None}
+        vm.read_property(tree,step,"value")?
+    } else if vm.heap[i].kind=="generator" {
+        let index=vm.heap[i].code
+        let result=vm.resume_generator(tree,index,"next",.Undefined)?
+        if truth(vm.get(result,"done")?) {return .None}
+        vm.get(result,"value")?
+    } else {
+        if iter.index>=vm.indexed_length(i) {return .None}
+        let j=iter.index
+        iter.index+=1
+        vm.read_property(tree,iter.source,"$j")?
+    }
+    if iter.await_items {
+        value=vm.await_value(tree,value) catch {e=>{vm.close_iterator(tree,iter) ?? ();fail e}}
+    }
+    .Some(move value)
+}
+
+fn Vm.close_iterator(mut vm:Vm,tree:Vec<Node>,iter:IteratorRecord) needs {Runtime} fails {Fault} {
+    if iter.enumerating {return}
+    if iter.source is .Ref(i) && vm.heap[i].kind=="generator" {
+        let index=vm.heap[i].code
+        let _=vm.resume_generator(tree,index,"return",.Undefined)?
+        return
+    }
+    if !iter.direct && iter.next is .Undefined {return}
+    let method=vm.read_property(tree,iter.source,"return")?
+    if method is .Null | .Undefined {return}
+    let result=vm.invoke_with(tree,method,[],iter.source)?
+    if iter.asynchronous {result=vm.await_value(tree,result)?}
+    if !vm.is_object(result) {fail Fault {kind:"TypeError",message:"Iterator return must be an object"}}
+}
+
+fn Vm.collect_values(mut vm:Vm,tree:Vec<Node>,source:Value) -> Vec<Value> needs {Runtime} fails {Fault} {
+    let iter=vm.iterator(tree,source,false)?
+    vm.drain_iterator(tree,mut iter)?
+}
+
+fn Vm.drain_iterator(mut vm:Vm,tree:Vec<Node>,mut iter:IteratorRecord) -> Vec<Value> needs {Runtime} fails {Fault} {
+    let items:Vec<Value>=[]
+    loop {
+        let item=vm.next_item(tree,mut iter)? ?? {break}
+        if items.len()>=1000000 {fail Fault {kind:"RangeError",message:"Iterable too large"}}
+        items.push(move item)
+    }
+    move items
+}
+
+fn Vm.iterator_builtin(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    if name=="Iterator.self" || name=="Iterator.asyncSelf" {return receiver.clone()}
+    if name=="Iterator.discard" {return .Undefined}
+    if name=="Iterator.asyncDispose" {
+        return vm.dispose_async_iterator(tree,receiver) catch {e=>{
+            let reason=vm.exception_value(e)
+            vm.promise_static(tree,"Promise.reject",.Native("Promise"),[move reason])?
+        }}
+    }
+    if name.starts_with("Iterator.get ") || name.starts_with("Iterator.set ") {return vm.iterator_accessor(tree,name,receiver,arg_at(args,0))?}
+    if name=="Iterator.dispose" {
+        let method=vm.read_property(tree,receiver,"return")?
+        if !(method is .Null | .Undefined) {let _=vm.invoke_with(tree,method,[],receiver)?}
+        return .Undefined
+    }
+    if name.starts_with("Iterator.Typed.") {
+        if !(receiver is .Ref(v) && element_size(vm.heap[v].typed)>0 && vm.view_valid(v)) {fail Fault {kind:"TypeError",message:"Invalid typed array"}}
+        return vm.alloc(Object {kind:"iterator",items:[receiver.clone()],typed:"Iterator.${name[15..name.len()]}"})
+    }
+    if name=="Iterator.values" || name=="Iterator.keys" || name=="Iterator.entries" || name=="Iterator.string" {
+        let source=if name=="Iterator.string" {
+            if receiver is .Null | .Undefined {fail Fault {kind:"TypeError",message:"Missing string receiver"}}
+            let items=vm.iterable(vm.string_arg(tree,receiver,false)?)?
+            vm.alloc(Object {kind:"array",items:move items})
+        } else {vm.boxed(receiver)?}
+        return vm.alloc(Object {kind:"iterator",items:[source.clone()],typed:name.clone()})
+    }
+    let .Ref(i)=receiver else {fail Fault {kind:"TypeError",message:"Invalid iterator receiver"}}
+    if name=="Iterator.Array.next" || name=="Iterator.String.next" {
+        if vm.heap[i].kind!="iterator" || (name=="Iterator.String.next")!=(vm.heap[i].typed=="Iterator.string") {
+            fail Fault {kind:"TypeError",message:"Incompatible iterator"}
+        }
+    }
+    if name.starts_with("Iterator.IteratorHelper.") || name.starts_with("Iterator.WrapForValidIterator.") {
+        if vm.heap[i].kind!="helper" {fail Fault {kind:"TypeError",message:"Invalid helper receiver"}}
+        let idx=vm.heap[i].code
+        if (vm.helpers[idx].kind=="from")!=name.starts_with("Iterator.WrapForValidIterator.") {fail Fault {kind:"TypeError",message:"Incompatible helper receiver"}}
+        return vm.helper_step(tree,idx,name.ends_with(".return"))?
+    }
+    if vm.heap[i].kind!="iterator" {fail Fault {kind:"TypeError",message:"Invalid iterator receiver"}}
+    let pos=vm.heap[i].code
+    let source=vm.heap[i].items[0].clone()
+    let len=if source is .Undefined {0u64} else if source is .Ref(j) && element_size(vm.heap[j].typed)>0 {
+        if !vm.view_valid(j) {fail Fault {kind:"TypeError",message:"Invalid typed array"}}
+        vm.heap[j].items.len()
+    } else {vm.array_length(tree,source)?}
+    if pos<len {
+        vm.heap[i].code=pos+1
+        let mode=vm.heap[i].typed.clone()
+        if mode=="Iterator.keys" {return vm.iteration(.Num(pos.to_f64()),false)?}
+        let item=vm.read_property(tree,source,"$pos")?
+        if mode=="Iterator.entries" {
+            let pair=vm.alloc(Object {kind:"array",items:[.Num(pos.to_f64()),move item]})
+            return vm.iteration(move pair,false)?
+        }
+        return vm.iteration(move item,false)?
+    }
+    vm.heap[i].items[0]=.Undefined
+    vm.iteration(.Undefined,true)?
+}
+
+fn Vm.sync_iterator(mut vm:Vm,tree:Vec<Node>,source:Value,method:Value) -> IteratorRecord needs {Runtime} fails {Fault} {
+    vm.iterator_method(tree,source,method,false,true)?
+}
+
+// Array.from maps each element before advancing the source. This also lets
+// a mapper terminate an unbounded iterator by throwing.
+fn Vm.array_from(mut vm:Vm,tree:Vec<Node>,ctor:Value,args:Vec<Value>,asynchronous:bool) -> Value needs {Runtime} fails {Fault} {
+    let source=arg_at(args,0)
+    let mapper=arg_at(args,1)
+    let this_arg=arg_at(args,2)
+    if !(mapper is .Undefined) && !vm.callable(mapper) {fail Fault {kind:"TypeError",message:"Expected mapper"}}
+    let method=if asynchronous {vm.read_property(tree,source,"\0Symbol.asyncIterator")?} else {Value.Undefined}
+    let sync=method is .Undefined | .Null
+    if sync {method=vm.read_property(tree,source,"\0Symbol.iterator")?}
+    let iterable=!(method is .Undefined | .Null) || source is .Ref(i) && (vm.heap[i].kind=="set" || vm.heap[i].kind=="map")
+    if iterable && !(method is .Undefined | .Null) && !vm.callable(method) {fail Fault {kind:"TypeError",message:"Invalid iterator method"}}
+    let length=0u64
+    if !iterable {
+        let n=vm.numeric_arg(tree,vm.read_property(tree,source,"length")?)?
+        if n>1000000.0 {fail Fault {kind:"RangeError",message:"Array too large"}}
+        if n>0.0 {length=n.to_u64()}
+    }
+    let custom=ctor!=Value.Native("Array") && vm.constructible(ctor)
+    let result=if custom {
+        let values:Vec<Value>=if iterable {[]} else {[.Num(length.to_f64())]}
+        let params=vm.alloc(Object {kind:"array",items:move values})
+        vm.reflect_call(tree,"Reflect.construct",[ctor.clone(),move params])?
+    } else {vm.alloc(Object {kind:"array"})}
+    let iter=if iterable {vm.iterator_method(tree,source,method,asynchronous,sync)?} else {IteratorRecord {source:.Undefined}}
+    if asynchronous {
+        let id=vm.heap.len()
+        let promise=vm.alloc(Object {kind:"pending"})
+        let job=vm.alloc(Object {kind:"asyncArray",code:vm.async_arrays.len()})
+        let first:Option<Value>=if iterable {vm.next_item(tree,mut iter)?}
+            else if length>0 {Option.Some(vm.read_property(tree,source,"0")?)} else {.None}
+        vm.async_arrays.push(AsyncArray {id,iter:move iter,iterable,length,source:move source,
+            result:move result,mapper:move mapper,receiver:move this_arg,custom,item:move first})
+        vm.timers.push(Timer {callback:move job,args:[],due:0})
+        return promise
+    }
+    let j=0u64
+    while iterable || j<length {
+        let item=if iterable {vm.next_item(tree,mut iter)? ?? {break}} else {vm.read_property(tree,source,"$j")?}
+        vm.from_element(tree,result,j,item,mapper,this_arg,custom,asynchronous) catch {
+            e=>{if iterable {vm.close_iterator(tree,iter) ?? ()};fail e}
+        }
+        j+=1
+    }
+    if custom && !vm.set_property(tree,result,"length",.Num(j.to_f64()),result)? {fail Fault {kind:"TypeError",message:"Cannot set length"}}
+    result
+}
+
+priv fn Vm.from_element(mut vm:Vm,tree:Vec<Node>,result:Value,index:u64,item:Value,mapper:Value,receiver:Value,custom:bool,asynchronous:bool) needs {Runtime} fails {Fault} {
+    if index>=1000000 {fail Fault {kind:"RangeError",message:"Array too large"}}
+    let value=if mapper is .Undefined {item.clone()} else {vm.invoke_with(tree,mapper,[item.clone(),.Num(index.to_f64())],receiver)?}
+    if asynchronous && !(mapper is .Undefined) {value=vm.await_value(tree,value)?}
+    vm.create_element(tree,result,index,value,custom)?
+}
+
+fn Vm.create_element(mut vm:Vm,tree:Vec<Node>,result:Value,index:u64,value:Value,custom:bool) needs {Runtime} fails {Fault} {
+    if !custom {vm.put(result,"$index",value)?;return}
+    let desc=vm.alloc(Object {kind:"bare"})
+    vm.put(desc,"value",value)?
+    for key in ["configurable","writable","enumerable"] {vm.put(desc,key,.Bool(true))?}
+    vm.define_property(tree,result,"$index",desc)?
+}
+
+// Read the first item before returning the promise. Each continuation
+// commits one element and requests the next from the live iterator.
+struct AsyncArray {
+    id:u64
+    iter:IteratorRecord
+    iterable:bool
+    length:u64
+    source:Value
+    result:Value
+    mapper:Value
+    receiver:Value
+    custom:bool
+    item:Option<Value>
+    index:u64=0
+    closing:bool=false
+}
+
+fn Vm.resume_array(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} {
+    let slot=vm.heap[job].code
+    let state=vm.async_arrays[slot].clone()
+    let id=state.id
+    let more=vm.array_step(tree,mut state) catch {
+        e=>{let reason=vm.exception_value(e);vm.settle(id,true,move reason);return}
+    }
+    if state.closing {return}
+    if more {
+        vm.async_arrays[slot]=move state
+        vm.timers.push(Timer {callback:.Ref(job),args:[],due:0})
+    } else {vm.resolve_into(tree,id,state.result.clone())}
+}
+
+priv fn Vm.array_step(mut vm:Vm,tree:Vec<Node>,mut state:AsyncArray) -> bool needs {Runtime} fails {Fault} {
+    let j=state.index
+    if state.item is .Some(current) {
+        let value=if state.iterable {current.clone()} else {vm.await_value(tree,current)?}
+        vm.from_element(tree,state.result,j,value,state.mapper,state.receiver,state.custom,true) catch {
+            e=>{
+                if state.iterable && state.iter.asynchronous && !state.iter.await_items {
+                    // An abrupt mapper completion wins over any error from return().
+                    // Keep the result pending until the asynchronous close settles.
+                    let source=state.iter.source.clone()
+                    let method=vm.read_property(tree,source,"return") ?? Value.Undefined
+                    if vm.callable(method) {
+                        let result=vm.invoke_with(tree,method,[],source) ?? Value.Undefined
+                        if result is .Ref(p) && promise_kind(vm.heap[p].kind) {
+                            let reason=vm.exception_value(e)
+                            let job=vm.alloc(Object {kind:"rejectAfterClose",code:state.id,items:[move reason]})
+                            vm.enqueue_reaction(p,move job)
+                            state.closing=true
+                            return false
+                        }
+                    }
+                } else if state.iterable {vm.close_iterator(tree,state.iter) ?? ()}
+                fail e
+            }
+        }
+        state.index+=1
+        state.item=if state.iterable {vm.next_item(tree,mut state.iter)?}
+            else if state.index<state.length {Option.Some(vm.read_property(tree,state.source,std.text.show(state.index))?)} else {.None}
+        return true
+    }
+    if state.custom && !vm.set_property(tree,state.result,"length",.Num(j.to_f64()),state.result)? {
+        fail Fault {kind:"TypeError",message:"Cannot set length"}
+    }
+    false
+}
+
+fn Vm.dispose_async_iterator(mut vm:Vm,tree:Vec<Node>,receiver:Value) -> Value needs {Runtime} fails {Fault} {
+    let method=vm.read_property(tree,receiver,"return")?
+    if method is .Undefined | .Null {return vm.promise_static(tree,"Promise.resolve",.Native("Promise"),[])?}
+    let result=vm.invoke_with(tree,method,[],receiver)?
+    let promise=vm.promise_static(tree,"Promise.resolve",.Native("Promise"),[move result])?
+    vm.promise_method(tree,promise,"then",[.Native("Iterator.discard")])?
+}
+
+// Snapshot the keys of one prototype at a time. A deletion before the next
+// step can uncover an inherited name. A non-enumerable own key masks it.
+fn Vm.enumerate_next(mut vm:Vm,tree:Vec<Node>,mut iter:IteratorRecord) -> Option<Value> needs {Runtime} fails {Fault} {
+    while !(iter.source is .Null | .Undefined) {
+        let obj=vm.storage(iter.source)?
+        if !iter.listed {
+            iter.levels+=1
+            if iter.levels>1024 {fail Fault {kind:"RangeError",message:"Prototype chain too deep"}}
+            iter.names=if obj is .Ref(p) && vm.heap[p].kind=="proxy" {vm.proxy_keys(tree,p)?} else {vm.property_keys(obj,true)?}
+            iter.listed=true
+            iter.index=0
+        }
+        while iter.index<iter.names.len() {
+            let key=iter.names[iter.index].clone()
+            iter.index+=1
+            if vm.symbol_keys.contains(key) || iter.visited.contains(key) {continue}
+            let enumerable=false
+            if obj is .Ref(p) && vm.heap[p].kind=="proxy" {
+                let desc=vm.proxy_descriptor(tree,p,key,.Undefined,false)?
+                if desc is .Undefined {continue}
+                enumerable=truth(vm.get(desc,"enumerable")?)
+            } else {
+                if !vm.own(obj,key) {continue}
+                if obj is .Ref(i) && vm.heap[i].kind=="namespace" {let _=vm.get(obj,key)?}
+                enumerable=vm.attributes(obj,key).enumerable
+            }
+            iter.visited.insert(key.clone(),true)
+            if enumerable {return .Some(public_key(key))}
+        }
+        iter.source=vm.reflect_call(tree,"Reflect.getPrototypeOf",[iter.source.clone()])?
+        iter.listed=false
+    }
+    .None
+}

@@ -1,6 +1,6 @@
 namespace engine
 
-bundle Runtime = { std.sys.Net, http.Client, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs }
+bundle Runtime = { std.sys.Random, std.sys.Net, http.Client, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs }
 
 fn Vm.builtin(mut vm: Vm, name: str, args: Vec<Value>) -> Value
     needs { Runtime } fails { Fault } {
@@ -14,26 +14,15 @@ fn Vm.builtin(mut vm: Vm, name: str, args: Vec<Value>) -> Value
             else { print_line(line) }
             .Undefined
         }
+        "BigInt" | "BigInt.asIntN" | "BigInt.asUintN" => big_builtin(name,args)?
         "String" => .Text(if args.is_empty() { "" } else { vm.text(arg)? })
         "Number" => .Num(if args.is_empty() { 0.0 } else { number(arg) })
         "Boolean" => .Bool(truth(arg))
-        "Error" | "TypeError" | "ReferenceError" | "RangeError" | "SyntaxError" | "URIError" | "EvalError" |
-        "new Error" | "new TypeError" | "new ReferenceError" | "new RangeError" | "new SyntaxError" | "new URIError" | "new EvalError" => {
-            let obj = vm.alloc(Object {kind:"error"})
-            vm.hidden(obj,"name",.Text(name.replace("new ","")))?
-            let message = if arg is .Undefined { "" } else { vm.text(arg)? }
-            vm.hidden(obj,"message",.Text(move message))?
-            obj
-        }
-        "JSON.parse" => {
-            let text = vm.text(arg)?
-            let parsed = std.json.Value.parse(text) ?? { fail Fault { kind:"SyntaxError", message:"Invalid JSON" } }
-            vm.json_value(parsed)?
-        }
         "Array.isArray" => .Bool(arg is .Ref(i) && vm.heap[i].kind == "array" && vm.heap[i].code == 0)
         "Array" | "new Array" | "Array.of" => {
             if name != "Array.of" && args.len()==1 && arg is .Num(n) {
-                if !(n>=0.0 && n<=1000000.0 && n==n.trunc()) { fail Fault {kind:"RangeError",message:"Invalid array length"} }
+                if !(n>=0.0 && n<=4294967295.0 && n==n.trunc()) { fail Fault {kind:"RangeError",message:"Invalid array length"} }
+                if n>1000000.0 {return vm.alloc(Object {kind:"array",sparse_length:n.to_u64()})}
                 let items: Vec<Value> = []
                 for _ in 0..n.to_u64() { items.push(.Hole) }
                 return vm.alloc(Object {kind:"array",items:move items})
@@ -50,11 +39,11 @@ fn Vm.builtin(mut vm: Vm, name: str, args: Vec<Value>) -> Value
             for v in args {
                 let x = number(v)
                 if x.is_nan() { return .Num(x) }
-                if max && x>best || !max && x<best { best=x }
+                if max && x>best || !max && x<best || x==0.0 && best==0.0 && (1.0/x>0.0)==max {best=x}
             }
             .Num(best)
         }
-        "Math.pow" => .Num(std.f64.pow(number(arg),number(arg_at(args,1))))
+        "Math.pow" => .Num(js_power(number(arg),number(arg_at(args,1))))
         "Math.sign" => {
             let n = number(arg)
             .Num(if n<0.0 { -1.0 } else if n>0.0 { 1.0 } else { n })
@@ -68,7 +57,6 @@ fn Vm.builtin(mut vm: Vm, name: str, args: Vec<Value>) -> Value
         "Math.ceil" => .Num(number(arg).ceil())
         "Math.abs" => .Num(number(arg).abs())
         "Math.sqrt" => .Num(number(arg).sqrt())
-        "JSON.stringify" => if vm.omitted(arg) { .Undefined } else { .Text(vm.render(arg,true,0)?) }
         "Bun.nanoseconds" => .Num((std.sys.Clock.now()-vm.started).to_f64())
         "Bun.sleepSync" => {
             let ms = number(arg)
@@ -90,7 +78,10 @@ fn Vm.global(mut vm: Vm, name: str, value: Value) {
 
 fn Vm.namespace_object(mut vm: Vm, name: str, methods: Vec<str>) -> Value fails { Fault } {
     let obj = vm.alloc(Object { kind: "object" })
-    for key in methods { vm.put(obj,key,.Native("$name.$key"))? }
+    for key in methods {
+        if name=="Math" || name=="JSON" {vm.hidden(obj,key,.Native("$name.$key"))?}
+        else {vm.put(obj,key,.Native("$name.$key"))?}
+    }
     vm.global(name,obj)
     obj
 }
@@ -98,6 +89,11 @@ fn Vm.namespace_object(mut vm: Vm, name: str, methods: Vec<str>) -> Value fails 
 fn runtime(argv: Vec<str>) -> Vm needs { Runtime } fails { Fault } {
     let vm = Vm { started: std.sys.Clock.now() }
     vm.frames.push(Frame {})
+    vm.install_global(argv)?
+    move vm
+}
+
+fn Vm.install_global(mut vm:Vm,argv:Vec<str>) needs {Runtime} fails {Fault} {
     vm.global("true",.Bool(true))
     vm.global("false",.Bool(false))
     vm.global("null",.Null)
@@ -107,20 +103,47 @@ fn runtime(argv: Vec<str>) -> Vm needs { Runtime } fails { Fault } {
     let global = vm.alloc(Object { kind: "global" })
     vm.global("globalThis",global)
     vm.global("this",global)
-    for kind in ["TypeError","ReferenceError","RangeError","SyntaxError","URIError","EvalError","Error"] {
+    for kind in ["AggregateError","TypeError","ReferenceError","RangeError","SyntaxError","URIError","EvalError","Error"] {
         vm.global(kind,.Native(kind.clone()))
         vm.global("new $kind",.Native("new $kind"))
     }
     for name in ["import","require","Array","new Array","String","Number","Boolean"] { vm.global(name,.Native(name.clone())) }
     let _ = vm.namespace_object("console",["log","error"])?
-    let _ = vm.namespace_object("JSON",["stringify","parse"])?
-    let math = vm.namespace_object("Math",["floor","ceil","abs","sqrt","min","max","trunc","pow","round","sign"])?
+    let _ = vm.namespace_object("JSON",["stringify","parse","rawJSON","isRawJSON"])?
+    let math = vm.namespace_object("Math",["floor","ceil","abs","sqrt","min","max","trunc","pow","round","sign",
+        "sin","cos","tan","asin","acos","atan","atan2","cosh","sinh","tanh","exp","expm1","cbrt","log","log10","log2","log1p","fround","imul","clz32","hypot","random","asinh","acosh","atanh","f16round","sumPrecise"])?
+    vm.hidden(math,"LN2",.Num(0.6931471805599453))?
+    vm.hidden(math,"LN10",.Num(2.302585092994046))?
+    vm.hidden(math,"LOG2E",.Num(1.4426950408889634))?
+    vm.hidden(math,"LOG10E",.Num(0.4342944819032518))?
+    vm.hidden(math,"SQRT1_2",.Num(0.7071067811865476))?
     vm.hidden(math,"PI",.Num(3.141592653589793))?
     vm.hidden(math,"E",.Num(2.718281828459045))?
     vm.hidden(math,"SQRT2",.Num(1.4142135623730951))?
+    if math is .Ref(i) {
+        for key in ["LN2","LN10","LOG2E","LOG10E","SQRT1_2","PI","E","SQRT2"] {
+            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false,writable:false,configurable:false})
+        }
+    }
     let bun = vm.namespace_object("Bun",["escapeHTML","nanoseconds","sleepSync"])?
     let proc = vm.namespace_object("process",[])?
     vm.install_host(bun,proc)?
+    if global is .Ref(i) {
+        vm.heap[i].prototype=vm.core.get_cloned("Object.prototype") ?? Value.Null
+        for key in vm.frames[0].vars.keys() {
+            if key.starts_with("new ") || key=="true" || key=="false" || key=="null" || key=="this" {continue}
+            let fixed=key=="NaN" || key=="Infinity" || key=="undefined"
+            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false,writable:!fixed,configurable:!fixed})
+        }
+    }
+    for name in ["Math","JSON","Reflect"] {
+        let obj=vm.frames[0].vars.get_cloned(name) ?? Value.Undefined
+        if obj is .Ref(i) {
+            vm.heap[i].prototype=vm.core.get_cloned("Object.prototype") ?? Value.Null
+            vm.hidden(obj,"\0Symbol.toStringTag",.Text(name.clone()))?
+            vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {writable:false,enumerable:false})
+        }
+    }
     let platform = match std.os.target() { .Windows => "win32", .MacOs => "darwin", _ => "linux" }
     let arch = if std.os.host_cpu() is .Aarch64 { "arm64" } else { "x64" }
     vm.put(proc,"platform",.Text(move platform))?
@@ -131,19 +154,20 @@ fn runtime(argv: Vec<str>) -> Vm needs { Runtime } fails { Fault } {
     let args = vm.alloc(Object { kind: "array", items: move items })
     vm.put(proc,"argv",args)?
     vm.put(bun,"argv",args)?
-    move vm
 }
 
 fn evaluate(source: str, argv: Vec<str>) -> (str,u8)
     needs { Runtime } fails { Fault } {
     let parser = new_parser(source)?
+    if (argv.get_cloned(1) ?? "").ends_with(".mjs") {parser.module=true;parser.strict=true}
     let root = parser.block("")?
     let vm = runtime(argv)?
     let path = source_path(argv.get_cloned(1) ?? "[eval]")
     vm.paths.push(path.clone())
-    vm.trees.push(parser.nodes.clone())
-    let _ = vm.module_frame(path)?
+    vm.register_tree(parser)
+    let record = vm.module_frame(path)?
     let result = vm.eval(parser.nodes,root)?
+    if record is .Ref(r) {vm.heap[r].code=0}
     vm.drain(parser.nodes)?
     vm.serve_pending(parser.nodes)?
     if !vm.flow.is_empty() { fail Fault { message: "Illegal control flow outside function or loop" } }
@@ -155,6 +179,7 @@ fn evaluate(source: str, argv: Vec<str>) -> (str,u8)
 
 pub fn run(args: Vec<str>) -> u8 needs { Runtime } {
     let cmd = args.get_cloned(0) ?? "--help"
+    if cmd=="--test262" { return conformance(args) }
     if cmd=="install" || cmd=="add" || cmd=="update" || cmd=="remove" {
         return manage(args) ?? { std.sys.Stdio.eprintln("Cannot install dependencies"); return 1 }
     }

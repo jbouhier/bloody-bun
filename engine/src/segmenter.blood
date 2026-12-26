@@ -1,0 +1,176 @@
+namespace engine
+
+// Unicode break classes use ICU's GraphemeClusterBreak, WordBreak and
+// SentenceBreak enum values. Flags also encode InCB and Extended_Pictographic.
+@derive(Copy)
+struct BreakPoint {g:u64,w:u64,s:u64,flags:u64,offset:u64}
+
+fn grapheme_break(p:Vec<BreakPoint>,i:u64) -> bool {
+    let a=p[i-1].g
+    let b=p[i].g
+    if a==2 && b==5 {return false}
+    if a==1 || a==2 || a==5 || b==1 || b==2 || b==5 {return true}
+    if a==4 && (b==4 || b==6 || b==7 || b==9) {return false}
+    if (a==6 || a==9) && (b==9 || b==8) || (a==7 || a==8) && b==8 {return false}
+    if b==3 || b==17 || b==10 || a==11 {return false}
+    if p[i].flags%4==1 {
+        let j=i
+        let linker=false
+        while j>0 && p[j-1].flags%4>=2 {
+            if p[j-1].flags%4==3 {linker=true}
+            j-=1
+        }
+        if linker && j>0 && p[j-1].flags%4==1 {return false}
+    }
+    if a==17 && p[i].flags%8>=4 {
+        let j=i-1
+        while j>0 && p[j-1].g==3 {j-=1}
+        if j>0 && p[j-1].flags%8>=4 {return false}
+    }
+    if a==12 && b==12 {
+        let j=i
+        while j>0 && p[j-1].g==12 {j-=1}
+        return (i-j)%2==0
+    }
+    true
+}
+
+fn word_ignore(w:u64) -> bool {w==2 || w==9 || w==21}
+fn word_letter(w:u64) -> bool {w==1 || w==14}
+fn word_join(a:u64,m:u64,b:u64) -> bool {
+    if word_letter(a) && word_letter(b) && (m==4 || m==11 || m==15) {return true}
+    if a==14 && m==16 && b==14 {return true}
+    a==6 && b==6 && (m==5 || m==11 || m==15)
+}
+
+fn word_break(p:Vec<BreakPoint>,i:u64) -> bool {
+    let a=p[i-1].w
+    let b=p[i].w
+    if a==8 && b==10 {return false}
+    if a==8 || a==10 || a==12 || b==8 || b==10 || b==12 {return true}
+    if a==21 && p[i].flags%8>=4 || a==22 && b==22 || word_ignore(b) {return false}
+    let j=i
+    while j>0 && word_ignore(p[j-1].w) {j-=1}
+    if j==0 {return true}
+    a=p[j-1].w
+    if (word_letter(a) || a==6) && (word_letter(b) || b==6) {return false}
+    if a==3 && b==3 || a==14 && b==15 {return false}
+    if a==7 && (word_letter(b) || b==3 || b==6 || b==7) || b==7 && (word_letter(a) || a==3 || a==6) {return false}
+    if a==13 && b==13 {return grapheme_break(p,i)}
+    let k=i+1
+    while k<p.len() && word_ignore(p[k].w) {k+=1}
+    if k<p.len() && word_join(a,b,p[k].w) {return false}
+    j-=1
+    while j>0 && word_ignore(p[j-1].w) {j-=1}
+    !(j>0 && word_join(p[j-1].w,a,b))
+}
+
+fn sentence_break(p:Vec<BreakPoint>,i:u64) -> bool {
+    let a=p[i-1].s
+    let b=p[i].s
+    if a==11 && b==13 {return false}
+    if a==7 || a==11 || a==13 {return true}
+    if b==3 || b==12 || b==7 || b==11 || b==13 || b==8 || b==14 || b==1 || b==9 {return false}
+    let j=i
+    while j>0 && (p[j-1].s==3 || p[j-1].s==12 || p[j-1].s==8) {j-=1}
+    if j==i && b==2 {return false}
+    while j>0 && (p[j-1].s==2 || p[j-1].s==3 || p[j-1].s==12) {j-=1}
+    if j==0 {return false}
+    if p[j-1].s==9 {return true}
+    if p[j-1].s!=1 {return false}
+    if j==i && (b==5 || b==10 && j>=2 && (p[j-2].s==4 || p[j-2].s==10)) {return false}
+    let k=i
+    while k<p.len() && (p[k].s==0 || p[k].s==2 || p[k].s==3 || p[k].s==5 || p[k].s==8 || p[k].s==12) {k+=1}
+    k==p.len() || p[k].s!=4
+}
+
+fn Vm.install_segments(mut vm:Vm) fails {Fault} {
+    let proto=vm.alloc(Object {kind:"object"})
+    vm.hidden(proto,"containing",.Native("Segments.containing"))?
+    vm.hidden(proto,"\0Symbol.iterator",.Native("Segments.iterator"))?
+    vm.core.insert("Segments.prototype",move proto)
+    let parent=vm.core.get_cloned("Iterator.prototype") ?? Value.Null
+    let iter=vm.alloc(Object {kind:"object",prototype:move parent})
+    vm.hidden(iter,"next",.Native("Segments.next"))?
+    vm.hidden(iter,"\0Symbol.toStringTag",.Text("Segmenter String Iterator"))?
+    if iter is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {writable:false,enumerable:false})}
+    vm.core.insert("SegmentIterator.prototype",move iter)
+}
+
+fn Vm.segments(mut vm:Vm,input:Value,mode:str) -> Value fails {Fault} {
+    let units=vm.units_of(input)?
+    let points:Vec<BreakPoint>=[]
+    let offset=0u64
+    for cp in code_points(units) {
+        let (g,w,s,flags)=segment_properties(cp)
+        points.push(BreakPoint {g,w,s,flags,offset})
+        offset+=if cp>65535 {2u64} else {1u64}
+    }
+    let items:Vec<Value>=[]
+    let start=0u64
+    let word=false
+    for j in 0..points.len() {
+        if points[j].flags>=8 || points[j].w==6 || points[j].w==3 {word=true}
+        let end=j+1
+        let boundary=end==points.len() || (if mode=="word" {word_break(points,end)}
+            else if mode=="sentence" {sentence_break(points,end)} else {grapheme_break(points,end)})
+        if boundary {
+            let stop=if end==points.len() {offset} else {points[end].offset}
+            items.push(.Num(start.to_f64()))
+            items.push(string_units(units.slice(start,stop)))
+            items.push(.Bool(word))
+            start=stop
+            word=false
+        }
+    }
+    let proto=vm.core.get_cloned("Segments.prototype") ?? Value.Null
+    vm.alloc(Object {kind:"Segments",typed:mode.clone(),code:offset,home:input.clone(),items:move items,prototype:move proto})
+}
+
+fn Vm.segment_record(mut vm:Vm,i:u64,pos:u64) -> Value fails {Fault} {
+    let result=vm.alloc(Object {kind:"object"})
+    vm.put(result,"segment",vm.heap[i].items[pos+1].clone())?
+    vm.put(result,"index",vm.heap[i].items[pos].clone())?
+    vm.put(result,"input",vm.heap[i].home.clone())?
+    if vm.heap[i].typed=="word" {vm.put(result,"isWordLike",vm.heap[i].items[pos+2].clone())?}
+    result
+}
+
+fn Vm.segment_call(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,arg:Value) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=receiver else {fail Fault {kind:"TypeError",message:"Invalid segment receiver"}}
+    if name.starts_with("Segmenter.") {
+        if vm.heap[i].kind!="Segmenter" {fail Fault {kind:"TypeError",message:"Expected Segmenter"}}
+        let mode=vm.heap[i].typed.clone()
+        if name.ends_with(".resolvedOptions") {
+            let out=vm.alloc(Object {kind:"object"})
+            vm.put(out,"locale",vm.heap[i].home.clone())?
+            vm.put(out,"granularity",.Text(move mode))?
+            return out
+        }
+        let input=vm.string_arg(tree,arg,false)?
+        return vm.segments(input,mode)?
+    }
+    if name=="Segments.next" {
+        if vm.heap[i].kind!="SegmentIterator" {fail Fault {kind:"TypeError",message:"Expected segment iterator"}}
+        let .Ref(source)=vm.heap[i].home else {fail Fault {kind:"TypeError",message:"Missing segments"}}
+        let pos=vm.heap[i].code
+        if pos>=vm.heap[source].items.len() {return vm.iteration(.Undefined,true)?}
+        vm.heap[i].code+=3
+        return vm.iteration(vm.segment_record(source,pos)?,false)?
+    }
+    if vm.heap[i].kind!="Segments" {fail Fault {kind:"TypeError",message:"Expected segments"}}
+    if name=="Segments.iterator" {
+        let proto=vm.core.get_cloned("SegmentIterator.prototype") ?? Value.Null
+        return vm.alloc(Object {kind:"SegmentIterator",prototype:move proto,home:receiver.clone()})
+    }
+    let index=vm.numeric_arg(tree,arg)?.trunc()
+    if index.is_nan() {index=0.0}
+    if index<0.0 || index>=vm.heap[i].code.to_f64() {return .Undefined}
+    let lo=0u64
+    let hi=vm.heap[i].items.len()/3
+    while hi-lo>1 {
+        let mid=(lo+hi)/2
+        if number(vm.heap[i].items[3*mid])<=index {lo=mid} else {hi=mid}
+    }
+    vm.segment_record(i,lo*3)?
+}

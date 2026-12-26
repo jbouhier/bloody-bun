@@ -1,0 +1,246 @@
+namespace engine
+
+struct JsonFormat {
+    replacer:Value = .Undefined
+    restricted:bool = false
+    names:Vec<str> = []
+    gap:str = ""
+    stack:Vec<u64> = []
+}
+
+fn Vm.json_wrapper(mut vm:Vm,v:Value) -> Value fails {Fault} {
+    let obj=vm.alloc(Object {kind:"object"})
+    vm.put(obj,"",v)?
+    obj
+}
+
+fn Vm.json_array(vm:Vm,value:Value) -> bool fails {Fault} {
+    let current=value.clone()
+    while current is .Ref(p) && vm.heap[p].kind=="proxy" {current=vm.proxy_target(p)?}
+    current is .Ref(i) && vm.heap[i].kind=="array" && vm.heap[i].code==0
+}
+
+fn Vm.json_keys(mut vm:Vm,tree:Vec<Node>,value:Value,array:bool) -> Vec<str> needs {Runtime} fails {Fault} {
+    let keys:Vec<str>=[]
+    if array {
+        let len=vm.array_length(tree,value)?
+        if len>16777216 {fail Fault {kind:"RangeError",message:"JSON array too large"}}
+        for j in 0..len {keys.push("$j")}
+    } else if value is .Ref(p) && vm.heap[p].kind=="proxy" {
+        for key in vm.proxy_keys(tree,p)? {
+            if vm.symbol_keys.contains(key) {continue}
+            let desc=vm.proxy_descriptor(tree,p,key,.Undefined,false)?
+            if !(desc is .Undefined) && truth(vm.get(desc,"enumerable")?) {keys.push(key.clone())}
+        }
+    } else {return vm.own_keys(value)?}
+    keys
+}
+
+fn Vm.stringify(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let format=JsonFormat {}
+    let replace=arg_at(args,1)
+    if vm.callable(replace) {format.replacer=replace.clone()}
+    else if vm.json_array(replace)? {
+        format.restricted=true
+        let len=vm.array_length(tree,replace)?
+        for j in 0..len {
+            let item=vm.read_property(tree,replace,"$j")?
+            if item is .Ref(k) && (vm.heap[k].kind=="new String" || vm.heap[k].kind=="new Number") {item=vm.string_arg(tree,item,false)?}
+            if !(item is .Num(_) | .Text(_) | .Units(_)) {continue}
+            let key=vm.property_key(item)?
+            if !format.names.contains(key) {format.names.push(move key)}
+        }
+    }
+    let space=arg_at(args,2)
+    if space is .Ref(i) && vm.heap[i].kind=="new String" {space=vm.string_arg(tree,space,false)?}
+    if space is .Ref(i) && vm.heap[i].kind=="new Number" {space=.Num(vm.numeric_arg(tree,space)?)}
+    if space is .Num(n) && n>0.0 {format.gap=std.text.repeat(" ",if n>=10.0 {10u64} else {n.to_u64()})}
+    if space is .Text(_) | .Units(_) {
+        let units=vm.units_of(space)?
+        while units.len()>10 {let _=units.pop() ?? 0u16}
+        format.gap=std.utf16.utf16_to_utf8_lossy(units)
+    }
+    let root=vm.json_wrapper(arg_at(args,0))?
+    let out=vm.json_member(tree,root,"",mut format)?
+    if out.is_empty() {.Undefined} else {.Text(move out)}
+}
+
+fn Vm.json_member(mut vm:Vm,tree:Vec<Node>,holder:Value,key:str,mut format:JsonFormat) -> str needs {Runtime} fails {Fault} {
+    let v=vm.read_property(tree,holder,key)?
+    if v is .Ref(_) | .Big(_) | .Native(_) {
+        let method=vm.read_property(tree,v,"toJSON")?
+        if vm.callable(method) {v=vm.invoke_with(tree,method,[public_key(key)],v)?}
+    }
+    if !(format.replacer is .Undefined) {
+        v=vm.invoke_with(tree,format.replacer,[public_key(key),v.clone()],holder)?
+    }
+    if vm.omitted(v) {return ""}
+    let .Ref(i)=v else {return vm.render(v,true,0)?}
+    if vm.heap[i].kind=="new Number" {return vm.render(.Num(vm.numeric_arg(tree,v)?),true,0)?}
+    if vm.heap[i].kind=="new Boolean" || vm.heap[i].kind=="new BigInt" {return vm.render(vm.heap[i].items[0],true,0)?}
+    if vm.heap[i].raw_json {return vm.text(vm.get(v,"rawJSON")?)?}
+    if vm.heap[i].kind=="new String" {return vm.render(vm.string_arg(tree,v,false)?,true,0)?}
+    if format.stack.contains(i) {fail Fault {kind:"TypeError",message:"Circular JSON structure"}}
+    if format.stack.len()>=128 {fail Fault {kind:"RangeError",message:"JSON nesting too deep"}}
+    let array=vm.json_array(v)?
+    let keys=if format.restricted && !array {format.names.clone()} else {vm.json_keys(tree,v,array)?}
+    format.stack.push(i)
+    let parts:Vec<str>=[]
+    let colon=if format.gap.is_empty() {":"} else {": "}
+    for name in keys {
+        if vm.symbol_keys.contains(name) {continue}
+        let text=vm.json_member(tree,v,name,mut format)?
+        if array {parts.push(if text.is_empty() {"null"} else {text.clone()})}
+        else if !text.is_empty() {parts.push("${vm.render(public_key(name),true,0)?}$colon$text")}
+    }
+    let _=format.stack.pop() ?? 0u64
+    let open=if array {"["} else {"{"}
+    let close=if array {"]"} else {"}"}
+    if format.gap.is_empty() || parts.is_empty() {return "$open${std.text.join(parts,",")}$close"}
+    let end="\n${std.text.repeat(format.gap,format.stack.len())}"
+    let start="$end${format.gap}"
+    "$open$start${std.text.join(parts,",$start")}$end$close"
+}
+
+fn Vm.json_call(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let input=arg_at(args,0)
+    if name=="JSON.stringify" {return vm.stringify(tree,args)?}
+    if name=="JSON.isRawJSON" {return .Bool(input is .Ref(i) && vm.heap[i].raw_json)}
+    let primitive=vm.primitive(tree,input,"string")?
+    if primitive is .Ref(_) {fail Fault {kind:"TypeError",message:"Cannot convert symbol"}}
+    let text=vm.text(primitive)?
+    let parsed=std.json.Value.parse(text) ?? {fail Fault {kind:"SyntaxError",message:"Invalid JSON"}}
+    if name=="JSON.rawJSON" {
+        if text.trim()!=text || parsed is .List(_) | .Object {..} {fail Fault {kind:"SyntaxError",message:"Expected JSON primitive"}}
+        let obj=vm.alloc(Object {kind:"bare",raw_json:true})
+        vm.put(obj,"rawJSON",.Text(text.clone()))?
+        return vm.integrity("Object.freeze",obj)?
+    }
+    let reviver=arg_at(args,1)
+    if !vm.callable(reviver) {return vm.json_value(parsed)?}
+    let reader=JsonReader {source:text.clone()}
+    let wrapper=vm.json_wrapper(.Undefined)?
+    vm.read_json_member(mut reader,wrapper,"",0)?
+    vm.revive_json(tree,wrapper,"",reader.original,reviver,0)?
+}
+
+// After syntax validation, retain each primitive's original spelling until
+// its reviver runs. Earlier callbacks may change later properties.
+struct JsonOriginal {value:Value, source:str}
+struct JsonReader {
+    source:str
+    pos:u64=0
+    original:Map<str,JsonOriginal> = Map.new()
+}
+
+fn JsonReader.skip(mut r:JsonReader) {
+    while r.pos<r.source.len() {
+        let c=r.source.byte(r.pos)
+        if c>32 && c!=44 && c!=58 {break}
+        r.pos+=1
+    }
+}
+
+fn JsonReader.token(mut r:JsonReader) -> str {
+    let start=r.pos
+    if r.source.byte(start)==34 {
+        r.pos+=1
+        while r.pos<r.source.len() {
+            let c=r.source.byte(r.pos)
+            r.pos+=1
+            if c==34 {break}
+            if c==92 {r.pos+=1}
+        }
+    } else {
+        while r.pos<r.source.len() {
+            let c=r.source.byte(r.pos)
+            if c<=32 || c==44 || c==93 || c==125 {break}
+            r.pos+=1
+        }
+    }
+    r.source[start..r.pos].clone()
+}
+
+fn Vm.read_json_member(mut vm:Vm,mut r:JsonReader,parent:Value,key:str,depth:u64) fails {Fault} {
+    if depth>128 {fail Fault {kind:"RangeError",message:"JSON nesting too deep"}}
+    let .Ref(i)=parent else {fail Fault {message:"Invalid JSON holder"}}
+    r.skip()
+    let c=r.source.byte(r.pos)
+    if c==123 || c==91 {
+        let array=c==91
+        let obj=vm.alloc(Object {kind:if array {"array"} else {"object"}})
+        r.pos+=1
+        let j=0u64
+        loop {
+            r.skip()
+            let next=r.source.byte(r.pos)
+            if next==93 || next==125 {r.pos+=1;break}
+            let k=if array {"$j"} else {vm.property_key(quoted(r.token())?)?}
+            vm.read_json_member(mut r,obj,k,depth+1)?
+            j+=1
+        }
+        vm.put(parent,key,obj)?
+        return
+    }
+    let token=r.token()
+    let value=if c==34 {quoted(token)?}
+        else if token=="null" {Value.Null}
+        else if token=="true" || token=="false" {Value.Bool(token=="true")}
+        else {Value.Num(std.num.parse_f64(token) ?? {fail Fault {kind:"SyntaxError",message:"Invalid number"}})}
+    vm.put(parent,key,value)?
+    r.original.insert("$i:$key",JsonOriginal {value:move value,source:move token})
+}
+
+fn Vm.revive_json(mut vm:Vm,tree:Vec<Node>,holder:Value,key:str,original:Map<str,JsonOriginal>,reviver:Value,depth:u64) -> Value needs {Runtime} fails {Fault} {
+    if depth>128 {fail Fault {kind:"RangeError",message:"JSON nesting too deep"}}
+    let v=vm.read_property(tree,holder,key)?
+    let context=vm.alloc(Object {kind:"object"})
+    if v is .Ref(i) {
+        let keys=vm.json_keys(tree,v,vm.json_array(v)?)?
+        for child in keys {
+            let result=vm.revive_json(tree,v,child,original,reviver,depth+1)?
+            if vm.heap[i].kind=="proxy" {
+                if result is .Undefined {let _=vm.proxy_access(tree,i,"deleteProperty",child,.Undefined,.Undefined)?}
+                else {
+                    let desc=vm.alloc(Object {kind:"object"})
+                    vm.put(desc,"value",result)?
+                    for field in ["writable","configurable","enumerable"] {vm.put(desc,field,.Bool(true))?}
+                    let _=vm.proxy_descriptor(tree,i,child,desc,true)?
+                }
+            } else if result is .Undefined {let _=vm.delete_key(v,child)}
+            else if vm.attributes(v,child).configurable && (vm.own(v,child) || vm.heap[i].extensible) {
+                let _=vm.heap[i].getters.remove(child)
+                let _=vm.heap[i].setters.remove(child)
+                let _=vm.heap[i].attrs.remove(child)
+                vm.put(v,child,result)?
+            }
+        }
+    } else if holder is .Ref(h) && original.get_cloned("$h:$key") is .Some(record) && record.value==v {
+        vm.put(context,"source",.Text(record.source.clone()))?
+    }
+    vm.invoke_with(tree,reviver,[public_key(key),v.clone(),move context],holder)?
+}
+
+fn json_units(data:Vec<u16>) -> str {
+    let parts:Vec<str>=[]
+    let start=0u64
+    let pos=0u64
+    while pos<data.len() {
+        let unit=data[pos]
+        if unit<55296 || unit>57343 {pos+=1;continue}
+        if unit<56320 && pos+1<data.len() && data[pos+1]>=56320 && data[pos+1]<=57343 {pos+=2;continue}
+        if pos>start {
+            let part=std.json.encode(std.utf16.utf16_to_utf8_lossy(data.slice(start,pos)))
+            parts.push(part[1..part.len()-1].clone())
+        }
+        let hex=std.bigint.BigInt.from_u64(unit.to_u64()).to_str_radix(16)
+        parts.push("\\u$hex")
+        pos+=1
+        start=pos
+    }
+    if start<data.len() {
+        let part=std.json.encode(std.utf16.utf16_to_utf8_lossy(data.slice(start,data.len())))
+        parts.push(part[1..part.len()-1].clone())
+    }
+    "\"${std.text.join(parts,"")}\""
+}

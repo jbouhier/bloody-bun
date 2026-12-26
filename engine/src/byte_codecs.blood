@@ -1,0 +1,149 @@
+namespace engine
+
+struct DecodedBytes {data:Vec<u8>=[],read:u64=0,invalid:bool=false}
+
+priv fn codec_digit(c:u16,hex:bool,url:bool) -> u64 {
+    if c>=48 && c<=57 {return c.to_u64()-48+if hex {0u64} else {52u64}}
+    if c>=65 && c<=90 {return c.to_u64()-65+if hex {10u64} else {0u64}}
+    if c>=97 && c<=122 {return c.to_u64()-97+if hex {10u64} else {26u64}}
+    if !url && c==43 || url && c==45 {return 62}
+    if !url && c==47 || url && c==95 {return 63}
+    64
+}
+
+priv fn codec_space(c:u16) -> bool {c==9 || c==10 || c==12 || c==13 || c==32}
+
+priv fn decode_bytes(input:Vec<u16>,limit:u64,hex:bool,url:bool,mode:str) -> DecodedBytes {
+    let result=DecodedBytes {}
+    if hex {
+        if input.len()%2!=0 {return DecodedBytes {invalid:true}}
+        while result.read<input.len() && result.data.len()<limit {
+            let a=codec_digit(input[result.read],true,false)
+            let b=codec_digit(input[result.read+1],true,false)
+            if a>=16 || b>=16 {result.invalid=true;break}
+            result.data.push((a*16+b).to_u8())
+            result.read+=2
+        }
+        return result
+    }
+    let i=0u64
+    while result.data.len()<limit {
+        let bits=0u64
+        let count=0u64
+        while count<4 {
+            while i<input.len() && codec_space(input[i]) {i+=1}
+            if i==input.len() {
+                if count==0 {result.read=i;return result}
+                if mode=="stop-before-partial" {return result}
+                if count==1 || mode=="strict" {result.invalid=true;return result}
+                break
+            }
+            if input[i]==61 {
+                if count<2 {result.invalid=true;return result}
+                i+=1
+                if count==2 {
+                    while i<input.len() && codec_space(input[i]) {i+=1}
+                    if i==input.len() && mode=="stop-before-partial" {return result}
+                    if i==input.len() || input[i]!=61 {result.invalid=true;return result}
+                    i+=1
+                }
+                while i<input.len() && codec_space(input[i]) {i+=1}
+                if i!=input.len() || mode=="strict" && bits%(if count==2 {16u64} else {4u64})!=0 {result.invalid=true;return result}
+                break
+            }
+            let n=codec_digit(input[i],false,url)
+            if n>=64 {result.invalid=true;return result}
+            if count>limit-result.data.len() {return result}
+            bits=bits*64+n
+            count+=1
+            i+=1
+        }
+        if count==2 {bits*=4096}
+        if count==3 {bits*=64}
+        result.data.push((bits/65536).to_u8())
+        if count>=3 {result.data.push((bits/256%256).to_u8())}
+        if count==4 {result.data.push((bits%256).to_u8())}
+        result.read=i
+    }
+    result
+}
+
+priv fn encode_bytes(data:Vec<u8>,hex:bool,url:bool,pad:bool) -> str {
+    let alphabet=if hex {"0123456789abcdef"} else if url {"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"} else {"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"}
+    let out=""
+    let size=if hex {4u64} else {6u64}
+    let bits=0u64
+    let remaining=0u64
+    for byte in data {
+        bits=bits*256+byte.to_u64()
+        remaining+=8
+        while remaining>=size {
+            remaining-=size
+            let index=bits >> remaining
+            out.push(alphabet[index..index+1])
+            bits%=1u64 << remaining
+        }
+    }
+    if remaining>0 {
+        let index=bits << (size-remaining)
+        out.push(alphabet[index..index+1])
+        if pad {while out.len()%4!=0 {out.push("=")}}
+    }
+    out
+}
+
+fn Vm.byte_codec(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let hex=name.ends_with("Hex")
+    let encode=name.contains(".to")
+    let factory=name.starts_with("Uint8Array.from")
+    let index=0u64
+    if !factory {
+        let .Ref(i)=receiver else {fail Fault {kind:"TypeError",message:"Expected Uint8Array"}}
+        if vm.heap[i].typed!="Uint8Array" {fail Fault {kind:"TypeError",message:"Expected Uint8Array"}}
+        if !encode && vm.stores[vm.heap[i].store-1].immutable {fail Fault {kind:"TypeError",message:"Immutable buffer"}}
+        index=i
+    }
+    let input=arg_at(args,0)
+    if !encode && !(input is .Text(_) | .Units(_)) {fail Fault {kind:"TypeError",message:"Expected string input"}}
+    let options=arg_at(args,if encode {0u64} else {1u64})
+    let url=false
+    let pad=true
+    let mode="loose"
+    if !hex && !(options is .Undefined) {
+        if !vm.is_object(options) {fail Fault {kind:"TypeError",message:"Expected options object"}}
+        let alphabet=vm.read_property(tree,options,"alphabet")?
+        if alphabet==Value.Text("base64url") {url=true}
+        else if !(alphabet is .Undefined) && alphabet!=Value.Text("base64") {fail Fault {kind:"TypeError",message:"Invalid alphabet"}}
+        if encode {pad=!truth(vm.read_property(tree,options,"omitPadding")?)}
+        else {
+            let last=vm.read_property(tree,options,"lastChunkHandling")?
+            if last==Value.Text("strict") {mode="strict"}
+            else if last==Value.Text("stop-before-partial") {mode="stop-before-partial"}
+            else if !(last is .Undefined) && last!=Value.Text("loose") {fail Fault {kind:"TypeError",message:"Invalid chunk handling"}}
+        }
+    }
+    let limit=std.u64.MAX
+    let store=0u64
+    let offset=0u64
+    if !factory {
+        if !vm.view_valid(index) {fail Fault {kind:"TypeError",message:"Invalid Uint8Array view"}}
+        store=vm.heap[index].store-1
+        offset=vm.heap[index].byte_start
+        limit=vm.view_length(index)
+        if encode {return .Text(encode_bytes(vm.stores[store].bytes.slice(offset,offset+limit),hex,url,pad))}
+    }
+    let decoded=decode_bytes(vm.units_of(input)?,limit,hex,url,mode)
+    let size=decoded.data.len()
+    if !factory {
+        for j in 0..size {vm.write_bytes(store,offset+j,"Uint8Array",.Num(decoded.data[j].to_f64()),true)?}
+    }
+    if decoded.invalid {fail Fault {kind:"SyntaxError",message:"Invalid byte encoding"}}
+    if factory {
+        let buffer=vm.make_buffer(decoded.data.clone(),size,false)
+        return vm.typed_array(tree,"Uint8Array",[move buffer])?
+    }
+    let result=vm.alloc(Object {kind:"object"})
+    vm.put(result,"read",.Num(decoded.read.to_f64()))?
+    vm.put(result,"written",.Num(size.to_f64()))?
+    result
+}

@@ -1,0 +1,224 @@
+namespace engine
+
+@derive(Copy)
+struct CivilTime {days:i64, ns:u64}
+
+fn Vm.install_plain_datetime(mut vm:Vm,temporal:Value) fails {Fault} {
+    vm.install_prototype("PlainDateTime",["toZonedDateTime","add","subtract","since","until","equals","round","with","withCalendar","withPlainTime","toPlainDate","toPlainTime","toString","toLocaleString","toJSON","valueOf"])?
+    let proto=vm.core.get_cloned("PlainDateTime.prototype") ?? Value.Null
+    vm.hidden(temporal,"PlainDateTime",.Native("PlainDateTime"))?
+    vm.hidden(proto,"\0Symbol.toStringTag",.Text("Temporal.PlainDateTime"))?
+    let keys=clock_fields()
+    for field in ["year","month","day","monthCode","calendarId","era","eraYear","dayOfWeek","dayOfYear","weekOfYear","yearOfWeek","daysInWeek","daysInMonth","daysInYear","monthsInYear","inLeapYear"] {keys.push(field.clone())}
+    if proto is .Ref(i) {
+        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
+        for key in keys {
+            vm.heap[i].getters.insert(key.clone(),.Native("PlainDateTime.prototype.get $key"))
+            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+        }
+    }
+}
+
+fn Vm.make_datetime(mut vm:Vm,days:i64,ns:u64) -> Value fails {Fault} {
+    if days< -100000001 || days>100000000 || days== -100000001 && ns==0 {fail Fault {kind:"RangeError",message:"Date-time outside range"}}
+    let proto=vm.core.get_cloned("PlainDateTime.prototype") ?? Value.Null
+    vm.alloc(Object {kind:"plainDateTime",prototype:move proto,items:[.Num(days.to_f64()),.Num(ns.to_f64())]})
+}
+
+fn civil_ns(value:CivilTime) -> std.bigint.BigInt fails {Fault} {
+    let days=big_number(value.days.to_f64())?
+    days.mul(std.bigint.BigInt.from_u64(86400000000000)).add(std.bigint.BigInt.from_u64(value.ns))
+}
+
+fn Vm.civil_input(mut vm:Vm,tree:Vec<Node>,input:Value,options:Value,base:Value) -> CivilTime needs {Runtime} fails {Fault} {
+    vm.calendar_civil(tree,input,options,base)?.time
+}
+
+struct CalendarCivil {
+    time:CivilTime
+    calendar:str
+    offset:Value=.Undefined
+    zone:Value=.Undefined
+    policy:str="prefer"
+    mode:str="compatible"
+}
+fn Vm.calendar_civil(mut vm:Vm,tree:Vec<Node>,input:Value,options:Value,base:Value) -> CalendarCivil needs {Runtime} fails {Fault} {
+    let result=vm.civil_fields(tree,input,options,base,false)?
+    if result.time.days== -100000001 && result.time.ns==0 {fail Fault {kind:"RangeError",message:"Date-time outside range"}}
+    move result
+}
+
+fn Vm.civil_fields(mut vm:Vm,tree:Vec<Node>,input:Value,options:Value,base:Value,zoned:bool) -> CalendarCivil needs {Runtime} fails {Fault} {
+    let partial=base is .Ref(_)
+    if partial && input is .Ref(i) {
+        let kind=vm.heap[i].kind.clone()
+        if kind=="plainTime" || kind=="PlainMonthDay" || kind=="PlainYearMonth" || kind=="zonedDateTime" {
+            fail Fault {kind:"TypeError",message:"Expected partial fields"}
+        }
+    }
+    if !partial && !zoned && input is .Ref(i) && vm.heap[i].kind=="zonedDateTime" {
+        let _=vm.date_constrain(tree,options)?
+        return CalendarCivil {calendar:vm.heap[i].calendar.clone(),time:vm.local_slots(input)?}
+    }
+    if !partial && input is .Text(s) {
+        let day=parse_plain_date(s)?
+        let clock=0u64
+        let split=if s.starts_with("-") || s.starts_with("+") {7u64} else {4u64}
+        split+=if s.byte(split)==45 {6u64} else {4u64}
+        if split<s.len() && s.byte(split)!=91 {clock=parse_plain_time(s)?}
+        let _=vm.date_constrain(tree,options)?
+        return CalendarCivil {time:CivilTime {days:day,ns:clock},calendar:vm.calendar_value(input)?}
+    }
+    if !vm.is_object(input) {fail Fault {kind:"TypeError",message:"Expected date-time fields"}}
+    if input is .Ref(i) && (vm.heap[i].kind=="plainDateTime" || vm.heap[i].kind=="plainDate") {
+        if partial {fail Fault {kind:"TypeError",message:"Expected partial fields"}}
+        let _=vm.date_constrain(tree,options)?
+        return CalendarCivil {calendar:vm.heap[i].calendar.clone(),time:CivilTime {days:number(vm.heap[i].items[0]).to_i64(),ns:if vm.heap[i].kind=="plainDateTime" {number(vm.heap[i].items[1]).to_u64()} else {0u64}}}
+    }
+    let cal=vm.read_property(tree,input,"calendar")?
+    if partial && (!(cal is .Undefined) || !(vm.read_property(tree,input,"timeZone")? is .Undefined)) {fail Fault {kind:"TypeError",message:"Expected partial fields"}}
+    vm.iso_calendar(cal)?
+    let id=if base is .Ref(k) {vm.heap[k].calendar.clone()} else {vm.calendar_value(cal)?}
+    let props=vm.alloc(Object {kind:"bare"})
+    if !partial {vm.put(props,"calendar",.Text(id.clone()))?}
+    let parts:Vec<f64>=[0.0,0.0,0.0,0.0,0.0,0.0]
+    let fields=clock_fields()
+    let present=false
+    let has_date=false
+    let offset=Value.Undefined
+    let zone=Value.Undefined
+    if base is .Ref(k) {
+        for j in 0..6 {parts[j]=clock_part(number(vm.heap[k].items[1]).to_u64(),j)}
+    }
+    for key in ["day","era","eraYear","hour","microsecond","millisecond","minute","month","monthCode","nanosecond","offset","second","timeZone","year"] {
+        if key=="offset" && !zoned || key=="timeZone" && (!zoned || partial) {continue}
+        if (key=="era" || key=="eraYear") && !calendar_eras(id) {continue}
+        let raw=vm.read_property(tree,input,key)?
+        if raw is .Undefined {continue}
+        present=true
+        if key=="offset" {offset=vm.temporal_text_field(tree,raw)?;let _=parse_wall_offset(vm.text(offset)?)?;continue}
+        if key=="timeZone" {zone=raw.clone();continue}
+        if key=="era" || key=="eraYear" || key=="monthCode" || key=="day" || key=="month" || key=="year" {
+            has_date=true
+            let value=if key=="monthCode" {vm.month_code_input(tree,raw)?} else if key=="era" {vm.temporal_text_field(tree,raw)?} else {Value.Num(vm.date_integer(tree,raw)?)}
+            if (key=="month" || key=="day") && number(value)<=0.0 {fail Fault {kind:"RangeError",message:"Expected positive date field"}}
+            vm.put(props,key,value)?
+        } else {
+            for j in 0..6 {if fields[j]==key {parts[j]=vm.date_integer(tree,raw)?}}
+        }
+    }
+    if !present {fail Fault {kind:"TypeError",message:"Missing date-time fields"}}
+    let mode="compatible"
+    let policy=if partial {"prefer"} else {"reject"}
+    if zoned && !(options is .Undefined) {
+        if !vm.is_object(options) {fail Fault {kind:"TypeError",message:"Expected options"}}
+        mode=vm.format_option(tree,options,"disambiguation","compatible|earlier|later|reject")?
+        policy=vm.format_option(tree,options,"offset",if partial {"prefer|reject|use|ignore"} else {"reject|prefer|use|ignore"})?
+    }
+    let constrain=vm.date_constrain(tree,options)?
+    let config=vm.alloc(Object {kind:"bare"})
+    vm.put(config,"overflow",.Text(if constrain {"constrain"} else {"reject"}))?
+    let original=if base is .Ref(k) {vm.heap[k].items[0].clone()} else {Value.Undefined}
+    let day=if partial && !has_date {number(original).to_i64()} else {vm.date_input(tree,props,config,original,id)?.days}
+    CalendarCivil {time:CivilTime {days:day,ns:clock_ns(parts,constrain)?},calendar:move id,offset:move offset,zone:move zone,mode:move mode,policy:move policy}
+}
+
+fn Vm.datetime_call(mut vm:Vm,tree:Vec<Node>,name:str,obj:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let first=arg_at(args,0)
+    let second=arg_at(args,1)
+    if name=="new PlainDateTime" {
+        let parts:Vec<f64>=[]
+        for j in 0..9 {
+            let value=arg_at(args,j)
+            parts.push(if j>=3 && value is .Undefined {0.0} else {vm.date_integer(tree,value)?})
+        }
+        vm.calendar_identifier(arg_at(args,9))?
+        let id=vm.calendar_value(arg_at(args,9))?
+        return vm.in_calendar(vm.make_datetime(iso_day(parts[0],parts[1],parts[2],false)?,clock_ns(parts.slice(3,9),false)?)?,id)
+    }
+    if name=="PlainDateTime.from" || name=="PlainDateTime.compare" {
+        let from=name=="PlainDateTime.from"
+        let result=vm.calendar_civil(tree,first,if from {second.clone()} else {Value.Undefined},.Undefined)?
+        let a=result.time
+        if from {return vm.in_calendar(vm.make_datetime(a.days,a.ns)?,result.calendar)}
+        let b=vm.civil_input(tree,second,.Undefined,.Undefined)?
+        let delta=civil_ns(a)?.sub(civil_ns(b)?)
+        return .Num(if delta.is_neg() {-1.0} else if delta.is_pos() {1.0} else {0.0})
+    }
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected PlainDateTime"}}
+    if vm.heap[i].kind!="plainDateTime" {fail Fault {kind:"TypeError",message:"Expected PlainDateTime"}}
+    let days=number(vm.heap[i].items[0]).to_i64()
+    let ns=number(vm.heap[i].items[1]).to_u64()
+    let id=vm.heap[i].calendar.clone()
+    let key=name[24..name.len()]
+    if key=="toLocaleString" {return vm.temporal_locale(tree,obj,args)?}
+    if key.starts_with("get ") {
+        let fields=clock_fields()
+        for j in 0..6 {if key=="get ${fields[j]}" {return .Num(clock_part(ns,j))}}
+        return calendar_field(id,days,key[4..key.len()])?
+    }
+    if key=="valueOf" {fail Fault {kind:"TypeError",message:"Cannot convert PlainDateTime to number"}}
+    if key=="toZonedDateTime" {
+        let zone=vm.zone_argument(first)?
+        let mode=if second is .Undefined {"compatible"} else {
+            if !vm.is_object(second) {fail Fault {kind:"TypeError",message:"Expected time zone options"}}
+            vm.time_option(tree,second,"disambiguation","compatible")?
+        }
+        return vm.in_calendar(vm.make_zoned(resolve_wall_time(CivilTime {days,ns},zone,mode)?,zone)?,id)
+    }
+    if key=="toPlainDate" {return vm.in_calendar(vm.make_plain_date(days)?,id)}
+    if key=="toPlainTime" {return vm.make_plain_time(ns)}
+    if key=="withPlainTime" {
+        let clock=if first is .Undefined {0u64} else {vm.clock_input(tree,first,.Undefined,.Undefined)?}
+        return vm.in_calendar(vm.make_datetime(days,clock)?,id)
+    }
+    if key=="withCalendar" {
+        if first is .Undefined {fail Fault {kind:"TypeError",message:"Missing calendar"}}
+        vm.iso_calendar(first)?
+        let new_id=vm.calendar_value(first)?
+        return vm.in_calendar(vm.make_datetime(days,ns)?,new_id)
+    }
+    if key=="with" {
+        let value=vm.civil_input(tree,first,second,obj)?
+        return vm.in_calendar(vm.make_datetime(value.days,value.ns)?,id)
+    }
+    let full=civil_ns(CivilTime {days,ns})?
+    if key=="equals" || key=="until" || key=="since" {
+        let result=vm.calendar_civil(tree,first,.Undefined,.Undefined)?
+        let other=result.time
+        if key=="equals" {return .Bool(days==other.days && ns==other.ns && id==result.calendar)}
+        if id!=result.calendar {fail Fault {kind:"RangeError",message:"Calendars differ"}}
+        let precision=vm.duration_precision(tree,second,3,"datetime")?
+        let start=CivilTime {days,ns}
+        let fields=date_interval(id,start,other,precision,key=="since")?
+        return vm.make_duration(move fields)?
+    }
+    if key=="add" || key=="subtract" {
+        let values=vm.duration_input(tree,first,[])?
+        let time=duration_total(values,4)?
+        let origin=std.bigint.BigInt.from_u64(ns)
+        let end=if key=="add" {origin.add(time)} else {origin.sub(time)}
+        let scale=std.bigint.BigInt.from_u64(86400000000000)
+        let rem=end.rem(scale) ?? std.bigint.BigInt.zero()
+        let shift=end.div(scale) ?? std.bigint.BigInt.zero()
+        let carry=shift.to_f64()-if rem.is_neg() {1.0} else {0.0}
+        let date=vm.in_calendar(vm.make_plain_date(days)?,id)
+        for j in 4..10 {values[j]=.Num(0.0)}
+        let duration=vm.make_duration(move values)?
+        let updated=vm.plain_date_call(tree,"PlainDate.prototype.$key",date,[move duration,second.clone()])?
+        let .Ref(idx)=updated else {fail Fault {message:"Invalid date result"}}
+        let day=number(vm.heap[idx].items[0]).to_i64()+carry.to_i64()
+        let clock=if rem.is_neg() {rem.to_f64()+86400000000000.0} else {rem.to_f64()}
+        return vm.in_calendar(vm.make_datetime(day,clock.to_u64())?,id)
+    }
+    if key=="round" {
+        let rounded=vm.time_round(tree,std.bigint.BigInt.from_u64(ns),first,"datetime")?
+        let result=rounded.to_u64_wrapping()
+        return vm.in_calendar(vm.make_datetime(days+(result/86400000000000).to_i64(),result%86400000000000)?,id)
+    }
+    let options=if key=="toString" {first.clone()} else {Value.Undefined}
+    let suffix=vm.calendar_suffix(tree,id,options)?
+    let formatted=vm.time_format(tree,full,options,false)?
+    let .Text(iso)=formatted else {fail Fault {message:"Invalid date-time formatting"}}
+    .Text("${iso[0..iso.len()-1]}$suffix")
+}

@@ -1,0 +1,134 @@
+namespace engine
+
+// Replacement templates operate on UTF-16 code units, including unpaired surrogates.
+fn Vm.substitution(mut vm:Vm,tree:Vec<Node>,template:Vec<u16>,source:Vec<u16>,start:u64,end:u64,captures:Vec<Value>,groups:Value) -> Vec<u16> needs {Runtime} fails {Fault} {
+    let out:Vec<u16>=[]
+    let i=0u64
+    while i<template.len() {
+        let c=template[i]
+        i+=1
+        if c!=36 || i==template.len() {out.push(c);continue}
+        let next=template[i]
+        if next==36 {out.push(36);i+=1;continue}
+        if next==96 || next==39 {
+            let lo=if next==96 {0u64} else {end}
+            let hi=if next==96 {start} else {source.len()}
+            if out.len()+hi-lo>67108864 {fail Fault {kind:"RangeError",message:"Invalid string length"}}
+            for j in lo..hi {out.push(source[j])}
+            i+=1
+            continue
+        }
+        let v=Value.Undefined
+        if next==38 {v=captures[0].clone();i+=1}
+        else if next>=48 && next<=57 {
+            let index=next.to_u64()-48
+            if i+1<template.len() && template[i+1]>=48 && template[i+1]<=57 {
+                let pair=index*10+template[i+1].to_u64()-48
+                if pair>0 && pair<captures.len() {index=pair;i+=1}
+            }
+            if index==0 || index>=captures.len() {out.push(36);continue}
+            v=captures[index].clone()
+            i+=1
+        } else if next==60 && !(groups is .Undefined) {
+            let j=i+1
+            while j<template.len() && template[j]!=62 {j+=1}
+            if j==template.len() {out.push(36);continue}
+            let key=std.utf16.utf16_to_utf8_lossy(template.slice(i+1,j))
+            v=vm.read_property(tree,groups,key)?
+            i=j+1
+        } else {out.push(36);continue}
+        if !(v is .Undefined) {
+            let text=vm.string_arg(tree,v,false)?
+            let units=vm.units_of(text)?
+            if out.len()+units.len()>67108864 {fail Fault {kind:"RangeError",message:"Invalid string length"}}
+            for unit in units {out.push(unit)}
+        }
+    }
+    move out
+}
+
+@derive(Copy)
+enum Replacement {First, All, Pattern}
+
+fn Vm.replace_text(mut vm:Vm,tree:Vec<Node>,input:Value,search:Value,replacement:Value,mode:Replacement) -> Value needs {Runtime} fails {Fault} {
+    let regex_mode=mode is .Pattern
+    let source=vm.units_of(input)?
+    let needle=if regex_mode {Value.Undefined} else {vm.string_arg(tree,search,false)?}
+    let functional=vm.callable(replacement)
+    let template:Vec<u16>=if functional {[]} else {vm.units_of(vm.string_arg(tree,replacement,false)?)?}
+    let hits:Vec<Value>=[]
+    let offsets:Vec<u64>=[]
+    if regex_mode {
+        let flags=vm.text(vm.string_arg(tree,vm.read_property(tree,search,"flags")?,false)?)?
+        let global=flags.contains("g")
+        let unicode=flags.contains("u") || flags.contains("v")
+        if global {vm.regexp_set_index(tree,search,.Num(0.0))?}
+        loop {
+            let hit=vm.regexp_exec(tree,search,input)?
+            if hit is .Null {break}
+            hits.push(hit.clone())
+            if !global {break}
+            if hits.len()>1000000 {fail Fault {kind:"RangeError",message:"Too many matches"}}
+            let matched=vm.string_arg(tree,vm.read_property(tree,hit,"0")?,false)?
+            if vm.units_of(matched)?.is_empty() {
+                let last=vm.numeric_arg(tree,vm.read_property(tree,search,"lastIndex")?)?
+                let pos=string_position(.Num(last),9007199254740991u64,0)
+                vm.regexp_set_index(tree,search,.Num(advance_string_index(source,pos,unicode).to_f64()))?
+            }
+        }
+    } else {
+        let units=vm.units_of(needle)?
+        let pos=0u64
+        while pos+units.len()<=source.len() {
+            let j=0u64
+            while j<units.len() && source[pos+j]==units[j] {j+=1}
+            if j<units.len() {pos+=1;continue}
+            offsets.push(pos)
+            if mode is .First {break}
+            pos+=std.num.max(1u64,units.len())
+        }
+    }
+    let out:Vec<u16>=[]
+    let copied=0u64
+    let total=if regex_mode {hits.len()} else {offsets.len()}
+    for i in 0..total {
+        let start=0u64
+        let captures:Vec<Value>=[]
+        let groups=Value.Undefined
+        if regex_mode {
+            let hit=hits[i].clone()
+            let count=vm.numeric_arg(tree,vm.read_property(tree,hit,"length")?)?
+            if count>1000000.0 {fail Fault {kind:"RangeError",message:"Too many captures"}}
+            captures.push(vm.string_arg(tree,vm.read_property(tree,hit,"0")?,false)?)
+            let index=vm.numeric_arg(tree,vm.read_property(tree,hit,"index")?)?
+            start=string_position(.Num(index),source.len(),0)
+            if count>=2.0 {
+                for j in 1..count.to_u64() {
+                    let v=vm.read_property(tree,hit,"$j")?
+                    if v is .Undefined {captures.push(.Undefined)}
+                    else {captures.push(vm.string_arg(tree,v,false)?)}
+                }
+            }
+            groups=vm.read_property(tree,hit,"groups")?
+        } else {start=offsets[i];captures.push(needle.clone())}
+        let end=std.num.min(source.len(),start+vm.units_of(captures[0])?.len())
+        let result=if functional {
+            captures.push(.Num(start.to_f64()))
+            captures.push(input.clone())
+            if !(groups is .Undefined) {captures.push(groups.clone())}
+            let v=vm.invoke(tree,replacement,captures)?
+            vm.units_of(vm.string_arg(tree,v,false)?)?
+        } else {
+            if groups is .Null {fail Fault {kind:"TypeError",message:"Invalid capture groups"}}
+            vm.substitution(tree,template,source,start,end,captures,groups)?
+        }
+        if start<copied {continue}
+        if out.len()+start-copied+result.len()>67108864 {fail Fault {kind:"RangeError",message:"Invalid string length"}}
+        for j in copied..start {out.push(source[j])}
+        for unit in result {out.push(unit)}
+        copied=end
+    }
+    if out.len()+source.len()-copied>67108864 {fail Fault {kind:"RangeError",message:"Invalid string length"}}
+    for j in copied..source.len() {out.push(source[j])}
+    string_units(out)
+}

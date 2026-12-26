@@ -1,0 +1,217 @@
+namespace engine
+
+fn Vm.install_partial_dates(mut vm:Vm,temporal:Value) fails {Fault} {
+    for kind in ["PlainMonthDay","PlainYearMonth"] {
+        let methods:Vec<str>=["equals","with","toPlainDate","toString","toLocaleString","toJSON","valueOf"]
+        let keys:Vec<str>=["calendarId","monthCode"]
+        if kind=="PlainMonthDay" {keys.push("day")}
+        else {
+            for method in ["add","subtract","since","until"] {methods.push(method.clone())}
+            for field in ["year","month","daysInYear","daysInMonth","inLeapYear","monthsInYear","era","eraYear"] {keys.push(field.clone())}
+        }
+        vm.install_prototype(kind,methods)?
+        let proto=vm.core.get_cloned("$kind.prototype") ?? Value.Null
+        vm.hidden(temporal,kind,.Native(kind.clone()))?
+        vm.hidden(proto,"\0Symbol.toStringTag",.Text("Temporal.$kind"))?
+        if proto is .Ref(i) {
+            vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
+            for key in keys {
+                vm.heap[i].getters.insert(key.clone(),.Native("$kind.prototype.get $key"))
+                vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+            }
+        }
+    }
+}
+
+fn Vm.make_partial_date(mut vm:Vm,kind:str,days:i64) -> Value {
+    let proto=vm.core.get_cloned("$kind.prototype") ?? Value.Null
+    vm.alloc(Object {kind:kind.clone(),prototype:move proto,items:[.Num(days.to_f64())]})
+}
+
+fn partial_day(days:i64,kind:str) -> i64 fails {Fault} {
+    let date=std.time.civil_from_days(days)
+    let ym=kind=="PlainYearMonth"
+    iso_month_day(if ym {date.year.to_f64()} else {1972.0},date.month.to_f64(),if ym {1.0} else {date.day.to_f64()},false)?
+}
+
+fn Vm.partial_input(mut vm:Vm,tree:Vec<Node>,kind:str,input:Value,options:Value,base:Value,original:str) -> DateInput needs {Runtime} fails {Fault} {
+    let ym=kind=="PlainYearMonth"
+    let partial=!(base is .Undefined)
+    if !partial && input is .Ref(i) && vm.heap[i].kind==kind {
+        let _=vm.date_constrain(tree,options)?
+        return DateInput {days:number(vm.heap[i].items[0]).to_i64(),calendar:vm.heap[i].calendar.clone()}
+    }
+    if !partial && input is .Text(text) {
+        let s=text.clone()
+        let id=vm.calendar_value(input)?
+        let r=IsoReader {text:s.clone()}
+        while r.pos<s.len() && r.current()!=91 {r.pos+=1}
+        let end=r.pos
+        let _=r.annotations()?
+        s=s[0..end].clone()
+        let full=s.len()>=8 && !s.starts_with("--")
+        if !full && id!="iso8601" {fail Fault {kind:"RangeError",message:"Calendar requires full date"}}
+        if ym {
+            let year=if s.starts_with("-") || s.starts_with("+") {7u64} else {4u64}
+            if s.len()==year+2 {s.push("01")}
+            else if s.len()==year+3 {s.push("-01")}
+        } else {
+            if s.starts_with("--") {s=s[2..s.len()].clone()}
+            if s.len()==4 {s="1972$s"} else if s.len()==5 {s="1972-$s"}
+        }
+        let day=parse_iso_calendar_date(s,if !ym && id!="iso8601" {"PlainDate"} else {kind.clone()})?
+        let _=vm.date_constrain(tree,options)?
+        return DateInput {days:calendar_partial(id,day,kind)?,calendar:move id}
+    }
+    if !vm.is_object(input) {fail Fault {kind:"TypeError",message:"Expected calendar fields"}}
+    if partial && input is .Ref(k) && calendar_object(vm.heap[k].kind) {fail Fault {kind:"TypeError",message:"Expected partial fields"}}
+    let calendar=vm.read_property(tree,input,"calendar")?
+    if partial && (!(calendar is .Undefined) || !(vm.read_property(tree,input,"timeZone")? is .Undefined) || input is .Ref(k) && vm.heap[k].kind==kind) {fail Fault {kind:"TypeError",message:"Expected partial fields"}}
+    vm.iso_calendar(calendar)?
+    let id=if partial {original.clone()} else {vm.calendar_value(calendar)?}
+    let non_iso=id!="iso8601"
+    let props=vm.alloc(Object {kind:"bare"})
+    let found=false
+    for key in ["day","era","eraYear","month","monthCode","year"] {
+        if (key=="era" || key=="eraYear") && !calendar_eras(id) {continue}
+        if ym && key=="day" {continue}
+        let raw=vm.read_property(tree,input,key)?
+        if raw is .Undefined {continue}
+        found=true
+        let v=if key=="monthCode" {vm.month_code_input(tree,raw)?} else if key=="era" {vm.temporal_text_field(tree,raw)?} else {Value.Num(vm.date_integer(tree,raw)?)}
+        vm.put(props,key,v)?
+    }
+    if !found {fail Fault {kind:"TypeError",message:"Missing calendar fields"}}
+    if non_iso {
+        if vm.own(props,"era")!=vm.own(props,"eraYear") {fail Fault {kind:"TypeError",message:"Both era and eraYear are required"}}
+        let has_year=vm.own(props,"year") || vm.own(props,"eraYear")
+        if !ym && partial && !has_year && vm.own(props,"month") && !vm.own(props,"monthCode") {fail Fault {kind:"TypeError",message:"Missing reference year"}}
+        if !partial && !has_year && (ym || vm.own(props,"month") || !vm.own(props,"monthCode")) {fail Fault {kind:"TypeError",message:"Missing reference year"}}
+        if !partial {vm.put(props,"calendar",.Text(id.clone()))?}
+        if !ym && !partial && !has_year {
+            let code=vm.text(vm.read_property(tree,props,"monthCode")?)?
+            let d=vm.read_property(tree,props,"day")?
+            if d is .Undefined {fail Fault {kind:"TypeError",message:"Missing day"}}
+            let constrain=vm.date_constrain(tree,options)?
+            let days=month_day_reference(id,code,number(d),constrain)?
+            return DateInput {days,calendar:move id}
+        }
+    }
+    if ym {vm.put(props,"day",.Num(1.0))?}
+    else if !non_iso {
+        let year=if vm.own(props,"year") {number(vm.get(props,"year")?)} else {1972.0}
+        // Gregorian leap years repeat every 400 years. Only overflow
+        // depends on the supplied year, which need not fit a PlainDate.
+        vm.put(props,"year",.Num(2000.0+year%400.0))?
+    }
+    let result=vm.calendar_input(tree,props,options,base,id,ym)?
+    DateInput {days:calendar_partial(id,result.days,kind)?,calendar:move id}
+}
+
+fn Vm.partial_date_call(mut vm:Vm,tree:Vec<Node>,name:str,obj:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let first=arg_at(args,0)
+    let second=arg_at(args,1)
+    let ym=name.contains("PlainYearMonth")
+    let kind=if ym {"PlainYearMonth"} else {"PlainMonthDay"}
+    if name.starts_with("new ") {
+        let a=vm.date_integer(tree,first)?
+        let b=vm.date_integer(tree,second)?
+        vm.calendar_identifier(arg_at(args,2))?
+        let reference=if !(arg_at(args,3) is .Undefined) {vm.date_integer(tree,args[3])?} else if ym {1.0} else {1972.0}
+        let days=if ym {iso_month_day(a,b,reference,false)?} else {iso_day(reference,a,b,false)?}
+        let id=vm.calendar_value(arg_at(args,2))?
+        return vm.in_calendar(vm.make_partial_date(kind,days),id)
+    }
+    if name.ends_with(".from") {
+        let date=vm.partial_input(tree,kind,first,second,.Undefined,"iso8601")?
+        return vm.in_calendar(vm.make_partial_date(kind,date.days),date.calendar)
+    }
+    if name.ends_with(".compare") {
+        let a=vm.partial_input(tree,kind,first,.Undefined,.Undefined,"iso8601")?.days
+        let b=vm.partial_input(tree,kind,second,.Undefined,.Undefined,"iso8601")?.days
+        return .Num(if a<b {-1.0} else if a>b {1.0} else {0.0})
+    }
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected calendar object"}}
+    if vm.heap[i].kind!=kind {fail Fault {kind:"TypeError",message:"Incorrect calendar receiver"}}
+    let days=number(vm.heap[i].items[0]).to_i64()
+    let id=vm.heap[i].calendar.clone()
+    let parts=name.split(".")
+    let key=parts[2].clone()
+    if key=="toLocaleString" {return vm.temporal_locale(tree,obj,args)?}
+    if key.starts_with("get ") {return calendar_field(id,days,key[4..key.len()])?}
+    if key=="valueOf" {fail Fault {kind:"TypeError",message:"Cannot convert calendar object to number"}}
+    if key=="with" {
+        let result=vm.partial_input(tree,kind,first,second,.Num(days.to_f64()),id)?
+        return vm.in_calendar(vm.make_partial_date(kind,result.days),id)
+    }
+    let date=std.time.civil_from_days(days)
+    if key=="toPlainDate" {
+        if !vm.is_object(first) {fail Fault {kind:"TypeError",message:"Expected date fields"}}
+        if !ym && calendar_eras(id) {
+            let props=vm.alloc(Object {kind:"bare"})
+            vm.put(props,"calendar",.Text(id.clone()))?
+            vm.put(props,"monthCode",calendar_field(id,days,"monthCode")?)?
+            vm.put(props,"day",calendar_field(id,days,"day")?)?
+            for field in ["era","eraYear","year"] {
+                let value=vm.read_property(tree,first,field)?
+                if value is .Undefined {continue}
+                if field=="era" {vm.put(props,field,vm.temporal_text_field(tree,value)?)?}
+                else {vm.put(props,field,.Num(vm.date_integer(tree,value)?))?}
+            }
+            let result=vm.date_input(tree,props,.Undefined,.Undefined,id)?
+            return vm.in_calendar(vm.make_plain_date(result.days)?,id)
+        }
+        let raw=vm.read_property(tree,first,if ym {"day"} else {"year"})?
+        if raw is .Undefined {fail Fault {kind:"TypeError",message:"Missing date field"}}
+        let field=vm.date_integer(tree,raw)?
+        if id!="iso8601" {
+            let y=if ym {number(calendar_field(id,days,"year")?)} else {field}
+            let d=if ym {field} else {number(calendar_field(id,days,"day")?)}
+            let code=vm.text(calendar_field(id,days,"monthCode")?)?
+            return vm.in_calendar(vm.make_plain_date(calendar_day(id,y,0.0,code,d,true)?)?,id)
+        }
+        return vm.make_plain_date(iso_day(if ym {date.year.to_f64()} else {field},date.month.to_f64(),if ym {field} else {date.day.to_f64()},true)?)?
+    }
+    if key=="equals" || key=="since" || key=="until" {
+        let target=vm.partial_input(tree,kind,first,.Undefined,.Undefined,"iso8601")?
+        let other=target.days
+        if key=="equals" {return .Bool(days==other && id==target.calendar)}
+        if id!=target.calendar {fail Fault {kind:"RangeError",message:"Calendars differ"}}
+        let precision=vm.duration_precision(tree,second,0,"yearMonth")?
+        let start=calendar_partial(id,days,kind)?
+        let end=calendar_partial(id,other,kind)?
+        if days==other {
+            let zero:Vec<Value>=[]
+            for _ in 0..10 {zero.push(.Num(0.0))}
+            return vm.make_duration(move zero)?
+        }
+        if start< -100000001 || end< -100000001 {fail Fault {kind:"RangeError",message:"Year-month outside valid date range"}}
+        let fields=date_interval(id,CivilTime {days:start,ns:0},CivilTime {days:end,ns:0},precision,key=="since")?
+        return vm.make_duration(move fields)?
+    }
+    if key=="add" || key=="subtract" {
+        let fields=vm.duration_input(tree,first,[])?
+        let constrain=vm.date_constrain(tree,second)?
+        for j in 2..10 {
+            if number(fields[j])!=0.0 {fail Fault {kind:"RangeError",message:"Year-month arithmetic requires years and months"}}
+        }
+        let start=calendar_partial(id,days,kind)?
+        if start< -100000001 {fail Fault {kind:"RangeError",message:"First day outside valid date range"}}
+        let sign=if key=="add" {1.0} else {-1.0}
+        let result=calendar_shift(id,start,sign*number(fields[0]),sign*number(fields[1]),constrain)?
+        return vm.in_calendar(vm.make_partial_date(kind,result),id)
+    }
+    let iso=iso_date(days.to_f64()*86400000.0)
+    let end=iso.len()-14
+    let show=if key=="toJSON" || key=="toLocaleString" || first is .Undefined {"auto"} else {
+        if !vm.is_object(first) {fail Fault {kind:"TypeError",message:"Expected options"}}
+        vm.time_option(tree,first,"calendarName","auto")?
+    }
+    if show=="always" || show=="critical" || show=="auto" && id!="iso8601" {
+        let flag=if show=="critical" {"!"} else {""}
+        return .Text("${iso[0..end]}[${flag}u-ca=$id]")
+    }
+    if show!="auto" && show!="never" {fail Fault {kind:"RangeError",message:"Invalid calendar display"}}
+    if id!="iso8601" {return .Text(iso[0..end].clone())}
+    .Text(if ym {iso[0..end-3].clone()} else {iso[end-5..end].clone()})
+}

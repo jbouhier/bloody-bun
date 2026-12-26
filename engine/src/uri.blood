@@ -1,0 +1,119 @@
+namespace engine
+
+fn uri_function(name:str) -> bool {
+    name=="encodeURI" || name=="decodeURI" || name=="encodeURIComponent" || name=="decodeURIComponent" ||
+        name=="escape" || name=="unescape"
+}
+
+fn uri_reserved(c:u16) -> bool {
+    match c {
+        59 | 47 | 63 | 58 | 64 | 38 | 61 | 43 | 36 | 44 | 35 => true
+        _=>false
+    }
+}
+
+fn uri_alnum(c:u16) -> bool {
+    c>=48 && c<=57 || c>=65 && c<=90 || c>=97 && c<=122
+}
+
+fn uri_hex(c:u16) -> u16 {
+    if c>=48 && c<=57 {return c-48}
+    if c>=65 && c<=70 {return c-55}
+    if c>=97 && c<=102 {return c-87}
+    16
+}
+
+fn uri_digits(units:Vec<u16>,start:u64,count:u64) -> Option<u16> {
+    if start+count>units.len() {return .None}
+    let n=0u16
+    for i in 0..count {
+        let hex=uri_hex(units[start+i])
+        if hex==16 {return .None}
+        n=n*16+hex
+    }
+    .Some(n)
+}
+
+fn uri_escape_byte(c:u16) -> str {
+    let hex="0123456789ABCDEF"
+    let hi=(c/16).to_u64()
+    let lo=(c%16).to_u64()
+    "${hex[hi..hi+1]}${hex[lo..lo+1]}"
+}
+
+fn legacy_escape(units:Vec<u16>) -> Value {
+    let text=""
+    for c in units {
+        if uri_alnum(c) || c==64 || c==42 || c==95 || c==43 || c==45 || c==46 || c==47 {
+            text.push(std.text.from_scalar(c.to_u32()))
+        } else if c<256 {text.push("%${uri_escape_byte(c)}")}
+        else {text.push("%u${uri_escape_byte(c/256)}${uri_escape_byte(c%256)}")}
+    }
+    .Text(move text)
+}
+
+fn uri_encode(units:Vec<u16>,whole:bool) -> Value fails {Fault} {
+    let text=std.utf16.utf16_to_utf8_strict(units) ?? {fail Fault {kind:"URIError",message:"Malformed URI"}}
+    let out=""
+    for byte in std.bytes.of_str(text) {
+        let c=byte.to_u16()
+        if uri_alnum(c) || c==45 || c==95 || c==46 || c==33 || c==126 || c==42 || c==39 ||
+            c==40 || c==41 || whole && uri_reserved(c) {
+            out.push(std.text.from_scalar(c.to_u32()))
+        } else {out.push("%${uri_escape_byte(c)}")}
+    }
+    .Text(move out)
+}
+
+fn uri_decode(data:Vec<u16>,name:str) -> Value fails {Fault} {
+    let out:Vec<u16>=[]
+    let i=0u64
+    let invalid=Fault {kind:"URIError",message:"Malformed URI"}
+    while i<data.len() {
+        if data[i]!=37 {out.push(data[i]);i+=1;continue}
+        if name=="unescape" {
+            if i+1<data.len() && data[i+1]==117 && uri_digits(data,i+2,4) is .Some(c) {
+                out.push(c);i+=6;continue
+            }
+            if uri_digits(data,i+1,2) is .Some(c) {out.push(c);i+=3;continue}
+            out.push(37);i+=1;continue
+        }
+        let first=uri_digits(data,i+1,2) ?? {fail invalid}
+        if first<128 {
+            if name=="decodeURI" && uri_reserved(first) {
+                out.push(37);out.push(data[i+1]);out.push(data[i+2])
+            } else {out.push(first)}
+            i+=3
+            continue
+        }
+        if first<194 || first>244 {fail invalid}
+        let size=if first<224 {2u64} else if first<240 {3u64} else {4u64}
+        let scalar=(first%(128u16>>size.to_u16())).to_u32()
+        i+=3
+        for _ in 1..size {
+            if i>=data.len() || data[i]!=37 {fail invalid}
+            let byte=uri_digits(data,i+1,2) ?? {fail invalid}
+            if byte<128 || byte>=192 {fail invalid}
+            scalar=scalar*64+(byte-128).to_u32()
+            i+=3
+        }
+        if size==3 && scalar<2048 || size==4 && scalar<65536 || scalar>1114111 || scalar>=55296 && scalar<=57343 {
+            fail invalid
+        }
+        if scalar<65536 {out.push(scalar.to_u16())}
+        else {
+            scalar-=65536
+            out.push((55296+scalar/1024).to_u16())
+            out.push((56320+scalar%1024).to_u16())
+        }
+    }
+    string_units(out)
+}
+
+fn Vm.uri_call(mut vm:Vm,tree:Vec<Node>,name:str,arg:Value) -> Value needs {Runtime} fails {Fault} {
+    let input=vm.string_arg(tree,arg,false)?
+    let data=vm.units_of(input)?
+    if name=="escape" {return legacy_escape(data)}
+    if name=="encodeURI" || name=="encodeURIComponent" {return uri_encode(data,name=="encodeURI")?}
+    uri_decode(data,name)?
+}

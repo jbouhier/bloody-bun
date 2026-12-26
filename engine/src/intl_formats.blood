@@ -1,0 +1,183 @@
+namespace engine
+
+fn format_class(name:str) -> bool {name=="DurationFormat" || name=="DisplayNames" || name=="Segmenter" || name=="Collator" || name=="DateTimeFormat" || name=="ListFormat" || name=="NumberFormat" || name=="PluralRules" || name=="RelativeTimeFormat"}
+
+fn Vm.install_formats(mut vm:Vm,intl:Value) fails {Fault} {
+    vm.install_segments()?
+    for name in ["DurationFormat","DisplayNames","Segmenter","ListFormat","Collator","DateTimeFormat","NumberFormat","PluralRules","RelativeTimeFormat"] {
+        if name=="DisplayNames" {vm.install_prototype(name,["of","resolvedOptions"])?}
+        else if name=="Segmenter" {vm.install_prototype(name,["segment","resolvedOptions"])?}
+        else if name=="Collator" {vm.install_prototype(name,["resolvedOptions"])?}
+        else if name=="NumberFormat" || name=="DateTimeFormat" {vm.install_prototype(name,["formatToParts","formatRange","formatRangeToParts","resolvedOptions"])?}
+        else if name=="PluralRules" {vm.install_prototype(name,["select","selectRange","resolvedOptions"])?}
+        else {vm.install_prototype(name,["format","formatToParts","resolvedOptions"])?}
+        vm.hidden(intl,name,.Native(name.clone()))?
+        let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
+        if name=="Collator" && proto is .Ref(k) {
+            vm.heap[k].getters.insert("compare",.Native("Collator.prototype.get compare"))
+            vm.heap[k].attrs.insert("compare",Attributes {enumerable:false})
+        }
+        if (name=="NumberFormat" || name=="DateTimeFormat") && proto is .Ref(k) {
+            vm.heap[k].getters.insert("format",.Native("$name.prototype.get format"))
+            vm.heap[k].attrs.insert("format",Attributes {enumerable:false})
+        }
+        vm.hidden(proto,"\0Symbol.toStringTag",.Text("Intl.$name"))?
+        if proto is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {writable:false,enumerable:false})}
+    }
+}
+
+fn Vm.format_option(mut vm:Vm,tree:Vec<Node>,options:Value,key:str,choices:str) -> str needs {Runtime} fails {Fault} {
+    let allowed=choices.split("|")
+    let result=vm.time_option(tree,options,key,allowed[0])?
+    if !allowed.contains(result) {fail Fault {kind:"RangeError",message:"Invalid $key"}}
+    result
+}
+
+fn format_locale(tag:str) -> str {
+    let parts=tag.split("-")
+    if list_patterns(parts[0]).is_empty() {return ""}
+    let end=parts[0].len()
+    for j in 1..parts.len() {
+        if parts[j].len()==1 {break}
+        end+=parts[j].len()+1
+    }
+    tag[0..end].clone()
+}
+
+fn Vm.format_locales(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>,options:Value,name:str) -> Vec<Value> needs {Runtime} fails {Fault} {
+    let all=vm.intl_call(tree,"Intl.getCanonicalLocales",arg_at(args,0))?
+    let .Ref(i)=all else {fail Fault {message:"Missing locale list"}}
+    let _=vm.format_option(tree,options,"localeMatcher","best fit|lookup")?
+    let result:Vec<Value>=[]
+    for tag in vm.heap[i].items {
+        if tag is .Text(s) && (name.starts_with("Collator") && !locale_record(locale_info(),split_locale(s).language).is_empty() || !format_locale(s).is_empty() || name.starts_with("PluralRules") && split_locale(s).language=="gv") {result.push(tag.clone())}
+    }
+    move result
+}
+
+fn Vm.new_format(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let options=arg_at(args,1)
+    if options is .Undefined {options=vm.alloc(Object {kind:"bare"})}
+    else if name=="RelativeTimeFormat" || name=="Collator" || name=="NumberFormat" || name=="DateTimeFormat" || name.ends_with(".supportedLocalesOf") {options=vm.boxed(options)?}
+    else if !vm.is_object(options) {fail Fault {kind:"TypeError",message:"Expected format options"}}
+    let tags=vm.format_locales(tree,args,options,name)?
+    if name.ends_with(".supportedLocalesOf") {return vm.alloc(Object {kind:"array",items:move tags})}
+    let tag=if tags.len()==0 {"en-US"} else {format_locale(vm.text(tags[0])?)}
+    if name=="DurationFormat" {return vm.new_duration_format(tree,options,if tags.len()>0 {vm.text(tags[0])?} else {tag.clone()})?}
+    if name=="DisplayNames" {return vm.new_display_names(tree,options,tag)?}
+    if name=="Segmenter" {
+        let mode=vm.format_option(tree,options,"granularity","grapheme|word|sentence")?
+        let proto=vm.core.get_cloned("Segmenter.prototype") ?? Value.Null
+        return vm.alloc(Object {kind:"Segmenter",typed:move mode,home:.Text(move tag),prototype:move proto})
+    }
+    if name=="PluralRules" || name=="RelativeTimeFormat" {
+        let requested=if tags.len()>0 {vm.text(tags[0])?} else {tag.clone()}
+        return vm.new_language_format(tree,name,options,requested)?
+    }
+    if name=="Collator" || name=="NumberFormat" || name=="DateTimeFormat" {
+        let requested=if tags.len()>0 {vm.text(tags[0])?} else {tag.clone()}
+        if name=="Collator" {return vm.new_collator(tree,options,requested)?}
+        if name=="DateTimeFormat" {return vm.new_date_format(tree,options,requested)?}
+        let resolved=vm.number_options(tree,options,requested)?
+        let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
+        return vm.alloc(Object {kind:name.clone(),prototype:move proto,items:[move resolved]})
+    }
+    let kind=vm.format_option(tree,options,"type","conjunction|disjunction|unit")?
+    let style=vm.format_option(tree,options,"style","long|short|narrow")?
+    let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
+    vm.alloc(Object {kind:name.clone(),prototype:move proto,items:[.Text(move tag),.Text(move kind),.Text(move style)]})
+}
+
+fn Vm.format_part(mut vm:Vm,kind:str,value:Value) -> Value fails {Fault} {
+    let part=vm.alloc(Object {kind:"object"})
+    vm.put(part,"type",.Text(kind.clone()))?
+    vm.put(part,"value",value)?
+    part
+}
+
+fn Vm.list_format(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,input:Value) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=receiver else {fail Fault {kind:"TypeError",message:"Expected ListFormat"}}
+    if vm.heap[i].kind!="ListFormat" {fail Fault {kind:"TypeError",message:"Expected ListFormat"}}
+    let values=vm.heap[i].items.clone()
+    if name.ends_with(".resolvedOptions") {
+        let options=vm.alloc(Object {kind:"object"})
+        vm.put(options,"locale",values[0])?
+        vm.put(options,"type",values[1])?
+        vm.put(options,"style",values[2])?
+        return options
+    }
+    let items:Vec<Value>=[]
+    if !(input is .Undefined) {
+        let iter=vm.iterator(tree,input,false)?
+        loop {
+            let item=vm.next_item(tree,mut iter)? ?? {break}
+            if !(item is .Text(_) | .Units(_)) {
+                vm.close_iterator(tree,iter) ?? ()
+                fail Fault {kind:"TypeError",message:"Expected a list of strings"}
+            }
+            items.push(move item)
+        }
+    }
+    let tag=vm.text(values[0])?
+    let data=list_patterns(tag)
+    let lang=tag.split("-")[0].clone()
+    if data.is_empty() {data=list_patterns(lang)}
+    let patterns=data.split("|")
+    let kind=vm.text(values[1])?
+    let style=vm.text(values[2])?
+    let base=match kind {"unit"=>24u64,"disjunction"=>12u64,_=>0u64}
+    if style=="short" {base+=4}
+    if style=="narrow" {base+=8}
+    let chunks:Vec<Value>=[]
+    for j in 0..items.len() {
+        if j>0 {
+            let index=if items.len()==2 {0u64} else if j+1==items.len() {3u64} else if j==1 {1u64} else {2u64}
+            let sep=patterns[base+index].clone()
+            if lang=="es" && j+1==items.len() {
+                let word=std.text.lower(vm.text(items[j])?)
+                if sep==" y " && (word.starts_with("i") || word.starts_with("hi") && !word.starts_with("hie") && !word.starts_with("hia")) {sep=" e "}
+                if sep==" o " && (word.starts_with("o") || word.starts_with("ho") || word.starts_with("8")) {sep=" u "}
+            }
+            chunks.push(.Text(move sep))
+        }
+        chunks.push(items[j].clone())
+    }
+    if name.ends_with(".formatToParts") {
+        let parts:Vec<Value>=[]
+        for j in 0..chunks.len() {
+            if j%2==1 && chunks[j]==Value.Text("") {continue}
+            parts.push(vm.format_part(if j%2==0 {"element"} else {"literal"},chunks[j])?)
+        }
+        return vm.alloc(Object {kind:"array",items:move parts})
+    }
+    let units:Vec<u16>=[]
+    for chunk in chunks {for u in vm.units_of(chunk)? {units.push(u)}}
+    string_units(units)
+}
+
+// The two legacy callable Intl constructors share a fallback symbol.
+fn Vm.chain_formatter(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let result=vm.new_format(tree,name,args)?
+    if name=="Collator" || !truth(vm.ordinary_instance(tree,.Native(name.clone()),receiver)?) {return result}
+    let key="\0IntlLegacyConstructedSymbol:${vm.realm}"
+    let _=vm.new_symbol(.Text("IntlLegacyConstructedSymbol"),key)
+    let desc=vm.alloc(Object {kind:"bare"})
+    vm.put(desc,"value",result)?
+    vm.define_property(tree,receiver,key,desc)?
+    receiver.clone()
+}
+
+fn Vm.unwrap_formatter(mut vm:Vm,tree:Vec<Node>,name:str,method:str,receiver:Value) -> Value needs {Runtime} fails {Fault} {
+    if receiver is .Ref(i) && vm.heap[i].kind==name {return receiver.clone()}
+    if (method.ends_with(".resolvedOptions") || method.ends_with(".get format")) &&
+        truth(vm.ordinary_instance(tree,.Native(name.clone()),receiver)?) {
+        return vm.read_property(tree,receiver,"\0IntlLegacyConstructedSymbol:${vm.realm}")?
+    }
+    receiver.clone()
+}
+
+fn Vm.resolved_options(mut vm:Vm,tree:Vec<Node>,fields:Value) -> Value needs {Runtime} fails {Fault} {
+    let result=vm.alloc(Object {kind:"object"})
+    vm.copy_data_properties(tree,result,fields,[])?
+    result
+}

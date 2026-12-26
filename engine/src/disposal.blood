@@ -1,0 +1,189 @@
+namespace engine
+
+fn stack_kind(name:str) -> bool {name=="DisposableStack" || name=="AsyncDisposableStack"}
+
+fn Vm.install_disposal(mut vm:Vm) fails {Fault} {
+    for kind in ["DisposableStack","AsyncDisposableStack"] {
+        vm.global(kind,.Native(kind.clone()))
+        vm.global("new $kind",.Native("new $kind"))
+        let method=if kind=="DisposableStack" {"dispose"} else {"disposeAsync"}
+        let symbol=if kind=="DisposableStack" {"\0Symbol.dispose"} else {"\0Symbol.asyncDispose"}
+        vm.install_prototype(kind,["use","adopt","defer","move",method.clone()])?
+        let proto=vm.core.get_cloned("$kind.prototype") ?? Value.Null
+        vm.hidden(proto,symbol,.Native("$kind.prototype.$method"))?
+        vm.hidden(proto,"\0Symbol.toStringTag",.Text(kind.clone()))?
+        if proto is .Ref(i) {
+            vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {writable:false,enumerable:false})
+            vm.heap[i].getters.insert("disposed",.Native("$kind.prototype.get disposed"))
+            vm.heap[i].attrs.insert("disposed",Attributes {enumerable:false})
+        }
+    }
+    vm.global("SuppressedError",.Native("SuppressedError"))
+    let proto=vm.alloc(Object {kind:"object",prototype:vm.core.get_cloned("Error.prototype") ?? Value.Null})
+    vm.hidden(proto,"constructor",.Native("SuppressedError"))?
+    vm.hidden(proto,"name",.Text("SuppressedError"))?
+    vm.hidden(proto,"message",.Text(""))?
+    vm.core.insert("SuppressedError.prototype",move proto)
+}
+
+fn Vm.suppressed(mut vm:Vm,error:Value,prior:Value,message:Value) -> Value fails {Fault} {
+    let proto=vm.core.get_cloned("SuppressedError.prototype") ?? Value.Null
+    let result=vm.alloc(Object {kind:"error",prototype:move proto})
+    if !(message is .Undefined) {vm.hidden(result,"message",message)?}
+    vm.hidden(result,"error",error)?
+    vm.hidden(result,"suppressed",prior)?
+    result
+}
+
+fn Vm.new_stack(mut vm:Vm,kind:str) -> Value {
+    let proto=vm.core.get_cloned("$kind.prototype") ?? Value.Null
+    vm.alloc(Object {kind:kind.clone(),prototype:move proto})
+}
+
+fn Vm.stack_method(mut vm:Vm,tree:Vec<Node>,receiver:Value,kind:str,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let asynchronous=kind=="AsyncDisposableStack"
+    if !(receiver is .Ref(p) && vm.heap[p].kind==kind) {
+        let fault=Fault {kind:"TypeError",message:"Invalid stack receiver"}
+        if key=="disposeAsync" {return vm.rejection(fault)}
+        fail fault
+    }
+    let .Ref(i)=receiver else {fail Fault {kind:"TypeError",message:"Invalid stack receiver"}}
+    if key=="get disposed" {return .Bool(vm.heap[i].code!=0)}
+    if key=="dispose" || key=="disposeAsync" {
+        if vm.heap[i].code!=0 {
+            if asynchronous {return vm.alloc(Object {kind:"promise",items:[.Undefined]})}
+            return .Undefined
+        }
+        vm.heap[i].code=1
+        let out=if asynchronous {vm.alloc(Object {kind:"pending"})} else {Value.Undefined}
+        let job=vm.alloc(Object {kind:"disposal",code:i,items:[out.clone()]})
+        if job is .Ref(j) {vm.dispose_step(tree,j)?}
+        return out
+    }
+    if vm.heap[i].code!=0 {fail Fault {kind:"ReferenceError",message:"Stack already disposed"}}
+    if key=="move" {
+        let result=vm.new_stack(kind)
+        if result is .Ref(j) {vm.heap[j].items=vm.heap[i].items.clone()}
+        vm.heap[i].items=[]
+        vm.heap[i].code=1
+        return result
+    }
+    let value=arg_at(args,0)
+    let method=value.clone()
+    let mode=if key=="use" && !asynchronous {"direct"} else {key.clone()}
+    if key=="use" {
+        if value is .Null | .Undefined {
+            if asynchronous {
+                let empty=vm.alloc(Object {kind:"empty",items:[.Undefined,.Undefined]})
+                vm.heap[i].items.push(move empty)
+            }
+            return value.clone()
+        }
+        if !vm.is_object(value) {fail Fault {kind:"TypeError",message:"Expected disposable object"}}
+        if asynchronous {
+            method=vm.read_property(tree,value,"\0Symbol.asyncDispose")?
+            if method is .Null | .Undefined {mode="sync"}
+        }
+        if !asynchronous || mode=="sync" {method=vm.read_property(tree,value,"\0Symbol.dispose")?}
+    } else if key=="adopt" {method=arg_at(args,1)}
+    if !vm.callable(method) {fail Fault {kind:"TypeError",message:"Expected disposal callback"}}
+    let record=vm.alloc(Object {kind:move mode,items:[move method,value.clone()]})
+    vm.heap[i].items.push(move record)
+    if key=="defer" {return .Undefined}
+    value
+}
+
+fn Vm.record_failure(mut vm:Vm,job:u64,reason:Value) fails {Fault} {
+    let current=reason.clone()
+    if vm.heap[job].items.len()>1 {
+        let prior=vm.heap[job].items.pop() ?? Value.Undefined
+        current=vm.suppressed(reason,prior,.Undefined)?
+    }
+    vm.heap[job].items.push(move current)
+}
+
+fn Vm.dispose_step(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} fails {Fault} {
+    let stack=vm.heap[job].code
+    let out=vm.heap[job].items[0].clone()
+    if vm.heap[job].home is .Ref(last) && vm.heap[last].kind=="rejected" {
+        let reason=vm.heap[last].items[0].clone()
+        vm.record_failure(job,reason)?
+    }
+    while !vm.heap[stack].items.is_empty() {
+        let record=vm.heap[stack].items.pop() ?? Value.Undefined
+        let .Ref(r)=record else {continue}
+        let method=vm.heap[r].items[0].clone()
+        let value=vm.heap[r].items[1].clone()
+        let mode=vm.heap[r].kind.clone()
+        let params:Vec<Value>=[]
+        if mode=="adopt" {params.push(value.clone())}
+        let receiver=if mode=="use" || mode=="sync" || mode=="direct" {value.clone()} else {Value.Undefined}
+        let result=if mode=="empty" {Value.Undefined} else {vm.invoke_with(tree,method,params,receiver) catch {
+            e=>{let reason=vm.exception_value(e);vm.record_failure(job,reason)?;continue}
+        }}
+        if out is .Ref(_) && mode!="direct" {
+            if mode=="sync" {result=.Undefined}
+            if !(result is .Ref(p) && promise_kind(vm.heap[p].kind)) {
+                let pending=vm.alloc(Object {kind:"pending"})
+                if pending is .Ref(id) {vm.resolve_into(tree,id,move result)}
+                result=move pending
+            }
+            if result is .Ref(id) {
+                vm.heap[job].home=result.clone()
+                vm.enqueue_reaction(id,.Ref(job))
+                return
+            }
+        }
+    }
+    let failed=vm.heap[job].items.len()>1
+    let reason=arg_at(vm.heap[job].items,1)
+    if out is .Ref(id) {vm.settle(id,failed,move reason)}
+    else if failed {fail Fault {message:"Disposal failed",thrown:.Some(move reason)}}
+}
+
+fn Vm.register_resource(mut vm:Vm,tree:Vec<Node>,value:Value,asynchronous:bool) needs {Runtime} fails {Fault} {
+    let scope=vm.scope
+    let kind=if asynchronous {"AsyncDisposableStack"} else {"DisposableStack"}
+    if value is .Undefined | .Null && !asynchronous {return}
+    let stack=vm.frames[scope].resources.clone()
+    if stack is .Undefined {
+        stack=vm.new_stack(kind)
+        vm.frames[scope].resources=stack.clone()
+    }
+    let .Ref(i)=stack else {fail Fault {message:"Invalid resource stack"}}
+    let was_async=vm.heap[i].kind=="AsyncDisposableStack"
+    vm.heap[i].kind=kind.clone()
+    if value is .Undefined | .Null {
+        let empty=vm.alloc(Object {kind:"empty",items:[.Undefined,.Undefined]})
+        vm.heap[i].items.push(move empty)
+    } else {
+        let _=vm.stack_method(tree,stack,kind,"use",[value.clone()]) catch {
+            e=>{if was_async {vm.heap[i].kind="AsyncDisposableStack"};fail e}
+        }
+    }
+    if was_async {vm.heap[i].kind="AsyncDisposableStack"}
+}
+
+fn Vm.finish_resources(mut vm:Vm,tree:Vec<Node>,scope:u64,prior:Option<Fault>) needs {Runtime} fails {Fault} {
+    let out=vm.start_cleanup(tree,scope,prior)?
+    if out is .Ref(_) {let _=vm.await_value(tree,out)?}
+}
+
+fn Vm.start_cleanup(mut vm:Vm,tree:Vec<Node>,scope:u64,prior:Option<Fault>) -> Value needs {Runtime} fails {Fault} {
+    let stack=vm.frames[scope].resources.clone()
+    let .Ref(i)=stack else {
+        if prior is .Some(e) {fail e.clone()}
+        return .Undefined
+    }
+    vm.frames[scope].resources=.Undefined
+    let flow=vm.flow.clone()
+    vm.flow=""
+    let asynchronous=vm.heap[i].kind=="AsyncDisposableStack"
+    let out=if asynchronous {vm.alloc(Object {kind:"pending"})} else {Value.Undefined}
+    let items:Vec<Value>=[out.clone()]
+    if prior is .Some(e) {items.push(vm.exception_value(e))}
+    let job=vm.alloc(Object {kind:"disposal",code:i,items:move items})
+    if job is .Ref(j) {vm.dispose_step(tree,j)?}
+    vm.flow=move flow
+    out
+}

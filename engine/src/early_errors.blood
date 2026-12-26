@@ -1,0 +1,259 @@
+namespace engine
+
+fn Parser.bound_names(p:Parser,id:u64,mut names:Vec<str>) {
+    match p.nodes[id].op {
+        "id" | "rest"=>names.push(p.nodes[id].text.clone())
+        "binding" | "default" | "restPattern"=>p.bound_names(p.nodes[id].kids[0],mut names)
+        "pattern"=>{for child in p.nodes[id].kids {p.bound_names(child,mut names)}}
+        _=>{}
+    }
+}
+
+fn Parser.check_async_parameter(p:Parser,id:u64) fails {Fault} {
+    let op=p.nodes[id].op.clone()
+    if op=="fn" || op=="class" {return}
+    if op=="await" || (op=="id" || op=="rest") && p.nodes[id].text=="await" {fail Fault {message:"Invalid async parameter"}}
+    for child in p.nodes[id].kids {p.check_async_parameter(child)?}
+}
+
+fn Parser.check_params(p:Parser,params:Vec<u64>,kind:str,directive:bool) fails {Fault} {
+    let simple=true
+    let names:Vec<str>=[]
+    for param in params {
+        if kind.starts_with("async") || p.module {p.check_async_parameter(param)?}
+        if kind.ends_with("*") || p.generator && kind=="arrow" {p.check_yield_parameter(param)?}
+        if p.nodes[param].op!="id" {simple=false}
+        p.bound_names(param,mut names)
+    }
+    if directive && !simple {fail Fault {message:"Strict directive with non-simple parameters"}}
+    let seen:Vec<str>=[]
+    for name in names {
+        if reserved_word(name,p.strict) || p.strict && (name=="arguments" || name=="eval" || name=="yield") ||
+            kind.starts_with("async") && name=="await" || kind.ends_with("*") && name=="yield" {
+            fail Fault {message:"Invalid parameter $name"}
+        }
+        if (p.strict || !simple || !kind.is_empty() && kind!="ordinary") && seen.contains(name) {
+            fail Fault {message:"Duplicate parameter $name"}
+        }
+        seen.push(name.clone())
+    }
+}
+
+fn Parser.nested_vars(p:Parser,id:u64,mut vars:Vec<str>) {
+    match p.nodes[id].op {
+        "var"=>p.bound_names(p.nodes[id].kids[1],mut vars)
+        "of" | "in"=>{
+            if p.nodes[id].text=="var" {p.bound_names(p.nodes[id].kids[2],mut vars)}
+            p.nested_vars(p.nodes[id].kids[1],mut vars)
+        }
+        "seq" | "block" | "while" | "do" | "for" | "if" | "try" | "switch" | "with" | "label"=>{
+            for kid in p.nodes[id].kids {p.nested_vars(kid,mut vars)}
+        }
+        _=>{}
+    }
+}
+
+fn Parser.declaration_names(p:Parser,id:u64,block:bool,mut lexical:Vec<str>,mut vars:Vec<str>) {
+    let op=p.nodes[id].op.clone()
+    if op=="seq" || op=="export" {
+        for kid in p.nodes[id].kids {p.declaration_names(kid,block,mut lexical,mut vars)}
+    } else if op=="declaration" {
+        if block {lexical.push(p.nodes[id].text.clone())} else {vars.push(p.nodes[id].text.clone())}
+    } else if op=="var" {p.bound_names(p.nodes[id].kids[1],mut vars)}
+    else if op=="let" || op=="const" || op=="using" || op=="await using" {p.bound_names(p.nodes[id].kids[1],mut lexical)}
+    else {p.nested_vars(id,mut vars)}
+}
+
+fn Parser.check_scope(p:Parser,kids:Vec<u64>,block:bool) fails {Fault} {
+    let lexical:Vec<str>=[]
+    let vars:Vec<str>=[]
+    let functions:Vec<str>=[]
+    for kid in kids {
+        if block && !p.strict && p.nodes[kid].op=="declaration" {
+            let id=p.nodes[kid].kids[0]
+            if !p.nodes[id].generator && !p.nodes[id].asynchronous {
+                if functions.contains(p.nodes[kid].text) {continue}
+                functions.push(p.nodes[kid].text.clone())
+            }
+        }
+        p.declaration_names(kid,block,mut lexical,mut vars)
+    }
+    let seen:Map<str,bool> = Map.new()
+    for name in lexical {
+        if seen.contains(name) || vars.contains(name) || name=="let" {fail Fault {message:"Duplicate or invalid declaration $name"}}
+        seen.insert(name.clone(),true)
+    }
+}
+
+fn Parser.check_update(p:Parser,id:u64) fails {Fault} {
+    if p.legacy_call_target(id) {return}
+    if p.nodes[id].op=="id" && reserved_word(p.nodes[id].text,p.strict) || p.nodes[id].op!="get" && p.nodes[id].op!="id" {fail Fault {message:"Invalid update target"}}
+    if p.strict && (p.nodes[id].text=="eval" || p.nodes[id].text=="arguments") {fail Fault {message:"Invalid strict update target"}}
+}
+
+fn reserved_word(word:str,strict:bool) -> bool {
+    match word {
+        "break" | "case" | "catch" | "class" | "const" | "continue" | "debugger" | "default" |
+        "delete" | "do" | "else" | "enum" | "export" | "extends" | "false" | "finally" |
+        "for" | "function" | "if" | "import" | "in" | "instanceof" | "new" | "null" | "return" |
+        "super" | "switch" | "this" | "throw" | "true" | "try" | "typeof" | "var" | "void" |
+        "while" | "with" => true
+        "implements" | "interface" | "let" | "package" | "private" | "protected" | "public" |
+        "static" | "yield" => strict
+        _ => false
+    }
+}
+
+fn Parser.check_binding(p:Parser,word:str) fails {Fault} {
+    if reserved_word(word,p.strict) || p.generator && word=="yield" || (p.in_async || p.module) && word=="await" ||
+        p.strict && (word=="eval" || word=="arguments") {
+        fail Fault {message:"Invalid binding $word"}
+    }
+}
+
+fn Parser.check_escape(p:Parser,word:str) fails {Fault} {
+    if p.tokens[p.pos].escaped && (reserved_word(word,p.strict) || word=="yield" && p.generator ||
+        word=="await" && (p.in_async || p.module) || word=="async" && p.pos+1<p.tokens.len() && p.tokens[p.pos+1].word=="function") {
+        fail Fault {message:"Escaped keyword $word"}
+    }
+}
+
+fn Parser.single_statement(mut p:Parser,annex_if:bool) -> u64 fails {Fault} {
+    let word=p.peek()
+    let cursor=p.pos
+    while cursor+1<p.tokens.len() && p.tokens[cursor+1].word==":" {cursor+=2}
+    if cursor>p.pos && cursor<p.tokens.len() && p.tokens[cursor].word=="function" {fail Fault {message:"Labelled function requires a block"}}
+    if word=="let" && !p.strict && p.tokens[p.pos+1].newline && p.tokens[p.pos+1].word!="[" {
+        p.pos+=1
+        return p.add(Node {op:"id",text:"let"})
+    }
+    if p.resource_declaration() || word=="const" || word=="class" || word=="let" && !p.tokens[p.pos].escaped && p.pos+1<p.tokens.len() && p.tokens[p.pos+1].word!="=" ||
+        word=="function" && (!annex_if || p.strict || p.tokens[p.pos+1].word=="*") ||
+        word=="async" && p.tokens[p.pos+1].word=="function" && !p.tokens[p.pos+1].newline {
+        fail Fault {message:"Declaration requires a block"}
+    }
+    let id=p.statement()?
+    if annex_if && p.nodes[id].op=="declaration" {return p.add(Node {op:"block",kids:[id]})}
+    id
+}
+
+fn Parser.check_loop_names(p:Parser,pattern:u64,body:u64) fails {Fault} {
+    let names:Vec<str>=[]
+    p.bound_names(pattern,mut names)
+    let lexical:Vec<str>=[]
+    let vars:Vec<str>=[]
+    if p.nodes[body].op=="block" {
+        for kid in p.nodes[body].kids {p.declaration_names(kid,true,mut lexical,mut vars)}
+    } else {p.declaration_names(body,true,mut lexical,mut vars)}
+    let seen:Vec<str>=[]
+    for name in names {
+        if seen.contains(name) || name=="let" || vars.contains(name) {fail Fault {message:"Duplicate loop binding $name"}}
+        seen.push(name.clone())
+    }
+}
+
+// A field initializer and a static block have no arguments object. Arrows
+// inherit the restriction, ordinary nested functions introduce their own.
+fn Parser.check_initializer(p:Parser,id:u64) fails {Fault} {
+    p.check_initializer_scope(id,true)?
+}
+
+fn Parser.check_initializer_scope(p:Parser,id:u64,restricted:bool) fails {Fault} {
+    let op=p.nodes[id].op.clone()
+    if op=="fn" && p.nodes[id].text!="=>" {return}
+    if restricted && (p.nodes[id].labels.contains("await") || op=="await" || op=="await using" || (op=="using" || op=="id" || op=="declaration") && p.nodes[id].text=="await") {fail Fault {message:"Invalid await in class initializer"}}
+    if op=="id" && p.nodes[id].text=="arguments" {fail Fault {message:"Invalid arguments reference in class initializer"}}
+    if op=="call" && p.nodes[p.nodes[id].kids[0]].op=="id" && p.nodes[p.nodes[id].kids[0]].text=="super" {
+        fail Fault {message:"Invalid super call in initializer"}
+    }
+    let kids=p.nodes[id].kids.clone()
+    for j in 0..kids.len() {p.check_initializer_scope(kids[j],restricted && (op!="fn" || j+1<kids.len()))?}
+}
+
+fn Parser.check_module_names(p:Parser,kids:Vec<u64>) fails {Fault} {
+    let local:Vec<str>=[]
+    let vars:Vec<str>=[]
+    let exported:Vec<str>=[]
+    let required:Vec<str>=[]
+    for id in kids {
+        let op=p.nodes[id].op.clone()
+        p.declaration_names(id,true,mut local,mut vars)
+        if op=="import" {
+            for k in p.nodes[id].kids {
+                let name=p.nodes[k].text.clone()
+                if name=="*" {fail Fault {message:"Missing import alias"}}
+                p.check_binding(name)?
+                local.push(move name)
+            }
+        }
+        if op=="export" {
+            if p.nodes[id].text=="default" {exported.push("default")}
+            for key in p.nodes[id].exported {exported.push(key.clone())}
+        }
+        if op=="reexport" || op=="localExports" {
+            for k in p.nodes[id].kids {
+                if p.nodes[k].text!="*" {exported.push(p.nodes[k].text.clone())}
+                if op=="localExports" {required.push(p.nodes[k].op.clone())}
+            }
+        }
+    }
+    let names:Map<str,bool>=Map.new()
+    for name in local {
+        if names.contains(name) || vars.contains(name) {fail Fault {message:"Duplicate module binding $name"}}
+        names.insert(name.clone(),true)
+    }
+    for name in required {
+        if !names.contains(name) && !vars.contains(name) {fail Fault {message:"Unresolved export $name"}}
+    }
+    let seen:Map<str,bool>=Map.new()
+    for name in exported {
+        if seen.contains(name) {fail Fault {message:"Duplicate export $name"}}
+        seen.insert(name.clone(),true)
+    }
+}
+
+fn Parser.check_method_super(p:Parser,id:u64,context:str) fails {Fault} {
+    for part in p.nodes[id].kids {p.check_eval_super(part,context)?}
+}
+
+// Include direct eval and lexical arrows. A nested ordinary function owns
+// its own arguments object.
+fn Parser.uses_arguments(p:Parser,id:u64) -> bool {
+    let node=p.nodes[id].op.clone()
+    if node=="fn" && p.nodes[id].text!="=>" {return false}
+    if node=="id" && (p.nodes[id].text=="arguments" || p.nodes[id].text=="eval") {return true}
+    for child in p.nodes[id].kids {if p.uses_arguments(child) {return true}}
+    false
+}
+
+fn Parser.check_yield_parameter(p:Parser,id:u64) fails {Fault} {
+    let op=p.nodes[id].op.clone()
+    if op=="fn" || op=="class" {return}
+    if op=="yield" || op=="id" && p.nodes[id].text=="yield" {fail Fault {message:"Invalid generator parameter"}}
+    for child in p.nodes[id].kids {p.check_yield_parameter(child)?}
+}
+
+fn Parser.legacy_call_target(p:Parser,id:u64) -> bool {
+    if p.strict || p.nodes[id].op!="call" {return false}
+    let callee=p.nodes[id].kids[0]
+    if p.nodes[callee].op=="constructor" || p.nodes[callee].op=="constructExpr" {return false}
+    if p.nodes[callee].op=="id" && (p.nodes[callee].text=="import" || p.nodes[callee].text=="super") {return false}
+    if p.nodes[callee].op=="get" && p.nodes[p.nodes[callee].kids[0]].text=="import" {return false}
+    p.nodes[id].kids.len()<2 || p.nodes[p.nodes[id].kids[1]].op!="tagged"
+}
+
+// In a classic for head, the consequent of ?: and grouped expressions
+// re-enable In. An ungrouped In otherwise belongs to a for-in head.
+fn Parser.check_loop_init(p:Parser,id:u64) fails {Fault} {
+    if p.nodes[id].grouped {return}
+    let kind=p.nodes[id].op.clone()
+    if kind=="fn" && p.nodes[id].text=="=>" {
+        let body=p.nodes[id].kids[p.nodes[id].kids.len()-1]
+        if p.nodes[body].op=="return" {p.check_loop_init(p.nodes[body].kids[0])?}
+    }
+    if kind=="binary" && p.nodes[id].text=="in" {fail Fault {message:"Unexpected in in for initializer"}}
+    if kind=="conditional" {p.check_loop_init(p.nodes[id].kids[2])?;return}
+    if kind=="binary" || kind=="assign" || kind=="yield" || kind=="seq" || kind=="let" || kind=="const" || kind=="var" {
+        for kid in p.nodes[id].kids {p.check_loop_init(kid)?}
+    }
+}

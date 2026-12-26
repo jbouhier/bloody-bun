@@ -3,8 +3,12 @@ namespace engine
 // Store alternating keys and values in insertion order. Set uses the same
 // representation with identical keys and values. Property names stay separate.
 fn Vm.collection_index(vm: Vm, i: u64, key: Value) -> u64 fails { Fault } {
+    if key is .Ref(id) && (vm.heap[i].kind=="weakmap" || vm.heap[i].kind=="weakset") {
+        return vm.weak_slots.get_cloned("$i:$id") ?? vm.heap[i].items.len()
+    }
     let j = 0u64
     while j < vm.heap[i].items.len() {
+        if vm.heap[i].items[j] is .Hole {j+=2;continue}
         let candidate = vm.heap[i].items[j].clone()
         if candidate is .Num(n) && n.is_nan() && key is .Num(m) && m.is_nan() { return j }
         if truth(vm.binary("===",candidate,key)?) { return j }
@@ -16,15 +20,18 @@ fn Vm.collection_index(vm: Vm, i: u64, key: Value) -> u64 fails { Fault } {
 fn Vm.collection_put(mut vm: Vm, i: u64, key: Value, value: Value) fails { Fault } {
     let j = vm.collection_index(i,key)?
     if j == vm.heap[i].items.len() {
+        if key is .Ref(id) && (vm.heap[i].kind=="weakmap" || vm.heap[i].kind=="weakset") {vm.weak_slots.insert("$i:$id",j)}
         vm.heap[i].items.push(if key==Value.Num(0.0) {Value.Num(0.0)} else {key.clone()})
-        vm.heap[i].items.push(value.clone())
-    } else { vm.heap[i].items[j+1] = value.clone() }
+        if vm.heap[i].kind=="set" && value==Value.Num(0.0) {vm.heap[i].items.push(.Num(0.0))}
+        else {vm.heap[i].items.push(value.clone())}
+    } else if vm.heap[i].kind!="set" && vm.heap[i].kind!="weakset" {vm.heap[i].items[j+1]=value.clone()}
 }
 
 fn Vm.collection_items(mut vm: Vm, i: u64, mode: str) -> Vec<Value> {
     let out: Vec<Value> = []
     let j = 0u64
     while j < vm.heap[i].items.len() {
+        if vm.heap[i].items[j] is .Hole {j+=2;continue}
         if mode == "entries" {
             let pair = vm.heap[i].items.slice(j,j+2)
             out.push(vm.alloc(Object {kind:"array",items:move pair}))
@@ -36,37 +43,254 @@ fn Vm.collection_items(mut vm: Vm, i: u64, mode: str) -> Vec<Value> {
 }
 
 fn Vm.collection_call(mut vm: Vm, tree: Vec<Node>, i: u64, method: str, args: Vec<Value>) -> Value needs { Runtime } fails { Fault } {
-    let map = vm.heap[i].kind=="map"
-    let key = arg_at(args,0)
+    let kind=vm.heap[i].kind.clone()
+    let map=kind=="map" || kind=="weakmap"
+    let weak=kind=="weakmap" || kind=="weakset"
+    let key=arg_at(args,0)
+    if weak && !vm.can_hold_weak(key) {
+        if method=="get" {return .Undefined}
+        if method=="has" || method=="delete" {return .Bool(false)}
+        fail Fault {kind:"TypeError",message:"Invalid weak key"}
+    }
     if method=="set" && map || method=="add" && !map {
-        let v = if map { arg_at(args,1) } else { key.clone() }
+        let v=if map {arg_at(args,1)} else {key.clone()}
         vm.collection_put(i,key,v)?
         return .Ref(i)
     }
-    if method=="clear" { vm.heap[i].items=[];return .Undefined }
+    // Vacated slots remain until the collection dies. Live iterators keep
+    // their positions across deletion, clear and reinsertion.
+    if method=="clear" {
+        for j in 0..vm.heap[i].items.len() {vm.heap[i].items[j]=.Hole}
+        return .Undefined
+    }
+    if method=="get size" {return .Num(vm.collection_size(i).to_f64())}
+    if kind=="set" && (method=="difference" || method=="intersection" || method=="union" ||
+        method=="symmetricDifference" || method=="isDisjointFrom" || method=="isSubsetOf" || method=="isSupersetOf") {
+        return vm.set_operation(tree,i,method,key)?
+    }
     if method=="keys" || method=="values" || method=="entries" {
-        let items = vm.collection_items(i,method)
-        return vm.alloc(Object {kind:"array",items:move items})
+        let proto=vm.core.get_cloned(if map {"MapIterator.prototype"} else {"SetIterator.prototype"}) ?? Value.Null
+        return vm.alloc(Object {kind:"collection iterator",prototype:move proto,items:[.Ref(i)],typed:method.clone()})
     }
     if method=="forEach" {
-        let items = vm.heap[i].items.clone()
-        let j = 0u64
-        while j < items.len() {
-            let _ = vm.invoke_with(tree,key,[items[j+1].clone(),items[j].clone(),.Ref(i)],arg_at(args,1))?
-            j += 2
+        if !vm.callable(key) {fail Fault {kind:"TypeError",message:"Expected callback"}}
+        let j=0u64
+        while j<vm.heap[i].items.len() {
+            if !(vm.heap[i].items[j] is .Hole) {
+                let params:Vec<Value>=[vm.heap[i].items[j+1].clone(),vm.heap[i].items[j].clone(),.Ref(i)]
+                let _=vm.invoke_with(tree,key,params,arg_at(args,1))?
+            }
+            j+=2
         }
         return .Undefined
     }
-    let j = vm.collection_index(i,key)?
-    let len = vm.heap[i].items.len()
-    if method=="has" { return .Bool(j<len) }
-    if method=="get" && map { return vm.heap[i].items.get_cloned(j+1) ?? .Undefined }
+    let j=vm.collection_index(i,key)?
+    let len=vm.heap[i].items.len()
+    if method=="has" {return .Bool(j<len)}
+    if method=="get" && map {return vm.heap[i].items.get_cloned(j+1) ?? .Undefined}
     if method=="delete" {
-        if j==len { return .Bool(false) }
-        let items = vm.heap[i].items.slice(0,j)
-        for k in j+2..len { items.push(vm.heap[i].items[k].clone()) }
-        vm.heap[i].items=move items
+        if j==len {return .Bool(false)}
+        if weak {vm.weak_dirty.insert(i,true)}
+        if weak && key is .Ref(id) {let _=vm.weak_slots.remove("$i:$id")}
+        vm.heap[i].items[j]=.Hole
+        vm.heap[i].items[j+1]=.Hole
         return .Bool(true)
     }
+    if map && (method=="getOrInsert" || method=="getOrInsertComputed") {
+        let initial=arg_at(args,1)
+        let computed=method=="getOrInsertComputed"
+        if computed && !vm.callable(initial) {fail Fault {kind:"TypeError",message:"Expected callback"}}
+        if j<len {return vm.heap[i].items[j+1].clone()}
+        let normalized=if key==Value.Num(0.0) {Value.Num(0.0)} else {key.clone()}
+        let value=if computed {vm.invoke(tree,initial,[normalized.clone()])?} else {initial.clone()}
+        vm.collection_put(i,normalized,value)?
+        return value
+    }
     fail Fault {kind:"TypeError",message:"Unknown collection method $method"}
+}
+
+fn Vm.group_by(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>,map:bool) -> Value needs {Runtime} fails {Fault} {
+    let source=arg_at(args,0)
+    let callback=arg_at(args,1)
+    if source is .Null | .Undefined || !vm.callable(callback) {fail Fault {kind:"TypeError",message:"Invalid groupBy arguments"}}
+    let iter=vm.iterator(tree,source,false)?
+    let i=vm.heap.len()
+    let result=vm.alloc(Object {kind:if map {"map"} else {"bare"}})
+    let index=0u64
+    loop {
+        let value=vm.next_item(tree,mut iter)? ?? {break}
+        let key=vm.invoke(tree,callback,[value.clone(),.Num(index.to_f64())]) catch {
+            e=>{vm.close_iterator(tree,iter) ?? ();fail e}
+        }
+        let group=if map {
+            let pos=vm.collection_index(i,key)?
+            if pos==vm.heap[i].items.len() {
+                let array=vm.alloc(Object {kind:"array"})
+                vm.collection_put(i,key,array)?
+                array
+            } else {vm.heap[i].items[pos+1].clone()}
+        } else {
+            let name=vm.to_key(tree,key) catch {e=>{vm.close_iterator(tree,iter) ?? ();fail e}}
+            if vm.heap[i].fields.get_cloned(name) is .Some(array) {array.clone()}
+            else {
+                let array=vm.alloc(Object {kind:"array"})
+                vm.put(result,name,array)?
+                array
+            }
+        }
+        if group is .Ref(j) {vm.heap[j].items.push(move value)}
+        index+=1
+    }
+    result
+}
+
+fn Vm.install_collections(mut vm:Vm) fails {Fault} {
+    for name in ["Map","Set","WeakMap","WeakSet"] {
+        vm.global(name,.Native(name.clone()))
+        vm.global("new $name",.Native("new $name"))
+        let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
+        if proto is .Ref(i) {
+            vm.hidden(proto,"\0Symbol.toStringTag",.Text(name.clone()))?
+            vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
+            if name.starts_with("Weak") {continue}
+            vm.heap[i].getters.insert("size",.Native("$name.prototype.get size"))
+            vm.heap[i].attrs.insert("size",Attributes {enumerable:false})
+            let method=if name=="Map" {"entries"} else {"values"}
+            vm.hidden(proto,"\0Symbol.iterator",.Native("$name.prototype.$method"))?
+            if name=="Set" {vm.hidden(proto,"keys",.Native("Set.prototype.values"))?}
+            let parent=vm.core.get_cloned("Iterator.prototype") ?? Value.Null
+            let iter=vm.alloc(Object {kind:"object",prototype:move parent})
+            vm.hidden(iter,"next",.Native("${name}Iterator.prototype.next"))?
+            vm.hidden(iter,"\0Symbol.toStringTag",.Text("$name Iterator"))?
+            if iter is .Ref(j) {vm.heap[j].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
+            vm.core.insert("${name}Iterator.prototype",move iter)
+        }
+    }
+}
+
+fn Vm.can_hold_weak(vm:Vm,key:Value) -> bool {
+    vm.is_object(key) || key is .Ref(i) && vm.heap[i].kind=="Symbol" && vm.heap[i].code!=1
+}
+
+fn Vm.collection_next(mut vm:Vm,obj:Value,kind:str) -> Value fails {Fault} {
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Invalid collection iterator"}}
+    if vm.heap[i].kind!="collection iterator" {fail Fault {kind:"TypeError",message:"Invalid collection iterator"}}
+    let .Ref(j)=vm.heap[i].items[0] else {return vm.iteration(.Undefined,true)?}
+    if (kind=="MapIterator")!=(vm.heap[j].kind=="map") {fail Fault {kind:"TypeError",message:"Invalid iterator brand"}}
+    while vm.heap[i].code<vm.heap[j].items.len() {
+        let pos=vm.heap[i].code
+        vm.heap[i].code+=2
+        if vm.heap[j].items[pos] is .Hole {continue}
+        let mode=vm.heap[i].typed.clone()
+        let item=if mode=="entries" {
+            let pair=vm.heap[j].items.slice(pos,pos+2)
+            vm.alloc(Object {kind:"array",items:move pair})
+        } else if mode=="keys" {vm.heap[j].items[pos].clone()} else {vm.heap[j].items[pos+1].clone()}
+        return vm.iteration(move item,false)?
+    }
+    vm.heap[i].items[0]=.Undefined
+    vm.iteration(.Undefined,true)?
+}
+
+fn Vm.new_collection(mut vm:Vm,tree:Vec<Node>,name:str,source:Value) -> Value needs {Runtime} fails {Fault} {
+    let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
+    let result=vm.alloc(Object {kind:std.text.lower(name),prototype:move proto})
+    vm.populate_collection(tree,name,source,result)?
+}
+
+fn Vm.populate_collection(mut vm:Vm,tree:Vec<Node>,name:str,source:Value,result:Value) -> Value needs {Runtime} fails {Fault} {
+    if source is .Undefined | .Null {return result.clone()}
+    let map=name.ends_with("Map")
+    let adder=vm.read_property(tree,result,if map {"set"} else {"add"})?
+    if !vm.callable(adder) {fail Fault {kind:"TypeError",message:"Invalid collection adder"}}
+    let iter=vm.iterator(tree,source,false)?
+    loop {
+        let item=vm.next_item(tree,mut iter)? ?? {break}
+        vm.add_collection_item(tree,result,adder,item,map) catch {
+            e=>{vm.close_iterator(tree,iter) ?? ();fail e}
+        }
+    }
+    result.clone()
+}
+
+priv fn Vm.add_collection_item(mut vm:Vm,tree:Vec<Node>,result:Value,adder:Value,item:Value,map:bool) needs {Runtime} fails {Fault} {
+    let args:Vec<Value>=[]
+    if map {
+        if !vm.is_object(item) {fail Fault {kind:"TypeError",message:"Expected key/value pair"}}
+        args.push(vm.read_property(tree,item,"0")?)
+        args.push(vm.read_property(tree,item,"1")?)
+    } else {args.push(item.clone())}
+    let _=vm.invoke_with(tree,adder,args,result)?
+}
+
+fn Vm.collection_size(vm:Vm,i:u64) -> u64 {
+    let count=0u64
+    for j in 0..(vm.heap[i].items.len()/2) {
+        if !(vm.heap[i].items[j*2] is .Hole) {count+=1}
+    }
+    count
+}
+
+fn Vm.set_remove(mut vm:Vm,i:u64,value:Value) fails {Fault} {
+    let pos=vm.collection_index(i,value)?
+    if pos<vm.heap[i].items.len() {
+        vm.heap[i].items[pos]=.Hole
+        vm.heap[i].items[pos+1]=.Hole
+    }
+}
+
+fn Vm.set_operation(mut vm:Vm,tree:Vec<Node>,i:u64,method:str,other:Value) -> Value needs {Runtime} fails {Fault} {
+    if !vm.is_object(other) {fail Fault {kind:"TypeError",message:"Expected set-like object"}}
+    let size=vm.numeric_arg(tree,vm.read_property(tree,other,"size")?)?.trunc()
+    if size.is_nan() {fail Fault {kind:"TypeError",message:"Invalid size"}}
+    if size<0.0 {fail Fault {kind:"RangeError",message:"Negative size"}}
+    let has=vm.read_property(tree,other,"has")?
+    if !vm.callable(has) {fail Fault {kind:"TypeError",message:"Expected has method"}}
+    let keys=vm.read_property(tree,other,"keys")?
+    if !vm.callable(keys) {fail Fault {kind:"TypeError",message:"Expected keys method"}}
+    let own=vm.collection_size(i).to_f64()
+    let subset=method=="isSubsetOf"
+    let superset=method=="isSupersetOf"
+    let disjoint=method=="isDisjointFrom"
+    let difference=method=="difference"
+    let intersection=method=="intersection"
+    if subset && own>size || superset && own<size {return .Bool(false)}
+    let predicate=subset || superset || disjoint
+    let target=vm.heap.len()
+    if !predicate {
+        let items:Vec<Value>=if difference {vm.heap[i].items.clone()} else {[]}
+        let _=vm.alloc(Object {kind:"set",items:move items})
+    }
+    if subset || (difference || intersection || disjoint) && own<=size {
+        // Difference visits a snapshot. Other methods observe changes made by has().
+        let source=if difference {target} else {i}
+        let pos=0u64
+        while pos<vm.heap[source].items.len() {
+            let value=vm.heap[source].items[pos].clone()
+            pos+=2
+            if value is .Hole {continue}
+            let present=truth(vm.invoke_with(tree,has,[value.clone()],other)?)
+            if subset && !present || disjoint && present {return .Bool(false)}
+            if intersection && present {vm.collection_put(target,value,value)?}
+            if difference && present {vm.set_remove(target,value)?}
+        }
+    } else {
+        let iterator=vm.invoke_with(tree,keys,[],other)?
+        if !vm.is_object(iterator) {fail Fault {kind:"TypeError",message:"Expected keys iterator"}}
+        let next=vm.read_property(tree,iterator,"next")?
+        let iter=IteratorRecord {source:move iterator,next:move next,direct:true}
+        if method=="union" || method=="symmetricDifference" {vm.heap[target].items=vm.heap[i].items.clone()}
+        loop {
+            let value=vm.next_item(tree,mut iter)? ?? {break}
+            let present=vm.collection_index(i,value)?<vm.heap[i].items.len()
+            if superset && !present || disjoint && present {
+                vm.close_iterator(tree,iter)?
+                return .Bool(false)
+            }
+            if predicate {continue}
+            if difference || method=="symmetricDifference" && present {vm.set_remove(target,value)?}
+            else if !intersection || present {vm.collection_put(target,value,value)?}
+        }
+    }
+    if predicate {.Bool(true)} else {.Ref(target)}
 }

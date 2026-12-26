@@ -1,0 +1,401 @@
+namespace engine
+
+fn Vm.digit_option(mut vm:Vm,tree:Vec<Node>,raw:Value,min:f64,max:f64,fallback:f64) -> f64 needs {Runtime} fails {Fault} {
+    if raw is .Undefined {return fallback}
+    let n=vm.numeric_arg(tree,raw)?
+    if !(n>=min && n<=max) {fail Fault {kind:"RangeError",message:"Invalid digit option"}}
+    n.floor()
+}
+
+fn currency_digits(code:str) -> f64 {
+    match code {
+        "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX" | "VND" | "VUV" | "XAF" | "XOF" | "XPF"=>0.0
+        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND"=>3.0
+        "CLF" | "UYW"=>4.0
+        _=>2.0
+    }
+}
+
+fn Vm.number_options(mut vm:Vm,tree:Vec<Node>,options:Value,tag:str) -> Value needs {Runtime} fails {Fault} {
+    let out=vm.alloc(Object {kind:"bare"})
+    let requested=split_locale(tag).keywords.get_cloned("nu") ?? ""
+    let base=format_locale(tag)
+    let default_system=if base=="ar-EG" || base=="ar-SA" {"arab"} else if base=="fa" || base.starts_with("fa-") {"arabext"} else {"latn"}
+    let fallback=if number_digits(requested).is_empty() {default_system.clone()} else {requested.clone()}
+    let digits=vm.time_option(tree,options,"numberingSystem",fallback)?
+    for part in digits.split("-") {
+        if part.len()<3 || part.len()>8 {fail Fault {kind:"RangeError",message:"Invalid numbering system"}}
+        for b in std.bytes.of_str(part) {
+            if !digit(b) && !(b>=65 && b<=90 || b>=97 && b<=122) {fail Fault {kind:"RangeError",message:"Invalid numbering system"}}
+        }
+    }
+    if number_digits(digits).is_empty() {digits=fallback.clone()}
+    let locale=if digits==requested {"$base-u-nu-$digits"} else {base.clone()}
+    vm.put(out,"locale",.Text(move locale))?
+    vm.put(out,"numberingSystem",.Text(move digits))?
+    let style=vm.format_option(tree,options,"style","decimal|percent|unit|currency")?
+    vm.put(out,"style",.Text(style.clone()))?
+    let raw=vm.read_property(tree,options,"currency")?
+    if style=="currency" && raw is .Undefined {fail Fault {kind:"TypeError",message:"Missing currency"}}
+    let currency=""
+    if !(raw is .Undefined) {
+        currency=vm.text(vm.string_arg(tree,raw,false)?)?
+        if currency.len()!=3 || !locale_letters(currency) {fail Fault {kind:"RangeError",message:"Invalid currency"}}
+        currency=std.text.upper(currency)
+    }
+    let display=vm.format_option(tree,options,"currencyDisplay","symbol|narrowSymbol|code|name")?
+    let sign=vm.format_option(tree,options,"currencySign","standard|accounting")?
+    if style=="currency" {
+        vm.put(out,"currency",.Text(currency.clone()))?
+        vm.put(out,"currencyDisplay",.Text(move display))?
+        vm.put(out,"currencySign",.Text(move sign))?
+    }
+    let unit=vm.read_property(tree,options,"unit")?
+    if style=="unit" && unit is .Undefined {fail Fault {kind:"TypeError",message:"Missing unit"}}
+    if !(unit is .Undefined) {
+        let u=vm.text(vm.string_arg(tree,unit,false)?)?
+        let parts=u.split("-per-")
+        if parts.len()>2 {fail Fault {kind:"RangeError",message:"Invalid unit"}}
+        for part in parts {if !locale_values_unit().split(" ").contains(part) {fail Fault {kind:"RangeError",message:"Invalid unit"}}}
+        if style=="unit" {vm.put(out,"unit",.Text(move u))?}
+    }
+    let unit_display=vm.format_option(tree,options,"unitDisplay","short|long|narrow")?
+    if style=="unit" {vm.put(out,"unitDisplay",.Text(move unit_display))?}
+    let notation=vm.format_option(tree,options,"notation","standard|scientific|engineering|compact")?
+    let integer=vm.digit_option(tree,vm.read_property(tree,options,"minimumIntegerDigits")?,1.0,21.0,1.0)?
+    vm.put(out,"minimumIntegerDigits",.Num(integer))?
+    let min_f=vm.read_property(tree,options,"minimumFractionDigits")?
+    let max_f=vm.read_property(tree,options,"maximumFractionDigits")?
+    let min_s=vm.read_property(tree,options,"minimumSignificantDigits")?
+    let max_s=vm.read_property(tree,options,"maximumSignificantDigits")?
+    let increment=vm.digit_option(tree,vm.read_property(tree,options,"roundingIncrement")?,1.0,5000.0,1.0)?
+    match increment.to_u64() {
+        1 | 2 | 5 | 10 | 20 | 25 | 50 | 100 | 200 | 250 | 500 | 1000 | 2000 | 2500 | 5000=>{}
+        _=>fail Fault {kind:"RangeError",message:"Invalid rounding increment"}
+    }
+    let mode=vm.format_option(tree,options,"roundingMode","halfExpand|ceil|floor|expand|trunc|halfCeil|halfFloor|halfTrunc|halfEven")?
+    let priority=vm.format_option(tree,options,"roundingPriority","auto|morePrecision|lessPrecision")?
+    let trailing=vm.format_option(tree,options,"trailingZeroDisplay","auto|stripIfInteger")?
+    let sig=!(min_s is .Undefined) || !(max_s is .Undefined)
+    let compact=notation=="compact" && !sig && min_f is .Undefined && max_f is .Undefined && priority=="auto"
+    if compact {priority="morePrecision"}
+    let low=1.0
+    let high=21.0
+    if sig || priority!="auto" {
+        low=vm.digit_option(tree,min_s,1.0,21.0,1.0)?
+        high=vm.digit_option(tree,max_s,low,21.0,if compact {2.0} else {21.0})?
+    }
+    if !sig || priority!="auto" {
+        let min_default=if style=="currency" && notation=="standard" {currency_digits(currency)} else {0.0}
+        let max_default=if increment!=1.0 || style=="percent" || style=="currency" && notation=="standard" || compact {min_default} else {3.0}
+        let lo=vm.digit_option(tree,min_f,0.0,100.0,min_default)?
+        let hi=vm.digit_option(tree,max_f,0.0,100.0,if lo>max_default {lo} else {max_default})?
+        if min_f is .Undefined && lo>hi {lo=hi}
+        if lo>hi {fail Fault {kind:"RangeError",message:"Invalid fraction digits"}}
+        if increment!=1.0 && lo!=hi && priority=="auto" {fail Fault {kind:"RangeError",message:"Fraction digit counts must match"}}
+        vm.put(out,"minimumFractionDigits",.Num(lo))?
+        vm.put(out,"maximumFractionDigits",.Num(hi))?
+    }
+    if sig || priority!="auto" {
+        if increment!=1.0 {fail Fault {kind:"TypeError",message:"Rounding increment requires fixed precision"}}
+        vm.put(out,"minimumSignificantDigits",.Num(low))?
+        vm.put(out,"maximumSignificantDigits",.Num(high))?
+    }
+    let compact_display=vm.format_option(tree,options,"compactDisplay","short|long")?
+    let group=vm.read_property(tree,options,"useGrouping")?
+    let default_group=if notation=="compact" {"min2"} else {"auto"}
+    if group is .Undefined {group=.Text(default_group.clone())}
+    else if !truth(group) {group=.Bool(false)}
+    else if group is .Bool(_) {group=.Text("always")}
+    else {
+        let setting=vm.text(vm.string_arg(tree,group,false)?)?
+        if setting=="false" || setting=="true" {setting=default_group.clone()}
+        if setting!="min2" && setting!="always" && setting!="auto" {fail Fault {kind:"RangeError",message:"Invalid grouping"}}
+        group=.Text(move setting)
+    }
+    vm.put(out,"useGrouping",group)?
+    vm.put(out,"notation",.Text(notation.clone()))?
+    if notation=="compact" {vm.put(out,"compactDisplay",.Text(move compact_display))?}
+    vm.put(out,"signDisplay",.Text(vm.format_option(tree,options,"signDisplay","auto|always|never|exceptZero|negative")?))?
+    vm.put(out,"roundingIncrement",.Num(increment))?
+    vm.put(out,"roundingMode",.Text(move mode))?
+    vm.put(out,"roundingPriority",.Text(move priority))?
+    vm.put(out,"trailingZeroDisplay",.Text(move trailing))?
+    out
+}
+
+struct DecimalParts {negative:bool=false,whole:str="0",fraction:str="",special:str="",exponent:i64=0,zero:bool=false}
+
+fn number_language(tag:str) -> str {
+    for regional in ["en-IN","en-GB","zh-TW","zh-HK"] {if tag==regional || tag.starts_with("$regional-") {return regional.clone()}}
+    tag.split("-")[0].clone()
+}
+
+fn compact_index(long_form:bool,power:i64) -> u64 {
+    let exp=if power<3 {3u64} else if power>15 {15u64} else {power.to_u64()}
+    (exp-3+if long_form {13u64} else {0u64})*7
+}
+
+fn Vm.decimal_parts(mut vm:Vm,tree:Vec<Node>,input:Value,opts:Value) -> DecimalParts needs {Runtime} fails {Fault} {
+    let value=vm.primitive(tree,input,"number")?
+    let s=""
+    if value is .Big(n) {s=n.to_str()}
+    else {
+        let n=vm.numeric_arg(tree,value)?
+        if n.is_nan() {return DecimalParts {special:"nan",whole:"NaN"}}
+        if !n.is_finite() {return DecimalParts {special:"infinity",whole:"∞",negative:n<0.0}}
+        if value is .Text(v) {s=std.text.lower(trim_numeric(v))}
+        if s.is_empty() || s.contains("x") || s.contains("o") || s.contains("b") {s=finite_decimal(n)}
+        if n==0.0 && n.to_bits()!=0 {s="-0"}
+    }
+    let negative=s.starts_with("-")
+    if negative || s.starts_with("+") {s=s[1..s.len()].clone()}
+    let exponent=s.split("e")
+    let mantissa=exponent[0].split(".")
+    let raw=exponent[0].replace(".","")
+    let shift=if exponent.len()>1 {std.num.parse_f64(exponent[1]) ?? 0.0} else {0.0}
+    if shift.abs()>10000.0 || raw.len()>1000000 {fail Fault {kind:"RangeError",message:"Number too large"}}
+    let start=0u64
+    while start<raw.len() && raw.byte(start)==48 {start+=1}
+    let decimal=mantissa[0].len().to_i64()+shift.to_i64()-start.to_i64()
+    if vm.get(opts,"style")?==Value.Text("percent") {decimal+=2}
+    if start==raw.len() {decimal=1;raw="0";start=0}
+    let notation=vm.text(vm.get(opts,"notation")?)?
+    let power=if notation=="scientific" {decimal-1} else if notation=="engineering" {cal_div(decimal-1,3)*3}
+        else if notation=="compact" && decimal>3 {let table=number_compact(number_language(vm.text(vm.get(opts,"locale")?)?)).split("|")
+            let index=compact_index(vm.get(opts,"compactDisplay")?==Value.Text("long"),decimal-1)
+            (std.num.parse_f64(table[index]) ?? 0.0).to_i64()} else {0i64}
+    decimal-=power
+    let significant=vm.get(opts,"maximumSignificantDigits")?
+    let max_fraction=vm.get(opts,"maximumFractionDigits")?
+    let priority=vm.text(vm.get(opts,"roundingPriority")?)?
+    let sig=!(significant is .Undefined)
+    let places=number(significant).to_i64()-decimal
+    if sig && !(max_fraction is .Undefined) {
+        sig=if priority=="morePrecision" {places>=number(max_fraction).to_i64()} else {places<number(max_fraction).to_i64()}
+    }
+    if !sig {places=number(max_fraction).to_i64()}
+    let cut=decimal+places
+    let digits=raw[start..raw.len()].clone()
+    // Keep the first discarded digit and a sticky bit for exact tie handling.
+    let coeff=if cut<=0 {"0"} else if cut.to_u64()>=digits.len() {
+        "$digits${std.text.repeat("0",cut.to_u64()-digits.len())}"
+    } else {digits[0..cut.to_u64()].clone()}
+    let guard=if cut>=0 && cut.to_u64()<digits.len() {digits[cut.to_u64()..cut.to_u64()+1].clone()} else {"0"}
+    let sticky=if cut<0 {true} else {
+        let tail=if cut.to_u64()+1<digits.len() {digits[cut.to_u64()+1..digits.len()].clone()} else {""}
+        !tail.replace("0","").is_empty()
+    }
+    let extra=if sticky {"1"} else {"0"}
+    let magnitude=std.bigint.BigInt.parse("$coeff$guard$extra") ?? {fail Fault {kind:"RangeError",message:"Invalid decimal"}}
+    let step=number(vm.get(opts,"roundingIncrement")?).to_u64()*100
+    let mode=vm.text(vm.get(opts,"roundingMode")?)?
+    let rounded=signed_round(if negative {magnitude.neg()} else {magnitude.clone()},step,mode)?
+    let result=(rounded.abs().div(std.bigint.BigInt.from_u64(100)) ?? std.bigint.BigInt.zero()).to_str()
+    if places<0 && !rounded.is_zero() {result.push(std.text.repeat("0",(-places).to_u64()))}
+    let count=if places>0 {places.to_u64()} else {0u64}
+    if result.len()<=count {result="${std.text.repeat("0",count+1-result.len())}$result"}
+    let point=result.len()-count
+    let whole=result[0..point].clone()
+    let fraction=result[point..result.len()].clone()
+    let minimum=if sig {
+        let n=number(vm.get(opts,"minimumSignificantDigits")?).to_i64()
+        let width=if rounded.is_zero() {1i64} else {rounded.abs().to_str().len().to_i64()-2-places}
+        if n>width {(n-width).to_u64()} else {0u64}
+    } else {number(vm.get(opts,"minimumFractionDigits")?).to_u64()}
+    let last=fraction.len()
+    while last>minimum && fraction.byte(last-1)==48 {last-=1}
+    fraction=fraction[0..last].clone()
+    if last<minimum {fraction.push(std.text.repeat("0",minimum-last))}
+    if vm.get(opts,"trailingZeroDisplay")?==Value.Text("stripIfInteger") && fraction.replace("0","").is_empty() {fraction=""}
+    let width=number(vm.get(opts,"minimumIntegerDigits")?).to_u64()
+    if whole.len()<width {whole="${std.text.repeat("0",width-whole.len())}$whole"}
+    DecimalParts {negative,whole:move whole,fraction:move fraction,exponent:power,zero:rounded.is_zero()}
+}
+
+fn Vm.number_parts(mut vm:Vm,opts:Value,n:DecimalParts) -> Vec<Value> fails {Fault} {
+    let parts:Vec<Value>=[]
+    let tag=vm.text(vm.get(opts,"locale")?)?
+    let lang=tag.split("-")[0].clone()
+    let system=vm.text(vm.get(opts,"numberingSystem")?)?
+    let arabic=system=="arab" || system=="arabext"
+    let comma=lang=="de" || lang=="fr" || lang=="es" || lang=="it" || lang=="pt" || lang=="ru" || lang=="nl"
+    let group=if arabic {"٬"} else if lang=="fr" {" "} else if lang=="ru" || lang=="pl" || tag.starts_with("pt-PT") {" "} else if comma {"."} else {","}
+    let decimal=if arabic {"٫"} else if comma || lang=="pl" {","} else {"."}
+    let sign=vm.text(vm.get(opts,"signDisplay")?)?
+    let minus=n.negative && sign!="never" && !(n.zero && (sign=="exceptZero" || sign=="negative"))
+    let plus=!n.negative && (sign=="always" || sign=="exceptZero" && !n.zero && n.special!="nan")
+    let language=number_language(tag)
+    let symbols=number_symbols(language).split("|")
+    let currency=vm.text(vm.get(opts,"currency")?)?
+    let codes=number_currencies().split(" ")
+    let code=for j in 0..codes.len() {if codes[j]==currency {break j}} else {codes.len()}
+    let narrow=vm.get(opts,"currencyDisplay")?==Value.Text("narrowSymbol")
+    let index=1+(code+if narrow {codes.len()} else {0u64})*2
+    let accounting=minus && vm.get(opts,"currencySign")?==Value.Text("accounting") && (code==codes.len() || symbols[index+1]=="yes")
+    if accounting {parts.push(vm.format_part("literal",.Text("("))?)}
+    else if minus {parts.push(vm.format_part("minusSign",.Text("-"))?)}
+    else if plus {parts.push(vm.format_part("plusSign",.Text("+"))?)}
+    let style=vm.text(vm.get(opts,"style")?)?
+    let symbol=if vm.get(opts,"currencyDisplay")?==Value.Text("code") || code==codes.len() {currency.clone()} else {symbols[index].clone()}
+    if style=="currency" && !comma {
+        parts.push(vm.format_part("currency",.Text(symbol.clone()))?)
+        if symbol==currency {parts.push(vm.format_part("literal",.Text(" "))?)}
+    }
+    if !n.special.is_empty() {parts.push(vm.format_part(n.special,.Text(if n.special=="nan" {symbols[0].clone()} else {n.whole.clone()}))?)}
+    else {
+        let grouping=vm.get(opts,"useGrouping")?
+        let min=if grouping==Value.Text("min2") || grouping==Value.Text("auto") && (lang=="es" || lang=="pl" || tag.starts_with("pt-PT")) {5u64} else {4u64}
+        let split=truth(grouping) && n.whole.len()>=min
+        let stride=if tag.ends_with("-IN") || lang=="hi" {2u64} else {3u64}
+        let start=0u64
+        for j in 1..n.whole.len() {
+            let remaining=n.whole.len()-j
+            if split && remaining>=3 && (remaining-3)%stride==0 {
+                parts.push(vm.format_part("integer",.Text(n.whole[start..j].clone()))?)
+                parts.push(vm.format_part("group",.Text(group.clone()))?)
+                start=j
+            }
+        }
+        parts.push(vm.format_part("integer",.Text(n.whole[start..n.whole.len()].clone()))?)
+        if !n.fraction.is_empty() {
+            parts.push(vm.format_part("decimal",.Text(decimal.clone()))?)
+            parts.push(vm.format_part("fraction",.Text(n.fraction.clone()))?)
+        }
+        let notation=vm.text(vm.get(opts,"notation")?)?
+        if notation=="scientific" || notation=="engineering" {
+            parts.push(vm.format_part("exponentSeparator",.Text("E"))?)
+            if n.exponent<0 {parts.push(vm.format_part("exponentMinusSign",.Text("-"))?)}
+            parts.push(vm.format_part("exponentInteger",.Text("${n.exponent.to_f64().abs().to_u64()}"))?)
+        } else if notation=="compact" && n.exponent>0 {
+            let table=number_compact(language).split("|")
+            let base=compact_index(vm.get(opts,"compactDisplay")?==Value.Text("long"),n.exponent)
+            let form=match plural_category(lang,false,n) {"one"=>1u64,"two"|"few"=>3u64,_=>5u64}
+            if !table[base+form].is_empty() {parts.push(vm.format_part("literal",.Text(table[base+form].clone()))?)}
+            parts.push(vm.format_part("compact",.Text(table[base+form+1].clone()))?)
+        }
+    }
+    if style=="currency" && comma {
+        parts.push(vm.format_part("literal",.Text(" "))?)
+        parts.push(vm.format_part("currency",.Text(move symbol))?)
+    }
+    if style=="percent" {
+        if lang=="fr" || lang=="de" {parts.push(vm.format_part("literal",.Text(" "))?)}
+        parts.push(vm.format_part("percentSign",.Text("%"))?)
+    }
+    if style=="unit" {
+        let unit=vm.text(vm.get(opts,"unit")?)?
+        let display=vm.text(vm.get(opts,"unitDisplay")?)?
+        let units=duration_fields()
+        let duration=for j in 0..units.len() {if units[j]=="${unit}s" {break j}} else {units.len()}
+        let names=number_units().split(" ")
+        let entry=for j in 0..names.len() {if names[j]==unit {break j}} else {names.len()}
+        if duration<units.len() {vm.unit_label(mut parts,n,lang,duration,display)?}
+        else if entry<names.len() {
+            let table=number_unit_labels(language).split("|")
+            let width=if display=="long" {0u64} else if display=="short" {1u64} else {2u64}
+            let form=if !n.fraction.is_empty() {6u64} else {match plural_category(lang,false,n) {"one"=>0u64,"two"|"few"=>2u64,_=>4u64}}
+            let at=entry*48+width*16+form*2
+            if !table[at].is_empty() {
+                let before:Vec<Value>=[vm.format_part("unit",.Text(table[at].clone()))?]
+                if !table[at+1].is_empty() {before.push(vm.format_part("literal",.Text(table[at+1].clone()))?)}
+                for part in parts {before.push(part.clone())}
+                parts=move before
+            }
+            if !table[at+2].is_empty() {parts.push(vm.format_part("literal",.Text(table[at+2].clone()))?)}
+            if !table[at+3].is_empty() {parts.push(vm.format_part("unit",.Text(table[at+3].clone()))?)}
+        }
+        else {
+        let label=if display=="long" {if n.whole=="1" && n.fraction.is_empty() {unit.clone()} else {"${unit}s"}} else {
+            match unit {"kilometer"=>"km","meter"=>"m","centimeter"=>"cm","second"=>"sec","kilogram"=>"kg","liter"=>"L","celsius"=>"°C","fahrenheit"=>"°F","percent"=>"%",_=>unit.clone()}
+        }
+        if display!="narrow" && label!="%" {parts.push(vm.format_part("literal",.Text(" "))?)}
+        parts.push(vm.format_part("unit",.Text(move label))?)
+        }
+    }
+    if accounting {parts.push(vm.format_part("literal",.Text(")"))?)}
+    if system!="latn" {
+        let glyphs=number_digits(system).split("|")
+        if glyphs.len()==10 {
+            for part in parts {
+                let kind=vm.text(vm.get(part,"type")?)?
+                if kind!="integer" && kind!="fraction" && kind!="exponentInteger" {continue}
+                let text=vm.text(vm.get(part,"value")?)?
+                let translated=""
+                for b in std.bytes.of_str(text) {translated.push(glyphs[(b-48).to_u64()])}
+                vm.put(part,"value",.Text(move translated))?
+            }
+        }
+    }
+    move parts
+}
+
+fn Vm.bound_format(mut vm:Vm,i:u64,method:str,length:f64) -> Value fails {Fault} {
+    if vm.heap[i].items.len()>1 {return vm.heap[i].items[1].clone()}
+    let bound=vm.alloc(Object {kind:"bound",items:[.Native(method.clone()),.Ref(i)]})
+    if bound is .Ref(j) {
+        vm.hidden(bound,"length",.Num(length))?
+        vm.heap[j].attrs.insert("length",Attributes {writable:false,enumerable:false})
+        vm.function_name(bound,"")?
+    }
+    vm.heap[i].items.push(bound.clone())
+    bound
+}
+
+fn Vm.number_format(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=vm.unwrap_formatter(tree,"NumberFormat",name,receiver)? else {fail Fault {kind:"TypeError",message:"Expected NumberFormat"}}
+    if vm.heap[i].kind!="NumberFormat" {fail Fault {kind:"TypeError",message:"Expected NumberFormat"}}
+    let opts=vm.heap[i].items[0].clone()
+    if name.ends_with(".get format") {return vm.bound_format(i,"NumberFormat.prototype.format",1.0)?}
+    if name.ends_with(".resolvedOptions") {return vm.resolved_options(tree,opts)?}
+    let range=name.contains("formatRange")
+    let first=arg_at(args,0)
+    let second=arg_at(args,1)
+    if range && (first is .Undefined || second is .Undefined) {fail Fault {kind:"TypeError",message:"Missing range endpoint"}}
+    let a=vm.decimal_parts(tree,first,opts)?
+    let parts=vm.number_parts(opts,a)?
+    if range {
+        let b=vm.decimal_parts(tree,second,opts)?
+        if a.special=="nan" || b.special=="nan" {fail Fault {kind:"RangeError",message:"Invalid range endpoint"}}
+        let right=vm.number_parts(opts,b)?
+        let same=parts.len()==right.len()
+        if same {
+            for j in 0..right.len() {
+                if vm.get(parts[j],"value")?!=vm.get(right[j],"value")? {same=false;break}
+            }
+        }
+        if same {
+            let merged:Vec<Value>=[vm.format_part("approximatelySign",.Text("~"))?]
+            for part in parts {merged.push(part.clone())}
+            for part in merged {vm.put(part,"source",.Text("shared"))?}
+            parts=move merged
+        } else {
+            let locale=vm.text(vm.get(opts,"locale")?)?
+            let currency=vm.get(opts,"style")?==Value.Text("currency")
+            let prefix=0u64
+            let suffix=0u64
+            if currency {
+                if vm.get(parts[0],"type")?==Value.Text("plusSign") && vm.get(right[0],"type")?==Value.Text("plusSign") {
+                    prefix=1
+                    if vm.get(parts[1],"type")?==Value.Text("currency") {prefix=2}
+                }
+                if vm.get(parts[parts.len()-1],"type")?==Value.Text("currency") {suffix=2}
+            }
+            let left=parts.slice(0,parts.len()-suffix)
+            for j in 0..left.len() {vm.put(left[j],"source",.Text(if j<prefix {"shared"} else {"startRange"}))?}
+            let spacer=if locale.starts_with("pt-PT") {" - "} else if a.negative || b.negative || currency && prefix==0 {" – "} else {"–"}
+            let sep=vm.format_part("literal",.Text(move spacer))?
+            vm.put(sep,"source",.Text("shared"))?
+            left.push(move sep)
+            for j in prefix..right.len() {
+                vm.put(right[j],"source",.Text(if j+suffix>=right.len() {"shared"} else {"endRange"}))?
+                left.push(right[j].clone())
+            }
+            parts=move left
+        }
+    }
+    if name.ends_with("ToParts") {return vm.alloc(Object {kind:"array",items:move parts})}
+    let result=""
+    for part in parts {result.push(vm.text(vm.get(part,"value")?)?)}
+    .Text(move result)
+}

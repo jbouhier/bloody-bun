@@ -6,7 +6,22 @@ See the [CLI](cli.md) for running files, bundling and tests. Use the [package ma
 
 ## ECMAScript
 
-The source build matches Bun on 22 examples. The [language suite](../tests/ecmascript.test.ts) compares each script’s output with Bun, then runs one bundle containing all 22 examples in both runtimes. It also checks that 12 invalid snippets fail before the first statement runs.
+The Blood interpreter passed **103,970 of 103,970 scenarios (100%)** from [Test262 revision 3bdf15a6](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7) on December 26, 2026. The run covered every test file in that checkout, including Intl and staging. Each applicable mode counts separately. All 54,111 files ran with zero skips, failures, crashes or timeouts.
+
+| Suite directory | Scenarios passed |
+| --- | ---: |
+| Language | 45,015 |
+| Built-ins | 47,703 |
+| Intl402 | 6,872 |
+| Staging | 2,791 |
+| Annex B | 1,353 |
+| Harness | 236 |
+
+The [full run](../engine/README.md#test262) used Blood 0.0.22 on macOS ARM64 and three workers. The result applies to this suite revision and platform. Test262 cannot cover every program or host behavior. See [runtime boundaries](#boundaries).
+
+### Comparisons with Bun
+
+The [language suite](../tests/ecmascript.test.ts) compares 22 scripts with Bun, then executes all 22 in a single bundle on both runtimes. It also checks that 12 invalid snippets fail before the first statement runs.
 
 | Area | Examples checked |
 | --- | --- |
@@ -16,7 +31,7 @@ The source build matches Bun on 22 examples. The [language suite](../tests/ecmas
 | Arrays and collections | Holes in `map` and `slice`, object identity and insertion order in Map and Set |
 | Strings and numbers | UTF-16 indexing, code point iteration, numeric separators and bitwise conversions |
 
-After building, run `bun test tests/ecmascript.test.ts`. These examples cover a subset of ECMAScript. Full Test262 conformance remains unverified.
+After building, run `bun test tests/ecmascript.test.ts tests/conformance.test.ts`. The [additional comparisons](../tests/conformance.test.ts) cover BigInt arithmetic, Unicode escapes, private fields, property descriptors, reflection, generators, iterator helpers, promises, dynamic evaluation, regular expressions, dates and typed arrays.
 
 ## Runtime APIs
 
@@ -52,7 +67,11 @@ The [HTTP implementation](../engine/src/web.blood) serves IPv4 loopback connecti
 
 ## Boundaries
 
-Known gaps include generators, private fields, full property descriptors, dynamic evaluation, Unicode identifiers and strict mode. BigInt literals can lose precision because the interpreter uses floating-point numbers. Map and Set iteration takes a snapshot. User-defined iterators, regular expressions, symbols, promises and standard built-ins have partial implementations. Coercion and exception behavior can differ from other runtimes.
+Typed arrays and DataView share backing bytes, including across overlapping views. Each buffer can allocate up to 256 MiB. The runtime also bounds large array operations, regular expression matching and recursion.
+
+Intl uses generated locale tables. Locale, collation and calendar coverage varies, especially outside the years covered by the bundled calendar data. Named time zones use system TZif files with a bundled fallback. Offsets beyond the recorded transitions can differ from future civil time rules.
+
+The Test262 host runs agents cooperatively. Code that depends on parallel execution, weak-reference collection timing or particular job scheduling can behave differently on other engines.
 
 The interpreter retains objects until process exit and limits call depth. Timers can wait behind synchronous work. Streaming, WebSockets and TLS listeners are unsupported.
 

@@ -1,0 +1,98 @@
+namespace engine
+
+fn contains_yield(tree:Vec<Node>,id:u64) -> bool {
+    let op=tree[id].op.clone()
+    if op=="yield" || op=="await" {return true}
+    if op=="fn" || op=="declaration" {return false}
+    for child in tree[id].kids {if contains_yield(tree,child) {return true}}
+    false
+}
+
+// Cache each completed operand in this activation only. Later next() calls
+// continue at the suspended yield without replaying earlier operands.
+fn Vm.retain_operand(mut vm:Vm,tree:Vec<Node>,id:u64) -> Value needs {Runtime} fails {Fault} {
+    let value=vm.eval(tree,id)?
+    vm.frames[vm.scope].operands.insert(id,value.clone())
+    value
+}
+
+fn Vm.suspension(mut vm:Vm,tree:Vec<Node>,id:u64) -> Option<u64> needs {Runtime} fails {Fault} {
+    if vm.frames[vm.scope].operands.contains(id) || !contains_yield(tree,id) {return .None}
+    let op=tree[id].op.clone()
+    let kids=tree[id].kids.clone()
+    if op=="class" {
+        // Only heritage and computed names execute in the enclosing generator.
+        let expressions:Vec<u64>=[kids[0]]
+        for k in 2..kids.len() {
+            let key=tree[kids[k]].kids[0]
+            if tree[key].op=="computed" {expressions.push(tree[key].kids[0])}
+        }
+        for expr in expressions {
+            if vm.suspension(tree,expr)? is .Some(inner) {return .Some(inner)}
+            let _=vm.retain_operand(tree,expr)?
+        }
+        return .None
+    }
+    if op=="pattern" {
+        let input=vm.frames[vm.scope].pattern_source.clone()
+        if vm.pattern_suspend(tree,id,input,0,std.u64.MAX,false)? is .Some(expr) {return .Some(expr)}
+        vm.frames[vm.scope].operands.insert(id,.Undefined)
+        return .None
+    }
+    let declaration=op=="let" || op=="const" || op=="var"
+    if declaration || op=="assign" {
+        let index=if declaration {1u64} else {0u64}
+        let target=kids[index]
+        if tree[target].op=="pattern" && contains_yield(tree,target) {
+            let source=kids[1-index]
+            if vm.suspension(tree,source)? is .Some(expr) {return .Some(expr)}
+            let input=vm.retain_operand(tree,source)?
+            let binding=if declaration {vm.scope} else {std.u64.MAX}
+            if op=="var" {while vm.frames[binding].block {binding=vm.frames[binding].parent}}
+            if vm.pattern_suspend(tree,target,input,0,binding,op=="const")? is .Some(expr) {return .Some(expr)}
+            vm.frames[vm.scope].operands.insert(id,move input)
+            return .None
+        }
+    }
+    if op=="yield" || op=="await" {
+        if vm.suspension(tree,kids[0])? is .Some(inner) {return .Some(inner)}
+        return .Some(id)
+    }
+    if op=="let" || op=="const" || op=="var" || op=="using" || op=="await using" {
+        return vm.suspension(tree,kids[0])?
+    }
+    if op=="conditional" || op=="binary" && (tree[id].text=="&&" || tree[id].text=="||" || tree[id].text=="??") {
+        if vm.suspension(tree,kids[0])? is .Some(inner) {return .Some(inner)}
+        let left=vm.retain_operand(tree,kids[0])?
+        if op=="conditional" {return vm.suspension(tree,if truth(left) {kids[1]} else {kids[2]})?}
+        if tree[id].text=="&&" && !truth(left) || tree[id].text=="||" && truth(left) || tree[id].text=="??" && !(left is .Null | .Undefined) {return .None}
+        return vm.suspension(tree,kids[1])?
+    }
+    let last=kids.len()
+    while last>0 && !contains_yield(tree,kids[last-1]) {last-=1}
+    for j in 0..last {
+        let child=kids[j]
+        let kind=tree[child].op.clone()
+        if kind=="spread" || kind=="accessor" || kind=="prototypeSetter" {continue}
+        if j==0 && (op=="assign" || op=="call" || op=="optionalCall") && (kind=="get" || kind=="optional") {
+            for part in tree[child].kids {
+                if vm.suspension(tree,part)? is .Some(inner) {return .Some(inner)}
+                let v=vm.retain_operand(tree,part)?
+                if part==tree[child].kids[0] && (v is .ShortCircuit || kind=="optional" && v is .Null | .Undefined) {return .None}
+            }
+            if op!="assign" && last>1 {
+                let method=vm.retain_operand(tree,child)?
+                if op=="optionalCall" && method is .Null | .Undefined {return .None}
+            }
+            continue
+        }
+        if op=="assign" && j==0 {continue}
+        if vm.suspension(tree,child)? is .Some(inner) {return .Some(inner)}
+        if j+1<last && !vm.frames[vm.scope].operands.contains(child) {
+            let value=vm.retain_operand(tree,child)?
+            if j==0 && (op=="optional" || op=="optionalCall") && value is .Null | .Undefined | .ShortCircuit {return .None}
+            if j==0 && (op=="get" || op=="call") && value is .ShortCircuit {return .None}
+        }
+    }
+    .None
+}

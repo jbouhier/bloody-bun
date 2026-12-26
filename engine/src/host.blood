@@ -41,11 +41,9 @@ fn save_bytes(path: str, bytes: [u8], parents: bool, how: std.sys.OpenHow)
 
 fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { Fault } {
     vm.install_web(bun)?
-    let proto=vm.alloc(Object {kind:"object"})
-    let char_fn=vm.alloc(Object {kind:"object"})
-    vm.put(proto,"charCodeAt",char_fn)?
-    vm.core.insert("String.prototype",move proto)
-    for key in ["Symbol","Map","Set","new Set","new Map","new String","new Proxy"] {vm.global(key,.Native(key.clone()))}
+    vm.intrinsics()?
+    vm.install_typed_arrays()?
+    for key in ["Symbol","new String","Proxy","new Proxy"] {vm.global(key,.Native(key.clone()))}
     let api = vm.alloc(Object {kind:"object"})
     for name in ["test","it","expect","describe","beforeAll","beforeEach","afterEach","afterAll"] { vm.put(api,name,.Native(name.clone()))? }
     vm.core.insert("bun:test",move api)
@@ -59,7 +57,7 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     vm.put(proc,"env",env)?
     vm.put(proc,"cwd",.Native("cwd"))?
     for key in ["file","write","sleep"] { vm.put(bun,key,.Native(key.clone()))? }
-    for name in ["new Promise","new Uint8Array","new ArrayBuffer","new DataView"] {
+    for name in ["new Promise","new SharedArrayBuffer","new ArrayBuffer","new DataView"] {
         vm.global(name,.Native(name.clone()))
     }
     let fs = vm.alloc(Object { kind:"object" })
@@ -88,7 +86,8 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     vm.put(promises,"setTimeout",.Native("sleep"))?
     vm.core.insert("timers/promises",move promises)
     vm.global("Object",.Native("Object"))
-    let _ = vm.namespace_object("Promise",["resolve","reject","all"])?
+    vm.global("Promise",.Native("Promise"))
+    vm.install_prototype("Promise",["then","catch","finally"])?
 }
 
 fn arg_at(args: Vec<Value>, i: u64) -> Value { args.get_cloned(i) ?? .Undefined }
@@ -159,8 +158,14 @@ fn Vm.path_call(mut vm: Vm, api: str,args: Vec<Value>) -> Value needs { Runtime 
 
 fn Vm.bytes(mut vm: Vm, data: [u8]) -> Value {
     let items: Vec<Value> = []
-    for byte in data { items.push(.Num(byte.to_f64())) }
-    vm.alloc(Object {kind:"array",items:move items,code:1})
+    let raw:Vec<u8>=[]
+    for byte in data {items.push(.Num(byte.to_f64()));raw.push(byte)}
+    let _=vm.make_buffer(move raw,data.len(),false)
+    let store=vm.stores.len()
+    let i=vm.heap.len()
+    vm.stores[store-1].views.push(i)
+    let proto=vm.core.get_cloned("Uint8Array.prototype") ?? Value.Null
+    vm.alloc(Object {kind:"array",items:move items,code:1,typed:"Uint8Array",store:store,view_bytes:data.len(),prototype:move proto})
 }
 
 fn Vm.bytes_of(vm: Vm, v: Value) -> Vec<u8> needs { Runtime } fails { Fault } {
@@ -169,6 +174,11 @@ fn Vm.bytes_of(vm: Vm, v: Value) -> Vec<u8> needs { Runtime } fails { Fault } {
     if v is .Ref(i) {
         if vm.heap[i].kind=="file" {
             return std.sys.Fs.read(path_of(vm,v)?) ?? { fail Fault {message:"Cannot read file"} }
+        }
+        if vm.heap[i].store!=0 {
+            if !vm.view_valid(i) {fail Fault {kind:"TypeError",message:"Invalid byte view"}}
+            let start=vm.heap[i].byte_start
+            return vm.stores[vm.heap[i].store-1].bytes.slice(start,start+vm.view_length(i))
         }
         if vm.heap[i].kind=="array" {
             for item in vm.heap[i].items {
@@ -190,14 +200,20 @@ fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtim
     let a = arg_at(args,0)
     let b = arg_at(args,1)
     let opts = arg_at(args,2)
-    if name=="Object" {return a}
-    if name=="new String" || name=="new Proxy" || name=="Symbol" {
+    if name=="Object" {
+        if a is .Null | .Undefined {return vm.alloc(Object {kind:"object"})}
+        return a
+    }
+    if name=="new String" {
         return vm.alloc(Object {kind:name.clone(),items:[a.clone()]})
     }
-    if name=="Object.create" {
-        if !(a is .Ref(_) | .Null) {fail Fault {kind:"TypeError",message:"Invalid prototype"}}
-        return vm.alloc(Object {kind:"object",prototype:a.clone()})
+    if name=="Object.getPrototypeOf" && a is .Native(ctor) {
+        if dynamic_kind(ctor) {return .Native("Function")}
+        if ctor=="SuppressedError" || native_error(ctor) && ctor!="Error" {return .Native("Error")}
+        if element_size(ctor)>0 {return .Native("TypedArray")}
+        return vm.core.get_cloned("Function.prototype") ?? .Null
     }
+    if name=="ArrayBuffer.isView" {return .Bool(a is .Ref(i) && (vm.heap[i].kind=="view" || vm.heap[i].kind=="array" && element_size(vm.heap[i].typed)>0))}
     if name=="Object.getPrototypeOf" && a is .Ref(i) {return vm.heap[i].prototype.clone()}
     if name=="Object.is" {
         if a is .Num(x) && b is .Num(y) {
@@ -206,52 +222,8 @@ fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtim
         }
         return vm.binary("===",a,b)?
     }
-    if name=="new Map" || name=="new Set" {
-        let map = name=="new Map"
-        let i = vm.heap.len()
-        let obj = vm.alloc(Object {kind:if map {"map"} else {"set"}})
-        if !(a is .Null | .Undefined) {
-            let items = vm.iterable(a)?
-            for item in items {
-                if map {
-                    if !(item is .Ref(_)) {fail Fault {kind:"TypeError",message:"Expected key/value pair"}}
-                    let k = vm.get(item,"0")?
-                    let v = vm.get(item,"1")?
-                    vm.collection_put(i,k,v)?
-                } else { vm.collection_put(i,item,item)? }
-            }
-        }
-        return obj
-    }
-    if name=="fromCharCode" {
-        let units:Vec<u16>=[]
-        for item in args {units.push((index_arg(item,0)%65536).to_u16())}
-        if units.len()==1 {return unit_value(units[0])}
-        return .Units(move units)
-    }
-    if name=="Object.defineProperty" && a is .Ref(i) {
-        let key=vm.text(b)?
-        let getter=vm.get(opts,"get")?
-        if !vm.heap[i].keys.contains(key) { vm.heap[i].keys.push(key.clone()) }
-        vm.heap[i].getters.insert(key.clone(),move getter)
-        return a
-    }
     if name.starts_with("path.") || name.starts_with("posix.") { return vm.path_call(name,args)? }
     if name=="cwd" { return .Text(std.sys.Fs.resolve(".") ?? ".") }
-    if name=="new Uint8Array" || name=="new ArrayBuffer" || name=="new DataView" {
-        if a is .Num(_) {
-            let size = index_arg(a,0)
-            if size>16777216 { fail Fault { message:"Array too large" } }
-            let data: Vec<u8> = []
-            for _ in 0..size { data.push(0) }
-            return vm.bytes(data)
-        }
-        let data = vm.bytes_of(a)?
-        let start = index_arg(b,0)
-        let end = start+index_arg(opts,data.len()-std.num.min(data.len(),start))
-        if end>data.len() { fail Fault {message:"Invalid view"} }
-        return vm.bytes(data[start..end])
-    }
     if name=="file" {
         let path = path_of(vm,a)?
         let file = vm.alloc(Object {kind:"file"})
@@ -289,19 +261,10 @@ fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtim
 fn Vm.method(mut vm: Vm, tree: Vec<Node>, receiver: Value, key: str, args: Vec<Value>) -> Value needs { Runtime } fails { Fault } {
     let a = arg_at(args,0)
     let b = arg_at(args,1)
-    if receiver is .Units(_) | .Text(_) { return vm.string_method(receiver,key,args)? }
+    if receiver is .Units(_) | .Text(_) { return vm.string_method(tree,receiver,key,args)? }
     if receiver is .Ref(i) {
         let kind = vm.heap[i].kind.clone()
-        if kind=="regex" && key=="test" {return .Bool(matches(vm.heap[i].keys[0],vm.text(a)?)?)}
-        if kind=="array" && key=="subarray" {
-            let data = vm.bytes_of(receiver)?
-            let end = std.num.min(index_arg(b,data.len()),data.len())
-            return vm.bytes(data[std.num.min(index_arg(a,0),end)..end])
-        }
         if kind=="map" || kind=="set" {return vm.collection_call(tree,i,key,args)?}
-        if kind=="fetch" && key=="then" {
-            return vm.alloc(Object {kind:"chain",items:[receiver.clone(),a.clone()]})
-        }
         if kind=="server" || kind=="headers" || kind=="response" || kind=="request" {
             return vm.web_method(receiver,kind,key,args)?
         }
@@ -315,17 +278,14 @@ fn Vm.method(mut vm: Vm, tree: Vec<Node>, receiver: Value, key: str, args: Vec<V
                 if key=="text" { return .Text(move text) }
                 return vm.json_value(std.json.Value.parse(text) ?? {fail Fault {message:"Invalid JSON"}})?
             }
-            if key=="bytes" || key=="arrayBuffer" { return vm.host_call("readFile",[receiver.clone()])? }
+            if key=="arrayBuffer" {let bytes=vm.host_call("readFile",[receiver.clone()])?;return vm.typed_property(bytes,"buffer")?}
+            if key=="bytes" { return vm.host_call("readFile",[receiver.clone()])? }
         }
         if kind=="timer" {
             let id = vm.heap[i].code
             if key=="hasRef" { return .Bool(vm.timers[id].referenced) }
             vm.timers[id].referenced = key=="ref"
             return receiver.clone()
-        }
-        if key=="then" {
-            let value = vm.await_value(tree,receiver)?
-            return vm.invoke(tree,a,[move value])?
         }
     }
     fail Fault {message:"Unknown method $key",kind:"TypeError"}
@@ -344,7 +304,7 @@ fn Vm.json_value(mut vm: Vm, json: std.json.Value) -> Value fails { Fault } {
         }
         .Object { keys, values } => {
             let obj = vm.alloc(Object {kind:"object"})
-            for i in 0..keys.len() { let v = vm.json_value(values[i])?; vm.put(obj,keys[i],v)? }
+            for i in 0..keys.len() { let v = vm.json_value(values[i])?; vm.put(obj,vm.property_key(.Text(keys[i].clone()))?,v)? }
             obj
         }
     }

@@ -1,0 +1,275 @@
+namespace engine
+
+fn integer_prefix(input:str,radix:Value) -> f64 {
+    let s=trim_numeric(input)
+    let neg=s.starts_with("-")
+    let i=if neg || s.starts_with("+") {1u64} else {0u64}
+    let base=bits(number(radix))
+    if base!=0 && (base<2 || base>36) {return std.f64.NAN}
+    if (base==0 || base==16) && i+1<s.len() && s.byte(i)==48 && (s.byte(i+1)==120 || s.byte(i+1)==88) {
+        base=16
+        i+=2
+    }
+    if base==0 {base=10}
+    let start=i
+    while i<s.len() {
+        let c=s.byte(i)
+        let d=if digit(c) {c-48} else if c>=65 && c<=90 {c-55} else if c>=97 && c<=122 {c-87} else {break}
+        if d.to_u64()>=base {break}
+        i+=1
+    }
+    if i==start {return std.f64.NAN}
+    let n=std.bigint.BigInt.parse_radix(s[start..i],base.to_u32()) ?? {return std.f64.NAN}
+    if neg {-n.to_f64()} else {n.to_f64()}
+}
+
+fn float_prefix(input:str) -> f64 {
+    let s=trim_numeric(input)
+    let i=if s.starts_with("-") || s.starts_with("+") {1u64} else {0u64}
+    if s[i..s.len()].starts_with("Infinity") {
+        return if s.starts_with("-") {-std.f64.INFINITY} else {std.f64.INFINITY}
+    }
+    let before=i
+    while i<s.len() && digit(s.byte(i)) {i+=1}
+    let integer=i>before
+    if i<s.len() && s.byte(i)==46 {
+        i+=1
+        let start=i
+        while i<s.len() && digit(s.byte(i)) {i+=1}
+        if !integer && i==start {return std.f64.NAN}
+    } else if !integer {return std.f64.NAN}
+    if i<s.len() && (s.byte(i)==101 || s.byte(i)==69) {
+        let e=i
+        i+=1
+        if i<s.len() && (s.byte(i)==43 || s.byte(i)==45) {i+=1}
+        let start=i
+        while i<s.len() && digit(s.byte(i)) {i+=1}
+        if start==i {i=e}
+    }
+    std.num.parse_f64(s[0..i]) ?? std.f64.NAN
+}
+
+fn Vm.primitive(mut vm:Vm,tree:Vec<Node>,value:Value,hint:str) -> Value needs {Runtime} fails {Fault} {
+    if value is .Native(_) {
+        let exotic=vm.read_property(tree,value,"\0Symbol.toPrimitive")?
+        if exotic is .Null | .Undefined {return vm.ordinary_primitive(tree,value,hint=="string")?}
+        let result=vm.invoke_with(tree,exotic,[.Text(hint.clone())],value)?
+        if vm.is_object(result) {fail Fault {kind:"TypeError",message:"Expected primitive"}}
+        return result
+    }
+    let .Ref(i)=value else {return value.clone()}
+    if vm.heap[i].kind=="Symbol" {return value.clone()}
+    let exotic=vm.read_property(tree,value,"\0Symbol.toPrimitive")?
+    if !(exotic is .Null | .Undefined) {
+        let v=vm.invoke_with(tree,exotic,[.Text(hint.clone())],value)?
+        if v is .Ref(j) && vm.heap[j].kind!="Symbol" || v is .Native(_) {fail Fault {kind:"TypeError",message:"Expected primitive"}}
+        return v
+    }
+    vm.ordinary_primitive(tree,value,hint=="string")?
+}
+
+fn Vm.ordinary_primitive(mut vm:Vm,tree:Vec<Node>,value:Value,string_first:bool) -> Value needs {Runtime} fails {Fault} {
+    let first=if string_first {"toString"} else {"valueOf"}
+    let second=if string_first {"valueOf"} else {"toString"}
+    for key in [first,second] {
+        let method=vm.read_property(tree,value,key)?
+        if !vm.callable(method) {continue}
+        let v=vm.invoke_with(tree,method,[],value)?
+        if !vm.is_object(v) {return v}
+    }
+    fail Fault {kind:"TypeError",message:"Cannot convert object to primitive"}
+}
+
+fn Vm.numeric_arg(mut vm:Vm,tree:Vec<Node>,v:Value) -> f64 needs {Runtime} fails {Fault} {
+    let arg=vm.primitive(tree,v,"number")?
+    if arg is .Big(_) | .Ref(_) {fail Fault {kind:"TypeError",message:"Expected number"}}
+    number(arg)
+}
+
+fn Vm.math_call(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    if name=="Math.sumPrecise" {return vm.sum_precise(tree,arg_at(args,0))?}
+    if name=="Math.random" {
+        let bytes=std.sys.Random.bytes(7) catch {_=>{fail Fault {message:"Random source unavailable"}}}
+        let raw=0u64
+        for b in bytes {raw=raw*256+b.to_u64()}
+        return .Num((raw>>3).to_f64()/9007199254740992.0)
+    }
+    let values:Vec<Value>=[]
+    let count=if name=="Math.max" || name=="Math.min" || name=="Math.hypot" {args.len()}
+        else {std.num.min(args.len(),intrinsic_arity(name))}
+    for i in 0..count {values.push(.Num(vm.numeric_arg(tree,args[i])?))}
+    let n=number(arg_at(values,0))
+    let m=number(arg_at(values,1))
+    match name {
+        "isNaN"=>.Bool(n.is_nan())
+        "isFinite"=>.Bool(n.is_finite())
+        "Math.acosh" | "Math.asinh" | "Math.atanh"=>.Num(inverse_hyperbolic(name,n))
+        "Math.f16round"=>.Num(half_round(n))
+        "Math.cos"=>.Num(std.f64.cos(n))
+        "Math.sin"=>.Num(std.f64.sin(n))
+        "Math.tan"=>.Num(std.f64.tan(n))
+        "Math.asin"=>.Num(std.f64.asin(n))
+        "Math.acos"=>.Num(std.f64.acos(n))
+        "Math.atan"=>.Num(std.f64.atan(n))
+        "Math.atan2"=>.Num(std.f64.atan2(n,m))
+        "Math.cosh"=>.Num(std.f64.cosh(n))
+        "Math.sinh"=>.Num(std.f64.sinh(n))
+        "Math.tanh"=>.Num(std.f64.tanh(n))
+        "Math.exp"=>.Num(std.f64.exp(n))
+        "Math.expm1"=>.Num(std.f64.expm1(n))
+        "Math.cbrt"=>.Num(std.f64.cbrt(n))
+        "Math.log"=>.Num(std.f64.ln(n))
+        "Math.log10"=>.Num(std.f64.log10(n))
+        "Math.log2"=>.Num(std.f64.log2(n))
+        "Math.log1p"=>.Num(std.f64.log1p(n))
+        "Math.fround"=>.Num(n.to_f32().to_f64())
+        "Math.imul"=>.Num(signed_bits(bits(n)*bits(m)))
+        "Math.clz32"=>{
+            let k=bits(n)
+            let zeros=32u64
+            while k!=0 {zeros-=1;k>>=1}
+            .Num(zeros.to_f64())
+        }
+        "Math.hypot"=>{
+            let result=0.0
+            for v in values {result=std.f64.hypot(result,number(v))}
+            .Num(result)
+        }
+        _=>vm.builtin(name,values)?
+    }
+}
+
+fn Vm.operator(mut vm:Vm,tree:Vec<Node>,op:str,a:Value,b:Value) -> Value needs {Runtime} fails {Fault} {
+    if op=="instanceof" {
+        if !vm.is_object(b) {fail Fault {kind:"TypeError",message:"Expected object after instanceof"}}
+        let hook=vm.read_property(tree,b,"\0Symbol.hasInstance")?
+        if !(hook is .Null | .Undefined) {
+            let result=vm.invoke_with(tree,hook,[a.clone()],b)?
+            return .Bool(truth(result))
+        }
+        if !vm.callable(b) {fail Fault {kind:"TypeError",message:"Expected callable constructor"}}
+        return vm.ordinary_instance(tree,b,a)?
+    }
+    if op=="in" && a is .Ref(_) {
+        let prop=vm.primitive(tree,a,"string")?
+        return vm.binary(op,prop,b)?
+    }
+    if !(a is .Ref(_) | .Native(_) || b is .Ref(_) | .Native(_)) || op=="===" || op=="!==" || op=="instanceof" || op=="in" ||
+        op=="&&" || op=="||" || op=="??" || op=="&&=" || op=="||=" || op=="??=" {
+        return vm.binary(op,a,b)?
+    }
+    let equality=op=="==" || op=="!="
+    if equality && (a is .Null | .Undefined || b is .Null | .Undefined || vm.is_object(a) && vm.is_object(b)) {
+        return vm.binary(op,a,b)?
+    }
+    let hint=if equality || op=="+" {"default"} else {"number"}
+    let x=vm.primitive(tree,a,hint)?
+    if x is .Ref(_) && !equality && op!="+" && op!="<" && op!=">" && op!="<=" && op!=">=" {
+        fail Fault {kind:"TypeError",message:"Cannot convert symbol"}
+    }
+    let y=vm.primitive(tree,b,hint)?
+    if !equality && (x is .Ref(_) || y is .Ref(_)) {fail Fault {kind:"TypeError",message:"Cannot convert symbol"}}
+    vm.binary(op,x,y)?
+}
+
+// Keep the shortest round-tripping digits, adjusting the decimal point
+// for ECMAScript's fixed notation interval [1e-6, 1e21).
+fn finite_decimal(n:f64) -> str {
+    let text=std.json.Value.from_f64(n.abs()).encode()
+    let sign=if n<0.0 {"-"} else {""}
+    if text.ends_with(".0") {return "$sign${text[0..text.len()-2]}"}
+    if !text.contains("e") || n.abs()<0.000001 || n.abs()>=1e21 {return "$sign$text"}
+    let parts=text.split("e")
+    let digits=parts[0].replace(".","")
+    let power=std.num.parse_u64(parts[1].replace("+","").replace("-","")) ?? {return "$sign$text"}
+    if parts[1].starts_with("-") && power>0 {return "${sign}0.${std.text.repeat("0",power-1)}$digits"}
+    let point=power+1
+    if point>=digits.len() {return "$sign$digits${std.text.repeat("0",point-digits.len())}"}
+    "$sign${digits[0..point]}.${digits[point..digits.len()]}"
+}
+
+fn trim_numeric(input:str) -> str {
+    if input.is_empty() || input.byte(0)>32 && input.byte(0)<128 && input.byte(input.len()-1)>32 && input.byte(input.len()-1)<128 {return input.clone()}
+    let units=std.utf16.utf8_to_utf16(input)
+    let start=0u64
+    let end=units.len()
+    while start<end && js_whitespace(units[start]) {start+=1}
+    while end>start && js_whitespace(units[end-1]) {end-=1}
+    std.utf16.utf16_to_utf8_lossy(units.slice(start,end))
+}
+
+// For specified precision use the exact binary64 coefficient times 2^e.
+// A negative exponent converts to a decimal denominator by multiplying by 5^-e.
+fn exact_digits(x:f64) -> (str,i64) {
+    if x==0.0 {return ("0",1i64)}
+    let bits=x.to_bits()
+    let exponent=(bits>>52).to_i64()
+    let fraction=bits%4503599627370496
+    if exponent!=0 {fraction+=4503599627370496} else {exponent=1}
+    exponent-=1075
+    while exponent<0 && fraction%2==0 {fraction/=2;exponent+=1}
+    let coeff=std.bigint.BigInt.from_u64(fraction)
+    if exponent>=0 {
+        let digits=coeff.shl(exponent.to_u64()).to_str()
+        return (digits.clone(),digits.len().to_i64())
+    }
+    let digits=coeff.mul(std.bigint.BigInt.from_u64(5).pow((-exponent).to_u32())).to_str()
+    (digits.clone(),digits.len().to_i64()+exponent)
+}
+
+fn shortest_digits(x:f64) -> (str,i64) {
+    if x==0.0 {return ("0",1i64)}
+    let parts=finite_decimal(x).split("e")
+    let point=parts[0].split(".")[0].len().to_i64()
+    if parts.len()>1 {point+=(std.num.parse_f64(parts[1]) ?? 0.0).to_i64()}
+    let digits=parts[0].replace(".","")
+    let start=0u64
+    let end=digits.len()
+    while start<end && digits.byte(start)==48 {start+=1}
+    while end>start && digits.byte(end-1)==48 {end-=1}
+    (digits[start..end].clone(),point-start.to_i64())
+}
+
+fn round_digits(digits:str,cut:i64) -> str {
+    if cut<0 {return "0"}
+    let count=cut.to_u64()
+    if count>=digits.len() {return "$digits${std.text.repeat("0",count-digits.len())}"}
+    let prefix=if count==0 {"0"} else {digits[0..count].clone()}
+    if digits.byte(count)<53 {return prefix}
+    let coeff=std.bigint.BigInt.parse(prefix) ?? std.bigint.BigInt.zero()
+    coeff.add(std.bigint.BigInt.one()).to_str()
+}
+
+fn Vm.render_number(mut vm:Vm,tree:Vec<Node>,key:str,n:f64,arg:Value) -> Value needs {Runtime} fails {Fault} {
+    let precision=key=="toPrecision"
+    let fixed=key=="toFixed"
+    if precision && arg is .Undefined {return .Text(vm.text(.Num(n))?)}
+    let places=vm.numeric_arg(tree,arg)?.trunc()
+    if places.is_nan() {places=0.0}
+    if !fixed && !n.is_finite() {return .Text(vm.text(.Num(n))?)}
+    if places<0.0 || places>100.0 || precision && places==0.0 {fail Fault {kind:"RangeError",message:"Invalid number of digits"}}
+    if !n.is_finite() || fixed && n.abs()>=1e21 {return .Text(vm.text(.Num(n))?)}
+    let sign=if n<0.0 {"-"} else {""}
+    let shortest=!fixed && arg is .Undefined
+    let (digits,point)=if shortest {shortest_digits(n.abs())} else {exact_digits(n.abs())}
+    let count=places.to_u64()
+    if fixed {
+        let s=round_digits(digits,point+places.to_i64())
+        if count==0 {return .Text("$sign$s")}
+        if s.len()<=count {s="${std.text.repeat("0",count+1-s.len())}$s"}
+        let at=s.len()-count
+        return .Text("$sign${s[0..at]}.${s[at..s.len()]}")
+    }
+    if shortest {count=digits.len()} else if !precision {count+=1}
+    let s=round_digits(digits,count.to_i64())
+    if s.len()>count {point+=1;s=s[0..count].clone()}
+    if !precision || point< -5 || point>count.to_i64() {
+        let exponent=point-1
+        let plus=if exponent>=0 {"+"} else {""}
+        let tail=if count==1 {""} else {".${s[1..count]}"}
+        return .Text("$sign${s[0..1]}${tail}e$plus$exponent")
+    }
+    if point<=0 {return .Text("${sign}0.${std.text.repeat("0",(-point).to_u64())}$s")}
+    if point.to_u64()==count {return .Text("$sign$s")}
+    .Text("$sign${s[0..point.to_u64()]}.${s[point.to_u64()..count]}")
+}

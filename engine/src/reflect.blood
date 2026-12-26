@@ -1,0 +1,272 @@
+namespace engine
+
+fn Vm.install_reflect(mut vm:Vm) fails {Fault} {
+    let reflect=vm.alloc(Object {kind:"object"})
+    for key in ["apply","construct","defineProperty","deleteProperty","get","getOwnPropertyDescriptor","getPrototypeOf","has","isExtensible","ownKeys","preventExtensions","set","setPrototypeOf"] {
+        vm.hidden(reflect,key,.Native("Reflect.$key"))?
+    }
+    vm.global("Reflect",reflect)
+}
+
+fn Vm.delete_key(mut vm:Vm,data:Value,key:str) -> bool {
+    let .Ref(i)=data else {return true}
+    if !vm.attributes(data,key).configurable {return false}
+    if vm.heap[i].kind=="global" {
+        let realm=vm.heap[i].realm
+        if realm==vm.realm {let _=vm.frames[0].vars.remove(key)}
+        else {let _=vm.realms[realm].global.vars.remove(key)}
+    }
+    if vm.heap[i].kind=="array" {
+        let j=property_index(key)
+        if j<vm.heap[i].items.len() {
+            if vm.heap[i].code!=0 {return false}
+            vm.heap[i].items[j]=.Hole
+        }
+    }
+    let _=vm.heap[i].fields.remove(key)
+    let _=vm.heap[i].getters.remove(key)
+    let _=vm.heap[i].setters.remove(key)
+    let _=vm.heap[i].attrs.remove(key)
+    vm.remove_key(i,key)
+    if !vm.heap[i].order.is_empty() {
+        let order:Vec<str>=[]
+        for name in vm.heap[i].order {if name!=key {order.push(name.clone())}}
+        vm.heap[i].order=move order
+    }
+    true
+}
+
+fn Vm.set_prototype(mut vm:Vm,target:Value,proto:Value) -> bool fails {Fault} {
+    if !(proto is .Null) && !vm.is_object(proto) {fail Fault {kind:"TypeError",message:"Invalid prototype"}}
+    let data=vm.storage(target)?
+    let .Ref(i)=data else {return true}
+    if vm.heap[i].prototype==proto {return true}
+    if !vm.heap[i].extensible || data==(vm.core.get_cloned("Object.prototype") ?? Value.Undefined) {return false}
+    let cur=proto.clone()
+    while cur is .Ref(j) {
+        if j==i {return false}
+        cur=vm.heap[j].prototype.clone()
+    }
+    vm.heap[i].prototype=proto.clone()
+    true
+}
+
+fn Vm.set_property(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,value:Value,receiver:Value) -> bool needs {Runtime} fails {Fault} {
+    if obj is .Undefined | .Null {fail Fault {kind:"TypeError",message:"Cannot assign property"}}
+    let data=if vm.is_object(obj) {vm.storage(obj)?} else {vm.boxed(obj)?}
+    let .Ref(i)=data else {return false}
+    let owner=vm.property_owner(i,key)
+    if vm.heap[owner].kind=="array" && vm.heap[owner].code!=0 && canonical_index(key) {
+        if vm.stores[vm.heap[owner].store-1].immutable {return false}
+        let valid=property_index(key)<vm.heap[owner].items.len()
+        if receiver==Value.Ref(owner) {
+            let primitive=vm.primitive(tree,value,"number")?
+            let converted=typed_value(vm.heap[owner].typed,primitive)?
+            if property_index(key)<vm.heap[owner].items.len() {vm.put(receiver,key,converted)?}
+            return true
+        }
+        if !valid {return true}
+    }
+    if vm.heap[owner].kind=="namespace" || vm.heap[owner].kind=="deferred" {return false}
+    if vm.heap[owner].kind=="proxy" {return truth(vm.proxy_access(tree,owner,"set",key,value,receiver)?)}
+    if vm.heap[owner].getters.contains(key) {
+        let setter=vm.heap[owner].setters.get_cloned(key) ?? Value.Undefined
+        if setter is .Undefined {return false}
+        let callable=vm.descriptor_value(.Ref(owner),setter)?
+        let _=vm.invoke_with(tree,callable,[value.clone()],receiver)?
+        return true
+    }
+    if !vm.attributes(.Ref(owner),key).writable {return false}
+    if !vm.is_object(receiver) {return false}
+    let dest=vm.storage(receiver)?
+    if dest is .Ref(p) && vm.heap[p].kind=="proxy" {
+        let current=vm.proxy_descriptor(tree,p,key,.Undefined,false)?
+        let desc=vm.alloc(Object {kind:"bare"})
+        vm.put(desc,"value",value)?
+        if current is .Undefined {
+            for field in ["writable","enumerable","configurable"] {vm.put(desc,field,.Bool(true))?}
+        } else if !truth(vm.get(current,"writable")?) {return false}
+        return truth(vm.proxy_descriptor(tree,p,key,desc,true)?)
+    }
+    let .Ref(j)=dest else {return false}
+    if vm.heap[j].kind=="deferred" {vm.namespace_access(dest,key)?}
+    if vm.heap[j].kind=="namespace" {let _=vm.get(dest,key)?;return false}
+    if vm.heap[j].kind=="array" && vm.heap[j].code!=0 && canonical_index(key) {
+        if property_index(key)>=vm.heap[j].items.len() || vm.stores[vm.heap[j].store-1].immutable {return false}
+        return vm.set_property(tree,dest,key,value,dest)?
+    }
+    if !vm.heap[j].extensible && !vm.own(dest,key) || vm.heap[j].getters.contains(key) || !vm.attributes(dest,key).writable {return false}
+    if vm.heap[j].kind=="array" && vm.heap[j].code==0 {
+        if key=="length" {
+            let n=vm.length_value(tree,value)?
+            if !vm.attributes(dest,key).writable {return false}
+            return vm.resize_array(j,n)?
+        }
+        let index=property_index(key)
+        if index<4294967295 && index>=vm.indexed_length(j) && !vm.attributes(dest,"length").writable {return false}
+    }
+    if element_size(vm.heap[j].typed)>0 && property_index(key)<4294967295 {
+        let item=vm.primitive(tree,value,"number")?
+        vm.put(dest,key,item)?
+    } else if vm.heap[j].realm!=vm.realm && value is .Native(_) {
+        vm.put(dest,key,vm.export_value(value)?)?
+    } else {vm.put(dest,key,value)?}
+    true
+}
+
+fn Vm.constructible(vm:Vm,target:Value) -> bool {
+    if target is .Ref(i) {
+        if vm.heap[i].kind=="realmNative" {return vm.constructible(.Native(vm.heap[i].typed.clone()))}
+        if vm.heap[i].kind=="proxy" {return vm.heap[i].code==3}
+        if vm.heap[i].kind=="bound" {return vm.constructible(vm.heap[i].items[0])}
+        if vm.heap[i].kind!="fn" || !vm.heap[i].fields.contains("prototype") {return false}
+        let program=vm.heap[i].program
+        let code=vm.heap[i].code
+        if program<vm.trees.len() && code<vm.trees[program].len() {
+            return !vm.trees[program][code].generator && !vm.trees[program][code].asynchronous
+        }
+        return true
+    }
+    if target is .Native(name) {
+        return (vm.core.contains("$name.prototype") || name=="Promise" || name=="Proxy")
+    }
+    false
+}
+
+fn Vm.reflect_call(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let target=arg_at(args,0)
+    let arg=arg_at(args,1)
+    let third=arg_at(args,2)
+    if !vm.is_object(target) {fail Fault {kind:"TypeError",message:"Expected object"}}
+    if name=="Reflect.apply" {
+        if !vm.callable(target) || !vm.is_object(third) {fail Fault {kind:"TypeError",message:"Invalid apply arguments"}}
+        let items=vm.array_like(tree,third)?
+        return vm.invoke_with(tree,target,items,arg)?
+    }
+    if name=="Reflect.construct" {
+        let ctor=if args.len()>2 {third.clone()} else {target.clone()}
+        if !vm.constructible(target) || !vm.constructible(ctor) || !vm.is_object(arg) {fail Fault {kind:"TypeError",message:"Invalid construct arguments"}}
+        let items=vm.array_like(tree,arg)?
+        if target is .Ref(b) && vm.heap[b].kind=="bound" {
+            let list=vm.heap[b].items.clone()
+            let merged=list.slice(2,list.len())
+            for item in items {merged.push(item.clone())}
+            let params=vm.alloc(Object {kind:"array",items:move merged})
+            // Calls use flattened arguments. Construction must substitute
+            // new.target at each matching wrapper in the original chain.
+            let next=ctor.clone()
+            let wrapper=target.clone()
+            while wrapper is .Ref(w) && vm.heap[w].kind=="bound" {
+                if next==wrapper {next=list[0].clone();break}
+                wrapper=vm.heap[w].home.clone()
+            }
+            return vm.reflect_call(tree,name,[list[0].clone(),move params,move next])?
+        }
+        if target is .Ref(p) && vm.heap[p].kind=="proxy" {return vm.proxy_invoke(tree,p,ctor,items,true)?}
+        if target==Value.Native("Promise") && !vm.callable(arg_at(items,0)) {fail Fault {kind:"TypeError",message:"Expected executor"}}
+        if target is .Ref(r) && vm.heap[r].kind=="realmNative" {return vm.realm_call(tree,r,items,.Undefined,ctor,true)?}
+        if target==Value.Native("BigInt") || target==Value.Native("Symbol") {fail Fault {kind:"TypeError",message:"Invalid construct target"}}
+        if target is .Native(t) && (t=="ArrayBuffer" || t=="SharedArrayBuffer") {return vm.construct_buffer(tree,"new $t",items,ctor)?}
+        let buffer=if target==Value.Native("DataView") {
+            vm.buffer_constructor(tree,"new DataView",items)?
+        } else {Value.Undefined}
+        if target is .Native(kind) && element_size(kind)>0 && !vm.is_object(arg_at(items,0)) {
+            let _=vm.buffer_index(tree,arg_at(items,0))?
+        }
+        let dynamic=if target is .Native(t) && (t=="Function" || dynamic_kind(t)) {vm.invoke(tree,target,items)?} else {Value.Undefined}
+        let prepared=if target==Value.Native("RegExp") {vm.regexp_inputs(tree,items,false)?} else {[]}
+        let proto=vm.read_property(tree,ctor,"prototype")?
+        if buffer is .Ref(view) && vm.heap[view].kind=="view" && !vm.view_valid(view) {
+            if vm.stores[vm.heap[view].store-1].detached {fail Fault {kind:"TypeError",message:"Detached buffer"}}
+            fail Fault {kind:"RangeError",message:"Invalid view length"}
+        }
+        if !vm.is_object(proto) {
+            let intrinsic=if target is .Native(n) {n.clone()} else {"Object"}
+            proto=vm.realm_prototype(ctor,intrinsic)?
+        }
+        let instance=vm.alloc(Object {kind:"object",prototype:if proto is .Ref(_) {proto.clone()} else {Value.Null}})
+        let result=if dynamic is .Ref(_) {dynamic.clone()} else if buffer is .Ref(_) {buffer.clone()} else if target is .Native(kind) {
+            if kind=="Number" || kind=="String" || kind=="Boolean" {vm.boxed(vm.invoke(tree,target,items)?)?}
+            else if (kind=="Object" || kind=="Iterator") && target!=ctor {instance.clone()}
+            else if kind=="Map" || kind=="Set" || kind=="WeakMap" || kind=="WeakSet" {vm.new_collection(tree,kind,arg_at(items,0))?}
+            else if kind=="RegExp" {vm.init_regexp(tree,prepared)?}
+            else if kind=="ShadowRealm" {vm.new_shadow(instance)?}
+            else if weak_constructor(kind) {vm.init_weak(kind,arg_at(items,0),instance)?}
+            else if format_class(kind) {vm.new_format(tree,kind,items)?}
+            else if kind=="Locale" {vm.new_locale(tree,items)?}
+            else if temporal_class(kind) {vm.new_temporal(tree,kind,items)?}
+            else if element_size(kind)>0 {vm.typed_array(tree,kind,items)?}
+            else {
+                let func=vm.frames[0].vars.get_cloned("new $kind") ?? target.clone()
+                vm.invoke(tree,func,items)?
+            }
+        } else {vm.invoke_target(tree,target,items,instance,ctor)?}
+        if result is .Ref(i) && target is .Native(_) && (target!=ctor || target!=Value.Native("Object")) && vm.is_object(proto) {
+            if target==Value.Native("RegExp") && target!=ctor {vm.heap[i].derived=true}
+            vm.heap[i].prototype=proto.clone()
+        }
+        if result is .Ref(_) | .Native(_) {return result}
+        return instance
+    }
+    if target is .Ref(p) && vm.heap[p].kind=="proxy" {
+        if name=="Reflect.getPrototypeOf" || name=="Reflect.setPrototypeOf" || name=="Reflect.isExtensible" || name=="Reflect.preventExtensions" {
+            return vm.proxy_meta(tree,p,name[8..name.len()].clone(),arg)?
+        }
+        if name=="Reflect.ownKeys" {
+            let keys=vm.proxy_keys(tree,p)?
+            let items:Vec<Value>=[]
+            for key in keys {items.push(vm.proxy_key(key))}
+            return vm.alloc(Object {kind:"array",items:move items})
+        }
+    }
+    if name=="Reflect.getPrototypeOf" {return vm.invoke(tree,.Native("Object.getPrototypeOf"),args)?}
+    if name=="Reflect.setPrototypeOf" {return .Bool(vm.set_prototype(target,arg)?)}
+    if name=="Reflect.ownKeys" {
+        let keys=vm.invoke(tree,.Native("Object.getOwnPropertyNames"),args)?
+        let symbols=vm.invoke(tree,.Native("Object.getOwnPropertySymbols"),args)?
+        if keys is .Ref(a) && symbols is .Ref(b) {
+            let extra=vm.heap[b].items.clone()
+            for symbol in extra {vm.heap[a].items.push(symbol.clone())}
+        }
+        return keys
+    }
+    let data=vm.storage(target)?
+    let .Ref(i)=data else {fail Fault {kind:"TypeError",message:"Expected object"}}
+    if name=="Reflect.isExtensible" {return .Bool(vm.heap[i].extensible)}
+    if name=="Reflect.preventExtensions" {return .Bool(vm.lock_extensions(i))}
+    let prop=vm.primitive(tree,arg,"string")?
+    let key=vm.property_key(prop)?
+    if vm.heap[i].kind=="proxy" {
+        if name=="Reflect.getOwnPropertyDescriptor" {return vm.proxy_descriptor(tree,i,key,.Undefined,false)?}
+        if name=="Reflect.defineProperty" {return vm.proxy_descriptor(tree,i,key,third,true)?}
+        if name=="Reflect.get" {return vm.proxy_access(tree,i,"get",key,.Undefined,if args.len()>2 {third.clone()} else {target.clone()})?}
+        if name=="Reflect.has" {return vm.proxy_access(tree,i,"has",key,.Undefined,.Undefined)?}
+        if name=="Reflect.deleteProperty" {return vm.proxy_access(tree,i,"deleteProperty",key,.Undefined,.Undefined)?}
+    }
+    if name=="Reflect.deleteProperty" {return .Bool(vm.delete_key(data,key))}
+    if name=="Reflect.getOwnPropertyDescriptor" {return vm.own_descriptor(target,key)?}
+    if name=="Reflect.defineProperty" {
+        vm.define_property(tree,target,key,third) catch {
+            e=>{if e.message.starts_with("Cannot redefine") || e.message=="Object is not extensible" {return .Bool(false)};fail e}
+        }
+        return .Bool(true)
+    }
+    if name=="Reflect.set" {
+        let receiver=if args.len()>3 {args[3].clone()} else {target.clone()}
+        return .Bool(vm.set_property(tree,target,key,third,receiver)?)
+    }
+    let owner=vm.property_owner(i,key)
+    if vm.heap[owner].kind=="deferred" {vm.namespace_access(.Ref(owner),key)?}
+    if name=="Reflect.has" {
+        if vm.heap[owner].kind=="proxy" {return vm.proxy_access(tree,owner,"has",key,.Undefined,.Undefined)?}
+        return .Bool(vm.own(.Ref(owner),key))
+    }
+    if vm.heap[owner].kind=="proxy" {return vm.proxy_access(tree,owner,"get",key,.Undefined,if args.len()>2 {third.clone()} else {target.clone()})?}
+    if vm.heap[owner].getters.get_cloned(key) is .Some(getter) {
+        if getter is .Undefined {return .Undefined}
+        let func=getter.clone()
+        let receiver=if args.len()>2 {third.clone()} else {target.clone()}
+        return vm.invoke_with(tree,func,[],receiver)?
+    }
+    vm.get(target,key)?
+}

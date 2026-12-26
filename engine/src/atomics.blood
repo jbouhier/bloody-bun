@@ -1,0 +1,134 @@
+namespace engine
+
+// A VM executes one agent. No user code runs between reading an element
+// and committing its replacement. Waiters use byte addresses across views.
+@derive(Copy)
+struct AtomicWaiter {
+    store:u64
+    address:u64
+    promise:u64
+    timer:u64=std.u64.MAX
+    active:bool=true
+}
+
+fn Vm.install_atomics(mut vm:Vm) fails {Fault} {
+    let obj=vm.alloc(Object {kind:"object"})
+    for name in ["load","store","add","sub","and","or","xor","compareExchange","exchange","notify","wait","waitAsync","isLockFree","pause"] {
+        vm.hidden(obj,name,.Native("Atomics.$name"))?
+    }
+    vm.hidden(obj,"\0Symbol.toStringTag",.Text("Atomics"))?
+    if obj is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {writable:false,enumerable:false})}
+    vm.global("Atomics",obj)
+}
+
+fn Vm.atomic_arg(mut vm:Vm,tree:Vec<Node>,kind:str,v:Value) -> Value needs {Runtime} fails {Fault} {
+    if kind.starts_with("Big") {return .Big(big_value(vm.primitive(tree,v,"number")?)?)}
+    let n=vm.numeric_arg(tree,v)?.trunc()
+    .Num(if n.is_nan() || n==0.0 {0.0} else {n})
+}
+
+fn Vm.atomic_call(mut vm:Vm,tree:Vec<Node>,op:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let obj=arg_at(args,0)
+    if op=="pause" {
+        if !(obj is .Undefined) && !(obj is .Num(n) && n.is_finite() && n.trunc()==n) {fail Fault {kind:"TypeError",message:"Invalid pause count"}}
+        return .Undefined
+    }
+    if op=="isLockFree" {
+        let width=vm.numeric_arg(tree,obj)?.trunc()
+        return .Bool(width==1.0 || width==2.0 || width==4.0 || width==8.0)
+    }
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected integer typed array"}}
+    let kind=vm.heap[i].typed.clone()
+    let wait=op=="wait" || op=="waitAsync"
+    if element_size(kind)==0 || kind.starts_with("Float") || kind=="Uint8ClampedArray" || !vm.view_valid(i) {
+        fail Fault {kind:"TypeError",message:"Expected integer typed array"}
+    }
+    if (wait || op=="notify") && kind!="Int32Array" && kind!="BigInt64Array" {fail Fault {kind:"TypeError",message:"Invalid wait view"}}
+    let store=vm.heap[i].store
+    let shared=vm.heap[vm.stores[store-1].owner].typed=="SharedArrayBuffer"
+    if wait && !shared {fail Fault {kind:"TypeError",message:"Expected shared memory"}}
+    if vm.stores[store-1].immutable && op!="load" && op!="notify" {fail Fault {kind:"TypeError",message:"Immutable buffer"}}
+    let initial=vm.heap[i].items.len()
+    let index=vm.buffer_index(tree,arg_at(args,1))?
+    let captured=wait || op=="notify"
+    if !captured && !vm.view_valid(i) {fail Fault {kind:"TypeError",message:"Invalid atomic view"}}
+    let length=if captured {initial} else {vm.heap[i].items.len()}
+    if index>=length {fail Fault {kind:"RangeError",message:"Invalid atomic index"}}
+    let address=vm.heap[i].byte_start+index*vm.heap[i].code
+    if op=="notify" {
+        let limit=if arg_at(args,2) is .Undefined {std.f64.INFINITY} else {vm.numeric_arg(tree,args[2])?.trunc()}
+        let count=0.0
+        if shared {
+            for j in 0..vm.waiters.len() {
+                if !(count<limit) {break}
+                if vm.waiters[j].active && vm.waiters[j].store==store && vm.waiters[j].address==address {
+                    vm.wake_waiter(j,"ok")
+                    count+=1.0
+                }
+            }
+        }
+        return .Num(count)
+    }
+    let value=if op=="load" {Value.Undefined} else {vm.atomic_arg(tree,kind,arg_at(args,2))?}
+    let replacement=if op=="compareExchange" {vm.atomic_arg(tree,kind,arg_at(args,3))?} else {Value.Undefined}
+    let timeout=if wait {vm.numeric_arg(tree,arg_at(args,3))?} else {0.0}
+    if index>=vm.heap[i].items.len() {fail Fault {kind:"TypeError",message:"Atomic index no longer valid"}}
+    let old=vm.heap[i].items[index].clone()
+    if op=="load" {return old}
+    let narrow=typed_value(kind,value)?
+    if op=="wait" && !vm.can_block {fail Fault {kind:"TypeError",message:"Agent cannot block"}}
+    if op=="wait" && vm.active_agent!=std.u64.MAX {
+        let result=vm.atomic_wait(store,address,old==narrow,timeout,true)?
+        return vm.get(result,"value")?
+    }
+    if wait {return vm.atomic_wait(store,address,old==narrow,timeout,op=="waitAsync")?}
+    if op=="compareExchange" && old!=narrow {return old}
+    let next=match op {
+        "add"=>vm.binary("+",old,narrow)?
+        "sub"=>vm.binary("-",old,narrow)?
+        "and"=>vm.binary("&",old,narrow)?
+        "or"=>vm.binary("|",old,narrow)?
+        "xor"=>vm.binary("^",old,narrow)?
+        "compareExchange"=>replacement.clone()
+        _=>narrow.clone()
+    }
+    vm.put(obj,"$index",next)?
+    if vm.active_agent==std.u64.MAX && !vm.agents.is_empty() {vm.poll_agents(tree)?}
+    if op=="store" {value} else {old}
+}
+
+fn Vm.wake_waiter(mut vm:Vm,j:u64,status:str) {
+    if j>=vm.waiters.len() || !vm.waiters[j].active {return}
+    vm.waiters[j].active=false
+    let timer=vm.waiters[j].timer
+    if timer<vm.timers.len() {vm.timers[timer].active=false}
+    let id=vm.waiters[j].promise
+    vm.settle(id,false,.Text(status.clone()))
+}
+
+priv fn Vm.atomic_wait(mut vm:Vm,store:u64,address:u64,equal:bool,timeout:f64,asynchronous:bool) -> Value needs {Runtime} fails {Fault} {
+    let status=if equal {"timed-out"} else {"not-equal"}
+    if !asynchronous {
+        if equal && !(timeout<=0.0) {
+            if !timeout.is_finite() || timeout>2147483647.0 {fail Fault {message:"Indefinite blocking waits require another agent"}}
+            std.sys.Clock.sleep(std.time.millis(timeout.ceil().to_i64()))
+        }
+        return .Text(status.clone())
+    }
+    let result=vm.alloc(Object {kind:"object"})
+    let pending=equal && !(timeout<=0.0)
+    vm.put(result,"async",.Bool(pending))?
+    if !pending {vm.put(result,"value",.Text(status.clone()))?;return result}
+    let promise=vm.alloc(Object {kind:"pending"})
+    let .Ref(id)=promise else {fail Fault {message:"Expected promise"}}
+    let j=vm.waiters.len()
+    let timer=std.u64.MAX
+    if timeout<=2147483647.0 {
+        timer=vm.timers.len()
+        let due=std.sys.Clock.now()+(timeout*1000000.0).ceil().to_u64()
+        vm.timers.push(Timer {callback:.Native("expireAtomicWait"),args:[.Num(j.to_f64())],due:due,referenced:false})
+    }
+    vm.waiters.push(AtomicWaiter {store:store,address:address,promise:id,timer:timer})
+    vm.put(result,"value",promise)?
+    result
+}

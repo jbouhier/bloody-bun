@@ -1,0 +1,86 @@
+namespace engine
+
+// Symbols use identity for equality. Keep the internal property slot separate
+// from the public description, including for well-known symbols.
+fn Vm.new_symbol(mut vm:Vm,move description:Value,slot:str) -> Value {
+    if !slot.is_empty() && vm.symbol_keys.get_cloned(slot) is .Some(existing) {return existing.clone()}
+    let id=vm.heap.len()
+    let key=if slot.is_empty() {"\0#$id"} else {slot.clone()}
+    let symbol=vm.alloc(Object {kind:"Symbol",typed:key.clone(),items:[move description]})
+    vm.symbol_keys.insert(move key,symbol.clone())
+    symbol
+}
+
+fn Vm.install_symbols(mut vm:Vm) fails {Fault} {
+    vm.install_prototype("Symbol",["toString","valueOf"])?
+    let proto=vm.core.get_cloned("Symbol.prototype") ?? Value.Undefined
+    vm.hidden(proto,"\0Symbol.toStringTag",.Text("Symbol"))?
+    vm.hidden(proto,"\0Symbol.toPrimitive",.Native("Symbol.prototype.toPrimitive"))?
+    vm.accessor(proto,"description","get",.Native("Symbol.prototype.get description"),false)?
+    if proto is .Ref(i) {
+        for key in ["\0Symbol.toStringTag","\0Symbol.toPrimitive"] {vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false,writable:false})}
+    }
+    let data=vm.storage(.Native("Symbol"))?
+    if data is .Ref(i) {
+        for key in ["iterator","asyncIterator","toPrimitive","toStringTag","hasInstance","isConcatSpreadable","match","matchAll","replace","search","species","split","unscopables","dispose","asyncDispose"] {
+            let symbol=vm.new_symbol(.Text("Symbol.$key"),"\0Symbol.$key")
+            vm.hidden(data,key,symbol)?
+            vm.heap[i].attrs.insert(key.clone(),Attributes {writable:false,enumerable:false,configurable:false})
+        }
+        for key in ["for","keyFor"] {vm.hidden(data,key,.Native("Symbol.$key"))?}
+    }
+}
+
+fn Vm.symbol_call(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let arg=arg_at(args,0)
+    if name=="Symbol.keyFor" {
+        if !(arg is .Ref(i) && vm.heap[i].kind=="Symbol") {fail Fault {kind:"TypeError",message:"Expected symbol"}}
+        let .Ref(id)=arg else {fail Fault {kind:"TypeError",message:"Expected symbol"}}
+        if vm.heap[id].code==1 {return vm.heap[id].items[0].clone()}
+        return .Undefined
+    }
+    if name=="Symbol" || name=="Symbol.for" {
+        if name=="Symbol" && arg is .Undefined {return vm.new_symbol(.Undefined,"")}
+        let v=vm.primitive(tree,arg,"string")?
+        if v is .Ref(_) {fail Fault {kind:"TypeError",message:"Cannot convert symbol to string"}}
+        let desc=vm.text(v)?
+        if name=="Symbol" {return vm.new_symbol(.Text(move desc),"")}
+        if vm.registry.get_cloned(desc) is .Some(entry) {return entry.clone()}
+        let symbol=vm.new_symbol(.Text(desc.clone()),"")
+        if symbol is .Ref(i) {vm.heap[i].code=1}
+        vm.registry.insert(move desc,symbol.clone())
+        return symbol
+    }
+    if receiver is .Ref(i) && vm.heap[i].kind=="new Symbol" {
+        let inner=vm.heap[i].items[0].clone()
+        return vm.symbol_call(tree,name,inner,args)?
+    }
+    if receiver is .Ref(i) && vm.heap[i].kind=="Symbol" {
+        if name=="Symbol.prototype.get description" {return vm.heap[i].items[0].clone()}
+        if name=="Symbol.prototype.valueOf" || name=="Symbol.prototype.toPrimitive" {return receiver.clone()}
+        return .Text(vm.text(receiver)?)
+    }
+    fail Fault {kind:"TypeError",message:"Expected symbol receiver"}
+}
+
+fn Vm.property_key(vm:Vm,v:Value) -> str fails {Fault} {
+    if v is .Ref(i) && vm.heap[i].kind=="Symbol" {return vm.heap[i].typed.clone()}
+    if v is .Units(data) {return "\0U${source_text(data)}"}
+    let text=vm.text(v)?
+    if text.starts_with("\0") {return "\0$text"}
+    text
+}
+
+fn public_key(key:str) -> Value {
+    if key.starts_with("\0U") {return source_value(key[2..key.len()])}
+    if key.starts_with("\0\0") {return .Text(key[1..key.len()].clone())}
+    .Text(key.clone())
+}
+
+fn Vm.to_key(mut vm:Vm,tree:Vec<Node>,v:Value) -> str needs {Runtime} fails {Fault} {
+    if v is .Ref(_) {
+        let key=vm.primitive(tree,v,"string")?
+        return vm.property_key(key)?
+    }
+    vm.property_key(v)?
+}

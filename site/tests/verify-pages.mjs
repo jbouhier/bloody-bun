@@ -27,3 +27,10 @@ for (const page of pages) {
     if (hash) assert.ok(read(target).includes(`id="${hash}"`), `${page} → ${url}`)
   }
 }
+
+const compatibility = read('dist/docs/compatibility/index.html')
+assert.ok(compatibility.includes('id="ecmascript"'))
+assert.ok(compatibility.includes('github.com/tc39/test262/tree/'))
+for (const file of ['../README.md', 'dist/index.html', 'dist/docs/compatibility/index.html']) {
+  assert.ok(read(file).includes('103,970'), file + ' should show the verified Test262 scenario count')
+}

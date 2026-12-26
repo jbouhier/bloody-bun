@@ -1,0 +1,677 @@
+namespace engine
+
+fn regex_position(tokens:Vec<Token>) -> bool {
+    if tokens.is_empty() {return true}
+    if tokens.len()>=2 && tokens[tokens.len()-2].offset==tokens[tokens.len()-1].offset {
+        let marker=tokens[tokens.len()-2].word.clone()
+        return marker=="`head" || marker=="`middle"
+    }
+    if tokens[tokens.len()-1].word=="}" {
+        // Distinguish a finished statement from an object expression
+        // whose value can be the left operand of division.
+        let depth=1u64
+        let i=tokens.len()-1
+        while i>0 && depth>0 {
+            i-=1
+            if tokens[i].word=="}" {depth+=1}
+            if tokens[i].word=="{" {depth-=1}
+        }
+        if i==0 {return true}
+        let before=tokens[i-1].word.clone()
+        if before==";" || before=="{" || before=="}" || before=="else" || before=="try" || before=="finally" || before=="do" {return true}
+        if before==")" {
+            i-=1
+            depth=1
+            while i>0 && depth>0 {
+                i-=1
+                if tokens[i].word==")" {depth+=1}
+                if tokens[i].word=="(" {depth-=1}
+            }
+            if i>0 && tokens[i-1].word=="function" {return false}
+            if i>=2 && tokens[i-2].word=="function" {return i==2 || tokens[i-3].word!="=" && tokens[i-3].word!="(" && tokens[i-3].word!="return"}
+            return true
+        }
+        return i>=2 && tokens[i-2].word=="class" && (i==2 || tokens[i-3].word!="=")
+    }
+    if tokens[tokens.len()-1].word=="yield" {
+        let j=tokens.len()-1
+        while j>0 {
+            j-=1
+            if tokens[j].word=="function" {return tokens[j+1].word=="*"}
+            if tokens[j].word=="*" && j>0 && (tokens[j-1].word=="{" || tokens[j-1].word=="," || tokens[j-1].word=="async" || tokens[j-1].word=="static") {return true}
+        }
+        return false
+    }
+    match tokens[tokens.len()-1].word {
+        "..." | "=" | "(" | "[" | "{" | ":" | "," | ";" | "!" | "return" | "new" | "await" | "yield" | "throw" | "case" |
+        "=>" | "?" | "&&" | "||" | "??" | "==" | "===" | "!=" | "!==" | "+" | "-" | "*" | "%" => true
+        _=>false
+    }
+}
+
+fn regex_end(s:str,from:u64) -> u64 fails {Fault} {
+    let i=from
+    let bracket=false
+    while i<s.len() {
+        let c=s.byte(i)
+        if c==10 || c==13 || c==226 && i+2<s.len() && s.byte(i+1)==128 && (s.byte(i+2)==168 || s.byte(i+2)==169) {break}
+        if c==92 {
+            i+=1
+            if i>=s.len() || s.byte(i)==10 || s.byte(i)==13 || s.byte(i)==226 && i+2<s.len() && s.byte(i+1)==128 && (s.byte(i+2)==168 || s.byte(i+2)==169) {break}
+        } else if c==91 {bracket=true}
+        else if c==93 {bracket=false}
+        else if c==47 && !bracket {
+            i+=1
+            while i<s.len() && (letter(s.byte(i)) || digit(s.byte(i))) {i+=1}
+            return i
+        }
+        i+=1
+    }
+    fail Fault {kind:"SyntaxError",message:"Unterminated regular expression"}
+}
+
+fn regex_flags(flags:str) -> str fails {Fault} {
+    let sorted=""
+    for key in ["d","g","i","m","s","u","v","y"] {
+        if flags.contains(key) {sorted.push(key)}
+    }
+    if flags.len()!=sorted.len() || flags.contains("v") && flags.contains("u") {
+        fail Fault {kind:"SyntaxError",message:"Invalid regular expression flags"}
+    }
+    sorted
+}
+
+enum RegexpProgram {
+    Directional {plan:RxPlan}
+    RepeatedSet {members:UnicodeSet,allow_empty:bool}
+    Linear {matcher:regex.Matcher}
+    Backtracking {matcher:regex.PcreMatcher}
+}
+
+struct RegexpCaptures {
+    names:Vec<str>=[]
+    spans:Vec<Option<regex.Span>>=[]
+}
+
+fn RegexpProgram.search(program:RegexpProgram,text:str,offset:u64) -> Option<RegexpCaptures> fails {Fault} {
+    let result=RegexpCaptures {}
+    match program {
+        .Directional(plan)=>{return plan.search(text,offset)?}
+        .RepeatedSet {members,allow_empty}=>{
+            if offset!=0 || !repeated_set_match(members,text,allow_empty)? {return .None}
+            result.spans.push(.Some(regex.Span {lo:0,hi:text.len()}))
+        }
+        .Linear(matcher)=>{
+            let .Some(caps)=matcher.captures_at(text,offset) else {return .None}
+            for j in 0..caps.len() {result.spans.push(caps.get(j))}
+            for name in matcher.capture_names() {result.names.push(name.clone())}
+        }
+        .Backtracking(matcher)=>{
+            let found=matcher.try_captures_at(std.bytes.of_str(text),offset) catch {
+                _=>{fail Fault {kind:"RangeError",message:"Regular expression match limit exceeded"}}
+            }
+            let .Some(caps)=found else {return .None}
+            for span in caps {result.spans.push(span)}
+            for name in matcher.capture_names() {result.names.push(name.clone())}
+        }
+    }
+    .Some(move result)
+}
+
+fn regex_compile(pattern:str,flags:str) -> RegexpProgram fails {Fault} {
+    let layout=capture_layout(pattern)?
+    regex_compile_input(layout.pattern,flags,0)?
+}
+
+fn regex_compile_input(pattern:str,flags:str,sentinel:u64) -> RegexpProgram fails {Fault} {
+    // Full-string repetition of finite sets can use reachability instead
+    // of backtracking over exponentially many overlapping segmentations.
+    if flags.contains("v") && !flags.contains("i") && !flags.contains("m") &&
+        (pattern.ends_with("+$") || pattern.ends_with("*$")) &&
+        (pattern.starts_with("^[") || pattern.starts_with(r#"^\p{"#)) {
+        let reader=SetReader {text:pattern.clone(),pos:1,sentinel}
+        let members=if reader.peek()==91 {reader.bracket()?} else {reader.property()?}
+        if reader.pos==pattern.len()-2 && !members.strings.is_empty() {
+            return .RepeatedSet {members:move members,allow_empty:pattern.ends_with("*$")}
+        }
+    }
+    let options=""
+    for key in ["i","m","s"] {if flags.contains(key) {options.push(key)}}
+    let source=if options.is_empty() {pattern.clone()} else {"(?$options)$pattern"}
+    if !flags.contains("v") && !flags.contains("u") {source=legacy_escapes(source)}
+    if flags.contains("u") {source=unicode_pattern_units(source)}
+    let expanded=if flags.contains("v") {unicode_sets_input(source,sentinel,flags.contains("i"))?} else {expand_properties(source,flags,sentinel)}
+    let normalized=regexp_spaces(regexp_atoms(expanded,flags)?)
+    let special=pattern.contains("{") && !pattern.contains("\\p{") && !pattern.contains("\\P{") || pattern.contains("(?<=") || pattern.contains("(?<!") || pattern.contains(")*") || pattern.contains(")+") || pattern.contains(")?") || pattern.contains("){")
+    if normalized.len()<8192 && (special || normalized.contains("\\1") || normalized.contains("\\2")) {
+        let plan=RxPlan {source:normalized.clone(),unicode:flags.contains("u") || flags.contains("v")}
+        let root=plan.expression(0) ?? std.u64.MAX
+        if root!=std.u64.MAX && plan.pos==normalized.len() {
+            plan.root=root
+            return .Directional(move plan)
+        }
+    }
+    let settings=regex.CompileOptions {budget:.Runtime}
+    if (flags.contains("v") || flags.contains("u")) && (flags.contains("i") || pattern.contains("(?i") || pattern.contains("(?mi") || pattern.contains("(?si") || pattern.contains("(?smi") || pattern.contains("(?msi")) {
+        let folded=regex.Matcher.compile(normalized,settings) catch {
+            _=>{return regex_fallback(normalized)?}
+        }
+        return .Linear(move folded)
+    }
+    let linear=regex.Matcher.compile_with_unicode(normalized,regex.ascii(),settings) catch {
+        _=>{return regex_fallback(normalized)?}
+    }
+    .Linear(move linear)
+}
+
+fn regex_fallback(normalized:str) -> RegexpProgram fails {Fault} {
+    let complex=regex.compile_pcre(normalized) ?? {
+        fail Fault {kind:"SyntaxError",message:"Unsupported or invalid regular expression"}
+    }
+    .Backtracking(move complex)
+}
+
+fn Vm.regexp(mut vm:Vm,pattern:str,flags:str) -> Value fails {Fault} {
+    let sorted=regex_flags(flags)?
+    check_regexp(pattern,flags)?
+    let source=if pattern.is_empty() {"(?:)"} else {pattern.clone()}
+    let _=regex_compile(source,flags)?
+    let proto=vm.core.get_cloned("RegExp.prototype") ?? Value.Null
+    let obj=vm.alloc(Object {kind:"regex",prototype:move proto,typed:move sorted,items:[.Text(move source)]})
+    vm.hidden(obj,"lastIndex",.Num(0.0))?
+    if obj is .Ref(i) {vm.heap[i].attrs.insert("lastIndex",Attributes {enumerable:false,configurable:false})}
+    obj
+}
+
+fn Vm.regex_position_set(mut vm:Vm,obj:Value,pos:u64) fails {Fault} {
+    if !vm.attributes(obj,"lastIndex").writable {fail Fault {kind:"TypeError",message:"Cannot assign lastIndex"}}
+    vm.put(obj,"lastIndex",.Num(pos.to_f64()))?
+}
+
+// In legacy mode each UTF-16 unit is a separate matcher symbol. Map
+// surrogate units outside the BMP so they cannot collide with BMP input.
+fn regex_units(data:Vec<u16>) -> str {
+    let out=""
+    for c in data {
+        let scalar=if c>=55296 && c<=57343 {c.to_u32()+65536} else {c.to_u32()}
+        out.push(std.text.from_scalar(scalar))
+    }
+    out
+}
+
+fn regex_length(text:str,legacy:bool) -> u64 {
+    if !legacy {return std.utf16.utf8_to_utf16(text).len()}
+    let i=0u64
+    let n=0u64
+    while i<text.len() {n+=1;i+=std.text.scalar_len(text.byte(i))}
+    n
+}
+
+fn Vm.regex_call(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,input:Value) -> Value needs {Runtime} fails {Fault} {
+    if key=="toString" {
+        if !vm.is_object(obj) {fail Fault {kind:"TypeError",message:"Invalid RegExp receiver"}}
+        let pattern=vm.text(vm.string_arg(tree,vm.read_property(tree,obj,"source")?,false)?)?
+        let options=vm.text(vm.string_arg(tree,vm.read_property(tree,obj,"flags")?,false)?)?
+        return .Text("/$pattern/$options")
+    }
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected RegExp"}}
+    if vm.heap[i].kind!="regex" {fail Fault {kind:"TypeError",message:"Expected RegExp"}}
+    let original=vm.string_arg(tree,input,false)?
+    let n=vm.numeric_arg(tree,vm.read_property(tree,obj,"lastIndex")?)?
+    let source=pattern_text(vm.heap[i].items[0],vm.heap[i].typed)
+    let flags=vm.heap[i].typed.clone()
+    let data=vm.units_of(original)?
+    let legacy=!flags.contains("u") && !flags.contains("v")
+    let encoded=legacy && (original is .Units(_) || regex_length(vm.text(original)?,true)!=data.len() || regex_length(source,true)!=std.utf16.utf8_to_utf16(source).len())
+    let sentinel=0u64
+    let text=if encoded {regex_units(data)}
+    else if !legacy && original is .Units(_) && (source.contains("\\p{") || source.contains("\\P{")) {
+        // Reserve an unused BMP private-use scalar so a lone surrogate
+        // occupies one UTF-16 unit without conflating it with U+FFFD.
+        let occupied:Map<u16,bool>=Map.new()
+        for unit in data {if unit>=57344 && unit<=63743 {occupied.insert(unit,true)}}
+        sentinel=57344
+        while sentinel<63743 && occupied.contains(sentinel.to_u16()) {sentinel+=1}
+        let units=data.clone()
+        let k=0u64
+        while k<units.len() {
+            let unit=units[k]
+            if unit>=55296 && unit<=56319 && k+1<units.len() && units[k+1]>=56320 && units[k+1]<=57343 {k+=2;continue}
+            if unit>=55296 && unit<=57343 {units[k]=sentinel.to_u16()}
+            k+=1
+        }
+        std.utf16.utf16_to_utf8_lossy(units)
+    } else if !legacy && original is .Units(_) {
+        let units=data.clone()
+        let k=0u64
+        while k<units.len() {
+            let c=units[k]
+            if c>=55296 && c<=56319 && k+1<units.len() && units[k+1]>=56320 && units[k+1]<=57343 {k+=2;continue}
+            if c>=55296 && c<=57343 {units[k]=c+2048}
+            k+=1
+        }
+        std.utf16.utf16_to_utf8_lossy(units)
+    } else {vm.text(original)?}
+    let sticky=flags.contains("y")
+    let stateful=sticky || flags.contains("g")
+    let last=if stateful {n.trunc()} else {0.0}
+    let miss=if key=="test" {Value.Bool(false)} else {Value.Null}
+    if last>data.len().to_f64() {vm.regex_position_set(obj,0)?;return miss}
+    let pos=if last>0.0 {last.to_u64()} else {0u64}
+    if !legacy && pos>0 && pos<data.len() && data[pos-1]>=55296 && data[pos-1]<=56319 && data[pos]>=56320 && data[pos]<=57343 {pos-=1}
+    let offset=if pos==0 {0u64} else if encoded {regex_units(data.slice(0,pos)).len()} else {std.utf16.utf16_to_utf8_lossy(data.slice(0,pos)).len()}
+    let layout=capture_layout(source)?
+    let pattern=if encoded {regex_units(std.utf16.utf8_to_utf16(layout.pattern))} else {layout.pattern.clone()}
+    let matcher=regex_compile_input(pattern,flags,sentinel)?
+    let result_caps=matcher.search(text,offset)? ?? {
+        if stateful {vm.regex_position_set(obj,0)?}
+        return miss
+    }
+    let caps=result_caps.spans.clone()
+    let span=caps[0] ?? {return miss}
+    if sticky && span.lo!=offset {vm.regex_position_set(obj,0)?;return miss}
+    if stateful {
+        let end=regex_length(text[0..span.hi],legacy)
+        vm.regex_position_set(obj,end)?
+    }
+    if vm.heap[i].realm==vm.realm {
+        if vm.heap[i].derived {
+            for j in 0..14 {vm.core.insert("regexp:$j",.Uninitialized)}
+        } else {
+            vm.core.insert("regexp:0",original.clone())
+            let lo=regex_length(text[0..span.lo],legacy)
+            let hi=lo+regex_length(text[span.lo..span.hi],legacy)
+            vm.core.insert("regexp:3",string_units(data.slice(0,lo)))
+            vm.core.insert("regexp:4",string_units(data.slice(hi,data.len())))
+            for slot in 1..14 {
+                if slot==3 || slot==4 {continue}
+                let j=if slot==1 {0u64} else if slot==2 {if caps.len()>1 {caps.len()-1} else {caps.len()}} else {slot-4}
+                let value=Value.Text("")
+                if j<caps.len() && caps[j] is .Some(part) {
+                    if encoded || original is .Units(_) {
+                        let start=regex_length(text[0..part.lo],legacy)
+                        let end=start+regex_length(text[part.lo..part.hi],legacy)
+                        value=string_units(data.slice(start,end))
+                    } else {value=.Text(text[part.lo..part.hi].clone())}
+                }
+                vm.core.insert("regexp:$slot",move value)
+            }
+        }
+    }
+    if key=="test" {return .Bool(true)}
+    let items:Vec<Value>=[]
+    let ranges:Vec<Value>=[]
+    let groups=Value.Undefined
+    let named_ranges=Value.Undefined
+    let names=if layout.names.is_empty() {result_caps.names.clone()} else {layout.names.clone()}
+    let indices=flags.contains("d")
+    for j in 0..caps.len() {
+        let value=Value.Undefined
+        let pair=Value.Undefined
+        if caps[j] is .Some(part) {
+            if indices || encoded || original is .Units(_) {
+                let lo=regex_length(text[0..part.lo],legacy)
+                let hi=lo+regex_length(text[part.lo..part.hi],legacy)
+                value=string_units(data.slice(lo,hi))
+                if indices {pair=vm.alloc(Object {kind:"array",items:[.Num(lo.to_f64()),.Num(hi.to_f64())]})}
+            } else {value=.Text(text[part.lo..part.hi].clone())}
+        }
+        if j>0 && j<=names.len() && !names[j-1].is_empty() {
+            if groups is .Undefined {
+                groups=vm.alloc(Object {kind:"bare"})
+                if indices {named_ranges=vm.alloc(Object {kind:"bare"})}
+            }
+            if !(value is .Undefined) || !vm.own(groups,names[j-1]) {
+                vm.put(groups,names[j-1],value)?
+                if indices {vm.put(named_ranges,names[j-1],pair)?}
+            }
+        }
+        items.push(move value)
+        if indices {ranges.push(move pair)}
+    }
+    let result=vm.alloc(Object {kind:"array",items:move items})
+    let index=regex_length(text[0..span.lo],legacy)
+    vm.put(result,"index",.Num(index.to_f64()))?
+    vm.put(result,"input",original)?
+    vm.put(result,"groups",groups)?
+    if indices {
+        let positions=vm.alloc(Object {kind:"array",items:move ranges})
+        vm.put(positions,"groups",named_ranges)?
+        vm.put(result,"indices",positions)?
+    }
+    result
+}
+
+// Validate ECMAScript syntax independently of the matcher's feature set.
+// An unsupported but well-formed expression must not pass a parse negative.
+priv fn regexp_category(value:str) -> bool {
+    match value {
+        "C" | "Other" | "Cc" | "Control" | "cntrl" | "Cf" | "Format" | "Cn" | "Unassigned" |
+        "Co" | "Private_Use" | "Cs" | "Surrogate" | "L" | "Letter" | "LC" | "Cased_Letter" |
+        "Ll" | "Lowercase_Letter" | "Lm" | "Modifier_Letter" | "Lo" | "Other_Letter" |
+        "Lt" | "Titlecase_Letter" | "Lu" | "Uppercase_Letter" | "M" | "Mark" | "Combining_Mark" |
+        "Mc" | "Spacing_Mark" | "Me" | "Enclosing_Mark" | "Mn" | "Nonspacing_Mark" |
+        "N" | "Number" | "Nd" | "Decimal_Number" | "digit" | "Nl" | "Letter_Number" | "No" |
+        "Other_Number" | "P" | "Punctuation" | "punct" | "Pc" | "Connector_Punctuation" |
+        "Pd" | "Dash_Punctuation" | "Pe" | "Close_Punctuation" | "Pf" | "Final_Punctuation" |
+        "Pi" | "Initial_Punctuation" | "Po" | "Other_Punctuation" | "Ps" | "Open_Punctuation" |
+        "S" | "Symbol" | "Sc" | "Currency_Symbol" | "Sk" | "Modifier_Symbol" | "Sm" |
+        "Math_Symbol" | "So" | "Other_Symbol" | "Z" | "Separator" | "Zl" | "Line_Separator" |
+        "Zp" | "Paragraph_Separator" | "Zs" | "Space_Separator" => true
+        _=>false
+    }
+}
+
+priv fn regexp_property(value:str,strings:bool) -> bool {
+    if value.contains("=") {
+        let parts=value.split("=")
+        if parts.len()!=2 || parts[1].is_empty() {return false}
+        if parts[0]=="General_Category" || parts[0]=="gc" {return regexp_category(parts[1])}
+        if parts[0]!="Script" && parts[0]!="Script_Extensions" && parts[0]!="sc" && parts[0]!="scx" {return false}
+        for c in std.bytes.of_str(parts[1]) {if !letter(c) || c==36 {return false}}
+        return parts[1].byte(0)>=65 && parts[1].byte(0)<=90
+    }
+    match value {
+        "Basic_Emoji" | "Emoji_Keycap_Sequence" | "RGI_Emoji_Modifier_Sequence" |
+        "RGI_Emoji_Flag_Sequence" | "RGI_Emoji_Tag_Sequence" | "RGI_Emoji_ZWJ_Sequence" |
+        "RGI_Emoji" => strings
+        "ASCII" | "ASCII_Hex_Digit" | "AHex" | "Alphabetic" | "Alpha" | "Any" | "Assigned" |
+        "Bidi_Control" | "Bidi_C" | "Bidi_Mirrored" | "Bidi_M" | "Case_Ignorable" | "CI" | "Cased" |
+        "Changes_When_Casefolded" | "CWCF" | "Changes_When_Casemapped" | "CWCM" |
+        "Changes_When_Lowercased" | "CWL" | "Changes_When_NFKC_Casefolded" | "CWKCF" |
+        "Changes_When_Titlecased" | "CWT" | "Changes_When_Uppercased" | "CWU" |
+        "Dash" | "Default_Ignorable_Code_Point" | "DI" | "Deprecated" | "Dep" | "Diacritic" |
+        "Dia" | "Emoji" | "Emoji_Component" | "EComp" | "Emoji_Modifier" | "EMod" |
+        "Emoji_Modifier_Base" | "EBase" | "Emoji_Presentation" | "EPres" | "Extended_Pictographic" |
+        "ExtPict" | "Extender" | "Ext" | "Grapheme_Base" | "Gr_Base" | "Grapheme_Extend" |
+        "Gr_Ext" | "Hex_Digit" | "Hex" | "IDS_Binary_Operator" | "IDSB" | "IDS_Trinary_Operator" |
+        "IDST" | "ID_Continue" | "IDC" | "ID_Start" | "IDS" | "Ideographic" | "Ideo" |
+        "Join_Control" | "Join_C" | "Logical_Order_Exception" | "LOE" | "Lowercase" | "Lower" |
+        "Math" | "Noncharacter_Code_Point" | "NChar" | "Pattern_Syntax" | "Pat_Syn" |
+        "Pattern_White_Space" | "Pat_WS" | "Quotation_Mark" | "QMark" | "Radical" |
+        "Regional_Indicator" | "RI" | "Sentence_Terminal" | "STerm" | "Soft_Dotted" |
+        "SD" | "Terminal_Punctuation" | "Term" | "Unified_Ideograph" | "UIdeo" |
+        "Uppercase" | "Upper" | "Variation_Selector" | "VS" | "White_Space" | "WSpace" |
+        "space" | "XID_Continue" | "XIDC" | "XID_Start" | "XIDS" => true
+        _=>regexp_category(value)
+    }
+}
+
+priv fn group_modifiers(s:str,start:u64) -> u64 fails {Fault} {
+    let i=start
+    let minus=false
+    let mask=0u64
+    while i<s.len() {
+        let c=s.byte(i)
+        if c==58 && (!minus || mask!=0) {return i+1}
+        if c==45 && !minus {minus=true;i+=1;continue}
+        let flag=if c==105 {1u64} else if c==109 {2u64} else if c==115 {4u64} else {0u64}
+        if flag==0 || (mask & flag)!=0 {break}
+        mask |= flag
+        i+=1
+    }
+    fail Fault {kind:"SyntaxError",message:"Invalid regular expression modifiers"}
+}
+
+fn check_regexp(s:str,flags:str) fails {Fault} {
+    let sets=flags.contains("v")
+    let unicode=sets || flags.contains("u")
+    validate_pattern(s,flags)?
+    if sets {let _=unicode_sets(s)?}
+    let stack:Vec<bool>=[]
+    let groups=0u64
+    // A completed range cannot serve as the left operand of a second range.
+    let atom=false
+    let set_atom=false
+    let pending=false
+    let i=0u64
+    while i<s.len() {
+        let c=s.byte(i)
+        i+=1
+        if c==92 {
+            if i==s.len() {fail Fault {kind:"SyntaxError",message:"Trailing escape"}}
+            let esc=s.byte(i)
+            i+=std.text.scalar_len(esc)
+            if unicode && !stack.is_empty() {
+                set_atom=esc==115 || esc==83 || esc==119 || esc==87 || esc==100 || esc==68 || esc==112 || esc==80
+                if pending && set_atom {fail Fault {kind:"SyntaxError",message:"Character class as range endpoint"}}
+                atom=!pending
+                pending=false
+            }
+            if unicode && (esc==112 || esc==80) {
+                if i>=s.len() || s.byte(i)!=123 {fail Fault {kind:"SyntaxError",message:"Expected Unicode property"}}
+                i+=1
+                let start=i
+                while i<s.len() && s.byte(i)!=125 {i+=1}
+                if i>=s.len() || !regexp_property(s[start..i],sets && esc==112) {
+                    fail Fault {kind:"SyntaxError",message:"Invalid Unicode property"}
+                }
+                i+=1
+            }
+            continue
+        }
+        if c==91 && (sets || stack.is_empty()) {
+            let negative=i<s.len() && s.byte(i)==94
+            stack.push(negative)
+            if negative {i+=1}
+            pending=false
+            atom=false
+            continue
+        }
+        if !stack.is_empty() {
+            if c==93 {let _=stack.pop() ?? false}
+            else if sets && c==45 && i<s.len() && s.byte(i)==45 {i+=1;atom=false;pending=false}
+            else if !sets && c==45 && atom && i<s.len() && s.byte(i)==45 && i>=2 && s.byte(i-2)>45 && s.byte(i-2)<128 && (i<3 || s.byte(i-3)!=92) {
+                fail pattern_error()
+            }
+            else if unicode && c==45 && atom && i<s.len() && s.byte(i)!=93 {
+                if set_atom {fail Fault {kind:"SyntaxError",message:"Character class as range endpoint"}}
+                pending=true
+                atom=false
+            } else if c<128 || c>=192 {
+                atom=!pending
+                pending=false
+                set_atom=false
+            }
+            continue
+        }
+        if c==40 {
+            groups+=1
+            if i+1<s.len() && s.byte(i)==63 {
+                let next=s.byte(i+1)
+                if next!=60 && next!=61 && next!=33 {i=group_modifiers(s,i+1)?}
+            }
+        } else if c==41 {
+            if groups==0 {fail Fault {kind:"SyntaxError",message:"Unmatched closing parenthesis"}}
+            groups-=1
+        }
+    }
+    if !stack.is_empty() || groups!=0 {fail Fault {kind:"SyntaxError",message:"Unterminated regular expression group or class"}}
+}
+
+fn escape_pattern(source:str) -> str {
+    let out=""
+    let i=0u64
+    let escaped=false
+    let bracket=false
+    while i<source.len() {
+        let c=std.text.scalar_at(source,i)
+        let next=i+std.text.scalar_len(source.byte(i))
+        if c==10 || c==13 || c==8232 || c==8233 {
+            if !escaped {out.push("\\")}
+            out.push(match c {10=>"n",13=>"r",8232=>"u2028",_=>"u2029"})
+        } else {
+            if !escaped {
+                if c==91 {bracket=true}
+                if c==93 {bracket=false}
+                if c==47 && !bracket {out.push("\\")}
+            }
+            out.push(source[i..next])
+        }
+        escaped=c==92 && !escaped
+        i=next
+    }
+    out
+}
+
+fn Vm.regexp_get(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str) -> Value needs {Runtime} fails {Fault} {
+    let names=["hasIndices","global","ignoreCase","multiline","dotAll","unicode","unicodeSets","sticky"]
+    let flags=["d","g","i","m","s","u","v","y"]
+    if !vm.is_object(obj) {fail Fault {kind:"TypeError",message:"Invalid RegExp receiver"}}
+    if key=="get flags" {
+        let out=""
+        for j in 0..8 {
+            if truth(vm.read_property(tree,obj,names[j])?) {out.push(flags[j])}
+        }
+        return .Text(move out)
+    }
+    if vm.core.get_view("RegExp.prototype") is .Some(proto) && obj==proto {
+        if key=="get source" {return .Text("(?:)")}
+        return .Undefined
+    }
+    if obj is .Ref(i) && vm.heap[i].kind=="regex" {
+        if key=="get source" && vm.heap[i].items[0] is .Units(data) {return source_value(escape_pattern(source_text(data)))}
+        if key=="get source" {return .Text(escape_pattern(vm.text(vm.heap[i].items[0])?))}
+        for j in 0..8 {
+            if key=="get ${names[j]}" {return .Bool(vm.heap[i].typed.contains(flags[j]))}
+        }
+    }
+    fail Fault {kind:"TypeError",message:"Expected RegExp"}
+}
+
+fn Vm.regexp_escape(vm:Vm,input:Value) -> Value fails {Fault} {
+    if !(input is .Text(_) | .Units(_)) {fail Fault {kind:"TypeError",message:"Expected string"}}
+    let data=vm.units_of(input)?
+    let out:Vec<u16>=[]
+    let i=0u64
+    while i<data.len() {
+        let c=data[i]
+        i+=1
+        if c>=55296 && c<56320 && i<data.len() && data[i]>=56320 && data[i]<57344 {
+            out.push(c)
+            out.push(data[i])
+            i+=1
+            continue
+        }
+        let syntax=match c {94|36|92|46|42|43|63|40|41|91|93|123|125|124|47=>true,_=>false}
+        if syntax {out.push(92);out.push(c);continue}
+        if c>=9 && c<=13 {
+            out.push(92)
+            out.push("tnvfr".byte(c.to_u64()-9).to_u16())
+            continue
+        }
+        let punctuation=match c {44|45|61|60|62|35|38|33|37|58|59|64|126|39|96|34=>true,_=>false}
+        let initial=i==1 && (c>=48 && c<=57 || c>=65 && c<=90 || c>=97 && c<=122)
+        if initial || punctuation || js_whitespace(c) || c>=55296 && c<=57343 {
+            out.push(92)
+            out.push(if c<=255 {120u16} else {117u16})
+            let width=if c<=255 {2u64} else {4u64}
+            for j in 0..width {
+                let nibble=(c.to_u64()>>((width-1-j)*4))&15
+                out.push("0123456789abcdef".byte(nibble).to_u16())
+            }
+        } else {out.push(c)}
+    }
+    string_units(out)
+}
+
+// ECMAScript includes the BOM and excludes NEXT LINE from WhiteSpace.
+fn regexp_spaces(source:str) -> str {
+    if !source.contains("\\s") && !source.contains("\\S") {return source.clone()}
+    let space=r#"\x09-\x0d\x20\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"#
+    let out=""
+    let start=0u64
+    let i=0u64
+    let bracket=false
+    while i<source.len() {
+        let c=source.byte(i)
+        if c==92 && i+1<source.len() {
+            let esc=source.byte(i+1)
+            if esc==115 || esc==83 {
+                out.push(source[start..i])
+                if !bracket {out.push(if esc==83 {"[^"} else {"["})}
+                if bracket && esc==83 {
+                    out.push(r#"\x00-\x08\x0e-\x1f!-\x9f\u00a1-\u167f\u1681-\u1fff\u200b-\u2027\u202a-\u202e\u2030-\u205e\u2060-\u2fff\u3001-\ufefe\uff00-\u{10ffff}"#)
+                } else {out.push(space)}
+                if !bracket {out.push("]")}
+                start=i+2
+            }
+            i+=2
+            continue
+        }
+        if c==91 {bracket=true} else if c==93 {bracket=false}
+        i+=1
+    }
+    out.push(source[start..source.len()])
+    out
+}
+
+fn Vm.regexp_inputs(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>,called:bool) -> Vec<Value> needs {Runtime} fails {Fault} {
+    let input=arg_at(args,0)
+    let flags=arg_at(args,1)
+    let native=input is .Ref(i) && vm.heap[i].kind=="regex"
+    let similar=false
+    if vm.is_object(input) {
+        let flag=vm.read_property(tree,input,"\0Symbol.match")?
+        similar=if flag is .Undefined {native} else {truth(flag)}
+    }
+    if called && similar && flags is .Undefined && vm.read_property(tree,input,"constructor")?==Value.Native("RegExp") {return [input.clone()]}
+    let source=input.clone()
+    if native && input is .Ref(i) {
+        source=vm.heap[i].items[0].clone()
+        if flags is .Undefined {flags=.Text(vm.heap[i].typed.clone())}
+    } else if similar {
+        source=vm.read_property(tree,input,"source")?
+        if flags is .Undefined {flags=vm.read_property(tree,input,"flags")?}
+    }
+    [move source,move flags]
+}
+
+fn Vm.regexp_constructor(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>,called:bool) -> Value needs {Runtime} fails {Fault} {
+    vm.init_regexp(tree,vm.regexp_inputs(tree,args,called)?)?
+}
+
+fn Vm.init_regexp(mut vm:Vm,tree:Vec<Node>,inputs:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let source=inputs[0].clone()
+    if inputs.len()==1 {return source}
+    let flags=inputs[1].clone()
+    let pattern=if source is .Undefined {Value.Text("")} else {vm.string_arg(tree,source,false)?}
+    let options=if flags is .Undefined {""} else {vm.text(vm.string_arg(tree,flags,false)?)?}
+    vm.regexp_value(pattern,options)?
+}
+
+// Keep raw source for .source and turn isolated units into matcher escapes.
+// Braced escapes keep adjacent escaped and raw halves distinct in Unicode mode.
+fn pattern_text(value:Value,flags:str) -> str {
+    if value is .Text(s) {return s.clone()}
+    let .Units(data)=value else {return ""}
+    let unicode=flags.contains("u") || flags.contains("v")
+    let escaped=false
+    let out=""
+    let i=0u64
+    while i<data.len() {
+        let c=data[i]
+        i+=1
+        if c>=55296 && c<56320 && i<data.len() && data[i]>=56320 && data[i]<57344 {
+            out.push(std.text.from_scalar(65536+(c.to_u32()-55296)*1024+data[i].to_u32()-56320))
+            i+=1
+        } else if c>=55296 && c<57344 {
+            if !escaped {out.push("\\")}
+            else if unicode {out.push("\\")}
+            out.push(if unicode {"u{"} else {"u"})
+            for j in 0..4 {
+                let n=(c.to_u64()>>((3u64-j)*4))&15
+                out.push("0123456789abcdef"[n..n+1])
+            }
+            if unicode {out.push("}")}
+        } else {out.push(std.text.from_scalar(c.to_u32()))}
+        escaped=c==92 && !escaped
+    }
+    out
+}
+
+fn Vm.regexp_value(mut vm:Vm,value:Value,flags:str) -> Value fails {Fault} {
+    let obj=vm.regexp(pattern_text(value,flags),flags)?
+    if value is .Units(_) && obj is .Ref(i) {vm.heap[i].items[0]=value.clone()}
+    obj
+}

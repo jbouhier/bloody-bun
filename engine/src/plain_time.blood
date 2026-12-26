@@ -1,0 +1,165 @@
+namespace engine
+
+fn clock_fields() -> Vec<str> {
+    ["hour","minute","second","millisecond","microsecond","nanosecond"]
+}
+
+fn Vm.install_plain_time(mut vm:Vm,temporal:Value) fails {Fault} {
+    vm.install_prototype("PlainTime",["add","subtract","since","until","equals","round","with","toString","toLocaleString","toJSON","valueOf"])?
+    let proto=vm.core.get_cloned("PlainTime.prototype") ?? Value.Null
+    vm.hidden(temporal,"PlainTime",.Native("PlainTime"))?
+    vm.hidden(proto,"\0Symbol.toStringTag",.Text("Temporal.PlainTime"))?
+    if proto is .Ref(i) {
+        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
+        for key in clock_fields() {
+            vm.heap[i].getters.insert(key.clone(),.Native("PlainTime.prototype.get $key"))
+            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+        }
+    }
+}
+
+fn clock_limits() -> Vec<u64> {[24,60,60,1000,1000,1000]}
+
+fn clock_ns(parts:Vec<f64>,constrain:bool) -> u64 fails {Fault} {
+    let limits=clock_limits()
+    let ns=0u64
+    for j in 0..6 {
+        let n=parts[j]
+        if !constrain && (n<0.0 || n>=limits[j].to_f64()) {fail Fault {kind:"RangeError",message:"Invalid clock field"}}
+        let value=if n<0.0 {0u64} else if n>=limits[j].to_f64() {limits[j]-1} else {n.to_u64()}
+        ns=ns*limits[j]+value
+    }
+    ns
+}
+
+fn clock_part(ns:u64,j:u64) -> f64 {
+    let units=duration_units()
+    let limits=clock_limits()
+    (ns/units[j+4]%limits[j]).to_f64()
+}
+
+fn parse_plain_time(s:str) -> u64 fails {Fault} {
+    let r=IsoReader {text:s.clone()}
+    let prefixed=r.take(84) || r.take(116)
+    if !prefixed && ambiguous_time(s) {fail Fault {kind:"RangeError",message:"Ambiguous clock time requires T"}}
+    if !prefixed {
+        let split=0u64
+        while split<s.len() && s.byte(split)!=84 && s.byte(split)!=116 && s.byte(split)!=32 && s.byte(split)!=91 {split+=1}
+        if split<s.len() && s.byte(split)!=91 {
+            let _=parse_plain_date(s[0..split].clone())?
+            r.pos=split+1
+        }
+    }
+    let ns=r.clock_ns(false)?
+    if r.take(43) || r.take(45) {let _=r.clock_ns(true)?}
+    let _=r.annotations()?
+    ns
+}
+
+fn Vm.clock_input(mut vm:Vm,tree:Vec<Node>,input:Value,options:Value,base:Value) -> u64 needs {Runtime} fails {Fault} {
+    let partial=!(base is .Undefined)
+    if !partial && input is .Text(s) {
+        let ns=parse_plain_time(s)?
+        let _=vm.date_constrain(tree,options)?
+        return ns
+    }
+    if !vm.is_object(input) {fail Fault {kind:"TypeError",message:"Expected time or fields"}}
+    if input is .Ref(i) && (vm.heap[i].kind=="plainTime" || vm.heap[i].kind=="plainDateTime") {
+        if partial {fail Fault {kind:"TypeError",message:"Expected partial fields"}}
+        let _=vm.date_constrain(tree,options)?
+        return number(vm.heap[i].items[if vm.heap[i].kind=="plainTime" {0u64} else {1u64}]).to_u64()
+    }
+    if partial && input is .Ref(idx) && calendar_object(vm.heap[idx].kind) {fail Fault {kind:"TypeError",message:"Expected partial time fields"}}
+    if partial && (!(vm.read_property(tree,input,"calendar")? is .Undefined) || !(vm.read_property(tree,input,"timeZone")? is .Undefined)) {fail Fault {kind:"TypeError",message:"Expected partial fields"}}
+    let parts:Vec<f64>=[0.0,0.0,0.0,0.0,0.0,0.0]
+    let keys=clock_fields()
+    let present=false
+    for j in [0u64,4u64,3u64,1u64,5u64,2u64] {
+        let value=vm.read_property(tree,input,keys[j])?
+        if value is .Undefined {
+            if partial {parts[j]=clock_part(number(base).to_u64(),j)}
+        } else {
+            parts[j]=vm.date_integer(tree,value)?
+            present=true
+        }
+    }
+    if !present {fail Fault {kind:"TypeError",message:"Missing clock fields"}}
+    clock_ns(parts,vm.date_constrain(tree,options)?)?
+}
+
+fn Vm.make_plain_time(mut vm:Vm,ns:u64) -> Value {
+    let proto=vm.core.get_cloned("PlainTime.prototype") ?? Value.Null
+    vm.alloc(Object {kind:"plainTime",prototype:move proto,items:[.Num((ns%86400000000000).to_f64())]})
+}
+
+fn Vm.plain_time_call(mut vm:Vm,tree:Vec<Node>,name:str,obj:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let first=arg_at(args,0)
+    let second=arg_at(args,1)
+    if name=="new PlainTime" {
+        let parts:Vec<f64>=[]
+        for j in 0..6 {
+            let value=arg_at(args,j)
+            parts.push(if value is .Undefined {0.0} else {vm.date_integer(tree,value)?})
+        }
+        return vm.make_plain_time(clock_ns(parts,false)?)
+    }
+    if name=="PlainTime.from" {
+        let time=vm.clock_input(tree,first,second,.Undefined)?
+        return vm.make_plain_time(time)
+    }
+    if name=="PlainTime.compare" {
+        let a=vm.clock_input(tree,first,.Undefined,.Undefined)?
+        let b=vm.clock_input(tree,second,.Undefined,.Undefined)?
+        return .Num(if a<b {-1.0} else if a>b {1.0} else {0.0})
+    }
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected PlainTime"}}
+    if vm.heap[i].kind!="plainTime" {fail Fault {kind:"TypeError",message:"Expected PlainTime"}}
+    let ns=number(vm.heap[i].items[0]).to_u64()
+    let key=name[20..name.len()]
+    if key=="toLocaleString" {return vm.temporal_locale(tree,obj,args)?}
+    if key.starts_with("get ") {
+        let names=clock_fields()
+        for j in 0..6 {if key=="get ${names[j]}" {return .Num(clock_part(ns,j))}}
+    }
+    if key=="valueOf" {fail Fault {kind:"TypeError",message:"Cannot convert PlainTime to number"}}
+    if key=="with" {
+        let time=vm.clock_input(tree,first,second,.Num(ns.to_f64()))?
+        return vm.make_plain_time(time)
+    }
+    if key=="equals" {return .Bool(ns==vm.clock_input(tree,first,.Undefined,.Undefined)?)}
+    let big=std.bigint.BigInt.from_u64(ns)
+    if key=="until" || key=="since" {
+        let other=vm.clock_input(tree,first,.Undefined,.Undefined)?
+        return vm.time_difference(tree,big,std.bigint.BigInt.from_u64(other),name,second,4)?
+    }
+    if key=="add" || key=="subtract" {
+        let fields=vm.duration_input(tree,first,[])?
+        let delta=duration_total(fields,4)?
+        let total=if key=="add" {big.add(delta)} else {big.sub(delta)}
+        let rem=total.rem(std.bigint.BigInt.from_u64(86400000000000)) ?? std.bigint.BigInt.zero()
+        return vm.make_plain_time((rem.to_f64()+86400000000000.0).to_u64())
+    }
+    if key=="round" {
+        let rounded=vm.time_round(tree,big,first,"time")?
+        return vm.make_plain_time(rounded.to_u64_wrapping())
+    }
+    let options=if key=="toString" {first.clone()} else {Value.Undefined}
+    let formatted=vm.time_format(tree,big,options,false)?
+    let .Text(iso)=formatted else {fail Fault {message:"Invalid clock formatting"}}
+    .Text(iso[11..iso.len()-1].clone())
+}
+
+fn ambiguous_time(text:str) -> bool {
+    let first=text.split("[")
+    let s=first[0].clone()
+    let month_day=s.len()==4 || s.len()==5 && s.byte(2)==45
+    let year_month=s.len()==6 || s.len()==7 && s.byte(4)==45
+    if !month_day && !year_month {return false}
+    let length=if month_day {2u64} else {4u64}
+    for j in 0..length {if !digit(s.byte(j)) {return false}}
+    if !digit(s.byte(s.len()-1)) || !digit(s.byte(s.len()-2)) {return false}
+    let tail=std.num.parse_u64(s[s.len()-2..s.len()]) ?? 0u64
+    if year_month {return tail>=1 && tail<=12}
+    let m=std.num.parse_u64(s[0..2]) ?? 0u64
+    m>=1 && m<=12 && tail>=1 && tail<=month_days(1972,m.to_i64()).to_u64()
+}

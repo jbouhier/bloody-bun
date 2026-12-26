@@ -1,0 +1,188 @@
+namespace engine
+
+fn plural_categories(lang:str,ordinal:bool) -> Vec<str> {
+    if ordinal {
+        if lang=="en" {return ["one","two","few","other"]}
+        if lang=="fr" {return ["one","other"]}
+        return ["other"]
+    }
+    match lang {
+        "gv"=>["one","two","few","many","other"]
+        "sl"=>["one","two","few","other"]
+        "ar"=>["zero","one","two","few","many","other"]
+        "ru" | "pl" | "uk" | "cs"=>["one","few","many","other"]
+        "fr" | "es" | "it" | "pt"=>["one","many","other"]
+        "zh" | "ja" | "ko" | "th" | "id" | "vi"=>["other"]
+        _=>["one","other"]
+    }
+}
+
+fn plural_category(lang:str,ordinal:bool,n:DecimalParts) -> str {
+    if !n.special.is_empty() {return "other"}
+    let len=n.whole.len()
+    let tail=if len>7 {n.whole[len-7..len].clone()} else {n.whole.clone()}
+    let i=std.num.parse_u64(tail) ?? 0u64
+    let mod=i%100
+    let last=i%10
+    let integer=n.fraction.is_empty()
+    let one=i==1 && len<=7
+    let zero=i==0 && len<=7
+    if ordinal {
+        if lang=="en" && integer {
+            if last==1 && mod!=11 {return "one"}
+            if last==2 && mod!=12 {return "two"}
+            if last==3 && mod!=13 {return "few"}
+        }
+        if lang=="fr" && one && integer {return "one"}
+        return "other"
+    }
+    match lang {
+        "zh" | "ja" | "ko" | "th" | "id" | "vi"=>"other"
+        "gv"=>{
+            if !integer {return "many"}
+            if last==1 {return "one"}
+            if last==2 {return "two"}
+            if mod%20==0 {return "few"}
+            "other"
+        }
+        "sl"=>{
+            if !integer || mod==3 || mod==4 {return "few"}
+            if mod==1 {return "one"}
+            if mod==2 {return "two"}
+            "other"
+        }
+        "ar"=>{
+            if !integer {return "other"}
+            if zero {return "zero"}
+            if one {return "one"}
+            if i==2 && len<=7 {return "two"}
+            if mod>=3 && mod<=10 {return "few"}
+            if mod>=11 {return "many"}
+            "other"
+        }
+        "pl" | "ru" | "uk"=>{
+            if !integer {return "other"}
+            if one || lang!="pl" && last==1 && mod!=11 {return "one"}
+            if last>=2 && last<=4 && !(mod>=12 && mod<=14) {return "few"}
+            "many"
+        }
+        "cs"=>{
+            if !integer {return "many"}
+            if one {return "one"}
+            if i>=2 && i<=4 && len<=7 {return "few"}
+            "other"
+        }
+        "fr" | "pt" | "it" | "es"=>{
+            if n.exponent>=6 || integer && !zero && i%1000000==0 {return "many"}
+            if n.exponent==0 && ((lang=="fr" || lang=="pt") && (zero || one) || one && integer) {return "one"}
+            "other"
+        }
+        "hi"=>if zero || one && integer {"one"} else {"other"}
+        _=>if one && integer {"one"} else {"other"}
+    }
+}
+
+fn Vm.new_language_format(mut vm:Vm,tree:Vec<Node>,name:str,options:Value,tag:str) -> Value needs {Runtime} fails {Fault} {
+    let config=vm.alloc(Object {kind:"bare"})
+    let fields=vm.alloc(Object {kind:"bare"})
+    let base=if name=="PluralRules" {split_locale(tag).base()} else {format_locale(tag)}
+    vm.put(fields,"locale",.Text(base.clone()))?
+    if name=="PluralRules" {
+        vm.put(fields,"type",.Text(vm.format_option(tree,options,"type","cardinal|ordinal")?))?
+        let notation=vm.format_option(tree,options,"notation","standard|scientific|engineering|compact")?
+        let display=vm.format_option(tree,options,"compactDisplay","short|long")?
+        vm.put(config,"notation",.Text(notation.clone()))?
+        vm.put(config,"compactDisplay",.Text(display.clone()))?
+        for key in ["minimumIntegerDigits","minimumFractionDigits","maximumFractionDigits","minimumSignificantDigits","maximumSignificantDigits","roundingIncrement","roundingMode","roundingPriority","trailingZeroDisplay"] {
+            let v=vm.read_property(tree,options,key)?
+            if !(v is .Undefined) {vm.put(config,key,v)?}
+        }
+    } else {
+        let system=vm.read_property(tree,options,"numberingSystem")?
+        if !(system is .Undefined) {vm.put(config,"numberingSystem",system)?}
+    }
+    let number=vm.number_options(tree,config,if name=="PluralRules" {base.clone()} else {tag.clone()})?
+    if name=="RelativeTimeFormat" {
+        vm.put(fields,"locale",vm.get(number,"locale")?)?
+        vm.put(fields,"style",.Text(vm.format_option(tree,options,"style","long|short|narrow")?))?
+        vm.put(fields,"numeric",.Text(vm.format_option(tree,options,"numeric","always|auto")?))?
+        vm.put(fields,"numberingSystem",vm.get(number,"numberingSystem")?)?
+    }
+    let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
+    vm.alloc(Object {kind:name.clone(),prototype:move proto,items:[move fields,move number]})
+}
+
+fn Vm.language_format(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=receiver else {fail Fault {kind:"TypeError",message:"Expected Intl receiver"}}
+    if vm.heap[i].kind!=name.split(".")[0] {fail Fault {kind:"TypeError",message:"Wrong Intl receiver"}}
+    let fields=vm.heap[i].items[0].clone()
+    let opts=vm.heap[i].items[1].clone()
+    let tag=vm.text(vm.get(fields,"locale")?)?
+    let lang=tag.split("-")[0].clone()
+    let ordinal=vm.get(fields,"type")?==Value.Text("ordinal")
+    if name.ends_with(".resolvedOptions") {
+        let out=vm.resolved_options(tree,fields)?
+        if name.starts_with("PluralRules.") {
+            for key in ["notation","compactDisplay","minimumIntegerDigits","minimumFractionDigits","maximumFractionDigits","minimumSignificantDigits","maximumSignificantDigits","pluralCategories","roundingIncrement","roundingMode","roundingPriority","trailingZeroDisplay"] {
+                if key=="pluralCategories" {
+                    let items:Vec<Value>=[]
+                    for category in plural_categories(lang,ordinal) {items.push(.Text(category.clone()))}
+                    vm.put(out,key,vm.alloc(Object {kind:"array",items:move items}))?
+                } else if vm.own(opts,key) {vm.put(out,key,vm.get(opts,key)?)?}
+            }
+        }
+        return out
+    }
+    let first=arg_at(args,0)
+    let second=arg_at(args,1)
+    let range=name.ends_with(".selectRange")
+    if range && (first is .Undefined || second is .Undefined) {fail Fault {kind:"TypeError",message:"Missing range endpoints"}}
+    if name.starts_with("RelativeTimeFormat.") {
+        let n=vm.numeric_arg(tree,first)?
+        return vm.relative_time(tree,fields,opts,tag,n,second,name.ends_with("ToParts"))?
+    }
+    if !range {return .Text(plural_category(lang,ordinal,vm.decimal_parts(tree,first,opts)?))}
+    let a=vm.decimal_parts(tree,first,opts)?
+    let b=vm.decimal_parts(tree,second,opts)?
+    if a.special=="nan" || b.special=="nan" {fail Fault {kind:"RangeError",message:"Invalid range"}}
+    if lang=="en" {return .Text("other")}
+    .Text(plural_category(lang,ordinal,b))
+}
+
+fn Vm.relative_time(mut vm:Vm,tree:Vec<Node>,fields:Value,opts:Value,tag:str,n:f64,raw:Value,as_parts:bool) -> Value needs {Runtime} fails {Fault} {
+    let unit=vm.text(vm.string_arg(tree,raw,false)?)?
+    if !n.is_finite() {fail Fault {kind:"RangeError",message:"Expected finite time"}}
+    if unit.ends_with("s") {unit=unit[0..unit.len()-1].clone()}
+    let units=["second","minute","hour","day","week","month","quarter","year"]
+    let idx=for j in 0..units.len() {if unit==units[j] {break j}} else {fail Fault {kind:"RangeError",message:"Invalid time unit"}}
+    let style=vm.text(vm.get(fields,"style")?)?
+    let base=17*(idx+match style {"narrow"=>16u64,"short"=>8u64,_=>0u64})
+    let lang=if tag=="en-GB" {tag.clone()} else {tag.split("-")[0].clone()}
+    let patterns=relative_patterns(lang).split("|")
+    let pattern=""
+    if vm.get(fields,"numeric")?==Value.Text("auto") && n>= -2.0 && n<=2.0 && n.trunc()==n {
+        pattern=patterns[base+12+(n+2.0).to_u64()].clone()
+    }
+    let value=vm.decimal_parts(tree,.Num(n.abs()),opts)?
+    if pattern.is_empty() {
+        let category=plural_category(lang,false,value)
+        let index=match category {"zero"=>0u64,"one"=>1u64,"two"=>2u64,"few"=>3u64,"many"=>4u64,_=>5u64}
+        let sign=if n<0.0 || n==0.0 && n.to_bits()!=0 {0u64} else {6u64}
+        pattern=patterns[base+sign+index].clone()
+    }
+    let segments=pattern.split("#")
+    let parts:Vec<Value>=[]
+    if !segments[0].is_empty() {parts.push(vm.format_part("literal",.Text(segments[0].clone()))?)}
+    if segments.len()>1 {
+        let numbers=vm.number_parts(opts,value)?
+        for part in numbers {
+            vm.put(part,"unit",.Text(unit.clone()))?
+            parts.push(part.clone())
+        }
+        if !segments[1].is_empty() {parts.push(vm.format_part("literal",.Text(segments[1].clone()))?)}
+    }
+    if as_parts {return vm.alloc(Object {kind:"array",items:move parts})}
+    let out=""
+    for part in parts {out.push(vm.text(vm.get(part,"value")?)?)}
+    .Text(move out)
+}

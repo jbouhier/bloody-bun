@@ -1,0 +1,521 @@
+namespace engine
+
+fn Vm.boxed(mut vm:Vm,value:Value) -> Value fails {Fault} {
+    let name=match value {
+        .Num(_)=>"Number",.Bool(_)=>"Boolean",.Text(_) | .Units(_)=>"String",.Big(_)=>"BigInt"
+        .Ref(i) if vm.heap[i].kind=="Symbol"=>"Symbol"
+        .Null | .Undefined=>fail Fault {kind:"TypeError",message:"Cannot box null or undefined"}
+        _=>{return value.clone()}
+    }
+    let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
+    vm.alloc(Object {kind:"new $name",items:[value.clone()],prototype:move proto})
+}
+
+fn Vm.install_prototype(mut vm: Vm, name: str, methods: Vec<str>) fails {Fault} {
+    let parent=vm.core.get_cloned("Object.prototype") ?? Value.Null
+    let proto=vm.alloc(Object {kind:if name=="Array" {"array"} else {"object"},prototype:move parent})
+    vm.hidden(proto,"constructor",.Native(name.clone()))?
+    for key in methods {vm.hidden(proto,key,.Native("$name.prototype.$key"))?}
+    if name=="Array" || name=="TypedArray" || name=="String" {
+        vm.hidden(proto,"\0Symbol.iterator",.Native(if name=="String" {"Iterator.string"} else if name=="TypedArray" {"Iterator.Typed.values"} else {"Iterator.values"}))?
+        if name!="String" {
+            for method in ["entries","keys","values"] {vm.hidden(proto,method,.Native(if name=="TypedArray" {"Iterator.Typed.$method"} else {"Iterator.$method"}))?}
+        }
+    }
+    if name=="Array" && proto is .Ref(i) {
+        let blocked=vm.alloc(Object {kind:"bare"})
+        for key in ["at","copyWithin","entries","fill","find","findIndex","findLast","findLastIndex","flat","flatMap","includes","keys","toReversed","toSorted","toSpliced","values"] {
+            vm.put(blocked,key,.Bool(true))?
+        }
+        vm.hidden(proto,"\0Symbol.unscopables",blocked)?
+        vm.heap[i].attrs.insert("\0Symbol.unscopables",Attributes {enumerable:false,writable:false})
+    }
+    if (name=="BigInt" || name=="Promise") && proto is .Ref(i) {
+        vm.hidden(proto,"\0Symbol.toStringTag",.Text(name.clone()))?
+        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
+    }
+    if name=="String" && proto is .Ref(i) {vm.heap[i].kind="new String";vm.heap[i].items.push(.Text(""))}
+    if name=="Boolean" && proto is .Ref(i) {vm.heap[i].kind="new Boolean";vm.heap[i].items.push(.Bool(false))}
+    vm.core.insert("$name.prototype",move proto)
+}
+
+fn Vm.intrinsics(mut vm: Vm) fails {Fault} {
+    for name in ["encodeURI","encodeURIComponent","decodeURI","decodeURIComponent","escape","unescape","Date","new Date","BigInt","RegExp","new RegExp","Function","new Function","eval","isNaN","isFinite","parseInt","parseFloat"] {
+        vm.global(name,.Native(name.clone()))
+    }
+    vm.install_prototype("Object",["__defineGetter__","__defineSetter__","__lookupGetter__","__lookupSetter__","toLocaleString","hasOwnProperty","propertyIsEnumerable","isPrototypeOf","valueOf","toString"])?
+    let base=vm.core.get_cloned("Object.prototype") ?? Value.Null
+    vm.accessor(base,"__proto__","get",.Native("Object.prototype.get __proto__"),false)?
+    vm.accessor(base,"__proto__","set",.Native("Object.prototype.set __proto__"),false)?
+    vm.install_symbols()?
+    vm.install_reflect()?
+    vm.global("Iterator",.Native("Iterator"))
+    vm.install_prototype("Iterator",["chunks","windows","take","drop","map","filter","flatMap","toArray","reduce","some","every","find","forEach","includes","join"])?
+    let iterator=vm.core.get_cloned("Iterator.prototype") ?? Value.Undefined
+    vm.iterator_properties(iterator)?
+    vm.hidden(iterator,"\0Symbol.iterator",.Native("Iterator.self"))?
+    vm.install_prototype("Function",["call","apply","bind","toString"])?
+    let functions=vm.core.get_cloned("Function.prototype") ?? Value.Null
+    vm.install_restrictions(functions)?
+    if functions is .Ref(i) {
+        vm.heap[i].kind="functionPrototype"
+        vm.hidden(functions,"length",.Num(0.0))?
+        vm.function_name(functions,"")?
+        vm.heap[i].attrs.insert("length",Attributes {enumerable:false,writable:false})
+        vm.hidden(functions,"\0Symbol.hasInstance",.Native("Function.hasInstance"))?
+        vm.heap[i].attrs.insert("\0Symbol.hasInstance",Attributes {writable:false,enumerable:false,configurable:false})
+    }
+    vm.install_prototype("Array",["toLocaleString","flat","flatMap","findLast","findLastIndex","sort","toSorted","fill","copyWithin","splice","toSpliced","toReversed","with","at","includes","indexOf","lastIndexOf","push","pop","slice","join","map","filter","find","findIndex","forEach","some","every","reduce","reduceRight","reverse","shift","unshift","concat","toString"])?
+    vm.install_prototype("String",["localeCompare","anchor","big","blink","bold","fixed","fontcolor","fontsize","italics","link","small","strike","sub","sup","normalize","toLocaleLowerCase","toLocaleUpperCase","replace","replaceAll","match","matchAll","search","padStart","padEnd","trimStart","trimEnd","isWellFormed","toWellFormed","lastIndexOf","substr","concat","at","charAt","charCodeAt","codePointAt","slice","substring","repeat","startsWith","endsWith","includes","indexOf","split","trim","toLowerCase","toUpperCase","toString","valueOf"])?
+    let strings=vm.core.get_cloned("String.prototype") ?? Value.Undefined
+    vm.hidden(strings,"trimLeft",.Native("String.prototype.trimStart"))?
+    vm.hidden(strings,"trimRight",.Native("String.prototype.trimEnd"))?
+    let string_proto=vm.core.get_cloned("String.prototype") ?? Value.Null
+    vm.hidden(string_proto,"trimLeft",.Native("String.prototype.trimStart"))?
+    vm.hidden(string_proto,"trimRight",.Native("String.prototype.trimEnd"))?
+    vm.install_prototype("BigInt",["toString","valueOf","toLocaleString"])?
+    let methods:Vec<str>=["toLocaleString","toLocaleDateString","toLocaleTimeString","toTemporalInstant","getTime","valueOf","toISOString","toJSON","toString","setTime","getYear","setYear","getDay","getUTCDay","getTimezoneOffset"]
+    for key in ["FullYear","Month","Date","Hours","Minutes","Seconds","Milliseconds"] {
+        for prefix in ["get","getUTC","set","setUTC"] {methods.push("$prefix$key")}
+    }
+    for method in ["toUTCString","toDateString","toTimeString"] {methods.push(method.clone())}
+    vm.install_prototype("Date",methods)?
+    let date=vm.core.get_cloned("Date.prototype") ?? Value.Null
+    vm.hidden(date,"toGMTString",.Native("Date.prototype.toUTCString"))?
+    vm.hidden(date,"\0Symbol.toPrimitive",.Native("Date.prototype.toPrimitive"))?
+    if date is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toPrimitive",Attributes {enumerable:false,writable:false})}
+    vm.install_prototype("RegExp",["test","exec","toString","compile"])?
+    vm.install_regexp_statics()?
+    let regexp=vm.core.get_cloned("RegExp.prototype") ?? Value.Undefined
+    if regexp is .Ref(i) {
+        for key in ["source","flags","hasIndices","global","ignoreCase","multiline","dotAll","unicode","unicodeSets","sticky"] {
+            vm.heap[i].getters.insert(key.clone(),.Native("RegExp.prototype.get $key"))
+            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+        }
+    }
+    for key in ["match","matchAll","search","split","replace"] {vm.hidden(regexp,"\0Symbol.$key",.Native("RegExp.prototype.$key"))?}
+    for kind in ["Array","String"] {
+        let proto=vm.alloc(Object {kind:"object",prototype:iterator.clone()})
+        vm.hidden(proto,"next",.Native("Iterator.$kind.next"))?
+        vm.hidden(proto,"\0Symbol.toStringTag",.Text("$kind Iterator"))?
+        if proto is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
+        vm.core.insert("${kind}Iterator.prototype",move proto)
+    }
+    let matches=vm.alloc(Object {kind:"object",prototype:iterator.clone()})
+    vm.hidden(matches,"next",.Native("RegExpStringIterator.prototype.next"))?
+    vm.hidden(matches,"\0Symbol.toStringTag",.Text("RegExp String Iterator"))?
+    if matches is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
+    vm.core.insert("RegExpStringIterator.prototype",move matches)
+    vm.install_buffers()?
+    vm.install_atomics()?
+    vm.install_temporal()?
+    vm.install_intl()?
+    vm.install_prototype("Map",["has","get","set","getOrInsert","getOrInsertComputed","delete","clear","keys","entries","values","forEach"])?
+    vm.install_prototype("Set",["difference","intersection","union","symmetricDifference","isSubsetOf","isSupersetOf","isDisjointFrom","has","add","delete","clear","keys","entries","values","forEach"])?
+    vm.install_prototype("WeakMap",["has","get","set","delete","getOrInsert","getOrInsertComputed"])?
+    vm.install_prototype("WeakSet",["has","add","delete"])?
+    vm.install_collections()?
+    vm.install_weak_references()?
+    vm.global("ShadowRealm",.Native("ShadowRealm"))
+    vm.install_prototype("ShadowRealm",["evaluate","importValue"])?
+    let shadow=vm.core.get_cloned("ShadowRealm.prototype") ?? Value.Null
+    vm.hidden(shadow,"\0Symbol.toStringTag",.Text("ShadowRealm"))?
+    if shadow is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
+    vm.install_errors()?
+    for kind in ["Number","Boolean"] {
+        if kind=="Number" {vm.install_prototype(kind,["toString","valueOf","toLocaleString","toExponential","toPrecision","toFixed"])?}
+        else {vm.install_prototype(kind,["toString","valueOf"])?}
+    }
+    if vm.core.get_cloned("Number.prototype") is .Some(.Ref(p)) {
+        vm.heap[p].kind="new Number"
+        vm.heap[p].items.push(.Num(0.0))
+    }
+    vm.install_disposal()?
+    vm.install_generators()?
+}
+
+fn intrinsic_arity(name: str) -> u64 {
+    if name=="DisplayNames" {return 2}
+    if name=="Segments.iterator" || name=="Segments.next" {return 0}
+    if name=="Number.prototype.valueOf" || name=="Symbol.prototype.get description" || name=="Symbol.prototype.valueOf" || name=="Symbol.prototype.toString" {return 0}
+    if name.starts_with("speciesGetter.") {return 0}
+    if name=="AbstractModuleSource" || name=="moduleSourceTag" || name=="ShadowRealm" || name=="ThrowTypeError" {return 0}
+    if name=="ShadowRealm.prototype.importValue" {return 2}
+    if name=="WeakRef.prototype.deref" {return 0}
+    if name=="FinalizationRegistry.prototype.register" {return 2}
+    if name=="Number.prototype.toFixed" || name=="Number.prototype.toPrecision" || name=="Number.prototype.toExponential" {return 1}
+    if name.starts_with("String.prototype.") {let zero:Vec<str>=["big","blink","bold","fixed","italics","small","strike","sub","sup","normalize","toLocaleLowerCase","toLocaleUpperCase"];if zero.contains(name[17..name.len()]) {return 0}}
+    if name=="PluralRules.prototype.select" {return 1}
+    if name=="PluralRules.prototype.selectRange" || name.starts_with("RelativeTimeFormat.prototype.format") {return 2}
+    if name.contains(".prototype.formatRange") {return 2}
+    if name=="NumberFormat.prototype.formatToParts" || name=="DateTimeFormat.prototype.formatToParts" {return 1}
+    if name=="Collator.prototype.get compare" || name.ends_with(".get format") {return 0}
+    if format_class(name) || name.ends_with(".resolvedOptions") {return 0}
+    if name.ends_with(".supportedLocalesOf") || name.starts_with("ListFormat.prototype.") {return 1}
+    if name=="AggregateError" {return 2}
+    if name=="Error.prototype.get stack" || name=="Error.prototype.toString" {return 0}
+    if native_error(name) || name=="Error.isError" || name=="Error.prototype.set stack" {return 1}
+    if name.starts_with("Locale.prototype.") {return 0}
+    if name=="Locale" || name.starts_with("Intl.") {return 1}
+    if name.starts_with("Uint8Array.") {return if name.contains(".to") {0u64} else {1u64}}
+    if name.ends_with(".prototype.toLocaleString") {return 0}
+    if name.starts_with("Iterator.get ") || name=="Iterator.dispose" || name.starts_with("Iterator.Typed.") {return 0}
+    if name=="Object.prototype.get __proto__" {return 0}
+    if name=="Object.prototype.__defineGetter__" || name=="Object.prototype.__defineSetter__" {return 2}
+    if name=="SuppressedError" {return 3}
+    if stack_kind(name) {return 0}
+    if name.starts_with("DisposableStack.") || name.starts_with("AsyncDisposableStack.") {
+        if name.ends_with(".adopt") {return 2}
+        if name.ends_with(".use") || name.ends_with(".defer") {return 1}
+        return 0
+    }
+    if name=="Proxy" || name=="Proxy.revocable" {return 2}
+    if name=="PlainTime" || name.starts_with("PlainTime.prototype.get ") || name=="PlainTime.prototype.toString" || name=="PlainTime.prototype.toJSON" || name=="PlainTime.prototype.valueOf" {return 0}
+    if name=="PlainTime.compare" {return 2}
+    if name=="ZonedDateTime" || name=="ZonedDateTime.compare" {return 2}
+    if name.starts_with("TemporalNow.") || name.starts_with("ZonedDateTime.prototype.get ") || name.starts_with("ZonedDateTime.prototype.to") || name=="ZonedDateTime.prototype.valueOf" || name=="ZonedDateTime.prototype.withPlainTime" || name=="ZonedDateTime.prototype.startOfDay" {return 0}
+    if name=="Instant.prototype.toZonedDateTimeISO" {return 1}
+    if name=="PlainYearMonth" || name=="PlainMonthDay" || name=="PlainYearMonth.compare" {return 2}
+    if name=="PlainDate.prototype.toPlainMonthDay" || name=="PlainDate.prototype.toPlainYearMonth" {return 0}
+    if (name.starts_with("PlainMonthDay.prototype.") || name.starts_with("PlainYearMonth.prototype.")) && (name.contains("get ") || name.ends_with("toString") || name.ends_with("toJSON") || name.ends_with("valueOf")) {return 0}
+    if name=="PlainDateTime.compare" {return 2}
+    if name=="PlainDate.prototype.toPlainDateTime" || name.starts_with("PlainDateTime.prototype.get ") || name=="PlainDateTime.prototype.toJSON" || name=="PlainDateTime.prototype.toString" || name=="PlainDateTime.prototype.valueOf" || name=="PlainDateTime.prototype.toPlainDate" || name=="PlainDateTime.prototype.toPlainTime" || name=="PlainDateTime.prototype.withPlainTime" {return 0}
+    if name=="PlainDate" || name=="PlainDateTime" {return 3}
+    if name=="PlainDate.compare" {return 2}
+    if name.starts_with("PlainDate.prototype.get ") || name=="PlainDate.prototype.toString" || name=="PlainDate.prototype.toJSON" || name=="PlainDate.prototype.valueOf" {return 0}
+    if name=="Duration" || name.starts_with("Duration.prototype.get ") || name=="Duration.prototype.abs" || name=="Duration.prototype.negated" || name=="Duration.prototype.toString" || name=="Duration.prototype.toJSON" || name=="Duration.prototype.valueOf" {return 0}
+    if name=="Instant.prototype.add" || name=="Instant.prototype.subtract" || name=="Instant.prototype.since" || name=="Instant.prototype.until" {return 1}
+    if name=="Instant.compare" || name=="Duration.compare" {return 2}
+    if name.starts_with("Instant.prototype.") && name!="Instant.prototype.equals" && name!="Instant.prototype.round" {return 0}
+    if name=="ArrayBuffer.prototype.sliceToImmutable" {return 2}
+    if name=="ArrayBuffer.prototype.transferToImmutable" {return 0}
+    if name.starts_with("Atomics.") {
+        if name=="Atomics.pause" {return 0}
+        if name=="Atomics.isLockFree" {return 1}
+        if name=="Atomics.load" {return 2}
+        if name=="Atomics.compareExchange" || name=="Atomics.wait" || name=="Atomics.waitAsync" {return 4}
+        return 3
+    }
+    if name=="TypedArray.of" || name=="TypedArray" {return 0}
+    if element_size(name)>0 {return 3}
+    if name.starts_with("SharedArrayBuffer.prototype.get ") || name.starts_with("TypedArray.prototype.get ") || name=="TypedArray.prototype.reverse" || name=="TypedArray.prototype.toReversed" {return 0}
+    if name=="SharedArrayBuffer.prototype.slice" || name=="TypedArray.prototype.slice" || name=="TypedArray.prototype.with" || name=="TypedArray.prototype.copyWithin" {return 2}
+    if name.starts_with("DataView.prototype.get ") || name.starts_with("ArrayBuffer.prototype.get ") || name=="ArrayBuffer.prototype.transfer" || name=="ArrayBuffer.prototype.transferToFixedLength" {return 0}
+    if name.starts_with("DataView.prototype.set") || name=="ArrayBuffer.prototype.slice" || name=="TypedArray.prototype.subarray" {return 2}
+    if name=="MapIterator.prototype.next" || name=="SetIterator.prototype.next" {return 0}
+    if name.starts_with("Map.prototype.") || name.starts_with("Set.prototype.") || name.starts_with("WeakMap.prototype.") {
+        if name.ends_with(".set") || name.ends_with(".getOrInsert") || name.ends_with(".getOrInsertComputed") {return 2}
+        if name.ends_with(".get size") || name.ends_with(".clear") || name.ends_with(".entries") || name.ends_with(".keys") || name.ends_with(".values") {return 0}
+    }
+    if name.starts_with("RegExp.get ") || name.starts_with("RegExp.prototype.get ") || name=="RegExp.prototype.toString" {return 0}
+    if name=="Symbol" || name=="Symbol.prototype.toString" || name=="Symbol.prototype.valueOf" {return 0}
+    if name=="Promise.withResolvers" {return 0}
+    if name=="Promise.prototype.then" {return 2}
+    if name=="Reflect.apply" || name=="Reflect.defineProperty" || name=="Reflect.set" {return 3}
+    if name.starts_with("Reflect.") && name!="Reflect.isExtensible" && name!="Reflect.preventExtensions" && name!="Reflect.ownKeys" && name!="Reflect.getPrototypeOf" {return 2}
+    if name=="Date" || name=="Date.UTC" {return 7}
+    if name=="Date.prototype.toPrimitive" {return 1}
+    if name=="Date.now" || name.starts_with("Date.prototype.") && !name.contains(".set") && !name.ends_with(".toJSON") {return 0}
+    if name.starts_with("Date.prototype.set") {
+        if name.ends_with("Hours") {return 4}
+        if name.ends_with("FullYear") || name.ends_with("Minutes") {return 3}
+        if name.ends_with("Month") || name.ends_with("Seconds") {return 2}
+    }
+    match name {
+        "RegExpStringIterator.prototype.next" | "Array.prototype.flat" | "Array.of" | "Array.prototype.toReversed" | "Math.random" | "Iterator" | "Iterator.concat" | "Iterator.entries" | "Iterator.keys" | "Iterator.values" | "Iterator.string" | "Iterator.String.next" | "Iterator.Array.next" | "Iterator.IteratorHelper.next" | "Iterator.IteratorHelper.return" | "Iterator.WrapForValidIterator.next" | "Iterator.WrapForValidIterator.return" | "Iterator.self" | "Iterator.asyncSelf" | "Iterator.asyncDispose" | "Iterator.prototype.toArray" |
+        "WeakMap" | "WeakSet" | "Map" | "Set" | "Boolean.prototype.toString" | "Boolean.prototype.valueOf" | "BigInt.prototype.valueOf" | "BigInt.prototype.toString" | "Array.prototype.pop" | "Array.prototype.reverse" | "Array.prototype.shift" |
+        "Object.prototype.valueOf" | "Object.prototype.toString" | "String.prototype.trim" |
+        "String.prototype.trimStart" | "String.prototype.trimEnd" | "String.prototype.isWellFormed" | "String.prototype.toWellFormed" |
+        "Array.prototype.toString" | "String.prototype.toString" | "Function.prototype.toString" |
+        "String.prototype.valueOf" | "String.prototype.toLowerCase" | "String.prototype.toUpperCase" => 0
+        "Array.prototype.with" | "Array.prototype.copyWithin" | "Array.prototype.splice" | "Array.prototype.toSpliced" | "Math.imul" | "Math.hypot" | "Math.atan2" | "BigInt.asUintN" | "BigInt.asIntN" | "RegExp" |
+        "Function.prototype.apply" | "Array.prototype.slice" | "String.prototype.slice" |
+        "RegExp.prototype.compile" | "RegExp.prototype.replace" | "String.prototype.replace" | "String.prototype.replaceAll" | "RegExp.prototype.split" | "String.prototype.substr" | "String.prototype.substring" | "String.prototype.split" | "Map.prototype.set" |
+        "Object.assign" | "Object.is" | "Object.hasOwn" | "Object.create" | "Object.getOwnPropertyDescriptor" |
+        "Object.groupBy" | "Map.groupBy" | "Object.defineProperties" | "Object.setPrototypeOf" | "Math.min" | "Math.max" | "Math.pow" | "JSON.parse" | "parseInt" => 2
+        "Object.defineProperty" | "JSON.stringify" => 3
+        _ => 1
+    }
+}
+
+fn Vm.call_function_method(mut vm: Vm, tree: Vec<Node>, receiver: Value, key: str, args: Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    if !vm.callable(receiver) {fail Fault {kind:"TypeError",message:"Expected callable receiver"}}
+    let self_arg = arg_at(args,0)
+    if key=="call" || key=="bind" {
+        let rest = args.slice(std.num.min(1u64,args.len()),args.len())
+        if key=="call" { return vm.invoke_with(tree,receiver,rest,self_arg)? }
+        let proto=vm.reflect_call(tree,"Reflect.getPrototypeOf",[receiver.clone()])?
+        let length=0.0
+        let desc=vm.reflect_call(tree,"Reflect.getOwnPropertyDescriptor",[receiver.clone(),.Text("length")])?
+        if !(desc is .Undefined) && vm.read_property(tree,receiver,"length")? is .Num(n) && n.trunc()>rest.len().to_f64() {
+            length=n.trunc()-rest.len().to_f64()
+        }
+        let name=if vm.read_property(tree,receiver,"name")? is .Text(s) {s.clone()} else {""}
+        let items: Vec<Value> = if receiver is .Ref(j) && vm.heap[j].kind=="bound" {
+            vm.heap[j].items.clone()
+        } else { [receiver.clone(),self_arg.clone()] }
+        for v in rest { items.push(v.clone()) }
+        let bound=vm.alloc(Object {kind:"bound",items:move items,home:receiver.clone()})
+        if bound is .Ref(i) {
+            vm.heap[i].prototype=proto.clone()
+            vm.hidden(bound,"length",.Num(length))?
+            vm.heap[i].attrs.insert("length",Attributes {writable:false,enumerable:false})
+            vm.function_name(bound,"bound $name")?
+        }
+        return bound
+    }
+    if key=="apply" {
+        let list = arg_at(args,1)
+        if !(list is .Null | .Undefined) && !vm.is_object(list) {fail Fault {kind:"TypeError",message:"Expected argument list"}}
+        let params = if list is .Null | .Undefined { [] } else { vm.array_like(tree,list)? }
+        return vm.invoke_with(tree,receiver,params,self_arg)?
+    }
+    if receiver is .Ref(i) && vm.heap[i].kind=="fn" {
+        let program=vm.heap[i].program
+        let code=vm.heap[i].code
+        if program<vm.sources.len() && code<vm.trees[program].len() {
+            let start=vm.trees[program][code].start
+            let end=vm.trees[program][code].end
+            if start<end && end<=vm.sources[program].len() {return .Text(vm.sources[program][start..end].clone())}
+        }
+    }
+    let label=""
+    if receiver is .Native(name) && native_function_name(name) is .Text(intrinsic) {
+        label=intrinsic.clone()
+        if label.contains(" ") && !label.starts_with("get ") && !label.starts_with("set ") {label=""}
+    }
+    .Text("function $label() { [native code] }")
+}
+
+fn Vm.callable(vm: Vm, v: Value) -> bool {
+    if v is .Native(_) {return true}
+    if v is .Ref(i) {
+        let kind=vm.heap[i].kind.clone()
+        return kind=="autoAccessor" || kind=="wrapped" || kind=="realmNative" || kind=="functionPrototype" || kind=="revoker" || kind=="proxy" && vm.heap[i].code!=0 || kind=="fn" || kind=="bound" || kind=="resolve" || kind=="reject" || kind=="finallyThunk" || kind=="finallyHandler" || kind=="capability" || kind=="elementResolve" || kind=="elementReject"
+    }
+    false
+}
+
+fn Vm.array_like(mut vm: Vm,tree:Vec<Node>,v:Value) -> Vec<Value> needs {Runtime} fails {Fault} {
+    if !(v is .Ref(_) | .Native(_) | .Text(_) | .Units(_)) {fail Fault {kind:"TypeError",message:"Expected array-like object"}}
+    let len=vm.numeric_arg(tree,vm.read_property(tree,v,"length")?)?
+    if len>1000000.0 {fail Fault {kind:"RangeError",message:"Array too large"}}
+    let items:Vec<Value>=[]
+    if len>0.0 {
+        for j in 0..len.to_u64() {items.push(vm.read_property(tree,v,"$j")?)}
+    }
+    move items
+}
+
+fn Vm.prototype_call(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let parts=name.split(".")
+    let key=parts[2].clone()
+    if stack_kind(parts[0]) {return vm.stack_method(tree,receiver,parts[0],key,args)?}
+    if parts[0]=="Generator" || parts[0]=="AsyncGenerator" {
+        let asynchronous=parts[0]=="AsyncGenerator"
+        if receiver is .Ref(i) && vm.heap[i].kind=="generator" && vm.generators[vm.heap[i].code].asynchronous==asynchronous {
+            let idx=vm.heap[i].code
+            return vm.generator_call(tree,idx,key,arg_at(args,0))?
+        }
+        let fault=Fault {kind:"TypeError",message:"Incompatible generator receiver"}
+        if asynchronous {return vm.rejection(fault)}
+        fail fault
+    }
+    if parts[0]=="Promise" {
+        return vm.promise_method(tree,receiver,key,args)?
+    }
+    if parts[0]=="Function" {return vm.call_function_method(tree,receiver,key,args)?}
+    if name=="Object.prototype.toString" {
+        if receiver is .Null {return .Text("[object Null]")}
+        if receiver is .Undefined {return .Text("[object Undefined]")}
+        let obj=vm.boxed(receiver)?
+        let target=obj.clone()
+        while target is .Ref(p) && vm.heap[p].kind=="proxy" {target=vm.proxy_target(p)?}
+        let custom=vm.read_property(tree,obj,"\0Symbol.toStringTag")?
+        if custom is .Text(label) {return .Text("[object $label]")}
+        let tag=if target is .Ref(a) && vm.heap[a].kind=="array" && vm.heap[a].code==0 {"Array"}
+            else if vm.callable(obj) {"Function"}
+            else if obj is .Ref(i) {match vm.heap[i].kind {
+                "arguments"=>"Arguments","date"=>"Date","new String"=>"String","new Number"=>"Number","new Boolean"=>"Boolean"
+                "error"=>"Error","regex"=>"RegExp",_=>"Object"
+            }} else {"Object"}
+        return .Text("[object $tag]")
+    }
+    if name=="TypedArray.prototype.get [Symbol.toStringTag]" {
+        if receiver is .Ref(i) && element_size(vm.heap[i].typed)>0 {return .Text(vm.heap[i].typed.clone())}
+        return .Undefined
+    }
+    if name=="Object.prototype.isPrototypeOf" && !vm.is_object(arg_at(args,0)) {return .Bool(false)}
+    if key=="propertyIsEnumerable" {
+        let prop=vm.to_key(tree,arg_at(args,0))?
+        let obj=vm.boxed(receiver)?
+        let desc=vm.reflect_call(tree,"Reflect.getOwnPropertyDescriptor",[obj.clone(),vm.proxy_key(prop)])?
+        return .Bool(!(desc is .Undefined) && truth(vm.get(desc,"enumerable")?))
+    }
+    if key=="hasOwnProperty" {
+        let prop=vm.to_key(tree,arg_at(args,0))?
+        return vm.invoke(tree,.Native("Object.hasOwn"),[receiver.clone(),vm.proxy_key(prop)])?
+    }
+    if receiver is .Null | .Undefined {fail Fault {kind:"TypeError",message:"Missing method receiver"}}
+    if name=="Object.prototype.get __proto__" {return vm.invoke(tree,.Native("Object.getPrototypeOf"),[receiver.clone()])?}
+    if name=="Object.prototype.set __proto__" {
+        let proto=arg_at(args,0)
+        if vm.is_object(receiver) && (proto is .Null || vm.is_object(proto)) {
+            let _=vm.invoke(tree,.Native("Object.setPrototypeOf"),[receiver.clone(),proto.clone()])?
+        }
+        return .Undefined
+    }
+    if parts[0]=="Object" && key.starts_with("__") {return vm.legacy_accessor(tree,receiver,key,args)?}
+    if name=="Object.prototype.toLocaleString" {
+        let method=vm.read_property(tree,receiver,"toString")?
+        return vm.invoke_with(tree,method,[],receiver)?
+    }
+    if parts[0]=="ArrayBuffer" || parts[0]=="SharedArrayBuffer" {return vm.buffer_method(tree,receiver,parts[0],key,args)?}
+    if parts[0]=="DataView" {return vm.view_method(tree,receiver,key,args)?}
+    if parts[0]=="TypedArray" {
+        if key.starts_with("get ") {return vm.typed_property(receiver,key[4..key.len()])?}
+        if !(receiver is .Ref(i) && element_size(vm.heap[i].typed)>0 && (key=="set" || key=="subarray" || vm.view_valid(i))) {fail Fault {kind:"TypeError",message:"Expected typed array"}}
+        if receiver is .Ref(view) && vm.stores[vm.heap[view].store-1].immutable && (key=="set" || key=="reverse" || key=="copyWithin" || key=="sort" || key=="fill") {
+            fail Fault {kind:"TypeError",message:"Immutable typed array"}
+        }
+        if key=="subarray" || key=="slice" || key=="set" || key=="reverse" {return vm.typed_method(tree,receiver,key,args)?}
+        if key=="fill" || key=="copyWithin" {return vm.typed_fill(tree,receiver,key,args)?}
+        if key=="findLast" || key=="findLastIndex" {return vm.array_visit(tree,receiver,key,args,true)?}
+        if receiver is .Ref(index) {
+            let kind=vm.heap[index].typed.clone()
+            if key=="sort" || key=="toSorted" {
+                let sorted=vm.sort_array(tree,receiver,arg_at(args,0),key,true)?
+                if key=="sort" {return sorted}
+                return vm.typed_array(tree,kind,[move sorted])?
+            }
+            if key=="with" || key=="toReversed" {
+                let len=vm.heap[index].items.len()
+                let at=0.0
+                let replacement=Value.Undefined
+                if key=="with" {
+                    at=vm.numeric_arg(tree,arg_at(args,0))?.trunc()
+                    if at.is_nan() {at=0.0}
+                    if at<0.0 {at+=len.to_f64()}
+                    replacement=typed_value(kind,vm.primitive(tree,arg_at(args,1),"number")?)?
+                    if at<0.0 || at>=vm.heap[index].items.len().to_f64() || !vm.view_valid(index) {
+                        fail Fault {kind:"RangeError",message:"Invalid typed array index"}
+                    }
+                }
+                let result=vm.typed_array(tree,kind,[.Num(len.to_f64())])?
+                for j in 0..len {
+                    let pos=if key=="toReversed" {len-1-j} else {j}
+                    let value=if key=="with" && j.to_f64()==at {replacement.clone()} else {vm.heap[index].items.get_cloned(pos) ?? Value.Undefined}
+                    vm.put(result,"$j",value)?
+                }
+                return result
+            }
+            if key=="map" || key=="filter" {
+                return vm.typed_transform(tree,receiver,key,args)?
+            }
+        }
+    }
+    if parts[0]=="Array" && (key=="flat" || key=="flatMap" || key=="findLast" || key=="findLastIndex") {
+        return vm.array_visit(tree,receiver,key,args,false)?
+    }
+    if parts[0]=="Array" && (key=="sort" || key=="toSorted") {return vm.sort_array(tree,receiver,arg_at(args,0),key,false)?}
+    if parts[0]=="Array" && (key=="fill" || key=="copyWithin" || key=="splice" || key=="toSpliced" || key=="toReversed" || key=="with") {
+        let boxed=vm.boxed(receiver)?
+        return vm.array_edit(tree,boxed,key,args)?
+    }
+    if parts[0]=="Array" || parts[0]=="TypedArray" {
+        if key=="map" || key=="filter" || key=="forEach" || key=="every" || key=="some" || key=="find" || key=="findIndex" || key=="reduce" || key=="reduceRight" {
+            return vm.array_callback(tree,receiver,key,args,parts[0]=="TypedArray")?
+        }
+        let boxed=vm.boxed(receiver)?
+        if key=="concat" {return vm.array_concat(tree,boxed,args)?}
+        if key=="toString" {
+            let join=vm.read_property(tree,boxed,"join")?
+            if vm.callable(join) {return vm.invoke_with(tree,join,[],boxed)?}
+            return vm.prototype_call(tree,"Object.prototype.toString",boxed,[])?
+        }
+        let len=if parts[0]=="TypedArray" && boxed is .Ref(i) {vm.heap[i].items.len()} else {vm.array_length(tree,boxed)?}
+        if key=="push" || key=="pop" || key=="shift" || key=="unshift" || key=="reverse" {
+            return vm.array_mutate(tree,boxed,key,len,args)?
+        }
+        if key=="join" || key=="toLocaleString" {return vm.array_join(tree,boxed,key,len,args)?}
+        return vm.array_search(tree,boxed,key,len,args)?
+    }
+    if parts[0]=="String" {return vm.string_method(tree,receiver,key,args)?}
+    if parts[0]=="Number" || parts[0]=="Boolean" || parts[0]=="BigInt" {
+        let type_name=parts[0].clone()
+        if receiver is .Ref(i) && vm.heap[i].kind=="new $type_name" {
+            let primitive=vm.heap[i].items[0].clone()
+            return vm.prototype_call(tree,name,primitive,args)?
+        }
+        if parts[0]=="Number" || parts[0]=="Boolean" {
+            let value=if vm.core.get_view("$type_name.prototype") is .Some(proto) && receiver==proto {
+                if type_name=="Number" {Value.Num(0.0)} else {Value.Bool(false)}
+            } else {receiver.clone()}
+            if type_name=="Number" && !(value is .Num(_)) || type_name=="Boolean" && !(value is .Bool(_)) {
+                fail Fault {kind:"TypeError",message:"Invalid $type_name receiver"}
+            }
+            if key=="valueOf" {return value}
+            if key=="toLocaleString" {return vm.locale_decimal(tree,value,args)?}
+            if value is .Num(n) && key!="toString" {return vm.render_number(tree,key,n,arg_at(args,0))?}
+            if value is .Num(n) && !(arg_at(args,0) is .Undefined) {
+                let radix=vm.numeric_arg(tree,args[0])?.trunc()
+                if !(radix>=2.0 && radix<=36.0) {fail Fault {kind:"RangeError",message:"Invalid radix"}}
+                if radix!=10.0 && n.is_finite() && n.trunc()==n {return .Text(big_number(n)?.to_str_radix(radix.to_u32()))}
+            }
+            return .Text(vm.text(value)?)
+        }
+    }
+    if parts[0]=="BigInt" {
+        let .Big(n)=receiver else {fail Fault {kind:"TypeError",message:"Expected BigInt receiver"}}
+        if key=="valueOf" {return receiver.clone()}
+        if key=="toLocaleString" {return vm.locale_decimal(tree,receiver,args)?}
+        let radix=if arg_at(args,0) is .Undefined {10.0} else {vm.numeric_arg(tree,args[0])?.trunc()}
+        if !(radix>=2.0 && radix<=36.0) {fail Fault {kind:"RangeError",message:"Invalid radix"}}
+        return .Text(n.to_str_radix(radix.to_u32()))
+    }
+    if parts[0]=="Date" {return vm.date_method(tree,receiver,key,args)?}
+    if parts[0]=="RegExpStringIterator" {return vm.regexp_next(tree,receiver)?}
+    if parts[0]=="RegExp" {
+        if key=="compile" {return vm.regexp_recompile(tree,receiver,args)?}
+        if key.starts_with("get ") {return vm.regexp_get(tree,receiver,key)?}
+        if key=="exec" || key=="toString" {return vm.regex_call(tree,receiver,key,arg_at(args,0))?}
+        return vm.regexp_string(tree,receiver,key,args)?
+    }
+    if parts[0]=="MapIterator" || parts[0]=="SetIterator" {return vm.collection_next(receiver,parts[0])?}
+    if weak_constructor(parts[0]) {return vm.weak_method(parts[0],key,receiver,args)?}
+    if parts[0]=="Map" || parts[0]=="Set" || parts[0]=="WeakMap" || parts[0]=="WeakSet" {
+        if receiver is .Ref(i) && vm.heap[i].kind==std.text.lower(parts[0]) {
+            return vm.collection_call(tree,i,key,args)?
+        }
+        fail Fault {kind:"TypeError",message:"Invalid collection receiver"}
+    }
+    if key=="isPrototypeOf" {
+        let obj=arg_at(args,0)
+        for _ in 0..1024 {
+            obj=vm.reflect_call(tree,"Reflect.getPrototypeOf",[obj.clone()])?
+            if obj is .Null {return .Bool(false)}
+            if obj==receiver {return .Bool(true)}
+        }
+        fail Fault {kind:"RangeError",message:"Prototype chain too deep"}
+    }
+    if key=="valueOf" {return vm.boxed(receiver)?}
+    .Text(vm.text(receiver)?)
+}
+
+fn Vm.ordinary_instance(mut vm:Vm,tree:Vec<Node>,target:Value,value:Value) -> Value needs {Runtime} fails {Fault} {
+    if !vm.callable(target) {return .Bool(false)}
+    if target is .Ref(i) && vm.heap[i].kind=="bound" {
+        let original=vm.heap[i].items[0].clone()
+        return vm.operator(tree,"instanceof",value,original)?
+    }
+    if !vm.is_object(value) {return .Bool(false)}
+    let proto=vm.read_property(tree,target,"prototype")?
+    if !vm.is_object(proto) {fail Fault {kind:"TypeError",message:"Invalid constructor prototype"}}
+    let current=value.clone()
+    for _ in 0..1024 {
+        current=vm.reflect_call(tree,"Reflect.getPrototypeOf",[current.clone()])?
+        if current is .Null {return .Bool(false)}
+        if current==proto {return .Bool(true)}
+    }
+    fail Fault {kind:"RangeError",message:"Prototype chain too deep"}
+}

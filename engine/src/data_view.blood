@@ -1,0 +1,116 @@
+namespace engine
+
+fn float16_bits(n:f64) -> u64 {
+    let v=half_round(n)
+    if v.is_nan() {return 32256}
+    let sign=(v.to_bits()>>63)<<15
+    let a=v.abs()
+    if !a.is_finite() {return sign+31744}
+    if a<0.00006103515625 {return sign+(a*16777216.0).to_u64()}
+    sign+(a.to_bits()>>42)-(1008u64<<10)
+}
+
+fn float16_value(bits16:u64) -> f64 {
+    let sign=if bits16>=32768 {-1.0} else {1.0}
+    let raw=bits16%32768
+    if raw<1024 {return sign*raw.to_f64()/16777216.0}
+    if raw>=31744 {return if raw==31744 {sign*std.f64.INFINITY} else {std.f64.NAN}}
+    sign*std.f64.from_bits((raw+(1008u64<<10))<<42)
+}
+
+fn element_bits(name:str,value:Value) -> u64 fails {Fault} {
+    if name.starts_with("Big") {
+        let integer=narrow_big(big_value(value)?,64,false)?
+        return integer.to_u64_checked() ?? {fail Fault {kind:"RangeError",message:"Invalid bigint"}}
+    }
+    let n=number(value)
+    if name=="Float64Array" {return n.to_bits()}
+    if name=="Float32Array" {return n.to_f32().to_bits().to_u64()}
+    if name=="Float16Array" {return float16_bits(n)}
+    bits(typed_number(name,n))
+}
+
+fn Vm.read_bytes(vm:Vm,id:u64,pos:u64,name:str,little:bool) -> Value fails {Fault} {
+    let width=element_size(name)
+    if width==0 || pos+width>vm.stores[id].bytes.len() {fail Fault {kind:"RangeError",message:"Invalid read offset"}}
+    let raw=0u64
+    for j in 0..width {
+        let offset=if little {j} else {width-1-j}
+        raw |= vm.stores[id].bytes[pos+offset].to_u64() << (8*j)
+    }
+    if name=="Float64Array" {return .Num(std.f64.from_bits(raw))}
+    if name=="Float32Array" {return .Num(std.f32.from_bits(raw.to_u32()).to_f64())}
+    if name=="Float16Array" {return .Num(float16_value(raw))}
+    if name.starts_with("Big") {return typed_value(name,.Big(std.bigint.BigInt.from_u64(raw)))?}
+    .Num(typed_number(name,raw.to_f64()))
+}
+
+fn Vm.write_bytes(mut vm:Vm,id:u64,pos:u64,name:str,value:Value,little:bool) fails {Fault} {
+    let width=element_size(name)
+    if width==0 || pos+width>vm.stores[id].bytes.len() {fail Fault {kind:"RangeError",message:"Invalid write offset"}}
+    if vm.stores[id].immutable {fail Fault {kind:"TypeError",message:"Immutable buffer"}}
+    let raw=element_bits(name,value)?
+    for j in 0..width {
+        let offset=if little {j} else {width-1-j}
+        vm.stores[id].bytes[pos+offset]=((raw>>(8*j))%256).to_u8()
+    }
+    for i in vm.stores[id].views {
+        let start=vm.heap[i].byte_start
+        let stride=vm.heap[i].code
+        let end=start+vm.heap[i].items.len()*stride
+        if pos>=end || pos+width<=start {continue}
+        let first=(std.num.max(start,pos)-start)/stride
+        let last=(std.num.min(end,pos+width)-start+stride-1)/stride
+        for j in first..last {
+            let decoded=vm.read_bytes(id,start+j*stride,vm.heap[i].typed,true)?
+            vm.heap[i].items[j]=move decoded
+        }
+    }
+}
+
+fn Vm.view_method(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected DataView"}}
+    if vm.heap[i].kind!="view" {fail Fault {kind:"TypeError",message:"Expected DataView"}}
+    let id=vm.heap[i].store-1
+    let start=vm.heap[i].byte_start
+    if key=="get buffer" {return .Ref(vm.stores[id].owner)}
+    if key.starts_with("get ") {
+        if !vm.view_valid(i) {return .Num(0.0)}
+        return .Num(if key=="get byteLength" {vm.view_length(i).to_f64()} else {start.to_f64()})
+    }
+    if key.starts_with("set") && vm.stores[id].immutable {fail Fault {kind:"TypeError",message:"Immutable buffer"}}
+    let pos=vm.buffer_index(tree,arg_at(args,0))?
+    let name="${key[3..key.len()]}Array"
+    let write=key.starts_with("set")
+    let value:Value=if !write {Value.Undefined}
+        else if name.starts_with("Big") {.Big(big_value(vm.primitive(tree,arg_at(args,1),"number")?)?)}
+        else {.Num(vm.numeric_arg(tree,arg_at(args,1))?)}
+    let little=truth(arg_at(args,if write {2u64} else {1u64}))
+    if !vm.view_valid(i) {fail Fault {kind:"TypeError",message:"Invalid DataView"}}
+    if pos+element_size(name)>vm.view_length(i) {fail Fault {kind:"RangeError",message:"Offset outside view"}}
+    if !write {return vm.read_bytes(id,start+pos,name,little)?}
+    vm.write_bytes(id,start+pos,name,value,little)?
+    .Undefined
+}
+
+fn Vm.install_buffers(mut vm:Vm) fails {Fault} {
+    vm.install_prototype("ArrayBuffer",["resize","slice","sliceToImmutable","transferToImmutable","transfer","transferToFixedLength"])?
+    vm.install_prototype("SharedArrayBuffer",["grow","slice"])?
+    let methods:Vec<str>=[]
+    for name in ["Int8","Uint8","Int16","Uint16","Int32","Uint32","Float16","Float32","Float64","BigInt64","BigUint64"] {
+        methods.push("get$name")
+        methods.push("set$name")
+    }
+    vm.install_prototype("DataView",methods)?
+    for name in ["DataView","ArrayBuffer","SharedArrayBuffer"] {
+        let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
+        vm.hidden(proto,"\0Symbol.toStringTag",.Text(name.clone()))?
+        let .Ref(i)=proto else {fail Fault {message:"Missing buffer prototype"}}
+        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
+        let keys:Vec<str>=if name=="DataView" {["buffer","byteOffset","byteLength"]} else if name=="SharedArrayBuffer" {["byteLength","maxByteLength","growable"]} else {["byteLength","maxByteLength","detached","resizable","immutable"]}
+        for key in keys {
+            vm.heap[i].getters.insert(key.clone(),.Native("$name.prototype.get $key"))
+            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+        }
+    }
+}

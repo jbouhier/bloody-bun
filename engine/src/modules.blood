@@ -107,56 +107,137 @@ fn read_module(base: str) -> Option<ModuleSource> needs { std.sys.Fs } {
 
 
 fn Vm.deref(vm: Vm, v: Value) -> Value {
-    if v is .Link { frame, key } { return vm.frames[frame].vars.get_cloned(key) ?? .Undefined }
-    v.clone()
+    let current=v.clone()
+    for _ in 0..vm.frames.len()+1 {
+        if current is .Link {frame,key} {current=vm.frames[frame].vars.get_cloned(key) ?? Value.Undefined}
+        else {return current}
+    }
+    .Uninitialized
+}
+
+struct MemberReference {receiver:Value,base:Value,property:Value,node:u64}
+
+fn Vm.pattern_reference(mut vm:Vm,tree:Vec<Node>,target:u64) -> Option<MemberReference> needs {Runtime} fails {Fault} {
+    let id=if tree[target].op=="default" || tree[target].op=="restPattern" {tree[target].kids[0]} else {target}
+    if tree[id].op!="get" {return .None}
+    let parent=tree[tree[id].kids[0]].op=="id" && tree[tree[id].kids[0]].text=="super"
+    let base=vm.eval(tree,tree[id].kids[0])?
+    let receiver=if parent {vm.this_value()?} else {base.clone()}
+    let property=vm.eval(tree,tree[id].kids[1])?
+    if parent {base=vm.super_base(base)?}
+    .Some(MemberReference {receiver:move receiver,base:move base,property:move property,node:id})
+}
+
+fn Vm.pattern_write(mut vm:Vm,tree:Vec<Node>,target:u64,ref:MemberReference,value:Value) needs {Runtime} fails {Fault} {
+    let item=if value is .Undefined && tree[target].op=="default" {vm.eval(tree,tree[target].kids[1])?} else {value.clone()}
+    if ref.base is .Null | .Undefined {fail Fault {kind:"TypeError",message:"Invalid assignment target"}}
+    let key=vm.to_key(tree,ref.property)?
+    if tree[tree[ref.node].kids[1]].op=="private" {vm.write_private(tree,ref.base,key,item)?}
+    else if !vm.set_property(tree,ref.base,key,item,ref.receiver)? && tree[ref.node].strict {fail Fault {kind:"TypeError",message:"Read-only assignment target"}}
 }
 
 fn Vm.bind_pattern(mut vm: Vm, tree: Vec<Node>, id: u64, value: Value, scope: u64, constant: bool) needs { Runtime } fails { Fault } {
+    if tree[id].op=="call" && scope==std.u64.MAX {
+        let _=vm.eval(tree,id)?
+        fail Fault {kind:"ReferenceError",message:"Invalid assignment to call"}
+    }
+    if tree[id].op=="get" && scope==std.u64.MAX {
+        let ref=vm.pattern_reference(tree,id)? ?? {fail Fault {kind:"ReferenceError",message:"Missing reference"}}
+        vm.pattern_write(tree,id,ref,value)?
+        return
+    }
+    if tree[id].op=="restPattern" {
+        vm.bind_pattern(tree,tree[id].kids[0],value,scope,constant)?
+        return
+    }
     if tree[id].op == "default" {
-        let v = if value is .Undefined { vm.eval(tree,tree[id].kids[1])? } else { value.clone() }
+        let target=tree[id].kids[0]
+        let v = if value is .Undefined && tree[target].op=="id" {vm.named_eval(tree,tree[id].kids[1],tree[target].text)?}
+            else if value is .Undefined {vm.eval(tree,tree[id].kids[1])?} else {value.clone()}
         vm.bind_pattern(tree,tree[id].kids[0],v,scope,constant)?
         return
     }
     if tree[id].op != "pattern" {
         let name = tree[id].text.clone()
+        if scope==std.u64.MAX {
+            let binding=vm.binding_frame(tree,name)?
+            vm.write_binding(tree,id,binding,value)?
+            return
+        }
         if constant { vm.frames[scope].constants.push(name.clone()) }
         vm.frames[scope].vars.insert(move name,value.clone())
         return
     }
     if value is .Null | .Undefined { fail Fault { kind:"TypeError", message:"Cannot destructure null or undefined" } }
     let array = tree[id].text == "]"
-    let items = if array { vm.iterable(value)? } else { [] }
+    let iter = if array {vm.iterator(tree,value,false)?} else {IteratorRecord {source:.Undefined}}
+    let done=false
     let used: Vec<str> = []
     for j in 0..tree[id].kids.len() {
         let kid = tree[id].kids[j]
-        if tree[kid].op == "skip" { continue }
-        if tree[kid].op == "rest" {
+        if tree[kid].op == "skip" {
+            if !done && vm.next_item(tree,mut iter)? is .None {done=true}
+            continue
+        }
+        if tree[kid].op == "rest" || tree[kid].op=="restPattern" {
+            let reference=vm.pattern_reference(tree,kid) catch {
+                e=>{if array && !done {vm.close_iterator(tree,iter) ?? ()};fail e}
+            }
             let rest = if array {
-                vm.alloc(Object {kind:"array", items:items.slice(std.num.min(j,items.len()),items.len())})
+                let items:Vec<Value>=[]
+                while !done {
+                    let v=vm.next_item(tree,mut iter)? ?? {break}
+                    if items.len()>=1000000 {fail Fault {kind:"RangeError",message:"Iterable too large"}}
+                    items.push(move v)
+                }
+                done=true
+                vm.alloc(Object {kind:"array", items:move items})
             } else {
                 let obj = vm.alloc(Object {kind:"object"})
-                let keys = vm.own_keys(value)?
-                for key in keys {
-                    if used.contains(key) { continue }
-                    let v = vm.read_property(tree,value,key)?
-                    vm.put(obj,key,v)?
-                }
+                vm.copy_data_properties(tree,obj,value,used)?
                 obj
             }
-            vm.bind_pattern(tree,kid,rest,scope,constant)?
+            if reference is .Some(ref) {vm.pattern_write(tree,kid,ref,rest)?}
+            else {vm.bind_pattern(tree,kid,rest,scope,constant)?}
             break
         }
-        let key = tree[kid].text.clone()
-        let v = if array { arg_at(items,j) } else { vm.read_property(tree,value,key)? }
+        let key=if tree[kid].kids.len()==2 {
+            let prop=vm.eval(tree,tree[kid].kids[1])?
+            vm.to_key(tree,prop)?
+        } else {tree[kid].text.clone()}
+        let target=tree[kid].kids[0]
+        let dest=if tree[target].op=="default" {tree[target].kids[0]} else {target}
+        let resolve=scope==std.u64.MAX && tree[dest].op=="id" && vm.has_with
+        let binding=if resolve {vm.binding_frame(tree,tree[dest].text)?} else {std.u64.MAX}
+        let reference=vm.pattern_reference(tree,target) catch {
+            e=>{if array && !done {vm.close_iterator(tree,iter) ?? ()};fail e}
+        }
+        let v = if array {
+            if done {Value.Undefined} else {vm.next_item(tree,mut iter)? ?? {done=true;Value.Undefined}}
+        } else { vm.read_property(tree,value,key)? }
         used.push(move key)
-        vm.bind_pattern(tree,tree[kid].kids[0],v,scope,constant)?
+        if resolve {
+            let item=if v is .Undefined && tree[target].op=="default" {vm.named_eval(tree,tree[target].kids[1],tree[dest].text)?} else {v.clone()}
+            vm.write_binding(tree,dest,binding,item)?
+            continue
+        }
+        if reference is .Some(ref) {
+            vm.pattern_write(tree,target,ref,v) catch {
+                e=>{if array && !done {vm.close_iterator(tree,iter) ?? ()};fail e}
+            }
+            continue
+        }
+        vm.bind_pattern(tree,target,v,scope,constant) catch {
+            e=>{if array && !done {vm.close_iterator(tree,iter) ?? ()};fail e}
+        }
     }
+    if array && !done {vm.close_iterator(tree,iter)?}
 }
 
 // Cache the record before evaluation so circular imports see partial exports.
 fn Vm.module_frame(mut vm: Vm, path: str) -> Value fails { Fault } {
     let exports = vm.alloc(Object { kind:"object" })
-    let record = vm.alloc(Object { kind:"module" })
+    let record = vm.alloc(Object { kind:"module",code:1 })
     vm.put(record,"exports",exports)?
     vm.modules.insert(path.clone(),record.clone())
     let frame = Frame { captured:true }
@@ -182,7 +263,15 @@ fn Vm.load(mut vm: Vm, request: str, importing: bool) -> Value needs { Runtime }
     let key = if request.starts_with("node:") { request[5..request.len()].clone() } else { request.clone() }
     if vm.core.get_cloned(key) is .Some(lib) { return lib.clone() }
     let file = resolve_source(request,vm.paths[vm.program],importing)?
-    if vm.modules.get_cloned(file.path) is .Some(record) { return vm.get(record,"exports")? }
+    vm.load_file(file,importing)?
+}
+
+fn Vm.load_file(mut vm:Vm,file:ModuleSource,importing:bool) -> Value needs {Runtime} fails {Fault} {
+    if vm.modules.get_cloned(file.path) is .Some(record) {
+        if record is .Ref(r) && vm.heap[r].code==2 {fail Fault {message:"Module evaluation failed",thrown:.Some(vm.heap[r].home.clone())}}
+        if importing && record is .Ref(root) && vm.heap[root].code==1 {vm.link_cycle(root)?}
+        return vm.get(record,"exports")?
+    }
     if file.path.ends_with(".json") {
         let json=std.json.Value.parse(file.source) ?? {fail Fault {message:"Invalid JSON module"}}
         let value=vm.json_value(json)?
@@ -192,25 +281,60 @@ fn Vm.load(mut vm: Vm, request: str, importing: bool) -> Value needs { Runtime }
         return value
     }
     // A syntax error must leave both the caller and the module cache intact.
-    let parser = new_parser(file.source)?
-    let root = parser.block("")?
+    let parser=new_parser(file.source) catch {e=>{fail Fault {resolution:importing,kind:"SyntaxError",message:e.message.clone()}}}
+    parser.typescript=file.path.ends_with(".ts") || file.path.ends_with(".tsx") || file.path.ends_with(".mts") || file.path.ends_with(".cts")
+    let module=importing && !file.path.ends_with(".cjs")
+    if module && !file.path.ends_with(".mjs") {
+        for j in 0..parser.tokens.len()-1 {
+            if parser.tokens[j].word=="exports" && (parser.tokens[j+1].word=="." || j>0 && parser.tokens[j-1].word==".") {module=false;break}
+        }
+    }
+    if module {parser.module=true;parser.strict=true}
+    let root=parser.block("") catch {e=>{fail Fault {resolution:importing,kind:"SyntaxError",message:e.message.clone()}}}
     let parent = vm.program
     let scope = vm.scope
     let record = vm.module_frame(file.path)?
+    if record is .Ref(r) {vm.heap[r].program=parent}
     vm.program = vm.paths.len()
     vm.paths.push(file.path.clone())
-    vm.trees.push(parser.nodes.clone())
+    vm.register_tree(parser)
     let _ = vm.eval(parser.nodes,root) catch {
         e => {
             vm.program = parent
             vm.scope = scope
-            let _ = vm.modules.remove(file.path)
+            if module && !e.resolution && record is .Ref(index) {
+                vm.heap[index].home=vm.exception_value(e)
+                vm.heap[index].code=2
+            } else {let _ = vm.modules.remove(file.path)}
             fail e
         }
     }
+    if record is .Ref(index) {vm.heap[index].code=0}
+    if module {vm.seal_namespace()?}
     vm.program = parent
     vm.scope = scope
     vm.get(record,"exports")?
+}
+
+// Publish the binding before dependencies run. Cyclic imports keep this
+// link even when the initializer has not executed yet.
+fn Vm.link_export(mut vm:Vm,tree:Vec<Node>,node:Node,scope:u64) fails {Fault} {
+    let exports=vm.frames[vm.find("exports")?].vars.get_cloned("exports") ?? Value.Undefined
+    let child=node.kids[0]
+    let op=tree[child].op.clone()
+    if node.text!="default" {
+        for key in node.exported {
+            let frame=vm.find(key) ?? scope
+            vm.frames[frame].captured=true
+            vm.put(exports,key,.Link {frame,key:key.clone()})?
+        }
+        return
+    }
+    let binding=scope
+    let key=if op=="let" || op=="const" || op=="declaration" || op=="var" {tree[child].text.clone()} else {"[[DefaultExport]]"}
+    if key=="[[DefaultExport]]" {vm.frames[binding].vars.insert(key.clone(),.Uninitialized)}
+    vm.frames[binding].captured=true
+    vm.put(exports,node.text,.Link {frame:binding,key:move key})?
 }
 
 fn Vm.module_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs { Runtime } fails { Fault } {
@@ -219,34 +343,441 @@ fn Vm.module_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs {
     if node.op == "export" {
         let child = node.kids[0]
         let op = tree[child].op.clone()
-        let result = if op=="declaration" {Value.Undefined} else {vm.eval(tree,child)?}
-        if op == "declaration" || op == "let" || op == "var" || op == "const" {
-            vm.frames[scope].captured = true
-            let binding = if op=="var" {vm.find(tree[child].text)?} else {scope}
-            vm.frames[binding].captured = true
-            vm.put(exports,node.text,.Link { frame: binding, key:tree[child].text.clone() })?
-        } else { vm.put(exports,node.text,result)? }
+        if op=="let" || op=="var" || op=="const" || op=="seq" && node.text!="default" {let _=vm.eval(tree,child)?}
+        else if op!="declaration" && !(op=="fn" && node.body) {
+            let value=vm.named_eval(tree,child,"default")?
+            vm.frames[scope].vars.insert("[[DefaultExport]]",move value)
+        }
         return .Undefined
     }
-    let lib = vm.load(node.text,true)?
+    if node.op=="import" && node.body {
+        let value=vm.import_source(node.text)?
+        let alias=tree[node.kids[0]].text.clone()
+        vm.frames[scope].vars.insert(alias.clone(),value)
+        vm.frames[scope].constants.push(move alias)
+        return .Undefined
+    }
+    let lib=if !node.attributes.is_empty() {
+        if node.attributes.len()!=2 || node.attributes[0]!="type" {fail Fault {resolution:true,kind:"TypeError",message:"Unsupported import attributes"}}
+        if node.deferred && node.attributes[1]=="json" {vm.deferred_module(node.text)?}
+        else {vm.synthetic_module(tree,node.text,node.attributes[1])?}
+    } else if node.deferred {vm.deferred_module(node.text)?} else {vm.load(node.text,true)?}
     for kid in node.kids {
         let key = tree[kid].op.clone()
         let alias = tree[kid].text.clone()
-        if key == "*" && alias == "*" && lib is .Ref(i) {
+        if !tree[kid].grouped && key == "*" && alias == "*" && lib is .Ref(i) {
             let keys = vm.heap[i].keys.clone()
             for name in keys {
                 if name == "default" { continue }
                 let v = vm.heap[i].fields.get_cloned(name) ?? Value.Undefined
-                vm.put(exports,name,v)?
+                let slot="[[Star:$name]]"
+                if vm.frames[scope].vars.get_cloned(slot) is .Some(previous) {
+                    if vm.binding_origin(previous)!=vm.binding_origin(v) && exports is .Ref(dest) {
+                        let _=vm.delete_key(.Ref(dest),name)
+                        vm.frames[scope].vars.insert(slot.clone(),.Hole)
+                    }
+                } else if !vm.own(exports,name) {
+                    vm.frames[scope].vars.insert(move slot,v.clone())
+                    vm.put(exports,name,v)?
+                }
             }
             continue
         }
-        let v = if key == "*" { lib.clone() }
+        let v = if key == "*" && !tree[kid].grouped { lib.clone() }
             else if lib is .Ref(i) && vm.heap[i].fields.contains(key) { vm.heap[i].fields.get_cloned(key) ?? Value.Undefined }
-            else if key == "default" { lib.clone() }
-            else { fail Fault { message: "Missing export $key" } }
-        if node.op=="reexport" { vm.put(exports,alias,v)? }
-        else { vm.frames[scope].vars.insert(alias.clone(),move v) }
+            else if lib is .Ref(src) && vm.heap[src].kind=="object" && vm.heap[src].code>0 {
+                let seen:Map<str,bool>=Map.new()
+                vm.indirect_binding(src,key,mut seen,0)? ?? {fail Fault {resolution:true,kind:"SyntaxError",message:"Missing export $key"}}
+            }
+            else if key=="default" && !(lib is .Ref(k) && vm.heap[k].kind=="namespace") {lib.clone()}
+            else {fail Fault {resolution:true,kind:"SyntaxError",message:"Missing export $key"}}
+        if node.op=="reexport" {
+            let _=vm.frames[scope].vars.remove("[[Star:$alias]]")
+            vm.put(exports,alias,v)?
+        }
+        else {
+            vm.frames[scope].vars.insert(alias.clone(),move v)
+            vm.frames[scope].constants.push(alias.clone())
+        }
     }
-    .Undefined
+    lib
+}
+
+// Convert the specifier and read attributes in the caller. Module evaluation
+// is a separate job, retaining the referring program for relative resolution.
+fn Vm.dynamic_import(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>,phase:str) -> Value needs {Runtime} fails {Fault} {
+    let specifier=vm.string_arg(tree,arg_at(args,0),false)?
+    let options=arg_at(args,1)
+    let invalid=false
+    let kind=Value.Undefined
+    if !(options is .Undefined) {
+        if !vm.is_object(options) {fail Fault {kind:"TypeError",message:"Expected import options"}}
+        let attrs=vm.read_property(tree,options,"with")?
+        if !(attrs is .Undefined) {
+            if !vm.is_object(attrs) {fail Fault {kind:"TypeError",message:"Expected import attributes"}}
+            let keys=if attrs is .Ref(p) && vm.heap[p].kind=="proxy" {vm.proxy_keys(tree,p)?} else {vm.own_keys(attrs)?}
+            for key in keys {
+                if key.starts_with("\0") {continue}
+                if attrs is .Ref(p) && vm.heap[p].kind=="proxy" {
+                    let desc=vm.proxy_descriptor(tree,p,key,.Undefined,false)?
+                    if desc is .Undefined || !truth(vm.get(desc,"enumerable")?) {continue}
+                }
+                let value=vm.read_property(tree,attrs,key)?
+                if !(value is .Text(_) | .Units(_)) || key!="type" {invalid=true} else {kind=move value}
+            }
+        }
+    }
+    if invalid {fail Fault {kind:"TypeError",message:"Invalid import attributes"}}
+    let promise=vm.alloc(Object {kind:"pending"})
+    if promise is .Ref(id) {
+        let job=vm.alloc(Object {kind:"importJob",program:vm.program,code:id,typed:phase.clone(),items:[move specifier,move kind]})
+        vm.timers.push(Timer {callback:move job,args:[],due:0})
+    }
+    promise
+}
+
+fn Vm.import_job(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} fails {Fault} {
+    let parent=vm.program
+    let id=vm.heap[job].code
+    let request=vm.text(vm.heap[job].items[0])?
+    vm.program=vm.heap[job].program
+    let result=vm.import_phase(tree,job,request) catch {
+        e=>{
+            vm.program=parent
+            let reason=vm.exception_value(e)
+            vm.settle(id,true,move reason)
+            return
+        }
+    }
+    vm.program=parent
+    let evaluation=if result is .Ref(ns) {vm.module_evaluation(ns) catch {e=>{
+        let reason=vm.exception_value(e)
+        vm.settle(id,true,move reason)
+        return
+    }}} else {0u64}
+    if evaluation>0 {
+        let dep=evaluation-1
+        let ready=vm.alloc(Object {kind:"importReady",code:id,scope:dep,home:result.clone()})
+        vm.enqueue_reaction(dep,move ready)
+        return
+    }
+    vm.resolve_into(tree,id,move result)
+}
+
+fn Vm.link_locals(mut vm:Vm,tree:Vec<Node>,node:Node,scope:u64) fails {Fault} {
+    let exports=vm.frames[vm.find("exports")?].vars.get_cloned("exports") ?? Value.Undefined
+    for kid in node.kids {
+        let name=tree[kid].op.clone()
+        let frame=vm.find(name) ?? scope
+        vm.frames[frame].captured=true
+        vm.put(exports,tree[kid].text,.Link {frame,key:move name})?
+    }
+}
+
+fn Vm.seal_namespace(mut vm:Vm) fails {Fault} {
+    let exports=vm.frames[vm.find("exports")?].vars.get_cloned("exports") ?? Value.Undefined
+    vm.finish_namespace(exports)?
+}
+
+fn Vm.finish_namespace(mut vm:Vm,exports:Value) fails {Fault} {
+    if exports is .Ref(i) {
+        vm.heap[i].code=0
+        vm.heap[i].kind="namespace"
+        vm.heap[i].prototype=.Null
+        vm.heap[i].extensible=false
+        vm.heap[i].keys.sort()
+        let keys=vm.heap[i].keys.clone()
+        for key in keys {vm.heap[i].attrs.insert(key.clone(),Attributes {configurable:false})}
+        vm.hidden(exports,"\0Symbol.toStringTag",.Text("Module"))?
+        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false,configurable:false})
+    }
+}
+
+fn top_level_await(tree:Vec<Node>,id:u64) -> bool {
+    let op=tree[id].op.clone()
+    if op=="fn" || op=="declaration" || op=="import" || op=="reexport" || op=="localExports" {return false}
+    if op=="await" || op=="await using" || op=="of" && tree[id].asynchronous {return true}
+    for child in tree[id].kids {if top_level_await(tree,child) {return true}}
+    false
+}
+
+fn Vm.deferred_module(mut vm:Vm,request:str) -> Value needs {Runtime} fails {Fault} {
+    let file=resolve_source(request,vm.paths[vm.program],true)?
+    if vm.deferred_modules.get_cloned(file.path) is .Some(existing) {return existing.clone()}
+    let seen:Map<str,bool>=Map.new()
+    let eager:Vec<ModuleSource>=[]
+    vm.resolve_deferred(file,mut seen,mut eager,0)?
+    let result=vm.alloc(Object {kind:"deferred",program:vm.program,typed:request.clone(),extensible:false})
+    if result is .Ref(i) {
+        vm.heap[i].prototype=.Null
+        vm.hidden(result,"\0Symbol.toStringTag",.Text("Deferred Module"))?
+        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false,configurable:false})
+        vm.deferred_modules.insert(file.path.clone(),result.clone())
+        let pending:Vec<u64>=[]
+        for path in seen.keys() {vm.heap[i].items.push(.Text(path.clone()))}
+        for dep in eager {
+            let lib=vm.load_file(dep,true)?
+            if lib is .Ref(ns) && vm.heap[ns].evaluation>0 && vm.heap[vm.heap[ns].evaluation-1].kind!="promise" {pending.push(vm.heap[ns].evaluation-1)}
+        }
+        if !pending.is_empty() {
+            let id=vm.heap.len()
+            let _=vm.alloc(Object {kind:"pending",scope:pending.len()})
+            vm.heap[i].evaluation=id+1
+            for dep in pending {
+                let job=vm.alloc(Object {kind:"deferredReady",code:id,scope:dep})
+                vm.enqueue_reaction(dep,move job)
+            }
+        }
+    }
+    result
+}
+
+fn Vm.evaluate_namespace(mut vm:Vm,i:u64) needs {Runtime} fails {Fault} {
+    if vm.heap[i].kind!="deferred" {return}
+    if vm.heap[i].code==1 {fail Fault {kind:"TypeError",message:"Module is evaluating"}}
+    if vm.heap[i].code==2 {fail Fault {message:"Deferred module failed",thrown:.Some(vm.heap[i].home.clone())}}
+    let request=vm.heap[i].typed.clone()
+    let file=resolve_source(request,vm.paths[vm.heap[i].program],true)?
+    for path in vm.heap[i].items {
+        if path is .Text(name) && vm.modules.get_cloned(name) is .Some(.Ref(record)) {
+            if vm.heap[record].code==1 {fail Fault {kind:"TypeError",message:"Module is evaluating"}}
+            if vm.get(.Ref(record),"exports")? is .Ref(ns) && vm.heap[ns].evaluation>0 && vm.heap[vm.heap[ns].evaluation-1].kind=="pending" {
+                fail Fault {kind:"TypeError",message:"Module evaluation is pending"}
+            }
+        }
+    }
+    vm.heap[i].code=1
+    let parent=vm.program
+    vm.program=vm.heap[i].program
+    let source=vm.load_file(file,true) catch {
+        e=>{
+            vm.program=parent
+            vm.heap[i].code=2
+            vm.heap[i].home=vm.exception_value(e)
+            fail e
+        }
+    }
+    vm.program=parent
+    if source is .Ref(j) && vm.heap[j].kind=="namespace" {
+        let keys=vm.heap[j].keys.clone()
+        for key in keys {
+            let value=vm.heap[j].fields.get_cloned(key) ?? Value.Undefined
+            vm.heap[i].fields.insert(key.clone(),move value)
+            vm.heap[i].attrs.insert(key.clone(),Attributes {configurable:false})
+        }
+        vm.heap[i].keys=move keys
+    } else {
+        vm.heap[i].fields.insert("default",source.clone())
+        vm.heap[i].attrs.insert("default",Attributes {configurable:false})
+        vm.heap[i].keys.push("default")
+    }
+    vm.heap[i].kind="namespace"
+}
+
+fn Vm.namespace_access(mut vm:Vm,obj:Value,key:str) needs {Runtime} fails {Fault} {
+    if key!="then" && !key.starts_with("\0") && obj is .Ref(i) && vm.heap[i].kind=="deferred" {vm.evaluate_namespace(i)?}
+}
+
+fn Vm.import_phase(mut vm:Vm,tree:Vec<Node>,job:u64,request:str) -> Value needs {Runtime} fails {Fault} {
+    if vm.heap[job].typed=="import.source" {return vm.import_source(request)?}
+    let kind=arg_at(vm.heap[job].items,1)
+    if !(kind is .Undefined) {return vm.synthetic_module(tree,request,vm.text(kind)?)?}
+    if vm.heap[job].typed=="import.defer" {return vm.deferred_module(request)?}
+    vm.load(request,true)?
+}
+
+// Resolve all edges before evaluating async dependencies. Cycles share a
+// single visit, and synchronous bodies stay unevaluated until namespace use.
+fn Vm.resolve_deferred(vm:Vm,file:ModuleSource,mut seen:Map<str,bool>,mut eager:Vec<ModuleSource>,depth:u64) needs {Runtime} fails {Fault} {
+    if seen.contains(file.path) || file.path.ends_with(".json") {return}
+    if depth>128 {fail Fault {kind:"RangeError",message:"Module graph too deep"}}
+    seen.insert(file.path.clone(),true)
+    if vm.modules.get_cloned(file.path) is .Some(.Ref(record)) && vm.heap[record].code==1 {return}
+    let parser=new_parser(file.source) catch {e=>{fail Fault {resolution:true,kind:"SyntaxError",message:e.message.clone()}}}
+    parser.typescript=file.path.ends_with(".ts") || file.path.ends_with(".tsx") || file.path.ends_with(".mts") || file.path.ends_with(".cts")
+    parser.module=true
+    parser.strict=true
+    let root=parser.block("") catch {e=>{fail Fault {resolution:true,kind:"SyntaxError",message:e.message.clone()}}}
+    for kid in parser.nodes[root].kids {
+        if parser.nodes[kid].op!="import" && parser.nodes[kid].op!="reexport" {continue}
+        let request=parser.nodes[kid].text.clone()
+        if vm.core.contains(request) || request.starts_with("node:") {continue}
+        let dep=resolve_source(request,file.path,true)?
+        vm.resolve_deferred(dep,mut seen,mut eager,depth+1)?
+    }
+    if top_level_await(parser.nodes,root) {eager.push(file.clone())}
+}
+
+// Synthetic modules expose one default export. A file loaded as text and as
+// bytes has distinct module records even when its pathname is identical.
+fn Vm.synthetic_module(mut vm:Vm,tree:Vec<Node>,request:str,kind:str) -> Value needs {Runtime} fails {Fault} {
+    if !local_request(request) || (kind!="text" && kind!="bytes" && kind!="json") {
+        fail Fault {resolution:true,kind:"TypeError",message:"Unsupported module type"}
+    }
+    let dir=std.path.parent(vm.paths[vm.program]) ?? "."
+    let path=if request.starts_with("/") {std.path.normalize(request)} else {std.path.normalize(std.path.join(dir,request))}
+    let key="\0$kind:$path"
+    if vm.modules.get_cloned(key) is .Some(namespace_obj) {return namespace_obj}
+    let value=if kind=="bytes" {
+        let data=std.sys.Fs.read(path) ?? {fail Fault {resolution:true,kind:"TypeError",message:"Cannot read $request"}}
+        let size=data.len()
+        let buffer=vm.make_buffer(move data,size,false)
+        vm.stores[vm.stores.len()-1].immutable=true
+        vm.typed_array(tree,"Uint8Array",[move buffer])?
+    } else {
+        let text=std.sys.Fs.read_text(path) ?? {fail Fault {resolution:true,kind:"TypeError",message:"Cannot read $request"}}
+        if kind=="json" {
+            let parsed=std.json.Value.parse(text) ?? {fail Fault {resolution:true,kind:"SyntaxError",message:"Invalid JSON module"}}
+            vm.json_value(parsed)?
+        } else {Value.Text(move text)}
+    }
+    let ns=vm.alloc(Object {kind:"object"})
+    vm.put(ns,"default",value)?
+    vm.finish_namespace(ns)?
+    vm.modules.insert(move key,ns.clone())
+    ns
+}
+
+
+fn Vm.write_binding(mut vm:Vm,tree:Vec<Node>,id:u64,scope:u64,value:Value) needs {Runtime} fails {Fault} {
+    let binding=scope
+    let name=tree[id].text.clone()
+    if binding==std.u64.MAX {
+        if tree[id].strict {fail Fault {kind:"ReferenceError",message:"Unbound name $name"}}
+        binding=0
+    }
+    if vm.frames[binding].vars.get_view(name) is .Some(.Uninitialized) {fail Fault {kind:"ReferenceError",message:"Uninitialized binding $name"}}
+    if vm.frames[binding].function_binding {
+        if tree[id].strict {fail Fault {kind:"TypeError",message:"Assignment to immutable function name"}}
+        return
+    }
+    if vm.frames[binding].constants.contains(name) {fail Fault {kind:"TypeError",message:"Assignment to constant $name"}}
+    let obj=if binding==0 {vm.frames[0].vars.get_cloned("globalThis") ?? Value.Undefined} else {vm.frames[binding].with_base.clone()}
+    if !(obj is .Undefined) {
+        if !vm.set_property(tree,obj,name,value,obj)? && tree[id].strict {fail Fault {kind:"TypeError",message:"Read-only binding"}}
+    } else {
+        let _=vm.frames[binding].units.remove(name)
+        vm.frames[binding].vars.insert(move name,value.clone())
+    }
+}
+
+// Compare binding identities rather than the current values. Two imports
+// may reach the same export via different intermediary modules.
+fn Vm.binding_origin(vm:Vm,entry:Value) -> Value {
+    let current=entry.clone()
+    for _ in 0..vm.frames.len()+1 {
+        let .Link {frame,key}=current else {break}
+        let value=vm.frames[frame].vars.get_cloned(key) ?? Value.Undefined
+        if value is .Link {current=value.clone();continue}
+        if value is .Ref(i) && (vm.heap[i].kind=="namespace" || vm.heap[i].kind=="moduleSource") {return value}
+        break
+    }
+    current
+}
+
+// Resolve exports along a back edge without re-entering module evaluation.
+// A cycle can revisit a module with a different requested binding.
+fn Vm.indirect_binding(mut vm:Vm,index:u64,key:str,mut seen:Map<str,bool>,depth:u64) -> Option<Value> needs {Runtime} fails {Fault} {
+    if vm.heap[index].fields.get_cloned(key) is .Some(v) {return .Some(v.clone())}
+    let pair="$index:$key"
+    if seen.contains(pair) || depth>128 || vm.heap[index].code==0 || vm.heap[index].kind!="object" {return .None}
+    seen.insert(pair,true)
+    let pg=vm.heap[index].program
+    let root=vm.heap[index].code-1
+    let result:Option<Value>=.None
+    for child in vm.trees[pg][root].kids.clone() {
+        if vm.trees[pg][child].op!="reexport" {continue}
+        let node=vm.trees[pg][child].clone()
+        for kid in node.kids {
+            let alias=vm.trees[pg][kid].text.clone()
+            let imported=vm.trees[pg][kid].op.clone()
+            let is_namespace=imported=="*" && !vm.trees[pg][kid].grouped
+            let star=alias=="*" && is_namespace
+            if star && key=="default" || !star && alias!=key {continue}
+            let file=resolve_source(node.text,vm.paths[pg],true)?
+            let .Ref(src)=vm.load_file(file,true)? else {continue}
+            if !star && is_namespace {return .Some(.Ref(src))}
+            let found=if star {vm.indirect_binding(src,key,mut seen,depth+1)?} else {vm.indirect_binding(src,imported,mut seen,depth+1)?}
+            if !star {return found}
+            if found is .Some(value) {
+                if result is .Some(old) && vm.binding_origin(old)!=vm.binding_origin(value) {
+                    fail Fault {resolution:true,kind:"SyntaxError",message:"Ambiguous export $key"}
+                }
+                result=.Some(value.clone())
+            }
+        }
+    }
+    result
+}
+
+fn Vm.import_source(vm:Vm,request:str) -> Value needs {Runtime} fails {Fault} {
+    if vm.core.get_cloned("source:$request") is .Some(source) {return source.clone()}
+    let file=resolve_source(request,vm.paths[vm.program],true)?
+    fail Fault {resolution:true,kind:"SyntaxError",message:"No source representation for ${file.path}"}
+}
+
+// Static imports share the namespace's evaluation promise. Each dependency
+// wakes its parent once, after the last outstanding module has completed.
+fn Vm.start_module(mut vm:Vm,tree:Vec<Node>,root:u64,parent:u64,deps:Vec<u64>) -> Value needs {Runtime} {
+    let scope=vm.scope
+    vm.frames[scope].captured=true
+    let index=vm.generators.len()
+    let id=vm.heap.len()
+    let promise=vm.alloc(Object {kind:"pending",program:index,scope:deps.len()})
+    let exports=vm.frames[parent].vars.get_cloned("exports") ?? Value.Undefined
+    if exports is .Ref(ns) {vm.heap[ns].evaluation=id+1}
+    let stack:Vec<GeneratorFrame>=[GeneratorFrame {node:root,parent,active:scope}]
+    vm.generators.push(GeneratorState {scope,program:vm.program,body:root,asynchronous:true,started:true,stack:move stack,function_promise:id})
+    vm.scope=parent
+    if deps.is_empty() {vm.run_request(tree,index,"next",.Undefined)}
+    for dep in deps {
+        let job=vm.alloc(Object {kind:"moduleReady",code:id,scope:dep})
+        vm.enqueue_reaction(dep,move job)
+    }
+    promise
+}
+
+fn Vm.module_ready(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} {
+    let dep=vm.heap[job].scope
+    let id=vm.heap[job].code
+    if vm.heap[id].kind!="pending" {return}
+    if vm.heap[dep].kind=="rejected" {
+        let reason=vm.heap[dep].items[0].clone()
+        vm.settle(id,true,move reason)
+    } else if vm.heap[job].kind=="importReady" {
+        let ns=vm.heap[job].home.clone()
+        vm.resolve_into(tree,id,move ns)
+    } else {
+        vm.heap[id].scope-=1
+        if vm.heap[id].scope==0 {
+            if vm.heap[job].kind=="deferredReady" {vm.settle(id,false,.Undefined);return}
+            let index=vm.heap[id].program
+            vm.run_request(tree,index,"next",.Undefined)
+        }
+    }
+}
+
+// A dynamic import observes the completion of the entire cycle even if
+// the requested member's own body completed before a sibling rejected.
+fn Vm.link_cycle(mut vm:Vm,root:u64) fails {Fault} {
+    let pg=vm.program
+    let members:Vec<u64>=[]
+    for _ in 0..vm.paths.len() {
+        let .Some(.Ref(record))=vm.modules.get_cloned(vm.paths[pg]) else {return}
+        if record==root {
+            for ns in members {vm.heap[ns].home=.Ref(root)}
+            return
+        }
+        if vm.heap[record].code!=1 || vm.heap[record].program==pg {return}
+        if vm.get(.Ref(record),"exports")? is .Ref(ns) {members.push(ns)}
+        pg=vm.heap[record].program
+    }
+}
+
+fn Vm.module_evaluation(vm:Vm,ns:u64) -> u64 fails {Fault} {
+    if vm.heap[ns].kind=="namespace" && vm.heap[ns].home is .Ref(root) {
+        if vm.heap[root].code==2 {fail Fault {message:"Module cycle failed",thrown:.Some(vm.heap[root].home.clone())}}
+        if vm.get(.Ref(root),"exports")? is .Ref(r) && vm.heap[r].evaluation>0 {return vm.heap[r].evaluation}
+    }
+    vm.heap[ns].evaluation
 }

@@ -1,0 +1,421 @@
+namespace engine
+
+@derive(Copy)
+struct Attributes {
+    writable: bool = true
+    enumerable: bool = true
+    configurable: bool = true
+}
+
+// Built-in functions initially have no heap allocation. Materialize a backing
+// object only when a property is inspected, modified or removed.
+fn Vm.storage(mut vm: Vm, obj: Value) -> Value fails {Fault} {
+    if obj is .Native(name) {
+        if vm.native_objects.get_cloned(name) is .Some(v) {return v.clone()}
+        let data=vm.alloc(Object {kind:"native",prototype:vm.core.get_cloned("Function.prototype") ?? Value.Null})
+        for key in ["length","name","prototype"] {
+            let v=vm.get(obj,key)?
+            if v is .Undefined {continue}
+            vm.hidden(data,key,v)?
+            if data is .Ref(i) {
+                vm.heap[i].attrs.insert(key.clone(),Attributes {writable:false,enumerable:false,configurable:key!="prototype"})
+            }
+        }
+        for key in intrinsic_statics(name) {
+            let v=vm.get(obj,key)?
+            vm.hidden(data,key,v)?
+            if data is .Ref(i) && v is .Num(_) {
+                vm.heap[i].attrs.insert(key.clone(),Attributes {writable:false,enumerable:false,configurable:false})
+            }
+        }
+        if name=="Array" || name=="Promise" || name=="RegExp" || name=="Map" || name=="Set" || name=="ArrayBuffer" || name=="SharedArrayBuffer" || name=="TypedArray" {
+            vm.accessor(data,"\0Symbol.species","get",.Native("speciesGetter.$name"),false)?
+        }
+        vm.native_objects.insert(name.clone(),data.clone())
+        return data
+    }
+    obj.clone()
+}
+
+fn Vm.own(vm:Vm,obj:Value,key:str) -> bool {
+    if obj is .Ref(i) {
+        if vm.heap[i].kind=="new String" && (key=="length" || property_index(key)<4294967295) && vm.own(vm.heap[i].items[0],key) {return true}
+        if vm.heap[i].kind=="array" {
+            if key=="length" && vm.heap[i].code==0 {return true}
+            let j=property_index(key)
+            if j<vm.heap[i].items.len() && !(vm.heap[i].items[j] is .Hole) {return true}
+        }
+        if vm.heap[i].kind=="global" {
+            if vm.heap[i].getters.contains(key) {return true}
+            let realm=vm.heap[i].realm
+            if realm==vm.realm {return vm.frames[0].vars.contains(key)}
+            return vm.realms[realm].global.vars.contains(key)
+        }
+        return vm.heap[i].fields.contains(key) || vm.heap[i].getters.contains(key)
+    }
+    if obj is .Text(_) | .Units(_) {return key=="length" || !(vm.option(obj,key) is .Undefined) && property_index(key)<4294967295}
+    false
+}
+
+fn Vm.attributes(vm:Vm,obj:Value,key:str) -> Attributes {
+    if obj is .Ref(i) {
+        if vm.heap[i].kind=="new String" && (key=="length" || property_index(key)<4294967295) && vm.own(vm.heap[i].items[0],key) {
+            return Attributes {writable:false,enumerable:key!="length",configurable:false}
+        }
+        if vm.heap[i].store>0 && property_index(key)<vm.heap[i].items.len() && vm.stores[vm.heap[i].store-1].immutable {
+            return Attributes {writable:false,configurable:false}
+        }
+        if vm.heap[i].attrs.get_cloned(key) is .Some(a) {return a}
+        if vm.heap[i].kind=="array" && vm.heap[i].code==0 && key=="length" {return Attributes {enumerable:false,configurable:false}}
+    }
+    if obj is .Text(_) | .Units(_) {return Attributes {writable:false,enumerable:key!="length",configurable:false}}
+    Attributes {}
+}
+
+fn Vm.descriptor_value(mut vm:Vm,obj:Value,value:Value) -> Value fails {Fault} {
+    if obj is .Ref(i) && vm.heap[i].realm!=vm.realm && value is .Native(_) {
+        let saved=vm.realm
+        vm.select_realm(vm.heap[i].realm)
+        let result=vm.export_value(value) catch {e=>{vm.select_realm(saved);fail e}}
+        vm.select_realm(saved)
+        return result
+    }
+    value.clone()
+}
+
+fn Vm.own_descriptor(mut vm:Vm,obj:Value,key:str) -> Value fails {Fault} {
+    if obj is .Null | .Undefined {fail Fault {kind:"TypeError",message:"Missing object"}}
+    let data=vm.storage(obj)?
+    if !vm.own(data,key) {return .Undefined}
+    let attr=vm.attributes(data,key)
+    let desc=vm.alloc(Object {kind:"object"})
+    if data is .Ref(i) && vm.heap[i].getters.contains(key) {
+        let getter=vm.heap[i].getters.get_cloned(key) ?? Value.Undefined
+        let setter=vm.heap[i].setters.get_cloned(key) ?? Value.Undefined
+        vm.put(desc,"get",vm.descriptor_value(data,getter)?)?
+        vm.put(desc,"set",vm.descriptor_value(data,setter)?)?
+    } else {
+        let v=vm.get(data,key)?
+        vm.put(desc,"value",vm.descriptor_value(data,v)?)?
+        vm.put(desc,"writable",.Bool(attr.writable))?
+    }
+    vm.put(desc,"enumerable",.Bool(attr.enumerable))?
+    vm.put(desc,"configurable",.Bool(attr.configurable))?
+    desc
+}
+
+fn Vm.define_property(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,desc:Value) needs {Runtime} fails {Fault} {
+    let data=vm.storage(obj)?
+    let .Ref(i)=data else {fail Fault {kind:"TypeError",message:"Expected object"}}
+    if vm.heap[i].kind=="proxy" {
+        if !truth(vm.proxy_descriptor(tree,i,key,desc,true)?) {fail Fault {kind:"TypeError",message:"Cannot define proxy property"}}
+        return
+    }
+    let fields=vm.descriptor_fields(tree,desc)?
+    if vm.heap[i].kind=="deferred" {vm.namespace_access(data,key)?}
+    let .Ref(d)=fields else {fail Fault {kind:"TypeError",message:"Invalid property descriptor"}}
+    if vm.heap[i].kind=="array" && vm.heap[i].code!=0 && canonical_index(key) {
+        let index=property_index(key)
+        if index>=vm.heap[i].items.len() || vm.own(fields,"get") || vm.own(fields,"set") {
+            fail Fault {kind:"TypeError",message:"Cannot redefine typed index"}
+        }
+        let immutable=vm.stores[vm.heap[i].store-1].immutable
+        for field in ["enumerable","configurable","writable"] {
+            if vm.own(fields,field) && truth(vm.get(fields,field)?)!=(field=="enumerable" || !immutable) {
+                fail Fault {kind:"TypeError",message:"Cannot redefine typed index"}
+            }
+        }
+        if vm.own(fields,"value") {
+            let value=vm.get(fields,"value")?
+            if immutable {
+                if !truth(vm.builtin("Object.is",[vm.heap[i].items[index].clone(),value.clone()])?) {fail Fault {kind:"TypeError",message:"Cannot redefine immutable index"}}
+            } else {
+                let item=vm.primitive(tree,value,"number")?
+                let converted=typed_value(vm.heap[i].typed,item)?
+                vm.put(data,key,converted)?
+            }
+        }
+        return
+    }
+    let length=vm.heap[i].kind=="array" && vm.heap[i].code==0 && key=="length"
+    if length && vm.own(fields,"value") {
+        let n=vm.length_value(tree,vm.get(fields,"value")?)?
+        vm.put(fields,"value",.Num(n.to_f64()))?
+    }
+    let present=vm.own(data,key)
+    let old=if present {vm.attributes(data,key)} else {Attributes {writable:false,enumerable:false,configurable:false}}
+    let attr=old
+    let accessor=false
+    let value_desc=false
+    let value=if present {vm.option(data,key)} else {Value.Undefined}
+    let getter=vm.heap[i].getters.get_cloned(key) ?? Value.Undefined
+    let setter=vm.heap[i].setters.get_cloned(key) ?? Value.Undefined
+    for field in ["enumerable","configurable","value","writable","get","set"] {
+        if !vm.own(.Ref(d),field) {continue}
+        let v=vm.get(fields,field)?
+        if field=="get" || field=="set" {
+            if !(v is .Undefined) && !vm.callable(v) {fail Fault {kind:"TypeError",message:"Invalid accessor"}}
+            accessor=true
+            if field=="get" {getter=move v} else {setter=move v}
+        } else if field=="enumerable" {attr.enumerable=truth(v)}
+        else if field=="configurable" {attr.configurable=truth(v)}
+        else if field=="writable" {value_desc=true;attr.writable=truth(v)}
+        else {value_desc=true;value=move v}
+    }
+    if accessor && value_desc {fail Fault {kind:"TypeError",message:"Mixed property descriptor"}}
+    if !present && !vm.heap[i].extensible {fail Fault {kind:"TypeError",message:"Object is not extensible"}}
+    if vm.heap[i].kind=="namespace" {
+        if accessor || attr.configurable || attr.enumerable!=old.enumerable || attr.writable!=old.writable ||
+            !truth(vm.builtin("Object.is",[vm.option(data,key),value.clone()])?) {fail Fault {kind:"TypeError",message:"Cannot redefine a module export"}}
+        return
+    }
+    let was_accessor=vm.heap[i].getters.contains(key)
+    if was_accessor && value_desc {
+        if !vm.own(fields,"writable") {attr.writable=false}
+        if !vm.own(fields,"value") {value=.Undefined}
+    }
+    if present && !old.configurable {
+        if attr.configurable || attr.enumerable!=old.enumerable || accessor && !was_accessor || value_desc && was_accessor ||
+            !was_accessor && !old.writable && (attr.writable || !truth(vm.builtin("Object.is",[vm.option(data,key),value.clone()])?)) ||
+            was_accessor && (getter!=(vm.heap[i].getters.get_cloned(key) ?? Value.Undefined) || setter!=(vm.heap[i].setters.get_cloned(key) ?? Value.Undefined)) {
+            fail Fault {kind:"TypeError",message:"Cannot redefine $key"}
+        }
+    }
+    if length {
+        let ok=vm.resize_array(i,number(value).to_u64())?
+        vm.heap[i].attrs.insert("length",move attr)
+        if !ok {fail Fault {kind:"TypeError",message:"Cannot truncate array"}}
+        return
+    }
+    if vm.heap[i].kind=="array" && vm.heap[i].code==0 {
+        let index=property_index(key)
+        if index<4294967295 && index>=vm.indexed_length(i) {
+            if !vm.attributes(data,"length").writable {fail Fault {kind:"TypeError",message:"Read-only array length"}}
+            if accessor {vm.put(data,key,.Undefined)?}
+        }
+    }
+    vm.remember_key(i,key)
+    let _=vm.heap[i].attrs.remove(key)
+    if accessor || was_accessor && !value_desc {
+        let _=vm.heap[i].fields.remove(key)
+        vm.heap[i].getters.insert(key.clone(),move getter)
+        vm.heap[i].setters.insert(key.clone(),move setter)
+    } else {
+        let _=vm.heap[i].getters.remove(key)
+        let _=vm.heap[i].setters.remove(key)
+        vm.put(data,key,value)?
+        if vm.heap[i].kind=="arguments" && !attr.writable {vm.heap[i].fields.insert(key.clone(),value.clone())}
+    }
+    if !attr.enumerable {vm.remove_key(i,key)}
+    else if !vm.heap[i].keys.contains(key) && !(vm.heap[i].kind=="array" && property_index(key)<1000000) {
+        vm.heap[i].keys.push(key.clone())
+    }
+    vm.heap[i].attrs.insert(key.clone(),move attr)
+}
+
+fn Vm.remove_key(mut vm:Vm,i:u64,key:str) {
+    let keys: Vec<str> = []
+    for name in vm.heap[i].keys {if name!=key {keys.push(name.clone())}}
+    vm.heap[i].keys=move keys
+}
+
+fn Vm.lock_extensions(mut vm:Vm,i:u64) -> bool {
+    if vm.heap[i].store>0 && element_size(vm.heap[i].typed)>0 {
+        let id=vm.heap[i].store-1
+        if vm.stores[id].resizable && (vm.heap[i].view_bytes==std.u64.MAX ||
+            vm.heap[vm.stores[id].owner].typed!="SharedArrayBuffer") {return false}
+    }
+    vm.heap[i].extensible=false
+    true
+}
+
+fn Vm.integrity(mut vm:Vm,name:str,target:Value) -> Value needs {Runtime} fails {Fault} {
+    let checking=name=="Object.isFrozen" || name=="Object.isSealed"
+    if !vm.is_object(target) {return if checking {Value.Bool(true)} else {target.clone()}}
+    let frozen=name=="Object.isFrozen" || name=="Object.freeze"
+    let data=vm.storage(target)?
+    let .Ref(i)=data else {
+        if checking {return .Bool(true)}
+        return target.clone()
+    }
+    if checking && vm.heap[i].extensible {return .Bool(false)}
+    if !checking && !vm.lock_extensions(i) {fail Fault {kind:"TypeError",message:"Cannot lock variable-length typed array"}}
+    if vm.heap[i].kind=="array" && vm.heap[i].store>0 && !vm.stores[vm.heap[i].store-1].immutable && !vm.heap[i].items.is_empty() {
+        if checking {return .Bool(false)}
+        fail Fault {kind:"TypeError",message:"Cannot lock populated typed array elements"}
+    }
+    let keys=vm.own_keys(data)?
+    if vm.heap[i].kind=="array" && vm.heap[i].code==0 {keys.push("length")}
+    for key in vm.heap[i].attrs.keys() {if !vm.attributes(data,key).enumerable {keys.push(key.clone())}}
+    for key in keys {
+        let attr=vm.attributes(data,key)
+        let lock=frozen && !vm.heap[i].getters.contains(key)
+        if vm.heap[i].kind=="namespace" && !key.starts_with("\0") {
+            let _=vm.get(data,key)?
+            if !checking && lock {fail Fault {kind:"TypeError",message:"Cannot freeze live exports"}}
+        }
+        if checking {
+            if attr.configurable || lock && attr.writable {return .Bool(false)}
+        } else {
+            attr.configurable=false
+            if lock {attr.writable=false}
+            vm.heap[i].attrs.insert(key.clone(),attr)
+        }
+    }
+    if checking {return .Bool(true)}
+    target.clone()
+}
+
+// Materialize static properties with the function when reflection or a
+// mutation first needs storage. A deleted method stays deleted.
+fn intrinsic_statics(name:str) -> Vec<str> {
+    if name=="Error" {return ["isError"]}
+    if name=="Uint8Array" {return ["BYTES_PER_ELEMENT","fromBase64","fromHex"]}
+    if format_class(name) {return ["supportedLocalesOf"]}
+    if element_size(name)>0 {return ["BYTES_PER_ELEMENT"]}
+    match name {
+        "RegExp"=>["escape"]
+        "Proxy"=>["revocable"]
+        "PlainMonthDay"=>["from"]
+        "ZonedDateTime" | "PlainYearMonth" | "PlainDateTime" | "PlainTime" | "PlainDate"=>["from","compare"]
+        "Duration"=>["from","compare"]
+        "Instant"=>["from","fromEpochMilliseconds","fromEpochNanoseconds","compare"]
+        "TypedArray"=>["from","of"]
+        "Array"=>["from","fromAsync","of","isArray"]
+        "Map"=>["groupBy"]
+        "ArrayBuffer"=>["isView"]
+        "BigInt"=>["asIntN","asUintN"]
+        "Date"=>["now","parse","UTC"]
+        "Iterator"=>["from","concat","zip","zipKeyed"]
+        "Number"=>["isFinite","isInteger","isNaN","isSafeInteger","parseFloat","parseInt","EPSILON","MAX_SAFE_INTEGER","MIN_SAFE_INTEGER","MAX_VALUE","MIN_VALUE","NaN","POSITIVE_INFINITY","NEGATIVE_INFINITY"]
+        "Object"=>["assign","create","defineProperties","defineProperty","entries","freeze","fromEntries","getOwnPropertyDescriptor","getOwnPropertyDescriptors","groupBy","getOwnPropertyNames","getOwnPropertySymbols","getPrototypeOf","hasOwn","is","isExtensible","isFrozen","isSealed","keys","preventExtensions","seal","setPrototypeOf","values"]
+        "Promise"=>["all","allKeyed","allSettled","allSettledKeyed","any","race","reject","resolve","try","withResolvers"]
+        "String"=>["fromCharCode","fromCodePoint","raw"]
+        _=>[]
+    }
+}
+
+fn Vm.descriptors(mut vm:Vm,tree:Vec<Node>,obj:Value) -> Value needs {Runtime} fails {Fault} {
+    let source=if obj is .Native(_) | .Ref(_) | .Text(_) | .Units(_) {obj.clone()} else {vm.boxed(obj)?}
+    let result=vm.alloc(Object {kind:"object"})
+    let keys=vm.reflect_call(tree,"Reflect.ownKeys",[vm.boxed(source)?])?
+    if keys is .Ref(i) {
+        let items=vm.heap[i].items.clone()
+        for key in items {
+            let name=vm.property_key(key)?
+            let descriptor=if source is .Ref(p) && vm.heap[p].kind=="proxy" {vm.proxy_descriptor(tree,p,name,.Undefined,false)?}
+                else {vm.own_descriptor(source,name)?}
+            if !(descriptor is .Undefined) {vm.put(result,name,descriptor)?}
+        }
+    }
+    result
+}
+
+fn Vm.descriptor_fields(mut vm:Vm,tree:Vec<Node>,desc:Value) -> Value needs {Runtime} fails {Fault} {
+    if !vm.is_object(desc) {fail Fault {kind:"TypeError",message:"Expected descriptor"}}
+    let fields=vm.alloc(Object {kind:"bare"})
+    for field in ["enumerable","configurable","value","writable","get","set"] {
+        if truth(vm.reflect_call(tree,"Reflect.has",[desc.clone(),.Text(field.clone())])?) {
+            let value=vm.read_property(tree,desc,field)?
+            if (field=="get" || field=="set") && !(value is .Undefined) && !vm.callable(value) {
+                fail Fault {kind:"TypeError",message:"Expected accessor function"}
+            }
+            if field=="enumerable" || field=="configurable" || field=="writable" {vm.put(fields,field,.Bool(truth(value)))?}
+            else {vm.put(fields,field,value)?}
+        }
+    }
+    if (vm.own(fields,"value") || vm.own(fields,"writable")) && (vm.own(fields,"get") || vm.own(fields,"set")) {
+        fail Fault {kind:"TypeError",message:"Mixed descriptor"}
+    }
+    fields
+}
+
+// Snapshot and validate every descriptor before applying the first change.
+// Reads can delete a later key or change its enumerability.
+fn Vm.define_properties(mut vm:Vm,tree:Vec<Node>,obj:Value,spec:Value) needs {Runtime} fails {Fault} {
+    let source=vm.storage(vm.boxed(spec)?)?
+    let keys=if source is .Ref(p) && vm.heap[p].kind=="proxy" {vm.proxy_keys(tree,p)?} else {vm.own_keys(source)?}
+    let names:Vec<str>=[]
+    let descriptors:Vec<Value>=[]
+    for key in keys {
+        if source is .Ref(p) && vm.heap[p].kind=="proxy" {
+            let info=vm.proxy_descriptor(tree,p,key,.Undefined,false)?
+            if info is .Undefined || !truth(vm.get(info,"enumerable")?) {continue}
+        } else if !vm.own(source,key) || !vm.attributes(source,key).enumerable {continue}
+        let desc=vm.read_property(tree,source,key)?
+        descriptors.push(vm.descriptor_fields(tree,desc)?)
+        names.push(key.clone())
+    }
+    for i in 0..names.len() {vm.define_property(tree,obj,names[i],descriptors[i])?}
+}
+
+fn Vm.length_value(mut vm:Vm,tree:Vec<Node>,value:Value) -> u64 needs {Runtime} fails {Fault} {
+    let n=bits(vm.numeric_arg(tree,value)?)
+    if vm.numeric_arg(tree,value)?!=n.to_f64() {fail Fault {kind:"RangeError",message:"Invalid array length"}}
+    n
+}
+
+fn Vm.indexed_length(vm:Vm,i:u64) -> u64 {
+    std.num.max(vm.heap[i].sparse_length,vm.heap[i].items.len())
+}
+
+// A failed truncation keeps the protected element and every lower index.
+fn Vm.resize_array(mut vm:Vm,i:u64,n:u64) -> bool fails {Fault} {
+    if n>4294967295 {fail Fault {kind:"RangeError",message:"Invalid array length"}}
+    if vm.heap[i].sparse_length>n {
+        let indices:Vec<u64>=[]
+        for name in vm.heap[i].fields.keys() {
+            let index=property_index(name)
+            if index>=1000000 && index>=n && index<4294967295 {indices.push(index)}
+        }
+        for name in vm.heap[i].getters.keys() {
+            let index=property_index(name)
+            if index>=1000000 && index>=n && index<4294967295 {indices.push(index)}
+        }
+        indices.sort()
+        while !indices.is_empty() {
+            let index=indices.pop() ?? 0u64
+            if !vm.delete_key(.Ref(i),"$index") {
+                vm.heap[i].sparse_length=index+1
+                return false
+            }
+        }
+    }
+    if n>1000000 {vm.heap[i].sparse_length=n;return true}
+    vm.heap[i].sparse_length=0
+    while vm.heap[i].items.len()>n {
+        let j=vm.heap[i].items.len()-1
+        let key="$j"
+        if vm.heap[i].attrs.contains(key) && !vm.delete_key(.Ref(i),key) {return false}
+        let _=vm.heap[i].items.pop() ?? Value.Undefined
+    }
+    while vm.heap[i].items.len()<n {vm.heap[i].items.push(.Hole)}
+    true
+}
+
+fn Vm.legacy_accessor(mut vm:Vm,tree:Vec<Node>,receiver:Value,method:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let obj=vm.boxed(receiver)?
+    let field=if method.ends_with("Getter__") {"get"} else {"set"}
+    let define=method.starts_with("__define")
+    let callback=arg_at(args,1)
+    if define && !vm.callable(callback) {fail Fault {kind:"TypeError",message:"Expected accessor function"}}
+    let key=vm.to_key(tree,arg_at(args,0))?
+    if define {
+        let desc=vm.alloc(Object {kind:"bare"})
+        vm.put(desc,field,callback)?
+        vm.put(desc,"enumerable",.Bool(true))?
+        vm.put(desc,"configurable",.Bool(true))?
+        vm.define_property(tree,obj,key,desc)?
+        return .Undefined
+    }
+    for _ in 0..1024 {
+        let desc=vm.reflect_call(tree,"Reflect.getOwnPropertyDescriptor",[obj.clone(),vm.proxy_key(key)])?
+        if !(desc is .Undefined) {
+            if !vm.own(desc,field) {return .Undefined}
+            return vm.get(desc,field)?
+        }
+        obj=vm.reflect_call(tree,"Reflect.getPrototypeOf",[obj.clone()])?
+        if obj is .Null {return .Undefined}
+    }
+    fail Fault {kind:"RangeError",message:"Prototype chain too deep"}
+}

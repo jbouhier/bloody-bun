@@ -167,7 +167,8 @@ fn Vm.fetch_batch(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
 fn Vm.dispatch(mut vm:Vm,tree:Vec<Node>,req:Value) -> Value needs {Runtime} fails {Fault} {
     let handler=vm.web.handler.clone()
     let server=vm.web.server.clone()
-    let r=vm.invoke(tree,handler,[req.clone(),move server])?
+    let pending=vm.invoke(tree,handler,[req.clone(),move server])?
+    let r=vm.await_value(tree,pending)?
     let .Ref(i)=r else {fail web_error("Expected Response")}
     if vm.heap[i].kind!="response" {fail web_error("Expected Response")}
     let body=vm.text(vm.heap[i].items[0])?

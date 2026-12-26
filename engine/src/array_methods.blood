@@ -1,0 +1,136 @@
+namespace engine
+
+fn Vm.array_search(mut vm:Vm,tree:Vec<Node>,obj:Value,name:str,len:u64,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let target=arg_at(args,0)
+    if name=="at" {
+        let n=vm.numeric_arg(tree,target)?.trunc()
+        if n.is_nan() {n=0.0}
+        if n<0.0 {n+=len.to_f64()}
+        if n<0.0 || n>=len.to_f64() {return .Undefined}
+        return vm.read_property(tree,obj,"${n.to_u64()}")?
+    }
+    if name=="slice" {
+        let start=vm.edit_index(tree,target,len,0)?
+        let end=vm.edit_index(tree,arg_at(args,1),len,len)?
+        return vm.splice_result(tree,obj,start,std.num.max(start,end)-start)?
+    }
+    let missing=if name=="includes" {Value.Bool(false)} else {Value.Num(-1.0)}
+    if len==0 {return missing}
+    let reverse=name=="lastIndexOf"
+    let offset=if reverse && args.len()<2 {len.to_f64()-1.0} else {vm.numeric_arg(tree,arg_at(args,1))?.trunc()}
+    if offset.is_nan() {offset=0.0}
+    if offset<0.0 {offset+=len.to_f64()}
+    if reverse && offset<0.0 || !reverse && offset>=len.to_f64() {return missing}
+    if offset<0.0 {offset=0.0}
+    if offset>=len.to_f64() {offset=len.to_f64()-1.0}
+    let start=offset.to_u64()
+    let count=if reverse {start+1} else {len-start}
+    for pos in 0..count {
+        let j=if reverse {start-pos} else {start+pos}
+        let item=if name=="includes" {vm.read_property(tree,obj,"$j")?} else {vm.edit_read(tree,obj,j)?}
+        if item is .Hole {continue}
+        let same=truth(vm.binary("===",target,item)?)
+        if name=="includes" && (same || target is .Num(x) && x.is_nan() && item is .Num(y) && y.is_nan()) {return .Bool(true)}
+        if same {return .Num(j.to_f64())}
+    }
+    missing
+}
+
+fn Vm.array_mutate(mut vm:Vm,tree:Vec<Node>,obj:Value,name:str,len:u64,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    if name=="reverse" {
+        for i in 0..(len/2) {
+            let j=len-i-1
+            let a=vm.edit_read(tree,obj,i)?
+            let b=vm.edit_read(tree,obj,j)?
+            if a is .Hole && b is .Hole {continue}
+            vm.edit_write(tree,obj,"$i",b)?
+            vm.edit_write(tree,obj,"$j",a)?
+        }
+        return obj.clone()
+    }
+    if name=="pop" || name=="shift" {
+        if len==0 {vm.edit_write(tree,obj,"length",.Num(0.0))?;return .Undefined}
+        let last=len-1
+        let item=vm.read_property(tree,obj,if name=="pop" {"$last"} else {"0"})?
+        if name=="shift" {
+            for i in 0..last {vm.edit_write(tree,obj,"$i",vm.edit_read(tree,obj,i+1)?)?}
+        }
+        vm.edit_write(tree,obj,"$last",.Hole)?
+        vm.edit_write(tree,obj,"length",.Num(last.to_f64()))?
+        return item
+    }
+    let add=args.len()
+    if len+add>9007199254740991 {fail Fault {kind:"TypeError",message:"Invalid length"}}
+    if name=="unshift" && add>0 {
+        for pos in 0..len {
+            let j=len-pos-1
+            vm.edit_write(tree,obj,"${j+add}",vm.edit_read(tree,obj,j)?)?
+        }
+    }
+    let start=if name=="push" {len} else {0u64}
+    for j in 0..add {vm.edit_write(tree,obj,"${start+j}",args[j])?}
+    let length=Value.Num((len+add).to_f64())
+    vm.edit_write(tree,obj,"length",length)?
+    length
+}
+
+fn Vm.array_concat(mut vm:Vm,tree:Vec<Node>,obj:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let species=vm.array_species(tree,obj)?
+    let custom=species!=Value.Native("Array")
+    let result=if custom {
+        let params=vm.alloc(Object {kind:"array",items:[.Num(0.0)]})
+        vm.reflect_call(tree,"Reflect.construct",[species.clone(),move params])?
+    } else {vm.alloc(Object {kind:"array"})}
+    let dest=0u64
+    let sources:Vec<Value>=[obj.clone()]
+    for arg in args {sources.push(arg.clone())}
+    for item in sources {
+        let spread=false
+        if vm.is_object(item) {
+            let flag=vm.read_property(tree,item,"\0Symbol.isConcatSpreadable")?
+            if flag is .Undefined {
+                let target=item.clone()
+                while target is .Ref(p) && vm.heap[p].kind=="proxy" {target=vm.proxy_target(p)?}
+                spread=truth(vm.builtin("Array.isArray",[move target])?)
+            } else {spread=truth(flag)}
+        }
+        let count=if spread {vm.array_length(tree,item)?} else {1u64}
+        if dest+count>9007199254740991 {fail Fault {kind:"TypeError",message:"Invalid length"}}
+        if !spread {vm.create_element(tree,result,dest,item,custom)?;dest+=1;continue}
+        for j in 0..count {
+            let value=vm.edit_read(tree,item,j)?
+            if !(value is .Hole) {vm.create_element(tree,result,dest,value,custom)?}
+            dest+=1
+        }
+    }
+    vm.edit_write(tree,result,"length",.Num(dest.to_f64()))?
+    result
+}
+
+fn Vm.array_join(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,len:u64,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let local=key=="toLocaleString"
+    let sep=if local || arg_at(args,0) is .Undefined {Value.Text(",")} else {vm.string_arg(tree,args[0],false)?}
+    for active in vm.joining {if active==obj {return .Text("")}}
+    vm.joining.push(obj.clone())
+    let text=vm.join_items(tree,obj,len,vm.units_of(sep)?,local,args) catch {
+        e=>{vm.joining.pop() ?? Value.Undefined;fail e}
+    }
+    vm.joining.pop() ?? Value.Undefined
+    text
+}
+
+fn Vm.join_items(mut vm:Vm,tree:Vec<Node>,obj:Value,len:u64,sep:Vec<u16>,local:bool,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let data:Vec<u16>=[]
+    for j in 0..len {
+        if j>0 {for u in sep {data.push(u)}}
+        let item=vm.read_property(tree,obj,"$j")?
+        if item is .Undefined | .Null {continue}
+        if local {
+            let method=vm.read_property(tree,item,"toLocaleString")?
+            item=vm.invoke_with(tree,method,[arg_at(args,0),arg_at(args,1)],item)?
+        }
+        let value=vm.string_arg(tree,item,false)?
+        for unit in vm.units_of(value)? {data.push(unit)}
+    }
+    string_units(data)
+}

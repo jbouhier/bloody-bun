@@ -1,0 +1,131 @@
+namespace engine
+
+fn Vm.install_regexp_statics(mut vm:Vm) fails {Fault} {
+    let ctor=vm.storage(.Native("RegExp"))?
+    let .Ref(i)=ctor else {return}
+    let aliases=["input","lastMatch","lastParen","leftContext","rightContext",r#"$_"#,"$&","$+","$`","$'","$1","$2","$3","$4","$5","$6","$7","$8","$9"]
+    for j in 0..aliases.len() {
+        let key=aliases[j].clone()
+        let slot=if j<5 {j} else {j-5}
+        vm.heap[i].keys.push(key.clone())
+        vm.heap[i].getters.insert(key.clone(),.Native("RegExp.get $slot"))
+        if slot==0 {vm.heap[i].setters.insert(key.clone(),.Native("RegExp.set input"))}
+        vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+    }
+}
+
+fn Vm.regexp_static(mut vm:Vm,tree:Vec<Node>,receiver:Value,name:str,arg:Value) -> Value needs {Runtime} fails {Fault} {
+    let ctor=vm.storage(.Native("RegExp"))?
+    if receiver!=Value.Native("RegExp") && receiver!=ctor {fail Fault {kind:"TypeError",message:"Expected RegExp constructor"}}
+    if name=="RegExp.set input" {
+        let value=vm.string_arg(tree,arg,false)?
+        vm.core.insert("regexp:0",move value)
+        return .Undefined
+    }
+    let slot=name[11..name.len()]
+    let result=vm.core.get_cloned("regexp:$slot") ?? Value.Text("")
+    if result is .Uninitialized {fail Fault {kind:"TypeError",message:"Invalidated RegExp static"}}
+    result
+}
+
+fn Vm.regexp_recompile(mut vm:Vm,tree:Vec<Node>,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=receiver else {fail Fault {kind:"TypeError",message:"Expected RegExp"}}
+    if vm.heap[i].kind!="regex" || vm.heap[i].realm!=vm.realm || vm.heap[i].derived {fail Fault {kind:"TypeError",message:"Invalid RegExp receiver"}}
+    let input=arg_at(args,0)
+    let flags=arg_at(args,1)
+    let raw=Value.Text("")
+    let options=""
+    if input is .Ref(j) && vm.heap[j].kind=="regex" {
+        if !(flags is .Undefined) {fail Fault {kind:"TypeError",message:"Cannot override flags when compiling a RegExp"}}
+        raw=vm.heap[j].items[0].clone()
+        options=vm.heap[j].typed.clone()
+    } else {
+        if !(input is .Undefined) {raw=vm.string_arg(tree,input,false)?}
+        if !(flags is .Undefined) {options=vm.text(vm.string_arg(tree,flags,false)?)?}
+    }
+    let pattern=pattern_text(raw,options)
+    let sorted=regex_flags(options)?
+    check_regexp(pattern,options)?
+    if pattern.is_empty() {pattern="(?:)"}
+    let _=regex_compile(pattern,options)?
+    vm.heap[i].typed=move sorted
+    vm.heap[i].items=[if raw is .Units(_) {raw.clone()} else {Value.Text(move pattern)}]
+    vm.regex_position_set(receiver,0)?
+    receiver.clone()
+}
+
+// Non-Unicode mode accepts legacy octal escapes and identity escapes.
+// Resolve decimal references against the full pattern (including forward
+// references) before translating to the matcher's escape grammar.
+fn legacy_escapes(s:str) -> str {
+    if !s.contains("\\") {return s.clone()}
+    let groups=0u64
+    let named=false
+    let bracket=false
+    let i=0u64
+    while i<s.len() {
+        let c=s.byte(i)
+        i+=1
+        if c==92 {if i<s.len() {i+=1};continue}
+        if c==91 {bracket=true}
+        if c==93 {bracket=false}
+        if c==40 && !bracket {
+            if i==s.len() || s.byte(i)!=63 {groups+=1}
+            else if i+2<s.len() && s.byte(i+1)==60 && s.byte(i+2)!=61 && s.byte(i+2)!=33 {named=true;groups+=1}
+        }
+    }
+    let text=""
+    i=0
+    bracket=false
+    while i<s.len() {
+        let start=i
+        let c=s.byte(i)
+        i+=std.text.scalar_len(c)
+        if c==91 {bracket=true}
+        if c==93 {bracket=false}
+        if bracket && c==45 && ((start>=2 && s.byte(start-2)==92 && s.byte(start-1)<128 && "dDsSwW".contains(s[start-1..start])) ||
+            (i+1<s.len() && s.byte(i)==92 && s.byte(i+1)<128 && "dDsSwW".contains(s[i+1..i+2]))) {
+            text.push(r#"\-"#)
+            continue
+        }
+        if c!=92 || i==s.len() {text.push(s[start..i]);continue}
+        let e=s.byte(i)
+        i+=std.text.scalar_len(e)
+        if digit(e) {
+            let end=i
+            while end<s.len() && digit(s.byte(end)) {end+=1}
+            let n=std.num.parse_u64(s[start+1..end]) ?? std.u64.MAX
+            if !bracket && e!=48 && n<=groups {text.push(s[start..end]);i=end;continue}
+            if e>55 {text.push(s[start+1..i]);continue}
+            let octal=e.to_u64()-48
+            while i<end && i-start<4 && octal<32 && s.byte(i)<=55 {octal=octal*8+(s.byte(i).to_u64()-48);i+=1}
+            text.push(scalar_escape(octal))
+            continue
+        }
+        if e==117 || e==120 {
+            let width=if e==117 {4u64} else {2u64}
+            let good=i+width<=s.len()
+            if good {for j in i..i+width {if !hex_digit(s.byte(j)) {good=false;break}}}
+            if !good {text.push(s[start+1..i]);continue}
+            let cp=std.num.parse_u64_radix(s[i..i+width],16) ?? 0
+            if cp>=55296 && cp<=57343 {text.push(scalar_escape(cp+65536))}
+            else {text.push(s[start..i+width])}
+            i+=width
+            continue
+        }
+        if e==99 {
+            let b=if i<s.len() {s.byte(i)} else {0u8}
+            if b>=65 && b<=90 || b>=97 && b<=122 || bracket && (digit(b) || b==95) {
+                text.push(scalar_escape(b.to_u64()%32))
+                i+=1
+            } else {text.push(r#"\\c"#)}
+            continue
+        }
+        if e==118 {text.push(r#"\x0b"#);continue}
+        if e==98 && bracket {text.push(r#"\x08"#);continue}
+        if e==60 || e==62 || e>=128 || letter(e) && e!=36 && !"bBdDfnrsStwW".contains(s[start+1..i]) && !(e==107 && named) {
+            text.push(s[start+1..i])
+        } else {text.push(s[start..i])}
+    }
+    text
+}

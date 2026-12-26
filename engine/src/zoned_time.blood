@@ -1,0 +1,413 @@
+namespace engine
+
+struct ZoneOffset {
+    name:str
+    offset:str
+    seconds:i64
+    initial:i64=0
+    times:Vec<i64>=[]
+    offsets:Vec<i64>=[]
+}
+
+fn fixed_zone(name:str) -> ZoneOffset needs {std.sys.Fs} fails {Fault} {
+    for c in std.bytes.of_str(name) {if c>=128 {fail Fault {kind:"RangeError",message:"Non-ASCII time zone"}}}
+    let lower=std.text.lower(name)
+    let west=name.starts_with("-")
+    if !west && !name.starts_with("+") {
+        let label=zone_spelling(lower)
+        if label.is_empty() {fail Fault {kind:"RangeError",message:"Unknown time zone"}}
+        if primary_zone(label)=="UTC" {return ZoneOffset {name:move label,offset:"+00:00",seconds:0}}
+        return read_zone(label)?
+    }
+    let reader=IsoReader {text:name.clone(),pos:1}
+    let hour=reader.digits(2)?
+    let minute=if reader.take(58) || digit(reader.current()) {reader.digits(2)?} else {0u64}
+    if hour>23 || minute>59 || reader.pos!=name.len() {fail Fault {kind:"RangeError",message:"Invalid offset"}}
+    let count=(hour*60+minute).to_i64()
+    let sign=if west && count>0 {"-"} else {"+"}
+    let label="$sign${padded(hour.to_f64(),2)}:${padded(minute.to_f64(),2)}"
+    ZoneOffset {name:label.clone(),offset:move label,seconds:if west {-count*60} else {count*60}}
+}
+
+fn Vm.zone_argument(vm:Vm,input:Value) -> ZoneOffset needs {std.sys.Fs} fails {Fault} {
+    if input is .Ref(i) && vm.heap[i].kind=="zonedDateTime" {return fixed_zone(vm.heap[i].typed)?}
+    let .Text(s)=input else {fail Fault {kind:"TypeError",message:"Expected time zone"}}
+    if s.len()>=10 && (digit(s.byte(0)) || s.starts_with("-") || s.starts_with("+")) {
+        let parts=s.split("[")
+        let date=parts[0].clone()
+        if parts.len()>1 {
+            let _=parse_plain_date(if date.ends_with("Z") || date.ends_with("z") {date[0..date.len()-1].clone()} else {date.clone()})?
+            let annotation=parts[1].clone()
+            if !annotation.ends_with("]") {fail Fault {kind:"RangeError",message:"Invalid zone annotation"}}
+            let start=if annotation.starts_with("!") {1u64} else {0u64}
+            return fixed_zone(annotation[start..annotation.len()-1].clone())?
+        }
+        let _=parse_instant(date)?
+        if date.ends_with("Z") || date.ends_with("z") {return fixed_zone("UTC")?}
+        let pos=date.len()
+        while pos>0 {
+            pos-=1
+            if date.byte(pos)==43 || date.byte(pos)==45 {return fixed_zone(date[pos..date.len()].clone())?}
+        }
+    }
+    fixed_zone(s)?
+}
+
+fn zone_delta(zone:ZoneOffset) -> std.bigint.BigInt fails {Fault} {
+    big_number(zone.seconds.to_f64()*1000000000.0)?
+}
+
+fn zoned_civil(ns:std.bigint.BigInt,zone:ZoneOffset) -> CivilTime fails {Fault} {
+    let local=ns.add(zone_delta(zone)?)
+    let scale=std.bigint.BigInt.from_u64(86400000000000)
+    let whole=local.div(scale) ?? std.bigint.BigInt.zero()
+    let rest=local.rem(scale) ?? std.bigint.BigInt.zero()
+    let days=whole.to_f64().to_i64()-if rest.is_neg() {1i64} else {0i64}
+    let time=if rest.is_neg() {rest.to_f64()+86400000000000.0} else {rest.to_f64()}
+    CivilTime {days,ns:time.to_u64()}
+}
+
+fn Vm.make_zoned(mut vm:Vm,ns:std.bigint.BigInt,zone:ZoneOffset) -> Value fails {Fault} {
+    let value=checked_instant(ns)?
+    let proto=vm.core.get_cloned("ZonedDateTime.prototype") ?? Value.Null
+    vm.alloc(Object {kind:"zonedDateTime",prototype:move proto,typed:zone.name.clone(),items:[.Big(move value)]})
+}
+
+fn Vm.install_zoned(mut vm:Vm,temporal:Value) fails {Fault} {
+    let now=vm.alloc(Object {kind:"object"})
+    vm.hidden(temporal,"Now",now)?
+    vm.hidden(now,"\0Symbol.toStringTag",.Text("Temporal.Now"))?
+    if now is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
+    for key in ["instant","timeZoneId","plainDateISO","plainTimeISO","plainDateTimeISO","zonedDateTimeISO"] {
+        vm.hidden(now,key,.Native("TemporalNow.$key"))?
+    }
+    vm.install_prototype("ZonedDateTime",["with","toPlainDate","toPlainTime","toPlainDateTime","toInstant","toString","toLocaleString","toJSON","valueOf","withTimeZone","withCalendar","withPlainTime","startOfDay","getTimeZoneTransition","add","subtract","until","since","round","equals"])?
+    let proto=vm.core.get_cloned("ZonedDateTime.prototype") ?? Value.Null
+    vm.hidden(temporal,"ZonedDateTime",.Native("ZonedDateTime"))?
+    vm.hidden(proto,"\0Symbol.toStringTag",.Text("Temporal.ZonedDateTime"))?
+    let keys=clock_fields()
+    for field in ["epochMilliseconds","epochNanoseconds","offset","offsetNanoseconds","timeZoneId","hoursInDay","year","month","day","monthCode","calendarId","era","eraYear","dayOfWeek","dayOfYear","weekOfYear","yearOfWeek","daysInWeek","daysInMonth","daysInYear","monthsInYear","inLeapYear"] {keys.push(field.clone())}
+    if proto is .Ref(i) {
+        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
+        for key in keys {
+            vm.heap[i].getters.insert(key.clone(),.Native("ZonedDateTime.prototype.get $key"))
+            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+        }
+    }
+}
+
+fn Vm.temporal_now(mut vm:Vm,tree:Vec<Node>,name:str,input:Value) -> Value needs {Runtime} fails {Fault} {
+    let ns=std.bigint.BigInt.parse("${std.sys.Clock.wall().ns}") ?? {fail Fault {message:"Invalid clock"}}
+    if name=="TemporalNow.instant" {return vm.instant_call(tree,"Instant.fromEpochNanoseconds",.Undefined,[.Big(move ns)])?}
+    let zone=if input is .Undefined || name=="TemporalNow.timeZoneId" {
+        fixed_zone(system_zone_id())?
+    } else {vm.zone_argument(input)?}
+    if name=="TemporalNow.timeZoneId" {return .Text(zone.name.clone())}
+    if name=="TemporalNow.zonedDateTimeISO" {return vm.make_zoned(ns,zone)?}
+    zone.select(ns)
+    let local=zoned_civil(ns,zone)?
+    if name=="TemporalNow.plainDateISO" {return vm.make_plain_date(local.days)?}
+    if name=="TemporalNow.plainTimeISO" {return vm.make_plain_time(local.ns)}
+    vm.make_datetime(local.days,local.ns)?
+}
+
+fn Vm.zoned_input(mut vm:Vm,tree:Vec<Node>,input:Value,options:Value) -> Value needs {Runtime} fails {Fault} {
+    if input is .Ref(i) && vm.heap[i].kind=="zonedDateTime" {
+        if !(options is .Undefined) {
+            if !vm.is_object(options) {fail Fault {kind:"TypeError",message:"Expected options"}}
+            let _=vm.format_option(tree,options,"disambiguation","compatible|earlier|later|reject")?
+            let _=vm.format_option(tree,options,"offset","reject|prefer|use|ignore")?
+        }
+        let _=vm.date_constrain(tree,options)?
+        let .Big(ns)=vm.heap[i].items[0].clone() else {fail Fault {message:"Invalid instant"}}
+        let zone=vm.zone_argument(input)?
+        let id=vm.heap[i].calendar.clone()
+        return vm.in_calendar(vm.make_zoned(ns,zone)?,id)
+    }
+    if input is .Text(s) {
+        let parts=s.split("[")
+        if parts.len()<2 || !parts[1].ends_with("]") {fail Fault {kind:"RangeError",message:"Missing time zone annotation"}}
+        let label=parts[1][0..parts[1].len()-1].clone()
+        let zone=fixed_zone(if label.starts_with("!") {label[1..label.len()].clone()} else {label.clone()})?
+        let annotations=IsoReader {text:s.clone(),pos:parts[0].len()}
+        let calendar=annotations.annotations()?
+        let id=if calendar.is_empty() {"iso8601"} else {calendar_id(calendar)?}
+        if !(options is .Undefined) && !vm.is_object(options) {fail Fault {kind:"TypeError",message:"Expected options"}}
+        let time=parts[0].clone()
+        let utc=time.ends_with("Z") || time.ends_with("z")
+        let local=vm.civil_input(tree,.Text(if utc {time[0..time.len()-1].clone()} else {time.clone()}),.Undefined,.Undefined)?
+        let mode=if options is .Undefined {"compatible"} else {vm.time_option(tree,options,"disambiguation","compatible")?}
+        let offset=if options is .Undefined {"reject"} else {vm.time_option(tree,options,"offset","reject")?}
+        if local.days< -100000000 && offset!="ignore" && offset!="use" {fail Fault {kind:"RangeError",message:"Wall date out of range"}}
+        if offset!="reject" && offset!="use" && offset!="ignore" && offset!="prefer" {fail Fault {kind:"RangeError",message:"Invalid offset option"}}
+        if mode!="compatible" && mode!="earlier" && mode!="later" && mode!="reject" {fail Fault {kind:"RangeError",message:"Invalid disambiguation"}}
+        let _=vm.date_constrain(tree,options)?
+        let ns=if utc && offset!="ignore" {parse_instant(time)?} else {
+            let explicit=false
+            let clock=false
+            for c in std.bytes.of_str(time) {
+                if c==84 || c==116 || c==32 {clock=true}
+                if clock && (c==43 || c==45) {explicit=true}
+            }
+            if explicit && offset!="ignore" {
+                let candidate=parse_instant(time)?
+                let expected=civil_ns(local)?.sub(candidate)
+                let pos=time.len()
+                while pos>0 && time.byte(pos-1)!=43 && time.byte(pos-1)!=45 {pos-=1}
+                let minute=time.len()-pos<=5
+                let first=resolve_wall_time(local,zone,"earlier")?
+                let last=resolve_wall_time(local,zone,"later")?
+                let matched=false
+                if offset!="use" {
+                    for instant in [first.clone(),last.clone()] {
+                        let actual=zone.at(instant_ms(instant)/1000.0)
+                        if civil_ns(local)?.sub(instant)!=big_number(actual.to_f64()*1000000000.0)? {continue}
+                        let compare=if minute {minute_offset(actual)} else {actual}
+                        if expected==big_number(compare.to_f64()*1000000000.0)? {candidate=instant.clone();matched=true;break}
+                    }
+                }
+                if offset=="use" || matched {candidate.clone()}
+                else if offset=="reject" {fail Fault {kind:"RangeError",message:"Offset does not match time zone"}}
+                else {resolve_wall_time(local,zone,mode)?}
+            } else if !clock {start_of_date(local.days,zone)?} else {resolve_wall_time(local,zone,mode)?}
+        }
+        return vm.in_calendar(vm.make_zoned(ns,zone)?,id)
+    }
+    if !vm.is_object(input) {fail Fault {kind:"TypeError",message:"Expected zoned date-time fields"}}
+    let local=vm.civil_fields(tree,input,options,.Undefined,true)?
+    let zone=vm.zone_argument(local.zone)?
+    vm.resolve_zoned_fields(local,zone)?
+}
+
+fn Vm.zoned_call(mut vm:Vm,tree:Vec<Node>,name:str,obj:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let first=arg_at(args,0)
+    let second=arg_at(args,1)
+    if name=="new ZonedDateTime" {
+        let ns=checked_instant(big_value(vm.primitive(tree,first,"number")?)?)?
+        let .Text(label)=second else {fail Fault {kind:"TypeError",message:"Expected time zone identifier"}}
+        let zone=fixed_zone(label)?
+        vm.calendar_identifier(arg_at(args,2))?
+        let id=vm.calendar_value(arg_at(args,2))?
+        return vm.in_calendar(vm.make_zoned(ns,zone)?,id)
+    }
+    if name=="ZonedDateTime.from" {return vm.zoned_input(tree,first,second)?}
+    if name=="ZonedDateTime.compare" {
+        let a=vm.zoned_input(tree,first,.Undefined)?
+        let b=vm.zoned_input(tree,second,.Undefined)?
+        return vm.instant_call(tree,"Instant.compare",.Undefined,[move a,move b])?
+    }
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected ZonedDateTime"}}
+    if vm.heap[i].kind!="zonedDateTime" {fail Fault {kind:"TypeError",message:"Expected ZonedDateTime"}}
+    let .Big(ns)=vm.heap[i].items[0].clone() else {fail Fault {message:"Invalid epoch"}}
+    let id=vm.heap[i].calendar.clone()
+    let key=name[24..name.len()]
+    if key=="toLocaleString" {return vm.temporal_locale(tree,obj,args)?}
+    let zone=vm.zone_argument(obj)?
+    zone.select(ns)
+    let local=zoned_civil(ns,zone)?
+    if key=="get epochMilliseconds" {return .Num(instant_ms(ns))}
+    if key=="get epochNanoseconds" {return .Big(ns.clone())}
+    if key=="get timeZoneId" {return .Text(zone.name.clone())}
+    if key=="get offset" {return .Text(zone.offset.clone())}
+    if key=="get offsetNanoseconds" {return .Num(zone.seconds.to_f64()*1000000000.0)}
+    if key=="startOfDay" || key=="withPlainTime" && first is .Undefined {
+        return vm.in_calendar(vm.make_zoned(start_of_date(local.days,zone)?,zone)?,id)
+    }
+    if key=="get hoursInDay" {
+        let start=checked_instant(start_of_date(local.days,zone)?)?
+        let end=checked_instant(start_of_date(local.days+1,zone)?)?
+        return .Num(end.sub(start).to_f64()/3600000000000.0)
+    }
+    if key.starts_with("get ") {
+        let names=clock_fields()
+        for j in 0..6 {if key=="get ${names[j]}" {return .Num(clock_part(local.ns,j))}}
+        return calendar_field(id,local.days,key[4..key.len()])?
+    }
+    if key=="valueOf" {fail Fault {kind:"TypeError",message:"Cannot convert ZonedDateTime to number"}}
+    if key=="toInstant" {return vm.instant_call(tree,"Instant.fromEpochNanoseconds",.Undefined,[.Big(ns.clone())])?}
+    if key=="toPlainDate" {return vm.in_calendar(vm.make_plain_date(local.days)?,id)}
+    if key=="toPlainTime" {return vm.make_plain_time(local.ns)}
+    if key=="toPlainDateTime" {return vm.in_calendar(vm.make_datetime(local.days,local.ns)?,id)}
+    if key=="with" {
+        let base=vm.in_calendar(vm.make_datetime(local.days,local.ns)?,id)
+        let result=vm.civil_fields(tree,first,second,base,true)?
+        if result.offset is .Undefined {result.offset=.Text(zone.offset.clone())}
+        return vm.resolve_zoned_fields(result,zone)?
+    }
+    if key=="withTimeZone" {
+        let changed=vm.zone_argument(first)?
+        return vm.in_calendar(vm.make_zoned(ns,changed)?,id)
+    }
+    if key=="withCalendar" {
+        if first is .Undefined {fail Fault {kind:"TypeError",message:"Missing calendar"}}
+        vm.iso_calendar(first)?
+        let new_id=vm.calendar_value(first)?
+        return vm.in_calendar(vm.make_zoned(ns,zone)?,new_id)
+    }
+    if key=="getTimeZoneTransition" {
+        let direction=if first is .Text(s) {s.clone()} else {
+            if !vm.is_object(first) {fail Fault {kind:"TypeError",message:"Expected direction"}}
+            vm.time_option(tree,first,"direction","")?
+        }
+        if direction!="next" && direction!="previous" {fail Fault {kind:"RangeError",message:"Invalid transition direction"}}
+        let previous=direction=="previous"
+        for j in 0..zone.times.len() {
+            let k=if previous {zone.times.len()-1-j} else {j}
+            let t=big_number(zone.times[k].to_f64())?.mul(std.bigint.BigInt.from_u64(1000000000))
+            let delta=t.sub(ns)
+            if previous && delta.is_neg() || !previous && delta.is_pos() {return vm.in_calendar(vm.make_zoned(t,zone)?,id)}
+        }
+        return .Null
+    }
+    if key=="equals" || key=="until" || key=="since" {
+        let other=vm.zoned_input(tree,first,.Undefined)?
+        let epoch=vm.instant_input(tree,other)?
+        let other_id=vm.calendar_value(other)?
+        if key=="equals" {return .Bool(epoch==ns && primary_zone(vm.zone_argument(other)?.name)==primary_zone(zone.name) && id==other_id)}
+        if id!=other_id {fail Fault {kind:"RangeError",message:"Calendars differ"}}
+        let precision=vm.duration_precision(tree,second,4,"zoned")?
+        let target_zone=vm.zone_argument(other)?
+        if precision.largest<4 && primary_zone(target_zone.name)!=primary_zone(zone.name) {fail Fault {kind:"RangeError",message:"Calendar differences require equal time zones"}}
+        target_zone.select(epoch)
+        let finish=zoned_civil(epoch,target_zone)?
+        if key=="since" {
+            precision.mode=match precision.mode {"floor"=>"ceil","ceil"=>"floor","halfFloor"=>"halfCeil","halfCeil"=>"halfFloor",_=>precision.mode.clone()}
+        }
+        let fields=zoned_difference(id,ns,epoch,zone,local,finish,precision)?
+        if key=="since" {for j in 0..10 {if number(fields[j])!=0.0 {fields[j]=.Num(-number(fields[j]))}}}
+        return vm.make_duration(move fields)?
+    }
+    if key=="round" {
+        let precision=vm.clock_precision(tree,first,"datetime")?
+        if precision.step==86400000000000 {
+            let start=checked_instant(start_of_date(local.days,zone)?)?
+            let end=checked_instant(start_of_date(local.days+1,zone)?)?
+            // A backward shift across midnight can place the instant after
+            // tomorrow's first midnight while its local date is still today.
+            if !ns.sub(end).is_neg() {
+                let down=precision.mode=="floor" || precision.mode=="trunc"
+                return vm.in_calendar(vm.make_zoned(if down {start.clone()} else {end.clone()},zone)?,id)
+            }
+            let delta=round_instant(ns.sub(start),end.sub(start).to_u64_wrapping(),precision.mode)?
+            return vm.in_calendar(vm.make_zoned(start.add(delta),zone)?,id)
+        }
+        let rounded=round_instant(std.bigint.BigInt.from_u64(local.ns),precision.step,precision.mode)?.to_u64_wrapping()
+        let time=CivilTime {days:local.days+(rounded/86400000000000).to_i64(),ns:rounded%86400000000000}
+        let candidate=civil_ns(time)?.sub(zone_delta(zone)?)
+        if zone.at(instant_ms(candidate)/1000.0)==zone.seconds {return vm.in_calendar(vm.make_zoned(candidate,zone)?,id)}
+        return vm.in_calendar(vm.make_zoned(local_epoch(time,zone)?,zone)?,id)
+    }
+    if key=="add" || key=="subtract" || key=="withPlainTime" || key=="startOfDay" {
+        let date=vm.in_calendar(vm.make_datetime(local.days,local.ns)?,id)
+        let method=if key=="startOfDay" {"withPlainTime"} else {key.clone()}
+        let params=if key=="startOfDay" {[]} else {args.clone()}
+        let elapsed=std.bigint.BigInt.zero()
+        if key=="add" || key=="subtract" {
+            let fields=vm.duration_input(tree,first,[])?
+            let time=duration_total(fields,4)?
+            elapsed=if key=="subtract" {time.neg()} else {time.clone()}
+            if duration_total(fields,3)?==time && number(fields[0])==0.0 && number(fields[1])==0.0 && number(fields[2])==0.0 {
+                let _=vm.date_constrain(tree,second)?
+                return vm.in_calendar(vm.make_zoned(ns.add(elapsed),zone)?,id)
+            }
+            for j in 4..10 {fields[j]=.Num(0.0)}
+            params[0]=vm.make_duration(move fields)?
+        }
+        let changed=vm.datetime_call(tree,"PlainDateTime.prototype.$method",date,params)?
+        let result=vm.civil_input(tree,changed,.Undefined,.Undefined)?
+        return vm.in_calendar(vm.make_zoned(local_epoch(result,zone)?.add(elapsed),zone)?,id)
+    }
+    let options=if key=="toString" {first.clone()} else {Value.Undefined}
+    let suffix=vm.calendar_suffix(tree,id,options)?
+    let formatted=vm.render_time(tree,ns,options,true,obj)?
+    let .Text(result)=formatted else {fail Fault {message:"Invalid formatting"}}
+    result.push(suffix)
+    .Text(move result)
+}
+
+// Resolve whole days in wall time, then measure the remainder on the epoch
+// timeline. A calendar day crossing an offset change can have 23 or 25 hours.
+priv fn zoned_difference(id:str,start:std.bigint.BigInt,end:std.bigint.BigInt,zone:ZoneOffset,local:CivilTime,other:CivilTime,precision:DurationPrecision) -> Vec<Value> fails {Fault} {
+    let diff=end.sub(start)
+    if precision.largest>=4 {return fixed_balance(diff,precision)?}
+    if diff.is_zero() {return balance_duration(diff,4)}
+    let sign=if diff.is_neg() {-1i64} else {1i64}
+    let day=other.days
+    // Choose the smaller calendar part when a skipped local clock time
+    // and the end of the gap resolve to the same instant.
+    if day!=local.days && (sign<0 && other.ns>local.ns || sign>0 && other.ns<local.ns) {day-=sign}
+    let boundary=if day==local.days {start.clone()} else {local_epoch(CivilTime {days:day,ns:local.ns},zone)?}
+    let remainder=end.sub(boundary)
+    while day!=local.days && !remainder.is_zero() && remainder.is_neg()!=diff.is_neg() {
+        day-=sign
+        boundary=if day==local.days {start.clone()} else {local_epoch(CivilTime {days:day,ns:local.ns},zone)?}
+        remainder=end.sub(boundary)
+    }
+    if precision.smallest<2 {return round_calendar_units(id,local,other,precision,.Some(zone.clone()),end)?}
+    if precision.smallest==2 {return calendar_difference(id,local,other,precision)?}
+    let dates=DurationPrecision {largest:precision.largest,smallest:3,increment:1,mode:"trunc",relative:.Undefined}
+    if precision.smallest==3 {
+        let inc=precision.increment.to_i64()
+        let whole=(day-local.days)/inc
+        let lower=local.days+whole*inc
+        let upper=lower+sign*inc
+        let base=if lower==local.days {start.clone()} else {checked_instant(local_epoch(CivilTime {days:lower,ns:local.ns},zone)?)?}
+        let bound=checked_instant(local_epoch(CivilTime {days:upper,ns:local.ns},zone)?)?
+        let residual=end.sub(base)
+        let order=residual.abs().sub(bound.sub(end).abs())
+        let mode=precision.mode.clone()
+        let up=mode=="expand" || mode=="ceil" && sign>0 || mode=="floor" && sign<0 ||
+            mode.starts_with("half") && (order.is_pos() || order.is_zero() && (mode=="halfExpand" || mode=="halfCeil" && sign>0 || mode=="halfFloor" && sign<0 || mode=="halfEven" && whole%2!=0))
+        day=if up && !residual.is_zero() {upper} else {lower}
+        return calendar_difference(id,local,CivilTime {days:day,ns:local.ns},dates)?
+    }
+    let next=local_epoch(CivilTime {days:day+sign,ns:local.ns},zone)?
+    if precision.smallest!=9 || precision.increment!=1 {let _=checked_instant(next)?}
+    let width=next.sub(boundary).abs()
+    let step=duration_step(precision)?
+    if step==0 {fail Fault {kind:"RangeError",message:"Invalid day length"}}
+    let rounded=signed_round(remainder,step,precision.mode)?
+    if rounded!=remainder && !rounded.abs().sub(width).is_neg() {
+        day+=sign
+        rounded=signed_round(rounded.sub(next.sub(boundary)),step,precision.mode)?
+    }
+    let fields=calendar_difference(id,local,CivilTime {days:day,ns:local.ns},dates)?
+    let time=balance_duration(rounded,4)
+    for j in 4..10 {fields[j]=time[j].clone()}
+    move fields
+}
+
+fn parse_wall_offset(text:str) -> std.bigint.BigInt fails {Fault} {
+    let parser=IsoReader {text:text.clone()}
+    let west=parser.take(45)
+    if !west && !parser.take(43) {fail Fault {kind:"RangeError",message:"Expected signed UTC offset"}}
+    let offset=parser.clock_ns(true)?
+    if parser.pos!=text.len() {fail Fault {kind:"RangeError",message:"Invalid UTC offset"}}
+    let delta=std.bigint.BigInt.from_u64(offset)
+    if west {std.bigint.BigInt.zero().sub(delta)} else {delta.clone()}
+}
+
+fn Vm.resolve_zoned_fields(mut vm:Vm,local:CalendarCivil,zone:ZoneOffset) -> Value fails {Fault} {
+    if !(local.offset is .Undefined) {
+        let text=vm.text(local.offset)?
+        if local.policy!="ignore" {
+            let signed=parse_wall_offset(text)?
+            let candidate=civil_ns(local.time)?.sub(signed)
+            let actual=zone.at(instant_ms(candidate)/1000.0)
+            if local.policy=="use" || signed==big_number(actual.to_f64()*1000000000.0)? {
+                return vm.in_calendar(vm.make_zoned(candidate,zone)?,local.calendar)
+            }
+            if local.policy=="reject" {fail Fault {kind:"RangeError",message:"Offset does not match zone"}}
+        }
+    }
+    let value=resolve_wall_time(local.time,zone,local.mode)?
+    vm.in_calendar(vm.make_zoned(value,zone)?,local.calendar)
+}
+
+fn Vm.local_slots(vm:Vm,obj:Value) -> CivilTime needs {std.sys.Fs} fails {Fault} {
+    let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected ZonedDateTime"}}
+    let .Big(ns)=vm.heap[i].items[0].clone() else {fail Fault {message:"Invalid epoch"}}
+    let zone=vm.zone_argument(obj)?
+    zone.select(ns)
+    zoned_civil(ns,zone)?
+}

@@ -1,0 +1,210 @@
+namespace engine
+
+fn Vm.new_proxy(mut vm:Vm,args:Vec<Value>,revocable:bool) -> Value fails {Fault} {
+    let target=arg_at(args,0)
+    let handler=arg_at(args,1)
+    if !vm.is_object(target) || !vm.is_object(handler) {fail Fault {kind:"TypeError",message:"Expected proxy target and handler"}}
+    let flags=if vm.constructible(target) {3u64} else if vm.callable(target) {1u64} else {0u64}
+    let proxy=vm.alloc(Object {kind:"proxy",code:flags,items:[target.clone(),handler.clone()]})
+    if !revocable {return proxy}
+    let record=vm.alloc(Object {kind:"object"})
+    let revoke=vm.alloc(Object {kind:"revoker",items:[proxy.clone()]})
+    vm.promise_function(revoke,0.0)
+    vm.put(record,"proxy",proxy)?
+    vm.put(record,"revoke",revoke)?
+    record
+}
+
+fn Vm.proxy_target(vm:Vm,i:u64) -> Value fails {Fault} {
+    if vm.heap[i].items.is_empty() {fail Fault {kind:"TypeError",message:"Revoked proxy"}}
+    vm.heap[i].items[0].clone()
+}
+
+fn Vm.proxy_key(vm:Vm,key:str) -> Value {
+    vm.symbol_keys.get_cloned(key) ?? public_key(key)
+}
+
+fn Vm.proxy_access(mut vm:Vm,tree:Vec<Node>,i:u64,op:str,key:str,value:Value,receiver:Value) -> Value needs {Runtime} fails {Fault} {
+    let target=vm.proxy_target(i)?
+    let handler=vm.heap[i].items[1].clone()
+    let trap=vm.read_property(tree,handler,op)?
+    let prop=vm.proxy_key(key)
+    let params:Vec<Value>=[target.clone(),prop.clone()]
+    if op=="set" {params.push(value.clone())}
+    if op=="get" || op=="set" {params.push(receiver.clone())}
+    if trap is .Undefined | .Null {return vm.reflect_call(tree,"Reflect.$op",params)?}
+    if !vm.callable(trap) {fail Fault {kind:"TypeError",message:"Expected callable proxy trap"}}
+    let result=vm.invoke_with(tree,trap,params,handler)?
+    let accepted=truth(result)
+    if op=="set" && !accepted || op=="deleteProperty" && !accepted || op=="has" && accepted {return .Bool(accepted)}
+    let data=vm.storage(target)?
+    if data is .Ref(j) && vm.own(data,key) {
+        let attr=vm.attributes(data,key)
+        if op=="deleteProperty" || op=="has" {
+            if !attr.configurable || !vm.heap[j].extensible {fail Fault {kind:"TypeError",message:"Cannot hide property"}}
+        } else if !attr.configurable {
+            if vm.heap[j].getters.contains(key) {
+                if op=="get" && vm.heap[j].getters.get_cloned(key) is .Some(.Undefined) && !(result is .Undefined) {
+                    fail Fault {kind:"TypeError",message:"Missing getter"}
+                }
+                if op=="set" && (vm.heap[j].setters.get_cloned(key) ?? Value.Undefined) is .Undefined {
+                    fail Fault {kind:"TypeError",message:"Missing setter"}
+                }
+            } else if !attr.writable {
+                let expected=vm.get(data,key)?
+                let actual=if op=="get" {result.clone()} else {value.clone()}
+                if !truth(vm.builtin("Object.is",[move expected,move actual])?) {fail Fault {kind:"TypeError",message:"Inconsistent proxy value"}}
+            }
+        }
+    }
+    if op=="get" {result} else {Value.Bool(accepted)}
+}
+
+fn Vm.proxy_invoke(mut vm:Vm,tree:Vec<Node>,i:u64,receiver:Value,args:Vec<Value>,construct:bool) -> Value needs {Runtime} fails {Fault} {
+    let target=vm.proxy_target(i)?
+    if vm.heap[i].code==0 || construct && vm.heap[i].code!=3 {fail Fault {kind:"TypeError",message:"Invalid proxy call"}}
+    let handler=vm.heap[i].items[1].clone()
+    let trap=vm.read_property(tree,handler,if construct {"construct"} else {"apply"})?
+    let list=vm.alloc(Object {kind:"array",items:args.clone()})
+    if trap is .Undefined | .Null {
+        if !construct {return vm.invoke_with(tree,target,args,receiver)?}
+        return vm.reflect_call(tree,"Reflect.construct",[target.clone(),move list,receiver.clone()])?
+    }
+    if !vm.callable(trap) {fail Fault {kind:"TypeError",message:"Expected callable proxy trap"}}
+    let params:Vec<Value>=if construct {[target.clone(),list.clone(),receiver.clone()]} else {[target.clone(),receiver.clone(),list.clone()]}
+    let result=vm.invoke_with(tree,trap,params,handler)?
+    if construct && !vm.is_object(result) {fail Fault {kind:"TypeError",message:"Invalid proxy constructor result"}}
+    result
+}
+
+fn Vm.proxy_meta(mut vm:Vm,tree:Vec<Node>,i:u64,op:str,arg:Value) -> Value needs {Runtime} fails {Fault} {
+    if op=="setPrototypeOf" && !(arg is .Null) && !vm.is_object(arg) {fail Fault {kind:"TypeError",message:"Invalid prototype"}}
+    let target=vm.proxy_target(i)?
+    let handler=vm.heap[i].items[1].clone()
+    let trap=vm.read_property(tree,handler,op)?
+    let params:Vec<Value>=[target.clone()]
+    if op=="setPrototypeOf" {params.push(arg.clone())}
+    if trap is .Undefined | .Null {return vm.reflect_call(tree,"Reflect.$op",params)?}
+    if !vm.callable(trap) {fail Fault {kind:"TypeError",message:"Expected callable proxy trap"}}
+    let result=vm.invoke_with(tree,trap,params,handler)?
+    if op=="getPrototypeOf" && !(result is .Null) && !vm.is_object(result) {fail Fault {kind:"TypeError",message:"Invalid prototype"}}
+    if (op=="preventExtensions" || op=="setPrototypeOf") && !truth(result) {return .Bool(false)}
+    let extensible=truth(vm.reflect_call(tree,"Reflect.isExtensible",[target.clone()])?)
+    if op=="isExtensible" || op=="preventExtensions" {
+        if op=="isExtensible" && truth(result)!=extensible || op=="preventExtensions" && extensible {
+            fail Fault {kind:"TypeError",message:"Inconsistent extensibility"}
+        }
+        return .Bool(truth(result))
+    }
+    if !extensible {
+        let current=vm.reflect_call(tree,"Reflect.getPrototypeOf",[target.clone()])?
+        if op=="getPrototypeOf" && result!=current || op=="setPrototypeOf" && arg!=current {fail Fault {kind:"TypeError",message:"Fixed prototype"}}
+    }
+    if op=="getPrototypeOf" {result} else {Value.Bool(true)}
+}
+
+fn Vm.proxy_keys(mut vm:Vm,tree:Vec<Node>,i:u64) -> Vec<str> needs {Runtime} fails {Fault} {
+    let target=vm.proxy_target(i)?
+    let handler=vm.heap[i].items[1].clone()
+    let trap=vm.read_property(tree,handler,"ownKeys")?
+    let forward=trap is .Undefined | .Null
+    let list=if forward {vm.reflect_call(tree,"Reflect.ownKeys",[target.clone()])?}
+        else {vm.invoke_with(tree,trap,[target.clone()],handler)?}
+    if !vm.is_object(list) {fail Fault {kind:"TypeError",message:"Expected a key list"}}
+    let items=vm.array_like(tree,list)?
+    let keys:Vec<str>=[]
+    for key in items {
+        if !(key is .Text(_) | .Units(_) || key is .Ref(k) && vm.heap[k].kind=="Symbol") {fail Fault {kind:"TypeError",message:"Expected a property key"}}
+        let name=vm.property_key(key)?
+        if keys.contains(name) {fail Fault {kind:"TypeError",message:"Duplicate key"}}
+        keys.push(move name)
+    }
+    if forward {return move keys}
+    let extensible=truth(vm.reflect_call(tree,"Reflect.isExtensible",[target.clone()])?)
+    let actual=vm.reflect_call(tree,"Reflect.ownKeys",[target.clone()])?
+    let required=vm.array_like(tree,actual)?
+    for key in required {
+        let desc=vm.reflect_call(tree,"Reflect.getOwnPropertyDescriptor",[target.clone(),key.clone()])?
+        if !extensible || !(desc is .Undefined) && !truth(vm.get(desc,"configurable")?) {
+            if !keys.contains(vm.property_key(key)?) {fail Fault {kind:"TypeError",message:"Missing required key"}}
+        }
+    }
+    if !extensible && keys.len()!=required.len() {fail Fault {kind:"TypeError",message:"Unexpected extra key"}}
+    move keys
+}
+
+fn Vm.proxy_descriptor(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,desc:Value,define:bool) -> Value needs {Runtime} fails {Fault} {
+    let target=vm.proxy_target(i)?
+    let handler=vm.heap[i].items[1].clone()
+    let method=if define {"defineProperty"} else {"getOwnPropertyDescriptor"}
+    let prop=vm.proxy_key(key)
+    let params:Vec<Value>=[target.clone(),prop.clone()]
+    if define {
+        let fields=vm.descriptor_fields(tree,desc)?
+        let copy=vm.alloc(Object {kind:"object"})
+        for field in ["value","writable","get","set","enumerable","configurable"] {
+            if vm.own(fields,field) {
+                let value=vm.get(fields,field)?
+                vm.put(copy,field,value)?
+            }
+        }
+        params.push(move copy)
+    }
+    let trap=vm.read_property(tree,handler,method)?
+    if trap is .Undefined | .Null {return vm.reflect_call(tree,"Reflect.$method",params)?}
+    let result=vm.invoke_with(tree,trap,params,handler)?
+    if define && !truth(result) {return .Bool(false)}
+    if !define && !(result is .Undefined) && !vm.is_object(result) {fail Fault {kind:"TypeError",message:"Invalid descriptor"}}
+    let current=vm.reflect_call(tree,"Reflect.getOwnPropertyDescriptor",[target.clone(),prop.clone()])?
+    let present=!(current is .Undefined)
+    if !define && result is .Undefined && !present {return .Undefined}
+    let fixed=present && !truth(vm.get(current,"configurable")?)
+    let open=truth(vm.reflect_call(tree,"Reflect.isExtensible",[target.clone()])?)
+    if !define && result is .Undefined {
+        if fixed || !open {fail Fault {kind:"TypeError",message:"Cannot hide property"}}
+        return .Undefined
+    }
+    let requested=if define {params[2].clone()} else {result.clone()}
+    if !present && !open {fail Fault {kind:"TypeError",message:"Cannot extend target"}}
+    let scratch=vm.alloc(Object {kind:"bare"})
+    if define && present {vm.define_property(tree,scratch,"x",current)?}
+    vm.define_property(tree,scratch,"x",requested)?
+    let complete=vm.own_descriptor(scratch,"x")?
+    if !define && present {
+        let check=vm.alloc(Object {kind:"bare"})
+        vm.define_property(tree,check,"x",current)?
+        vm.define_property(tree,check,"x",complete)?
+    }
+    if !fixed && !truth(vm.get(complete,"configurable")?) && (!define || vm.own(requested,"configurable")) {
+        fail Fault {kind:"TypeError",message:"Cannot introduce a fixed property"}
+    }
+    if fixed && truth(vm.get(current,"writable")?) && !truth(vm.get(complete,"writable")?) {fail Fault {kind:"TypeError",message:"Cannot report a writable property as fixed"}}
+    if define {Value.Bool(true)} else {complete}
+}
+
+fn Vm.proxy_integrity(mut vm:Vm,tree:Vec<Node>,i:u64,name:str) -> Value needs {Runtime} fails {Fault} {
+    let checking=name=="Object.isSealed" || name=="Object.isFrozen"
+    let freeze=name=="Object.freeze" || name=="Object.isFrozen"
+    if checking {
+        if truth(vm.proxy_meta(tree,i,"isExtensible",.Undefined)?) {return .Bool(false)}
+    } else if !truth(vm.proxy_meta(tree,i,"preventExtensions",.Undefined)?) {
+        fail Fault {kind:"TypeError",message:"Cannot prevent extensions"}
+    }
+    for key in vm.proxy_keys(tree,i)? {
+        let data=false
+        if checking || freeze {
+            let current=vm.proxy_descriptor(tree,i,key,.Undefined,false)?
+            if current is .Undefined {continue}
+            data=vm.own(current,"value")
+            if checking {
+                if truth(vm.get(current,"configurable")?) || freeze && data && truth(vm.get(current,"writable")?) {return .Bool(false)}
+                continue
+            }
+        }
+        let desc=vm.alloc(Object {kind:"bare"})
+        if freeze && data {vm.put(desc,"writable",.Bool(false))?}
+        vm.put(desc,"configurable",.Bool(false))?
+        if !truth(vm.proxy_descriptor(tree,i,key,desc,true)?) {fail Fault {kind:"TypeError",message:"Cannot restrict property"}}
+    }
+    if checking {Value.Bool(true)} else {Value.Ref(i)}
+}

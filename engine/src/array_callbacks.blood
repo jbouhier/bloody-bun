@@ -1,0 +1,58 @@
+namespace engine
+
+fn Vm.array_length(mut vm:Vm,tree:Vec<Node>,obj:Value) -> u64 needs {Runtime} fails {Fault} {
+    let n=vm.numeric_arg(tree,vm.read_property(tree,obj,"length")?)?.trunc()
+    if !(n>0.0) {return 0}
+    if n>=9007199254740991.0 {return 9007199254740991}
+    n.to_u64()
+}
+
+fn Vm.array_callback(mut vm:Vm,tree:Vec<Node>,receiver:Value,name:str,args:Vec<Value>,typed:bool) -> Value needs {Runtime} fails {Fault} {
+    let obj=vm.boxed(receiver)?
+    let len=if typed && obj is .Ref(i) {vm.heap[i].items.len()} else {vm.array_length(tree,obj)?}
+    let fnc=arg_at(args,0)
+    if !vm.callable(fnc) {fail Fault {kind:"TypeError",message:"Expected callback"}}
+    let reverse=name=="reduceRight"
+    let reduce=reverse || name=="reduce"
+    let result=Value.Undefined
+    let custom=false
+    if name=="map" || name=="filter" {
+        let species=vm.array_species(tree,obj)?
+        let initial=if name=="map" {len} else {0u64}
+        custom=species!=Value.Native("Array")
+        if custom {
+            let params=vm.alloc(Object {kind:"array",items:[.Num(initial.to_f64())]})
+            result=vm.reflect_call(tree,"Reflect.construct",[species.clone(),move params])?
+        } else {
+            result=vm.alloc(Object {kind:"array"})
+            vm.put(result,"length",.Num(initial.to_f64()))?
+        }
+    }
+    let acc=arg_at(args,1)
+    let this_arg=if reduce {Value.Undefined} else {acc.clone()}
+    let need_first=reduce && args.len()<2
+    let dest=0u64
+    for pos in 0..len {
+        let j=if reverse {len-1-pos} else {pos}
+        let item=if typed || name=="find" || name=="findIndex" {vm.read_property(tree,obj,"$j")?} else {vm.edit_read(tree,obj,j)?}
+        if item is .Hole {continue}
+        if need_first {acc=item.clone();need_first=false;continue}
+        let params:Vec<Value>=[]
+        if reduce {params.push(acc.clone())}
+        params.push(item.clone())
+        params.push(.Num(j.to_f64()))
+        params.push(obj.clone())
+        acc=vm.invoke_with(tree,fnc,params,this_arg)?
+        if name=="some" && truth(acc) {return .Bool(true)}
+        if name=="every" && !truth(acc) {return .Bool(false)}
+        if name=="findIndex" && truth(acc) {return .Num(j.to_f64())}
+        if name=="find" && truth(acc) {return item.clone()}
+        if name=="map" {vm.create_element(tree,result,j,acc,custom)?}
+        if name=="filter" && truth(acc) {vm.create_element(tree,result,dest,item,custom)?;dest+=1}
+    }
+    if need_first {fail Fault {kind:"TypeError",message:"Empty reduction"}}
+    if reduce {return acc}
+    if name=="some" || name=="every" {return .Bool(name=="every")}
+    if name=="findIndex" {return .Num(-1.0)}
+    result
+}
