@@ -70,7 +70,10 @@ priv fn Vm.plain_index_reads(vm:Vm,source:Value,length:u64) -> bool {
 fn Vm.index_array(mut vm:Vm,tree:Vec<Node>,source:Value,mapper:Value,length:u64,a:u64) -> Option<Vec<Value>> {
     let .Some((_,index,expr))=vm.simple_callback(tree,mapper) else {return .None}
     if !vm.plain_index_reads(source,length) {return .None}
-    if tree[expr].op=="object" {return vm.index_records(tree,expr,tree[index].text,length,a)}
+    if tree[expr].op=="object" {
+        if vm.index_pairs(tree,expr,tree[index].text,length,a) is .Some(items) {return .Some(move items)}
+        return vm.index_records(tree,expr,tree[index].text,length,a)
+    }
     let plan=NumericPlan {counter:tree[index].text.clone(),index_only:true,registers:[0.0]}
     let output=vm.loop_number(tree,expr,mut plan,0) ?? {return .None}
     let end=plan.steps.len()

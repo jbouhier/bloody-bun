@@ -47,10 +47,10 @@ fn phase_table(runtime:Report) -> str needs {Host} fails {Error} {
     let names=phase_names()
     validate(phases,runtime,"json-phases",names.len())?
     let code=read("bench/fixtures/json-phases.js")?
-    let text="\n\n**Full JSON materialization without startup**. Each run reads all 50,000 fields and verifies the checksum of 312,512,500 inside the timer. Medians from [${phases.runs} pairs](site/public/json-phases.json).\n\n| Phase | bbun | Bun | bbun wins |\n| --- | ---: | ---: | ---: |"
+    let text="\n\n**Full JSON materialization without startup, 25,000 unique names and shuffled IDs**. Each run reads all 50,000 fields and verifies the checksum of 3,906,204,637,500 inside the timer. Medians from [${phases.runs} pairs](site/public/json-phases.json).\n\n| Phase | bbun | Bun | bbun wins |\n| --- | ---: | ---: | ---: |"
     for i in 0..names.len() {
         let row=phases.results[i]
-        if row.expected!="312512500" || phases.unit!="ns" || row.file!="bench/fixtures/json-phases.js" || row.code!=code || row.name!=names[i] || row.iterations!=1 {
+        if row.expected!="3906204637500" || phases.unit!="ns" || row.file!="bench/fixtures/json-phases.js" || row.code!=code || row.name!=names[i] || row.iterations!=1 {
             fail Error {message:"Stale JSON phase measurements"}
         }
         let wins=0u64

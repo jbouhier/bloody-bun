@@ -1,0 +1,114 @@
+namespace mascot
+
+// Texture coordinates stay attached to the material as it stretches.
+// Store a shaded albedo map after the dynamic state and reuse it across cuts.
+fn rgb(r:f64,g:f64,b:f64) -> u32 {
+    4278190080u32+limit(r,0.0,255.0).to_u32()+256u32*limit(g,0.0,255.0).to_u32()+65536u32*limit(b,0.0,255.0).to_u32()
+}
+
+fn seed_at(x:f64,y:f64) -> f64 {
+    let h=std.f64.sin(x*127.1+y*311.7)*43758.5453
+    h-h.floor()
+}
+
+fn grain(x:f64,y:f64) -> f64 {
+    let a=x.floor()
+    let b=y.floor()
+    let u=sq(x-a)*(3.0-2.0*(x-a))
+    let v=sq(y-b)*(3.0-2.0*(y-b))
+    let top=seed_at(a,b)*(1.0-u)+seed_at(a+1.0,b)*u
+    let bottom=seed_at(a,b+1.0)*(1.0-u)+seed_at(a+1.0,b+1.0)*u
+    top*(1.0-v)+bottom*v
+}
+
+fn tissue(mode:u32,x:f64,y:f64) -> u32 {
+    let u=(x-318.0).abs()
+    let a=(u-107.0)/161.0
+    let b=(y-217.0)/187.0
+    let rim=sq(a)+sq(b)
+    let light=1.05-0.32*rim-0.13*b
+    let fine=seed_at(x,y)-0.5
+    let warp=grain(x/64.0,y/64.0)-0.5
+    let detail=grain(x/16.0,y/16.0)-0.5
+    let gloss=unit(1.0-sq((u-148.0)/87.0)-sq((y-90.0)/47.0))
+    if mode==13 {
+        // Parallel fascicles bend around each lobe, with finer strands inside.
+        let v=y+u*0.38+sq(u-130.0)*0.0018+warp*21.0+detail*3.0
+        let strand=grain(u/72.0,v/3.0)
+        let ridge=std.f64.sin(v*0.33+grain(u/82.0,v/32.0)*2.0)
+        let band=unit((ridge-0.65)*3.0)
+        let shine=band*(35.0+60.0*strand)+gloss*60.0*strand
+        let f=light*(0.72+strand*0.4+ridge*0.13+fine*0.1)
+        return rgb(233.0*f+shine,22.0*f+shine,42.0*f+shine*0.82)
+    }
+    if mode==14 {
+        // Fat seams of different widths threaded through dark red tissue.
+        let v=y+warp*60.0+detail*13.0+0.64*u
+        let seam=(grain(x/84.0,v/25.0)-0.5).abs()
+        let lace=(grain(x/36.0,v/11.0)-0.5).abs()
+        let fat=unit((0.072-seam)*19.0+detail*0.75+fine*0.26)
+        let white=unit(fat+unit((0.034-lace)*28.0)*0.53)
+        let f=light*(1.0+warp*0.3+fine*0.22)
+        return rgb((202.0+78.0*white)*f,(21.0+173.0*white)*f,(45.0+127.0*white)*f)
+    }
+    if mode==15 {
+        // A jittered particle field with a curved highlight on each bead.
+        let gx=(x+12.0*warp)/19.0
+        let gy=(y+6.0*detail)/17.0
+        let best=10.0
+        let shine=0.0
+        let value=0.0
+        for j in 0..3 {
+            for i in 0..3 {
+                let cx=gx.floor()+i.to_f64()-1.0
+                let cy=gy.floor()+j.to_f64()-1.0
+                let h=seed_at(cx,cy)
+                let dx=gx-cx-0.16-0.68*h
+                let dy=gy-cy-0.16-0.68*seed_at(cy+8.0,cx)
+                let d=sq(dx)+sq(dy)
+                if d<best {
+                    best=d
+                    value=h
+                    shine=unit(1.0-27.0*(sq(dx+0.17)+sq(dy+0.19)))
+                }
+            }
+        }
+        let f=light*limit(1.22-best*1.95+value*0.23,0.35,1.2)
+        return rgb(214.0*f+shine*140.0,22.0*f+shine*168.0,47.0*f+shine*139.0)
+    }
+    // Thin membrane over winding vessels, with a broad wet reflection.
+    let v=y+warp*54.0+detail*10.0
+    let vessel=(grain(x/74.0,v/85.0)-0.5).abs()
+    let capillary=(grain(x/25.0,v/34.0)-0.5).abs()
+    let veins=unit((0.042-vessel)*26.0)+unit((0.029-capillary)*33.0)*0.48
+    let wet=gloss*gloss*104.0+unit((detail-0.26)*7.0)*gloss*90.0
+    let f=light*(1.0+warp*0.26+detail*0.1+fine*0.08)
+    rgb((246.0-97.0*veins)*f+wet,(91.0-64.0*veins)*f+wet,(98.0-31.0*veins)*f+wet)
+}
+
+fn prepare_flesh(mut s:[f64],mode:u32) {
+    if s[27999]==mode.to_f64() {return}
+    for j in 0..470 {
+        for i in 0..636 {
+            let x=i.to_f64()
+            let y=j.to_f64()
+            if pigment(x-318.0,y,false,false,0.0)!=0 {
+                s[28000+j*636+i]=tissue(mode,x,y).to_f64()
+            }
+        }
+    }
+    s[27999]=mode.to_f64()
+}
+
+fn cut_surface(mode:u32,edge:f64,y:f64,base:u32) -> u32 {
+    if edge<3.0 {return INK}
+    let d=edge+2.5*std.f64.sin(y*0.11)+1.4*std.f64.sin(y*0.31)
+    let width=if mode==14 {36.0} else {27.0}
+    if d>width {return base}
+    if d>width-4.0 {return SHADE}
+    if d>width-9.0 {return if mode==14 {CREAM} else {ROSE}}
+    if mode==15 {return base}
+    let strand=std.f64.sin(y*0.67+edge*0.21+std.f64.sin(y*0.18))
+    let wet=unit((strand-0.6)*2.5)*unit(1.0-sq((edge-8.0)/6.0))
+    rgb(161.0+strand*41.0+wet*98.0,21.0+wet*120.0,40.0+wet*93.0)
+}

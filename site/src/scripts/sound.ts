@@ -29,6 +29,30 @@ function play(cut:keyof typeof cuts,level:number,pitch:number){
  source.onended=()=>voices.delete(source)
  source.start(ctx.currentTime,cuts[cut],.6)
 }
+let knockoutClip:Promise<AudioBuffer|undefined>|undefined
+export function loadKnockout(){
+ if(!ctx||!enabled)return
+ const context=ctx
+ knockoutClip??=fetch(import.meta.env.BASE_URL+'knockout.wav')
+   .then(async response=>{
+     if(!response.ok)throw new Error('Knockout sound unavailable')
+     return context.decodeAudioData(await response.arrayBuffer())
+   }).catch(()=>{knockoutClip=undefined;return undefined})
+ return knockoutClip
+}
+export function knockout(){
+ const start=performance.now()
+ void loadKnockout()?.then(clip=>{
+   if(!ctx||!enabled||!clip||performance.now()-start>300)return
+   const source=ctx.createBufferSource(),gain=ctx.createGain()
+   source.buffer=clip
+   gain.gain.value=.85
+   source.connect(gain).connect(master)
+   voices.add(source)
+   source.onended=()=>voices.delete(source)
+   source.start()
+ })
+}
 export function grab(){
  play('trickle',.25,1.28)
 }

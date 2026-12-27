@@ -1,0 +1,165 @@
+namespace engine
+
+// Literal prefix plus the loop index, without invoking user coercion.
+fn index_prefix(tree:Vec<Node>,expr:u64,index:str) -> Option<str> {
+    if tree[expr].op!="binary" || tree[expr].text!="+" {return .None}
+    let left=tree[tree[expr].kids[0]]
+    let right=tree[tree[expr].kids[1]]
+    if right.op!="id" || right.text!=index || left.encoded_source {return .None}
+    if left.op=="str" {return .Some(left.text.clone())}
+    if left.op=="quoted" && (quoted(left.text) ?? Value.Undefined) is .Text(s) {return .Some(s.clone())}
+    .None
+}
+
+// Equality with prefix + decimal index. Compare all digits without creating
+// a temporary JS string. Reject leading zeros and noncanonical suffixes.
+fn matches_index(text:str,prefix:str,index:u64) -> bool {
+    if text.len()<=prefix.len() || !text.starts_with(prefix) {return false}
+    let i=text.len()
+    let n=index
+    loop {
+        if i==prefix.len() {return false}
+        i-=1
+        if text.byte(i).to_u64()!=48+n%10 {return false}
+        n/=10
+        if n==0 {return i==prefix.len()}
+    }
+}
+
+fn Vm.object_items(mut vm:Vm,a:u64,move rows:RecordSeries) -> Vec<Value> {
+    let count=rows.objects.len()
+    let group=vm.series.len()
+    let items=Vec.with_capacity<Value>(count)
+    for i in 0..count {items.push(.RowRef {group,index:i})}
+    vm.series.push(move rows)
+    vm.heap[a].series=group+1
+    items
+}
+
+priv fn plain_string(s:str) -> bool {
+    for b in std.bytes.of_str(s) {if b<32 || b==34 || b==92 {return false}}
+    true
+}
+
+// Lower the numeric property through the existing pure expression planner.
+// Only publish the arena after all results fit the unsigned JSON writer.
+fn Vm.index_pairs(mut vm:Vm,tree:Vec<Node>,expr:u64,index:str,count:u64,a:u64) -> Option<Vec<Value>> {
+    let kids=tree[expr].kids
+    if kids.len()!=4 || count<128 {return .None}
+    let keys:Vec<str>=[]
+    for j in [0u64,2u64] {
+        let key=tree[kids[j]]
+        if key.op!="str" || key.encoded_source || key.text=="__proto__" || key.text.starts_with("\0") ||
+            property_index(key.text)<4294967295 || keys.contains(key.text) {return .None}
+        keys.push(key.text.clone())
+    }
+    let column=0u64
+    let prefix=index_prefix(tree,kids[3],index) ?? {
+        column=1
+        index_prefix(tree,kids[1],index) ?? {return .None}
+    }
+    if !plain_string(prefix) {return .None}
+    let plan=NumericPlan {counter:index.clone(),index_only:true,registers:[0.0]}
+    let output=vm.loop_number(tree,kids[2*column+1],mut plan,0) ?? {return .None}
+    let end=plan.steps.len()
+    let objects=Vec.with_capacity<NumberTextObject>(count)
+    for j in 0..count {
+        plan.registers[0]=j.to_f64()
+        if !vm.numeric_steps(mut plan,0,end) {return .None}
+        let n=plan.registers[output]
+        if n<0.0 || n>999999999999999.0 || n.trunc()!=n || n==0.0 && 1.0/n<0.0 {return .None}
+        objects.push(NumberTextObject {number:n,text:"$prefix$j"})
+    }
+    let rows=RecordSeries {keys:move keys,constants:[],column,plain:true,objects:move objects,prototype:vm.core.get_cloned("Object.prototype") ?? Value.Null}
+    .Some(vm.object_items(a,move rows))
+}
+
+// The shape is known but each numeric and string value comes from its row.
+// Both producers check strings for JSON escapes before building the arena.
+fn write_pairs(rows:RecordSeries) -> Option<str> {
+    let first="{${std.json.encode(rows.keys[0])}:"
+    let next=",${std.json.encode(rows.keys[1])}:"
+    let count=rows.objects.len()
+    let out=std.bytes.Bytes.with_capacity(2+count*(first.len()+next.len()+std.num.min(rows.objects[0].text.len(),64)+16))
+    out.push_byte(91)
+    if rows.column==0 {
+        let middle="$next\""
+        let between="\"},$first"
+        out.push_str(first)
+        for i in 0..count {
+            let row=rows.objects[i]
+            if i!=0 {out.push_str(between)}
+            out.push_u64(row.number.to_u64())
+            out.push_str(middle)
+            out.push_str(row.text)
+        }
+        out.push_str("\"}")
+    } else {
+        let middle="\"$next"
+        let between="},$first\""
+        out.push_str(first)
+        out.push_byte(34)
+        for i in 0..count {
+            let row=rows.objects[i]
+            if i!=0 {out.push_str(between)}
+            out.push_str(row.text)
+            out.push_str(middle)
+            out.push_u64(row.number.to_u64())
+        }
+        out.push_byte(125)
+    }
+    out.push_byte(93)
+    .Some(std.bytes.Bytes.into_str(move out) ?? {return .None})
+}
+
+// Scan unescaped strings and unsigned integers in either key order. Any
+// unmatched delimiter, escape or unsupported number restarts general parsing.
+fn parse_pairs(text:str,keys:Vec<str>,column:u64) -> Option<Vec<NumberTextObject>> {
+    let first="{${std.json.encode(keys[0])}:"
+    let next=",${std.json.encode(keys[1])}:"
+    let src:[u8]=text
+    let end=src.len()-1
+    if src[end]!=93 {return .None}
+    let pos=1u64
+    let objects=Vec.with_capacity<NumberTextObject>(text.len()/(first.len()+next.len()+8)+1)
+    while pos<end {
+        if !std.bytes.starts_with(src[pos..end],first) {return .None}
+        pos+=first.len()
+        let number=0u64
+        let start=0u64
+        let stop=0u64
+        for k in 0..2 {
+            if k==1 {
+                if !std.bytes.starts_with(src[pos..end],next) {return .None}
+                pos+=next.len()
+            }
+            if k==column {
+                let base=pos
+                while pos<end && digit(src[pos]) {
+                    if pos-base>=15 {return .None}
+                    number=number*10+(src[pos]-48).to_u64()
+                    pos+=1
+                }
+                if pos==base || pos-base>1 && src[base]==48 {return .None}
+            } else {
+                if pos>=end || src[pos]!=34 {return .None}
+                pos+=1
+                start=pos
+                while pos<end && src[pos]!=34 {
+                    if src[pos]<32 || src[pos]==92 {return .None}
+                    pos+=1
+                }
+                if pos>=end {return .None}
+                stop=pos
+                pos+=1
+            }
+        }
+        if pos>=end || src[pos]!=125 {return .None}
+        pos+=1
+        objects.push(NumberTextObject {number:number.to_f64(),text:text[start..stop].clone()})
+        if pos==end {return .Some(move objects)}
+        if src[pos]!=44 {return .None}
+        pos+=1
+    }
+    .None
+}

@@ -103,7 +103,7 @@ for(const width of [1300,375]){
  const runtime=await (await page.request.get(base+'results.json')).json()
  const roundTrip=runtime.results.find(row=>row.name==='JSON round trip')
  assert.ok(roundTrip.code.includes('length:25000'))
- assert.equal(roundTrip.expected.trim(),'312512500')
+ assert.equal(roundTrip.expected.trim(),'3906204637500')
  const sort=runtime.results.find(row=>row.name==='Numeric sort')
  assert.ok(sort.code.includes('length:50000'))
  assert.equal(sort.expected.trim(),'32123')

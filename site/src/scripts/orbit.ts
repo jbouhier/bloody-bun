@@ -1,3 +1,5 @@
+import {wasmMascot} from './wasm-mascot'
+import {chops} from './chops'
 import {grab,chop,bounce} from './sound'
 // Paint the ink once per size. Draw the drips on top.
 const canvas=document.querySelector<HTMLCanvasElement>('#sky')!
@@ -46,12 +48,23 @@ function splatter(){
 const tau=Math.PI*2
 const accent='#fe2a47'
 const mascot=stage.querySelector<HTMLButtonElement>('#mascot')!
-const img=mascot.querySelector('img')!
+const img=mascot.querySelector<HTMLImageElement|HTMLCanvasElement>('img,canvas[data-bun]')!
 const gear=mascot.querySelector<SVGElement>('.gear')!
-mascot.setAttribute('aria-label','Toss the mascot. Drag to throw, arrow keys to launch, Enter to bounce.')
-mascot.title='Drag and throw'
+const classic=img instanceof HTMLImageElement?chops(mascot,img,reduce,start):null
+const game=classic??wasmMascot(mascot,img as HTMLCanvasElement,reduce,start)
+const soft=game.mode===9||(game.mode>=13&&game.mode<=16)
+const cursor=(game.mode>=10&&!soft)||game.mode===2?'crosshair':game.mode===5?'pointer':'grab'
+const doll=img.parentElement!
+function local(e:MouseEvent){
+ const r=mascot.getBoundingClientRect()
+ const transform=getComputedStyle(doll).transform
+ const inverse=transform==='none'?new DOMMatrix():new DOMMatrix(transform).inverse()
+ const p=inverse.transformPoint({x:e.clientX-r.left-r.width/2,y:e.clientY-r.top-r.height/2})
+ return {x:318+p.x*636/r.width,y:235+p.y*470/r.height}
+}
+let first={x:0,y:0},fragment=false
 mascot.style.touchAction='none'
-mascot.style.cursor='grab'
+mascot.style.cursor=cursor
 img.draggable=false
 img.style.pointerEvents='none'
 let px=0,py=0,vx=0,vy=0,previous=0,contact=0
@@ -92,6 +105,7 @@ function step(t:number){
 function paint(t:number){
  if(!w)return
  step(t)
+ game.draw(t)
  const scale=w/560
  ctx.clearRect(0,0,w,h)
  ctx.drawImage(ink,0,0,w,h)
@@ -160,18 +174,20 @@ function react(){
 }
 function launch(dx:number,dy:number){
  react()
- if(reduce.matches)return
+ if(reduce.matches||game.mode>=9)return
  vx=dx*w;vy=dy*w
  for(const part of [img,gear]){
    part.animate([{scale:'1'},{scale:'.87'},{scale:'1.08'},{scale:'1'}],{duration:390})
  }
 }
 mascot.onpointerdown=e=>{
- if(!e.isPrimary||e.button!==0||hold||reduce.matches)return
+ if(!e.isPrimary||e.button!==0||hold||(reduce.matches&&game.mode!==17))return
+ first=local(e)
+ fragment=classic?.grab(first)??false
  mascot.setPointerCapture(e.pointerId)
  hold={id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp,moved:false}
  vx=vy=0
- mascot.style.cursor='grabbing'
+ if(game.mode!==17)mascot.style.cursor='grabbing'
  grab()
 }
 mascot.onpointermove=e=>{
@@ -179,28 +195,53 @@ mascot.onpointermove=e=>{
  const dx=e.clientX-hold.x,dy=e.clientY-hold.y
  if(!hold.moved&&Math.hypot(dx,dy)<4)return
  hold.moved=true
+ if(game.mode>=9){
+   if(game.mode===17)game.preview(first,local(e))
+   else if(soft&&'stretch' in game)game.stretch(first.x,local(e).y-first.y)
+   return
+ }
+ if(game.mode===2||game.mode===5||fragment){
+   const at=local(e)
+   if(game.mode===2)classic?.preview(first,at)
+   else if(game.mode===5)classic?.scatter(at)
+   else{
+    classic?.move(at.x-first.x,at.y-first.y)
+    first=at
+   }
+   return
+ }
  const dt=Math.max(.006,(e.timeStamp-hold.time)/1000)
  vx=clamp(.35*vx+.65*dx/dt,w*3);vy=clamp(.35*vy+.65*dy/dt,w*3)
  px=clamp(px+dx,w*.29);py=clamp(py+dy,Math.max(0,h/2-w*.21))
  hold.x=e.clientX;hold.y=e.clientY;hold.time=e.timeStamp
 }
-function tap(){
- launch((Math.random()-.5)*2.5,-1.9)
+function tap(at?:{x:number,y:number},from?:{x:number,y:number}){
+ game.hit(at,from)
+ launch(0,0)
 }
 mascot.onlostpointercapture=mascot.onpointercancel=mascot.onpointerup=e=>{
  if(!hold||e.pointerId!==hold.id)return
  const drag=hold.moved
  if(e.type!=='pointerup'||e.timeStamp-hold.time>95)vx=vy=0
+ if('stretch' in game){
+  if(game.mode===17){if(e.type!=='pointerup')game.preview()}
+  else game.stretch(0,0)
+ }
+ classic?.release()
  hold=null
- mascot.style.cursor='grab'
+ if(game.mode!==17)mascot.style.cursor=cursor
  if(e.type!=='pointerup')return
- if(drag)react()
- else tap()
+ if(drag&&game.mode===17)tap(local(e),first)
+ else if(drag&&game.mode>=10&&!soft)tap(local(e))
+ else if(drag&&soft)return
+ else if(drag&&game.mode===2)tap(local(e),first)
+ else if(drag)react()
+ else tap(local(e))
 }
-mascot.onclick=e=>{if(!e.detail||reduce.matches)tap()}
+mascot.onclick=e=>{if(!e.detail)tap();else if(reduce.matches&&game.mode!==17)tap(local(e))}
 mascot.onkeydown=e=>{
  const direction=({ArrowLeft:[-2.3,0],ArrowRight:[2.3,0],ArrowUp:[0,-2.3],ArrowDown:[0,2.3]} as Record<string,number[]>)[e.key]
- if(!direction||hold)return
+ if(!direction||hold||game.mode>=9)return
  e.preventDefault()
  if(!e.repeat)launch(direction[0],direction[1])
 }

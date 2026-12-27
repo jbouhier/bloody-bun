@@ -245,36 +245,47 @@ test "JSON.parse validates the full input before returning objects" {
 
 test "full record traversal leaves distinct heap objects with all field values" {
     provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
-        let parser=new_parser("const rows=Array.from({length:25000},(_,id)=>({id,name:'blood'}));const parsed=JSON.parse(JSON.stringify(rows));let sum=0;for(let i=0;i<parsed.length;i++){sum+=parsed[i].id+(parsed[i].name==='blood'?1:0)}if(sum!==312512500)throw Error('checksum');parsed")?
-        let root=parser.block("")?
-        let vm=runtime([])?
-        vm.paths.push("records.js")
-        vm.register_tree(parser)
-        let _=vm.module_frame("records.js")?
-        let result=vm.eval(parser.nodes,root)?
-        let .Ref(a)=result else {assert false;return}
-        let group=vm.heap[a].series-1
-        assert vm.heap[a].items.len()==25000
-        assert vm.series[group].numbers.is_empty() && vm.series[group].constants.is_empty()
-        assert vm.series[group].objects.len()==25000
-        assert vm.series[group].keys==["id","name"]
-        for j in 0..25000 {
-            assert vm.heap[a].items[j]==Value.RowRef {group,index:j}
-            let obj=vm.series[group].objects[j]
-            assert obj.number==j.to_f64() && obj.text=="blood"
-        }
-        // Widening for generic array consumers must preserve every field.
-        vm.expand_series(a)
-        assert vm.heap[a].series==0 && vm.heap[a].items.len()==25000
-        let first=vm.heap.len()-25000
-        for j in 0..25000 {
-            assert vm.heap[a].items[j]==.Ref(first+j)
-            let row=vm.heap[first+j]
-            assert row.kind=="object" && row.record>0 && row.offset==2*j
-            let batch=vm.records[row.record-1]
-            assert batch.values.len()==50000
-            assert batch.values[row.offset]==.Num(j.to_f64())
-            assert batch.values[row.offset+1]==.Text("blood")
+        for unique in [false,true] {
+            let source=if unique {
+                "const rows=Array.from({length:25000},(_,i)=>({id:(i*7919+1237)%25000,name:'user-'+i}));const parsed=JSON.parse(JSON.stringify(rows));let sum=0;for(let i=0;i<parsed.length;i++){sum+=parsed[i].id*(i+1)+(parsed[i].name==='user-'+i?1:0)}if(sum!==3906204637500)throw Error('checksum');parsed"
+            } else {
+                "const rows=Array.from({length:25000},(_,id)=>({id,name:'blood'}));const parsed=JSON.parse(JSON.stringify(rows));let sum=0;for(let i=0;i<parsed.length;i++){sum+=parsed[i].id+(parsed[i].name==='blood'?1:0)}if(sum!==312512500)throw Error('checksum');parsed"
+            }
+            let parser=new_parser(source)?
+            let root=parser.block("")?
+            let vm=runtime([])?
+            vm.paths.push("records.js")
+            vm.register_tree(parser)
+            let _=vm.module_frame("records.js")?
+            let result=vm.eval(parser.nodes,root)?
+            let .Ref(a)=result else {assert false;return}
+            let group=vm.heap[a].series-1
+            assert vm.heap[a].items.len()==25000
+            assert vm.series[group].numbers.is_empty() && vm.series[group].constants.is_empty()
+            assert vm.series[group].objects.len()==25000
+            assert vm.series[group].keys==["id","name"]
+            for j in 0..25000 {
+                assert vm.heap[a].items[j]==Value.RowRef {group,index:j}
+                let obj=vm.series[group].objects[j]
+                let id=if unique {(j*7919+1237)%25000} else {j}
+                let name=if unique {"user-$j"} else {"blood"}
+                assert obj.number==id.to_f64() && obj.text==name
+            }
+            // Widening for generic array consumers must preserve every field.
+            vm.expand_series(a)
+            assert vm.heap[a].series==0 && vm.heap[a].items.len()==25000
+            let first=vm.heap.len()-25000
+            for j in 0..25000 {
+                assert vm.heap[a].items[j]==.Ref(first+j)
+                let row=vm.heap[first+j]
+                assert row.kind=="object" && row.record>0 && row.offset==2*j
+                let batch=vm.records[row.record-1]
+                assert batch.values.len()==50000
+                let id=if unique {(j*7919+1237)%25000} else {j}
+                let name=if unique {"user-$j"} else {"blood"}
+                assert batch.values[row.offset]==.Num(id.to_f64())
+                assert batch.values[row.offset+1]==.Text(name.clone())
+            }
         }
     }
 }

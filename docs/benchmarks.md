@@ -47,18 +47,17 @@ Startup includes printing 42 and exiting.
 
 ## JSON profile
 
-bbun took **0.632 ms** versus Bun’s **1.533 ms** to create, serialize,
-parse and read 25,000 records. That’s 58.7% less elapsed time, excluding
-startup and exit. bbun finished first in all 100 pairs in each phase.
-Read and verify took 28.3% less time than Bun on this input.
+With 25,000 unique names and shuffled IDs, bbun took **1.955 ms** versus
+Bun’s **4.154 ms** from creation through checksum verification. That’s
+52.9% less elapsed time on this machine. bbun won all 100 pairs in each phase.
 
 | Phase | bbun median | Bun median | bbun P95 | Bun P95 | bbun wins |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Array.from | 0.094 ms | 0.631 ms | 0.110 ms | 0.712 ms | 100/100 |
-| JSON.stringify | 0.137 ms | 0.266 ms | 0.157 ms | 0.305 ms | 100/100 |
-| JSON.parse | 0.233 ms | 0.400 ms | 0.262 ms | 0.449 ms | 100/100 |
-| Read and verify | 0.168 ms | 0.235 ms | 0.190 ms | 0.277 ms | 100/100 |
-| Total | 0.632 ms | 1.533 ms | 0.698 ms | 1.689 ms | 100/100 |
+| Array.from | 0.535 ms | 1.026 ms | 0.575 ms | 1.100 ms | 100/100 |
+| JSON.stringify | 0.268 ms | 0.504 ms | 0.290 ms | 0.522 ms | 100/100 |
+| JSON.parse | 0.598 ms | 1.536 ms | 0.635 ms | 1.626 ms | 100/100 |
+| Read and verify | 0.547 ms | 1.078 ms | 0.605 ms | 1.108 ms | 100/100 |
+| Total | 1.955 ms | 4.154 ms | 2.042 ms | 4.305 ms | 100/100 |
 
 ### What the timer covers
 
@@ -67,19 +66,65 @@ Both CLIs run the same [JavaScript file](../bench/fixtures/json-phases.js).
 Five calls to `Bun.nanoseconds()` mark the boundaries. Total is the median
 elapsed time from the first timestamp to the last on each run.
 
-The loop reads every parsed `id` and compares every `name` to `"blood"`.
-It adds the 25,000 IDs (312,487,500) and one for each matching name
-(25,000). The timer stops after the script verifies **312,512,500**.
-The runner independently checks the printed checksum. Additional checks
-for array length, JSON length and object identity follow the timer.
+For index `i`, the name is `"user-"+i` and the ID is
+`(i*7919+1237)%25000`. Since 7,919 and 25,000 are coprime, every ID
+occurs once. Both engines produced identical 802,781-byte JSON.
 
-On bbun, the read phase includes creating 25,000 heap objects and storing
-all 50,000 field values. An [engine test](../engine/src/eval_tests.blood)
-checks every reference and field slot after traversal. The
-[earlier benchmark](https://github.com/jbouhier/bloody-bun/blob/0a22d2e/site/public/json-phases.json)
-stopped after parsing and sampled a few fields outside the timer.
+bbun materializes all 25,000 parsed objects during `JSON.parse`. Each
+has a distinct reference and its own number and string slots. The loop
+reads each ID, multiplies it by the one-based position and adds one for
+each name that exactly matches its expected value. The script checks
+**3,906,204,637,500** before the final timestamp. The runner checks the
+printed checksum again. Length and identity checks follow the timer.
 
-### Read and verify
+An [engine test](../engine/src/eval_tests.blood) checks all 50,000
+stored values and all references, then checks them again after conversion
+to the general object layout. [Integration tests](../tests/json.test.ts)
+cover mismatched digits, Unicode, reordered keys, mutation and invalid JSON.
+
+### Where the time went
+
+The [same workload on 3fb0872](../bench/results/json-unique-before.json)
+took 114.513 ms on bbun. Building the array took 42.510 ms and reading
+the result took 64.279 ms. Varying both fields sent those loops through
+the general interpreter.
+
+The [record implementation](../engine/src/number_text.blood) handles
+two-field records with an unsigned integer and an unescaped string in
+either key order. The mapper evaluates numeric expressions and constructs
+each indexed name. The writer reuses key punctuation and writes each
+row’s values. The parser checks every integer, string and delimiter.
+Escapes, unsupported number formats and changing shapes can use the
+[general parser](../engine/src/json.blood).
+
+The [loop planner](../engine/src/numeric_loops.blood) evaluates the
+weighted sum in JavaScript order. It compares each stored name against
+the prefix and every decimal digit of the index without allocating
+a temporary comparison string. These timings describe a uniform shape
+with predictable names. They do not establish a speedup on arbitrary JSON.
+
+The [allocation profile](../bench/results/json-unique-allocations.txt)
+shows 32-byte objects and 8.0 MiB allocated across the entire process.
+To reproduce it, run
+`blood profile engine.main --alloc --limit 15 -- bench/fixtures/json-unique.js`
+on the [untimed copy](../bench/fixtures/json-unique.js).
+
+### Full process
+
+The [CLI benchmark](../site/public/results.json) includes startup, all four
+phases, printing the checksum and exit. bbun won 100 of 100 pairs.
+
+| Full process | bbun | Bun 1.5.0 |
+| --- | ---: | ---: |
+| Median | 4.81 ms | 14.17 ms |
+| P95 | 5.34 ms | 15.03 ms |
+
+### Earlier fixture with a constant name
+
+The [previous workload](https://github.com/jbouhier/bloody-bun/blob/3fb0872/bench/fixtures/json-phases.js)
+used sequential IDs and the same name for every row. Its
+[0.632 ms total](https://github.com/jbouhier/bloody-bun/blob/3fb0872/site/public/json-phases.json)
+covers a different amount of work. The profiles below refer to that fixture.
 
 The [previous full traversal](https://github.com/jbouhier/bloody-bun/blob/2ef2459/site/public/json-phases.json)
 took 0.684 ms for this phase. We instrumented the same revision with
@@ -149,16 +194,6 @@ stores one index column and constant fields. The writer reuses encoded
 text across rows. The compact parser validates each integer and checks
 every constant and delimiter. Other shapes and revivers use the
 [general JSON paths](../engine/src/json.blood).
-
-### Full process
-
-The [CLI benchmark](../site/public/results.json) includes startup, all four
-phases, printing the checksum and exit. bbun won 100 of 100 pairs.
-
-| Full process | bbun | Bun 1.5.0 |
-| --- | ---: | ---: |
-| Median | 3.33 ms | 10.38 ms |
-| P95 | 3.72 ms | 10.88 ms |
 
 ## Regex profile
 

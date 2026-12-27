@@ -1,0 +1,114 @@
+namespace mascot
+
+// Little-endian RGBA. Both skins are drawn from geometry, including the face.
+const INK: u32 = 0xff0d0c21
+const CREAM: u32 = 0xffdff4ff
+const RED: u32 = 0xff2812fa
+const SHADE: u32 = 0xff2000ab
+const ROSE: u32 = 0xff8982ff
+
+fn sq(v: f64) -> f64 { v*v }
+
+fn pigment(x: f64, y: f64, arcade: bool, blink: bool, cut: f64) -> u32 {
+    let u = x.abs()
+    let edge = sq((u-107.0)/161.0) + sq((y-217.0)/187.0)
+    if edge > 1.14 { return 0 }
+    if edge > 1.045 { return CREAM }
+    if edge > 0.93 { return INK }
+    if u < 6.0 && y < cut { return INK }
+    if u < 12.0 && y < cut { return ROSE }
+    // Eyes, mouth and cheeks.
+    if (u-94.0).abs() < 14.0 && (y-145.0).abs() < (if blink { 4.0 } else { 18.0 }) {
+        if !blink && sq(u-90.0)+sq(y-138.0)<24.0 { return CREAM }
+        return INK
+    }
+    if (u-122.0).abs()<24.0 && (y-184.0).abs()<8.0 { return ROSE }
+    if arcade {
+        if (y-168.0).abs()<7.0 && u<32.0 { return INK }
+    } else if (y-177.0+sq(x)*0.014).abs()<5.0 && u<33.0 { return INK }
+    // Crossed adhesive strips.
+    let a = (x-157.0)*0.76+(y-286.0)*0.65
+    let b = (x-157.0)*0.65-(y-286.0)*0.76
+    let short = std.f64.min(a.abs(),b.abs())
+    let long = std.f64.max(a.abs(),b.abs())
+    if short<23.0 && long<67.0 {
+        if short>16.0 || long>60.0 || (b.abs()>16.0 && b.abs()<23.0) { return INK }
+        if sq(long-46.0)+sq(short-6.0)<10.0 { return INK }
+        return CREAM
+    }
+    if y>220.0 && u<(y-220.0)*0.125 { return INK }
+    if x < -135.0 && y<145.0 && edge>0.62 && edge<0.73 { return CREAM }
+    if x < -211.0 && sq(x+222.0)+sq(y-165.0)<65.0 { return ROSE }
+    if y>235.0 && sq((u-112.0)/149.0)+sq((y-177.0)/166.0)>1.0 { return SHADE }
+    if edge>0.80 && y<217.0 { return ROSE }
+    RED
+}
+
+fn tile(mut pixels: [u32], x: i64, y: i64, size: i64, color: u32, round: bool) {
+    if x<0 || y<0 || x+size>636 || y+size>470 { return }
+    for j in 0..size {
+        for i in 0..size {
+            if round && sq(i.to_f64()-size.to_f64()*0.5)+sq(j.to_f64()-size.to_f64()*0.5)>sq(size.to_f64()*0.5) { continue }
+            pixels[((y+j)*636+x+i).to_u64()] = color
+        }
+    }
+}
+
+@export("render")
+pub fn render(mut pixels: [u32], mode: u32, t: f64, age: f64, hits: u32, reduced: u32) {
+    for i in 0..pixels.len() { pixels[i]=0 }
+    let arcade = mode==8
+    let size = if arcade { 10i64 } else { 2i64 }
+    let motion = reduced==0
+    let impact = if motion { std.f64.max(0.0,1.0-age*2.0) } else { 0.0 }
+    let wobble = impact*std.f64.sin(age*24.0)*0.18
+    let finale = hits>=5
+    let spread = if finale { std.f64.sin(std.f64.min(1.0,age/1.5)*std.f64.PI) } else { 0.0 }
+    let separation = if finale { std.f64.max(0.0,1.0-age) } else { 1.0 }
+    let split = if hits>=3 { 35.0*separation } else { 0.0 }
+    let cut = (hits.to_f64()*108.0+25.0)*separation
+    let blink = motion && std.f64.cos(t*2.2)>0.99
+    for j in 0..(470/size) {
+        let y = (j*size).to_f64()
+        let wave = if motion { std.f64.sin(y*0.032+t*5.0)*3.0 } else { 0.0 }
+        for i in 0..(636/size) {
+            let x = (i*size).to_f64()-318.0
+            let color = pigment(x,y,arcade,blink,cut)
+            if color==0 { continue }
+            let side = if x<0.0 { -1.0 } else { 1.0 }
+            let half = if y<220.0 { -1.0 } else { 1.0 }
+            let gap = if hits>=4 { half*26.0*separation } else { 0.0 }
+            let px = 318.0+x+side*split
+            let py = y+gap
+            if arcade {
+                // Break the sprite into offset rows, then individual blocks.
+                let hash = ((i*97+j*317+i*j*11)%101).to_f64()
+                let shift = if hits>0 && j%7<hits.to_i64() { side*(10.0+(j%3).to_f64()*6.0)*separation } else { 0.0 }
+                let dx = shift+spread*(hash-50.0)*6.0
+                let dy = spread*(std.f64.sin(hash)*200.0+half*40.0)
+                tile(mut pixels,(px+dx).to_i64(),(py+dy).to_i64(),size,color,false)
+            } else if finale {
+                if i%4==0 && j%4==0 {
+                    let angle = (i*47+j*107).to_f64()+age*4.0
+                    let radius = spread*(70.0+((i*j)%196).to_f64())
+                    tile(mut pixels,(px+radius*std.f64.cos(angle)).to_i64(),(py+radius*std.f64.sin(angle)).to_i64(),9,color,true)
+                }
+            } else {
+                let dx = wave+x*wobble
+                let dy = (215.0-y)*wobble
+                tile(mut pixels,(px+dx).to_i64(),(py+dy).to_i64(),3,color,false)
+            }
+        }
+    }
+    if motion && hits>0 && age<1.0 {
+        for k in 0..38 {
+            let angle = k.to_f64()*2.4
+            let r = age*(390.0+((k*83)%500).to_f64())
+            let x = 318.0+r*std.f64.cos(angle)
+            let y = std.f64.min(215.0,cut)+r*std.f64.sin(angle)+age*age*480.0
+            tile(mut pixels,x.to_i64(),y.to_i64(),6+k.to_i64()%14,RED,!arcade)
+        }
+    }
+}
+
+pub fn main() {}

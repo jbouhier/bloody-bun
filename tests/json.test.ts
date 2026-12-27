@@ -1,6 +1,31 @@
 import { expect, test } from "bun:test";
 
 const cases = {
+  "indexed strings and shuffled numbers round-trip in either field order": `
+    const a=Array.from({length:501},(_,i)=>({label:"💙"+i,key:(97*i+3)%503}));
+    const json=JSON.stringify(a), b=JSON.parse(json);
+    let sum=5;
+    for(let i=0;i<b.length;i++)sum+=b[i].key*(i+1)+(b[i].label==="💙"+i?1:0);
+    console.log(json,JSON.stringify(b)===json,sum,b[3]===b[3],a[3]!==b[3]);
+    const old=b[100];
+    b[100].key=-42;
+    b.reverse();
+    console.log(old===b[400],b[400].key,a[100].key,JSON.stringify(b));`,
+  "indexed comparisons check every string and digit against independently parsed data": `
+    const data=[];
+    for(let i=0;i<400;i++)data.push({n:i%9,t:i===11?"p011":i===37?"p371":i===111?"x111":i===257?"p25":"p"+i});
+    const parsed=JSON.parse(JSON.stringify(data));
+    let count=0;
+    for(let j=0;j<parsed.length;j++) count+=parsed[j].n+(parsed[j].t==="p"+j?1:0);
+    console.log(count,parsed[37].t,parsed[257].t);`,
+  "variable records fall back on escapes, signed numbers and invalid tails": String.raw`
+    const head='['+'{"a":4,"b":"first"},{"a":7,"b":"other"},'.repeat(151);
+    for(const last of ['{"a":1,"b":"x\\n"}','{"a":-0,"b":"z"}','{"a":1.25,"b":"z"}','{"a":01,"b":"x"}','{"a":1,"b":"x"},','{"a":1,"b":"x"','{"a":1,"b":"x\\q"}','{"a":2,"b":"x\ny"}']){
+      try {const a=JSON.parse(head+last+']');console.log(JSON.stringify(a.at(-1)),Object.is(a.at(-1).a,-0))}
+      catch(e){console.log(e.name)}
+    }
+    const rows=Array.from({length:310},(_,i)=>({x:i%8,s:'a"'+i}));
+    console.log(JSON.stringify(rows));`,
   "number and text objects preserve identity through iteration, mutation and reordering": `
     const rows=JSON.parse(JSON.stringify(Array.from({length:345},(_,n)=>({s:"𐌀abcdef",n}))));
     let sum=0;

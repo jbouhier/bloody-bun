@@ -16,13 +16,13 @@ try{
    await page.locator('#mascot img').evaluate(el=>el.decode())
    await page.locator('.orbit').screenshot({path:'/tmp/thick-'+width+'-'+i+'.png'})
    await page.locator('#mascot').click()
-   assert.ok(await page.locator('.ouch').textContent())
+   assert.equal(await page.locator('.ouch').count(),0)
   }
   console.log(width,'checked')
  }
  await page.emulateMedia({reducedMotion:'no-preference'})
  await page.goto(base)
- assert.equal(await page.locator('#mascot img').evaluate(img=>img.src),new URL('buns/6.svg',page.url()).href)
+ assert.equal(await page.locator('#mascot img').evaluate(img=>img.src),new URL('buns/1.svg',page.url()).href)
  await page.locator('#mascot').click()
  assert.equal(await page.locator('.spray').count(),0)
  assert.equal(await page.locator('.ink').evaluate(el=>el.getAnimations({subtree:true}).length),0)

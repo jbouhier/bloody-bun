@@ -15,6 +15,7 @@ struct RecordSeries {
     prototype:Value
     loaded:u64=0
     objects:Vec<NumberTextObject>=[]
+    plain:bool=false
 }
 
 fn Vm.series_items(mut vm:Vm,a:u64,move rows:RecordSeries,count:u64) -> Vec<Value> {
@@ -146,7 +147,12 @@ priv fn series_parts(vm:Vm,rows:RecordSeries) -> Option<(str,str)> {
 
 fn Vm.write_series(vm:Vm,a:u64,op:u64) -> Option<str> {
     let rows=vm.series[vm.heap[a].series-1]
-    if rows.loaded!=0 || !rows.objects.is_empty() || rows.prototype!=.Ref(op) {return .None}
+    if rows.loaded!=0 || rows.prototype!=.Ref(op) {return .None}
+    if !rows.objects.is_empty() {
+        if !rows.plain {return .None}
+        for key in rows.keys {if key=="toJSON" || vm.symbol_keys.contains(key) {return .None}}
+        return write_pairs(rows)
+    }
     let .Some((prefix,suffix))=series_parts(vm,rows) else {return .None}
     let count=vm.heap[a].items.len()
     let between="$suffix,$prefix"
@@ -243,7 +249,19 @@ fn Vm.parse_series(mut vm:Vm,text:str) -> Option<Value> {
     if column==std.u64.MAX {return .None}
     let rows=RecordSeries {keys:move keys,constants:move values,column,prototype:vm.core.get_cloned("Object.prototype") ?? Value.Null}
     let .Some((prefix,suffix))=series_parts(vm,rows) else {return .None}
-    let .Some(numbers)=series_numbers(text,prefix,suffix) else {return .None}
+    let .Some(numbers)=series_numbers(text,prefix,suffix) else {
+        if rows.keys.len()!=2 || !(rows.constants[1-column] is .Text(_)) {return .None}
+        let .Some(objects)=parse_pairs(text,rows.keys,column) else {return .None}
+        rows.objects=move objects
+        rows.constants=[]
+        rows.plain=true
+        let array=vm.alloc(Object {kind:"array"})
+        if array is .Ref(a) {
+            let items=vm.object_items(a,move rows)
+            vm.heap[a].items=move items
+        }
+        return .Some(move array)
+    }
     let count=numbers.len()
     rows.numbers=move numbers
     let array=vm.alloc(Object {kind:"array"})

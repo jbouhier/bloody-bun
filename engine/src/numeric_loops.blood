@@ -14,6 +14,7 @@ enum NumericOp {
 struct NumericStep { op:NumericOp, a:u64, b:u64, out:u64 }
 
 struct RecordRead {
+    indexed:bool=false
     column:u64
     text:str=""
     yes:f64=0.0
@@ -70,7 +71,7 @@ priv fn Vm.loop_series(vm:Vm,tree:Vec<Node>,base:u64,mut p:NumericPlan) -> u64 f
     let frame=vm.loop_local(name)?
     let .Some(.Ref(a))=vm.frames[frame].vars.get_cloned(name) else {fail SlowLoop {}}
     let group=vm.heap[a].series
-    if group==0 || vm.series[group-1].loaded!=0 || !vm.series[group-1].objects.is_empty() || vm.heap[a].realm!=vm.realm ||
+    if group==0 || vm.series[group-1].loaded!=0 || vm.heap[a].realm!=vm.realm ||
         p.array is .Some(prev) && prev!=a {fail SlowLoop {}}
     p.array=.Some(a)
     a
@@ -87,6 +88,10 @@ priv fn Vm.loop_field(vm:Vm,tree:Vec<Node>,id:u64,mut p:NumericPlan,select:bool)
     let rows=vm.series[vm.heap[a].series-1]
     for k in 0..rows.keys.len() {
         if rows.keys[k]!=tree[key].text {continue}
+        if !rows.objects.is_empty() {
+            if select==(k==rows.column) {fail SlowLoop {}}
+            return k
+        }
         if select {
             if !(rows.constants[k] is .Text(_)) {fail SlowLoop {}}
         } else if k!=rows.column && !(rows.constants[k] is .Num(_)) {fail SlowLoop {}}
@@ -139,12 +144,14 @@ fn Vm.loop_number(vm:Vm,tree:Vec<Node>,id:u64,mut p:NumericPlan,depth:u64) -> u6
         let column=vm.loop_field(tree,tree[cond].kids[0],mut p,true)?
         let literal=tree[tree[cond].kids[1]]
         if literal.encoded_source {fail SlowLoop {}}
-        let text=if literal.op=="str" {literal.text.clone()}
+        let indexed=literal.op=="binary"
+        let text=if indexed {index_prefix(tree,tree[cond].kids[1],p.counter) ?? {fail SlowLoop {}}}
+            else if literal.op=="str" {literal.text.clone()}
             else if literal.op=="quoted" && (quoted(literal.text) ?? Value.Undefined) is .Text(s) {s.clone()}
             else {fail SlowLoop {}}
         let yes=literal_number(tree[tree[id].kids[1]])?
         let no=literal_number(tree[tree[id].kids[2]])?
-        p.reads.push(RecordRead {column,text:move text,yes,no})
+        p.reads.push(RecordRead {column,indexed,text:move text,yes,no})
         return p.emit(.SelectText,p.reads.len()-1,0)
     }
     let value=if op=="num" {std.num.parse_f64(text) ?? {fail SlowLoop {}}}
@@ -159,6 +166,11 @@ fn Vm.loop_number(vm:Vm,tree:Vec<Node>,id:u64,mut p:NumericPlan,depth:u64) -> u6
     p.registers.len()-1
 }
 
+priv fn RecordRead.score(read:RecordRead,s:str,index:u64) -> f64 {
+    let equal=if read.indexed {matches_index(s,read.text,index)} else {s==read.text}
+    if equal {read.yes} else {read.no}
+}
+
 fn Vm.numeric_steps(vm:Vm,mut p:NumericPlan,start:u64,end:u64) -> bool {
     for j in start..end {
         let step=p.steps[j]
@@ -169,7 +181,15 @@ fn Vm.numeric_steps(vm:Vm,mut p:NumericPlan,start:u64,end:u64) -> bool {
             .Sub=>p.registers[a]-b
             .Mul=>p.registers[a]*b
             .Div=>p.registers[a]/b
-            .Rem=>p.registers[a]%b
+            .Rem=>{
+                // Avoid floating remainder for exact positive integers.
+                // Preserve the sign of zero and all exceptional JS cases.
+                let n=p.registers[a]
+                if n>0.0 && n<=9007199254740991.0 && n.trunc()==n &&
+                    b>0.0 && b<=9007199254740991.0 && b.trunc()==b {
+                    (n.to_u64()%b.to_u64()).to_f64()
+                } else {n%b}
+            }
             .Lt=>if p.registers[a]<b {1.0} else {0.0}
             .Le=>if p.registers[a]<=b {1.0} else {0.0}
             .Gt=>if p.registers[a]>b {1.0} else {0.0}
@@ -178,12 +198,18 @@ fn Vm.numeric_steps(vm:Vm,mut p:NumericPlan,start:u64,end:u64) -> bool {
             .Field | .SelectText=>{
                 let .Some(array)=p.array else {return false}
                 if b<0.0 || b>=vm.heap[array].items.len().to_f64() || b.trunc()!=b {return false}
-                let .Ref(row)=vm.heap[array].items[b.to_u64()] else {return false}
                 let read=p.reads[a]
-                let field=vm.records[vm.heap[row].record-1].values[vm.heap[row].offset+read.column]
-                if field is .Num(n) {n}
-                else if field is .Text(s) {if s==read.text {read.yes} else {read.no}}
-                else {return false}
+                let item=vm.heap[array].items[b.to_u64()]
+                if item is .RowRef {group,index} {
+                    let row=vm.series[group].objects[index]
+                    if step.op is .Field {row.number} else {read.score(row.text,b.to_u64())}
+                } else {
+                    let .Ref(row)=item else {return false}
+                    let field=vm.records[vm.heap[row].record-1].values[vm.heap[row].offset+read.column]
+                    if field is .Num(n) {n}
+                    else if field is .Text(s) {read.score(s,b.to_u64())}
+                    else {return false}
+                }
             }
             .Lookup=>{
                 let pos=vm.heap[a].number_slot(b)
@@ -205,7 +231,7 @@ priv fn NumericPlan.additive(p:NumericPlan,split:u64,end:u64) -> bool {
     let previous=0u64
     for k in 0..p.reads.len() {
         let term=p.steps[j]
-        if !(term.op is .Field | .SelectText) || term.a!=k {return false}
+        if p.reads[k].indexed || !(term.op is .Field | .SelectText) || term.a!=k {return false}
         j+=1
         if k==0 {previous=term.out;continue}
         let add=p.steps[j]
@@ -303,7 +329,8 @@ fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop}
         if first!=0.0 || delta!=1.0 || tree[check_id].text!="<" || left!=0 ||
             tree[bound].op!="get" || tree[tree[bound].kids[0]].op!="id" ||
             tree[tree[bound].kids[1]].text!="length" {fail SlowLoop {}}
-        if !store && p.additive(split,end) {
+        let packed=!vm.series[vm.heap[array].series-1].objects.is_empty()
+        if !packed && !store && p.additive(split,end) {
             let sum=if p.reads.len()==2 && p.reads[0].column!=p.reads[1].column && vm.expand_pairs(array) {
                 vm.sum_pairs(array,p.reads,p.registers[1])
             } else {
@@ -314,7 +341,7 @@ fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop}
             vm.frames[frame].vars.insert(p.target.clone(),.Num(sum))
             return .Num(sum)
         }
-        let _=vm.expand_fresh(array)
+        if !packed {let _=vm.expand_fresh(array)}
     }
     let done=false
     let ran=false
