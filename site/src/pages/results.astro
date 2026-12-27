@@ -68,7 +68,7 @@ import '../scripts/blood'
 <div class="results">
 <table><thead><tr><th>Phase</th><th>Bun<br/>{phases.versions[0]}</th><th>bbun<br/>{phases.versions[1]}</th><th>bbun<br/>wins</th></tr></thead>
 <tbody>{phaseRows.map(row=><tr><th scope="row">{row.name}</th>{row.ms.map(ms=><td class:list={{fast:ms===Math.min(...row.ms)}}>{ms.toFixed(3)}</td>)}<td>{row.wins}/{phases.runs}</td></tr>)}</tbody></table>
-<p class="note">Each run creates, serializes and parses the rows, then reads every ID and compares every name with <code>blood</code>. The timer stops after verifying the checksum of 312,512,500. Read and verify includes creating all 25,000 parsed objects on bbun. Total is the median elapsed time per run.</p>
+<p class="note">Each run creates, serializes and parses the rows, then reads every ID and compares every name with <code>blood</code>. The timer stops after verifying the checksum of 312,512,500. During read and verify, bbun creates 25,000 distinct objects and stores both fields in each before the loop reads them. Total is the median elapsed time per run.</p>
 <footer><a href={base+'json-phases.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/fixtures/json-phases.js'}>Workload ↗</a></footer>
 </div></section>
 {comparisons.map(item=><section class="compare warm" id={item.id+'-bench'}>

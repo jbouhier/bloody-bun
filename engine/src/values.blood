@@ -5,7 +5,8 @@ enum Value {
     // Internal markers. A missing element differs from an explicit undefined.
     Hole, ShortCircuit, Uninitialized, Big { integer: std.bigint.BigInt },
     Units { data:Vec<u16> }, Undefined, Null, Bool { b: bool }, Num { n: f64 }, Text { s: str },
-    Link { frame: u64, key: str }, Ref { index: u64 }, Native { name: str }
+    Link { frame: u64, key: str }, Ref { index: u64 }, Native { name: str },
+    RowRef { group:u64, index:u64 }
 }
 
 struct PrivateSlot {value:Value = .Undefined, getter:Value = .Undefined, setter:Value = .Undefined, kind:str="field"}
@@ -245,6 +246,17 @@ fn Vm.render(vm: Vm, v: Value, json: bool, depth: u64) -> str fails { Fault } {
     match v {
         .Units(data) => if json {json_units(data)} else {std.utf16.utf16_to_utf8_lossy(data)}
         .Link { .. } => vm.render(vm.deref(v),json,depth+1)?
+        .RowRef {group:g,index:j} => {
+            if !json {return "[object Object]"}
+            let rows=vm.series[g]
+            let row=rows.objects[j]
+            let members:Vec<str>=[]
+            for k in 0..2 {
+                let text=if k==rows.column {vm.render(.Num(row.number),true,depth+2)?} else {std.json.encode(row.text)}
+                members.push("${std.json.encode(rows.keys[k])}:$text")
+            }
+            "{${std.text.join(members,",")}}"
+        }
         .Uninitialized => fail Fault {kind:"ReferenceError",message:"Binding is not initialized"}
         .Hole | .ShortCircuit | .Undefined => if json { "null" } else { "undefined" }
         .Null => "null"

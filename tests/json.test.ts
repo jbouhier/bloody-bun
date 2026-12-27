@@ -1,6 +1,23 @@
 import { expect, test } from "bun:test";
 
 const cases = {
+  "number and text objects preserve identity through iteration, mutation and reordering": `
+    const rows=JSON.parse(JSON.stringify(Array.from({length:345},(_,n)=>({s:"𐌀abcdef",n}))));
+    let sum=0;
+    for(let i=0;i<rows.length;i++) sum+=(rows[i].s==="𐌀abcdef"?7:0)+rows[i].n;
+    const saved=rows[3];
+    const copy=[...rows];
+    console.log(sum,copy[15]===rows[15],copy[90].n,rows.at(-1).s);
+    saved.s="z";
+    rows.reverse();
+    console.log(rows[341]===saved,copy[3]===saved,rows[341].s,JSON.stringify(rows));`,
+  "re-serialization reads all fields after a reduction and respects edits": `
+    const rows=JSON.parse('['+'{"num":42,"str":"abc"},'.repeat(275)+'{"num":11,"str":"abc"}]');
+    let sum=0;
+    for(let i=0;i<rows.length;i++) sum+=rows[i].num+(rows[i].str==="abc"?3:1);
+    console.log(sum,JSON.stringify(rows),rows[0]!==rows[1]);
+    Object.defineProperty(rows[7],"str",{get(){return "other"}});
+    console.log(rows[7].str,rows[8].str,JSON.stringify(rows));`,
   "record reductions read each stored value and retain independent mutable objects": `
     const raw=JSON.stringify(Array.from({length:389},(_,i)=>({label:"blue",score:(i*31)%47})));
     const rows=JSON.parse(raw);

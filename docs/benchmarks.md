@@ -47,18 +47,18 @@ Startup includes printing 42 and exiting.
 
 ## JSON profile
 
-bbun took **1.185 ms** versus Bun’s **1.569 ms** to create, serialize,
-parse and read 25,000 records. That’s 24.5% less elapsed time, excluding
-startup and exit. bbun finished first in all 100 pairs. Bun was faster
-in the final read and verification phase.
+bbun took **0.632 ms** versus Bun’s **1.533 ms** to create, serialize,
+parse and read 25,000 records. That’s 58.7% less elapsed time, excluding
+startup and exit. bbun finished first in all 100 pairs in each phase.
+Read and verify took 28.3% less time than Bun on this input.
 
 | Phase | bbun median | Bun median | bbun P95 | Bun P95 | bbun wins |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Array.from | 0.102 ms | 0.653 ms | 0.119 ms | 1.227 ms | 100/100 |
-| JSON.stringify | 0.152 ms | 0.266 ms | 0.168 ms | 0.436 ms | 100/100 |
-| JSON.parse | 0.248 ms | 0.406 ms | 0.286 ms | 0.528 ms | 100/100 |
-| Read and verify | 0.684 ms | 0.241 ms | 0.779 ms | 0.653 ms | 3/100 |
-| Total | 1.185 ms | 1.569 ms | 1.322 ms | 2.646 ms | 100/100 |
+| Array.from | 0.094 ms | 0.631 ms | 0.110 ms | 0.712 ms | 100/100 |
+| JSON.stringify | 0.137 ms | 0.266 ms | 0.157 ms | 0.305 ms | 100/100 |
+| JSON.parse | 0.233 ms | 0.400 ms | 0.262 ms | 0.449 ms | 100/100 |
+| Read and verify | 0.168 ms | 0.235 ms | 0.190 ms | 0.277 ms | 100/100 |
+| Total | 0.632 ms | 1.533 ms | 0.698 ms | 1.689 ms | 100/100 |
 
 ### What the timer covers
 
@@ -79,7 +79,41 @@ checks every reference and field slot after traversal. The
 [earlier benchmark](https://github.com/jbouhier/bloody-bun/blob/0a22d2e/site/public/json-phases.json)
 stopped after parsing and sampled a few fields outside the timer.
 
-### Bottlenecks and changes
+### Read and verify
+
+The [previous full traversal](https://github.com/jbouhier/bloody-bun/blob/2ef2459/site/public/json-phases.json)
+took 0.684 ms for this phase. We instrumented the same revision with
+Blood’s monotonic clock and ran the same fixture in 105 fresh processes.
+The [100 samples](../bench/results/json-read-profile.csv) after five warmups
+show where time went. These independent medians exclude loop planning,
+the final checksum assertion and profiling output.
+
+| Operation | Median |
+| --- | ---: |
+| Reserve storage and populate field slots | 169 µs |
+| Initialize 25,000 general object headers | 341 µs |
+| Write array references and release source columns | 45 µs |
+| Read both fields and accumulate the sum | 83 µs |
+
+The general headers alone cost more than Bun’s entire read phase.
+For fresh records with one number and one string, the
+[engine](../engine/src/record_series.blood) now allocates a contiguous
+array of objects. Each object owns a number and a string slot. The objects
+share keys and a prototype. Each array entry points to a distinct object.
+The engine releases the input columns before the first read.
+
+The [loop](../engine/src/numeric_loops.blood) follows each reference,
+reads the stored number, compares the stored string and adds the terms
+in JavaScript order. When an object escapes to general code, the engine
+copies its fields into the general layout and caches the new reference.
+The engine test checks all 50,000 fields before and after conversion.
+
+The [allocation profile](../bench/results/json-read-allocations.txt)
+shows a single 781.3 KiB allocation for all 25,000 objects, 32 bytes each
+including both fields. Cumulative allocations for the full script fell from
+11.2 MiB to 4.6 MiB. Instrumented RSS fell from 17.3 MiB to 10.8 MiB.
+
+### Earlier allocation work
 
 Running the full traversal on [0a22d2e](../bench/results/json-materialized-before.json)
 took 56.006 ms on bbun. The loop alone took 55.508 ms. Each iteration
@@ -97,7 +131,7 @@ and unsupported expressions use ordinary evaluation.
 The [object layout](../engine/src/values.blood) keeps optional state such
 as accessors, private fields and function metadata separate from the
 record header. The [allocation profile](../bench/results/json-materialized-allocations.txt)
-covers the same full traversal before and after the change.
+compares the earlier layouts at 0a22d2e and 2ef2459. These counts predate the compact number and string layout.
 
 | Blood profiler | Before | After |
 | --- | ---: | ---: |
@@ -123,8 +157,8 @@ phases, printing the checksum and exit. bbun won 100 of 100 pairs.
 
 | Full process | bbun | Bun 1.5.0 |
 | --- | ---: | ---: |
-| Median | 5.03 ms | 12.94 ms |
-| P95 | 7.67 ms | 18.25 ms |
+| Median | 3.33 ms | 10.38 ms |
+| P95 | 3.72 ms | 10.88 ms |
 
 ## Regex profile
 

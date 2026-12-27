@@ -70,7 +70,7 @@ priv fn Vm.loop_series(vm:Vm,tree:Vec<Node>,base:u64,mut p:NumericPlan) -> u64 f
     let frame=vm.loop_local(name)?
     let .Some(.Ref(a))=vm.frames[frame].vars.get_cloned(name) else {fail SlowLoop {}}
     let group=vm.heap[a].series
-    if group==0 || vm.series[group-1].loaded!=0 || vm.heap[a].realm!=vm.realm ||
+    if group==0 || vm.series[group-1].loaded!=0 || !vm.series[group-1].objects.is_empty() || vm.heap[a].realm!=vm.realm ||
         p.array is .Some(prev) && prev!=a {fail SlowLoop {}}
     p.array=.Some(a)
     a
@@ -217,6 +217,22 @@ priv fn NumericPlan.additive(p:NumericPlan,split:u64,end:u64) -> bool {
     last.op is .Add && last.a==1 && last.b==previous
 }
 
+// A two-term sum has one numeric read and one string comparison. Resolve
+// their order once and follow the array references to the stored fields.
+priv fn Vm.sum_pairs(vm:Vm,a:u64,reads:Vec<RecordRead>,initial:f64) -> f64 {
+    let rows=vm.series[vm.heap[a].series-1]
+    let first=reads[0].column==rows.column
+    let check=reads[if first {1} else {0}]
+    let total=initial
+    for item in vm.heap[a].items {
+        let .RowRef {index:j,..}=item else {return std.f64.NAN}
+        let row=rows.objects[j]
+        let score=if row.text==check.text {check.yes} else {check.no}
+        total+=if first {row.number+score} else {score+row.number}
+    }
+    total
+}
+
 priv fn Records.sum_fields(rows:Records,reads:Vec<RecordRead>,initial:f64) -> f64 {
     let total=initial
     let offset=0u64
@@ -287,13 +303,18 @@ fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop}
         if first!=0.0 || delta!=1.0 || tree[check_id].text!="<" || left!=0 ||
             tree[bound].op!="get" || tree[tree[bound].kids[0]].op!="id" ||
             tree[tree[bound].kids[1]].text!="length" {fail SlowLoop {}}
-        let slot=vm.expand_fresh(array)
         if !store && p.additive(split,end) {
-            let sum=vm.records[slot].sum_fields(p.reads,p.registers[1])
+            let sum=if p.reads.len()==2 && p.reads[0].column!=p.reads[1].column && vm.expand_pairs(array) {
+                vm.sum_pairs(array,p.reads,p.registers[1])
+            } else {
+                let slot=vm.expand_fresh(array)
+                vm.records[slot].sum_fields(p.reads,p.registers[1])
+            }
             vm.frames[vm.scope].vars.insert(counter.clone(),.Num(vm.heap[array].items.len().to_f64()))
             vm.frames[frame].vars.insert(p.target.clone(),.Num(sum))
             return .Num(sum)
         }
+        let _=vm.expand_fresh(array)
     }
     let done=false
     let ran=false

@@ -253,6 +253,18 @@ test "full record traversal leaves distinct heap objects with all field values" 
         let _=vm.module_frame("records.js")?
         let result=vm.eval(parser.nodes,root)?
         let .Ref(a)=result else {assert false;return}
+        let group=vm.heap[a].series-1
+        assert vm.heap[a].items.len()==25000
+        assert vm.series[group].numbers.is_empty() && vm.series[group].constants.is_empty()
+        assert vm.series[group].objects.len()==25000
+        assert vm.series[group].keys==["id","name"]
+        for j in 0..25000 {
+            assert vm.heap[a].items[j]==Value.RowRef {group,index:j}
+            let obj=vm.series[group].objects[j]
+            assert obj.number==j.to_f64() && obj.text=="blood"
+        }
+        // Widening for generic array consumers must preserve every field.
+        vm.expand_series(a)
         assert vm.heap[a].series==0 && vm.heap[a].items.len()==25000
         let first=vm.heap.len()-25000
         for j in 0..25000 {
