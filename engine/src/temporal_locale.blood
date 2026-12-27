@@ -27,7 +27,7 @@ fn Vm.temporal_date_parts(mut vm:Vm,tree:Vec<Node>,i:u64,value:Value,method:bool
     let instant=kind=="instant"
     if zoned && (!method || vm.heap[i].code!=1) {fail Fault {kind:"TypeError",message:"ZonedDateTime uses its own time zone"}}
     let opts=vm.assign_sources(tree,[vm.alloc(Object {kind:"bare"}),vm.heap[i].items[0].clone()])?
-    let components=vm.assign_sources(tree,[vm.alloc(Object {kind:"bare"}),vm.heap[i].home.clone()])?
+    let components=vm.assign_sources(tree,[vm.alloc(Object {kind:"bare"}),vm.details(i).home.clone()])?
     let ym=kind=="PlainYearMonth"
     let md=kind=="PlainMonthDay"
     let date=kind!="plainTime"
@@ -35,11 +35,11 @@ fn Vm.temporal_date_parts(mut vm:Vm,tree:Vec<Node>,i:u64,value:Value,method:bool
     if method && (!date && vm.own(opts,"dateStyle") || !time && vm.own(opts,"timeStyle")) {
         fail Fault {kind:"TypeError",message:"Incompatible date or time style"}
     }
-    let id=vm.heap[t].calendar.clone()
+    let id=vm.details(t).calendar.clone()
     if date && !instant && (ym || md || id!="iso8601") && vm.get(opts,"calendar")?!=Value.Text(id.clone()) {
         fail Fault {kind:"RangeError",message:"Calendar does not match formatter"}
     }
-    let default_fields=vm.heap[i].calendar=="defaults"
+    let default_fields=vm.details(i).calendar=="defaults"
     let cycle=vm.heap[i].typed.clone()
     if default_fields && time {
         vm.put(components,"hour",.Text(if cycle=="h23" || cycle=="h24" {"2-digit"} else {"numeric"}))?
@@ -74,7 +74,7 @@ fn Vm.temporal_date_parts(mut vm:Vm,tree:Vec<Node>,i:u64,value:Value,method:bool
         if date {ms=number(vm.heap[t].items[0])*86400000.0}
         if time {ms+=(number(vm.heap[t].items[if date {1u64} else {0u64}])/1000000.0).floor()}
     }
-    let adapted=vm.alloc(Object {kind:"DateTimeFormat",items:[move opts],home:move components,code:if instant {vm.heap[i].code} else {0u64}})
+    let adapted=vm.alloc(Object {kind:"DateTimeFormat",items:[move opts],code:if instant {vm.heap[i].code} else {0u64},details:[ObjectDetails {home:move components}]})
     let .Ref(index)=adapted else {fail Fault {message:"Missing date formatter"}}
     vm.date_parts(tree,index,ms)?
 }

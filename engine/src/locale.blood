@@ -10,11 +10,11 @@ fn Vm.locale_date(mut vm:Vm,tree:Vec<Node>,ms:f64,key:str,args:Vec<Value>) -> Va
     let format=vm.new_format(tree,"DateTimeFormat",args)?
     let .Ref(i)=format else {fail Fault {kind:"TypeError",message:"Missing formatter"}}
     let opts=vm.heap[i].items[0].clone()
-    let components=vm.heap[i].home.clone()
+    let components=vm.details(i).home.clone()
     if key=="toLocaleTimeString" && vm.own(opts,"dateStyle") || key=="toLocaleDateString" && vm.own(opts,"timeStyle") {
         fail Fault {kind:"TypeError",message:"Conflicting date and time styles"}
     }
-    let defaults=vm.heap[i].calendar=="defaults"
+    let defaults=vm.details(i).calendar=="defaults"
     if key=="toLocaleDateString" && !vm.own(components,"weekday") && !vm.own(components,"day") && !vm.own(components,"month") && !vm.own(components,"year") {
         for part in ["year","month","day"] {vm.put(components,part,.Text("numeric"))?}
     }

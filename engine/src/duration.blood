@@ -161,10 +161,10 @@ fn Vm.install_duration(mut vm:Vm,temporal:Value) fails {Fault} {
     keys.push("blank")
     keys.push("sign")
     if proto is .Ref(i) {
-        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
+        vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
         for key in keys {
-            vm.heap[i].getters.insert(key.clone(),.Native("Duration.prototype.get $key"))
-            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+            vm.heap[i].details[0].getters.insert(key.clone(),.Native("Duration.prototype.get $key"))
+            vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable:false})
         }
     }
 }

@@ -3,7 +3,7 @@ namespace engine
 fn Vm.restrict_property(mut vm:Vm,obj:Value,key:str,configurable:bool) fails {Fault} {
     vm.accessor(obj,key,"get",.Native("ThrowTypeError"),false)?
     vm.accessor(obj,key,"set",.Native("ThrowTypeError"),false)?
-    if obj is .Ref(i) {vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false,configurable})}
+    if obj is .Ref(i) {vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable:false,configurable})}
 }
 
 fn Vm.install_restrictions(mut vm:Vm,functions:Value) fails {Fault} {
@@ -11,7 +11,7 @@ fn Vm.install_restrictions(mut vm:Vm,functions:Value) fails {Fault} {
     if thrower is .Ref(i) {
         vm.heap[i].prototype=functions.clone()
         vm.heap[i].extensible=false
-        for key in ["length","name"] {vm.heap[i].attrs.insert(key.clone(),Attributes {writable:false,enumerable:false,configurable:false})}
+        for key in ["length","name"] {vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {writable:false,enumerable:false,configurable:false})}
     }
     vm.restrict_property(functions,"caller",true)?
     vm.restrict_property(functions,"arguments",true)?
@@ -36,7 +36,7 @@ fn Vm.arguments_object(mut vm:Vm,tree:Vec<Node>,code:u64,callee:Value,args:Vec<V
             j-=1
             let name=tree[tree[code].kids[j]].text.clone()
             if j<args.len() && !names.contains(name) {
-                vm.heap[i].fields.insert("$j",.Link {frame:vm.scope,key:name.clone()})
+                vm.heap[i].details[0].fields.insert("$j",.Link {frame:vm.scope,key:name.clone()})
                 vm.frames[vm.scope].mapped_arguments=i+1
             }
             names.push(move name)
@@ -48,18 +48,18 @@ fn Vm.arguments_object(mut vm:Vm,tree:Vec<Node>,code:u64,callee:Value,args:Vec<V
 // When no closure retains a parameter frame, preserve final argument values
 // before the frame slot is reused by another call.
 fn Vm.detach_arguments(mut vm:Vm,slot:u64) {
-    let keys=vm.heap[slot].fields.keys()
+    let keys=vm.details(slot).fields.keys()
     for key in keys {
-        if vm.heap[slot].fields.get_cloned(key) is .Some(.Link {frame,key:name}) {
+        if vm.details(slot).fields.get_cloned(key) is .Some(.Link {frame,key:name}) {
             let value=vm.frames[frame].vars.get_cloned(name) ?? Value.Undefined
-            vm.heap[slot].fields.insert(key.clone(),move value)
+            vm.heap[slot].details[0].fields.insert(key.clone(),move value)
         }
     }
 }
 
 fn Vm.legacy_function_property(mut vm:Vm,i:u64,key:str) -> Value fails {Fault} {
-    let fn_node=vm.trees[vm.heap[i].program][vm.heap[i].code].clone()
-    if vm.heap[i].is_class || fn_node.strict || fn_node.generator || fn_node.asynchronous || fn_node.method || fn_node.text=="=>" {
+    let fn_node=vm.trees[vm.details(i).program][vm.heap[i].code].clone()
+    if vm.details(i).is_class || fn_node.strict || fn_node.generator || fn_node.asynchronous || fn_node.method || fn_node.text=="=>" {
         fail Fault {kind:"TypeError",message:"Restricted caller"}
     }
     let pos=vm.calls.len()
@@ -77,7 +77,7 @@ fn Vm.legacy_function_property(mut vm:Vm,i:u64,key:str) -> Value fails {Fault} {
         }
         if pos==0 {return .Null}
         let parent=vm.calls[pos-1]
-        if vm.heap[parent].realm!=vm.realm || vm.trees[vm.heap[parent].program][vm.heap[parent].code].strict {return .Null}
+        if vm.heap[parent].realm!=vm.realm || vm.trees[vm.details(parent).program][vm.heap[parent].code].strict {return .Null}
         return .Ref(parent)
     }
     .Null

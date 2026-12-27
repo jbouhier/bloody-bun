@@ -41,11 +41,11 @@ fn Vm.install_typed_arrays(mut vm:Vm) fails {Fault} {
     let base=vm.core.get_cloned("TypedArray.prototype") ?? Value.Undefined
     vm.hidden(base,"toString",.Native("Array.prototype.toString"))?
     if base is .Ref(i) {
-        vm.heap[i].getters.insert("\0Symbol.toStringTag",.Native("TypedArray.prototype.get [Symbol.toStringTag]"))
-        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false})
+        vm.heap[i].details[0].getters.insert("\0Symbol.toStringTag",.Native("TypedArray.prototype.get [Symbol.toStringTag]"))
+        vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false})
         for key in ["byteLength","byteOffset","length","buffer"] {
-            vm.heap[i].getters.insert(key.clone(),.Native("TypedArray.prototype.get $key"))
-            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+            vm.heap[i].details[0].getters.insert(key.clone(),.Native("TypedArray.prototype.get $key"))
+            vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable:false})
         }
     }
     for name in ["Int8Array","Uint8Array","Uint8ClampedArray","Int16Array","Uint16Array","Int32Array","Uint32Array","Float16Array","Float32Array","Float64Array","BigInt64Array","BigUint64Array"] {
@@ -55,7 +55,7 @@ fn Vm.install_typed_arrays(mut vm:Vm) fails {Fault} {
             for key in ["toHex","toBase64","setFromHex","setFromBase64"] {vm.hidden(proto,key,.Native("Uint8Array.prototype.$key"))?}
         }
         vm.hidden(proto,"BYTES_PER_ELEMENT",.Num(element_size(name).to_f64()))?
-        if proto is .Ref(index) {vm.heap[index].attrs.insert("BYTES_PER_ELEMENT",Attributes {enumerable:false,writable:false,configurable:false})}
+        if proto is .Ref(index) {vm.heap[index].details[0].attrs.insert("BYTES_PER_ELEMENT",Attributes {enumerable:false,writable:false,configurable:false})}
         vm.core.insert("$name.prototype",move proto)
         vm.global(name,.Native(name.clone()))
     }
@@ -72,7 +72,7 @@ fn Vm.typed_array(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value ne
     let start=0u64
     let size=0u64
     if input is .Ref(i) && vm.heap[i].kind=="buffer" {
-        store=vm.heap[i].store
+        store=vm.details(i).store
         let id=store-1
         start=vm.buffer_index(tree,arg_at(args,1))?
         if start%width!=0 {fail Fault {kind:"RangeError",message:"Unaligned offset"}}
@@ -124,15 +124,15 @@ fn Vm.typed_array(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value ne
     let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
     let index=vm.heap.len()
     vm.stores[store-1].views.push(index)
-    vm.alloc(Object {kind:"array",items:move items,code:width,typed:name.clone(),prototype:move proto,store:store,byte_start:start,view_bytes:size})
+    vm.alloc(Object {kind:"array",items:move items,code:width,typed:name.clone(),prototype:move proto,details:[ObjectDetails {store:store,byte_start:start,view_bytes:size}]})
 }
 
 fn Vm.typed_property(vm:Vm,receiver:Value,key:str) -> Value fails {Fault} {
-    if receiver is .Ref(i) && element_size(vm.heap[i].typed)>0 && vm.heap[i].store>0 {
+    if receiver is .Ref(i) && element_size(vm.heap[i].typed)>0 && vm.details(i).store>0 {
         if key=="byteLength" {return .Num(vm.view_length(i).to_f64())}
         if key=="length" {return .Num(vm.heap[i].items.len().to_f64())}
-        if key=="buffer" {return .Ref(vm.stores[vm.heap[i].store-1].owner)}
-        if key=="byteOffset" {return .Num(if vm.view_valid(i) {vm.heap[i].byte_start.to_f64()} else {0.0})}
+        if key=="buffer" {return .Ref(vm.stores[vm.details(i).store-1].owner)}
+        if key=="byteOffset" {return .Num(if vm.view_valid(i) {vm.details(i).byte_start.to_f64()} else {0.0})}
     }
     fail Fault {kind:"TypeError",message:"Expected typed array"}
 }
@@ -194,10 +194,10 @@ fn Vm.typed_method(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,args:Vec<Value>) -
             // Copy the representation directly. A float conversion can quiet
             // a signaling NaN and change observable backing bytes.
             let width=vm.heap[i].code
-            let offset=vm.heap[i].byte_start+start*width
-            let from=vm.heap[i].store-1
-            let to=vm.heap[dest].store-1
-            let base=vm.heap[dest].byte_start
+            let offset=vm.details(i).byte_start+start*width
+            let from=vm.details(i).store-1
+            let to=vm.details(dest).store-1
+            let base=vm.details(dest).byte_start
             for j in 0..(limit-start)*width {
                 let byte=vm.stores[from].bytes[offset+j]
                 vm.write_bytes(to,base+j,"Uint8Array",.Num(byte.to_f64()),true)?
@@ -210,9 +210,9 @@ fn Vm.typed_method(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,args:Vec<Value>) -
         }
         return result
     }
-    let offset=vm.heap[i].byte_start+start*vm.heap[i].code
+    let offset=vm.details(i).byte_start+start*vm.heap[i].code
     let params:Vec<Value>=[vm.typed_property(obj,"buffer")?,.Num(offset.to_f64())]
-    if vm.heap[i].view_bytes!=std.u64.MAX || !(arg_at(args,1) is .Undefined) {params.push(.Num((end-start).to_f64()))}
+    if vm.details(i).view_bytes!=std.u64.MAX || !(arg_at(args,1) is .Undefined) {params.push(.Num((end-start).to_f64()))}
     vm.typed_create(tree,ctor,params,name)?
 }
 
@@ -236,8 +236,8 @@ fn Vm.typed_fill(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,args:Vec<Value>) -> 
     } else {
         let count=std.num.min(limit-target,last-start)
         let width=vm.heap[i].code
-        let base=vm.heap[i].byte_start
-        let id=vm.heap[i].store-1
+        let base=vm.details(i).byte_start
+        let id=vm.details(i).store-1
         let snapshot=vm.stores[id].bytes.slice(base+start*width,base+(start+count)*width)
         for j in 0..snapshot.len() {vm.write_bytes(id,base+target*width+j,"Uint8Array",.Num(snapshot[j].to_f64()),true)?}
     }

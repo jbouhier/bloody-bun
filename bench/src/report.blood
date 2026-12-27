@@ -47,18 +47,19 @@ fn phase_table(runtime:Report) -> str needs {Host} fails {Error} {
     let names=phase_names()
     validate(phases,runtime,"json-phases",names.len())?
     let code=read("bench/fixtures/json-phases.js")?
-    let text="\n\n**JSON without startup**. Median of [${phases.runs} pairs](site/public/json-phases.json) on the same input. bbun creates individual row objects on access.\n\n| Phase | bbun | Bun | bbun wins |\n| --- | ---: | ---: | ---: |"
+    let text="\n\n**Full JSON materialization without startup**. Each run reads all 50,000 fields and verifies the checksum of 312,512,500 inside the timer. Medians from [${phases.runs} pairs](site/public/json-phases.json).\n\n| Phase | bbun | Bun | bbun wins |\n| --- | ---: | ---: | ---: |"
     for i in 0..names.len() {
         let row=phases.results[i]
-        if phases.unit!="ns" || row.file!="bench/fixtures/json-phases.js" || row.code!=code || row.name!=names[i] || row.iterations!=1 {
+        if row.expected!="312512500" || phases.unit!="ns" || row.file!="bench/fixtures/json-phases.js" || row.code!=code || row.name!=names[i] || row.iterations!=1 {
             fail Error {message:"Stale JSON phase measurements"}
         }
         let wins=0u64
         for j in 0..phases.runs {
             if row.samples[1][j]<row.samples[0][j] {wins+=1}
-            if i==3 {
+            if i+1==names.len() {
                 for k in 0..2 {
-                    let total=phases.results[0].samples[k][j]+phases.results[1].samples[k][j]+phases.results[2].samples[k][j]
+                    let total=0.0
+                    for n in 0..i {total+=phases.results[n].samples[k][j]}
                     if total!=row.samples[k][j] {fail Error {message:"Inconsistent JSON total"}}
                 }
             }

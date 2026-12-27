@@ -113,7 +113,7 @@ fn Vm.new_date_format(mut vm:Vm,tree:Vec<Node>,options:Value,requested:str) -> V
         for key in keys {if vm.own(components,key) {vm.put(out,key,vm.get(components,key)?)?}}
     }
     let proto=vm.core.get_cloned("DateTimeFormat.prototype") ?? Value.Null
-    vm.alloc(Object {kind:"DateTimeFormat",typed:move cycle,calendar:if !primary && !styles {"defaults"} else {"explicit"},prototype:move proto,items:[move out],home:move components,code:if local {1u64} else {0u64}})
+    vm.alloc(Object {kind:"DateTimeFormat",typed:move cycle,prototype:move proto,items:[move out],code:if local {1u64} else {0u64},details:[ObjectDetails {calendar:if !primary && !styles {"defaults"} else {"explicit"},home:move components}]})
 }
 
 fn Vm.format_millis(mut vm:Vm,tree:Vec<Node>,value:Value) -> f64 needs {Runtime} fails {Fault} {
@@ -126,7 +126,7 @@ fn Vm.format_millis(mut vm:Vm,tree:Vec<Node>,value:Value) -> f64 needs {Runtime}
 
 fn Vm.date_parts(mut vm:Vm,tree:Vec<Node>,i:u64,ms:f64) -> Vec<Value> needs {Runtime} fails {Fault} {
     let opts=vm.heap[i].items[0].clone()
-    let components=vm.heap[i].home.clone()
+    let components=vm.details(i).home.clone()
     let zone=vm.text(vm.get(opts,"timeZone")?)?
     let seconds=if vm.heap[i].code==1 {(zone_ms(ms)/1000.0).to_i64()} else {fixed_zone(zone)?.at(ms/1000.0)}
     let local=ms+seconds.to_f64()*1000.0

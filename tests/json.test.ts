@@ -1,6 +1,29 @@
 import { expect, test } from "bun:test";
 
 const cases = {
+  "record reductions read each stored value and retain independent mutable objects": `
+    const raw=JSON.stringify(Array.from({length:389},(_,i)=>({label:"blue",score:(i*31)%47})));
+    const rows=JSON.parse(raw);
+    let result=19;
+    for(let k=0;k<rows.length;k++)result+=rows[k].score+(rows[k].label==="red"?2:7);
+    const saved=rows[70];
+    saved.score=300;
+    console.log(result,saved===rows[70],rows[71].score,JSON.stringify(rows[70]));
+    let n=0;
+    const all=Array.from({length:250},(_,x)=>({x,price:2}));
+    for(let i=0;i<all.length;i++)n+=all[i].x*all[i].price;
+    console.log(n,all[0]!==all[1]);`,
+  "record loops preserve effects, early exits, holes and conditional reads": `
+    const rows=Array.from({length:300},(_,k)=>({k,color:"red"}));
+    let hits=0;
+    Object.defineProperty(rows[2],"k",{get(){hits++;return 1000}});
+    rows[5].color="blue";
+    let total=0;
+    for(let i=0;i<rows.length;i++)total+=rows[i].k+(rows[i].color==="red"?1:0);
+    delete rows[7];
+    let partial=0;
+    try{for(let i=0;i<rows.length;i++)partial+=rows[i].k}catch(e){console.log(e.name)}
+    console.log(total,hits,partial);`,
   "record serialization agrees across decimal boundaries, reordered fields and escapes": String.raw`
     for(const length of [128,199,200,201,1001,10001,25000]){
       const data=Array.from({length},(_,i)=>({label:"a\n😅",i,tail:"z"}));

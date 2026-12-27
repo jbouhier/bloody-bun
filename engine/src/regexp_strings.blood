@@ -167,8 +167,8 @@ fn Vm.global_matches(mut vm:Vm,obj:Value,input:Value,flags:str) -> Option<Value>
     if vm.heap[i].kind!="regex" || vm.heap[i].realm!=vm.realm || vm.heap[i].typed!=flags {return .None}
     let owner=vm.property_owner(i,"exec")
     if vm.heap[owner].realm!=vm.realm || vm.heap[owner].kind=="proxy" || vm.heap[owner].kind=="deferred" ||
-        vm.heap[owner].getters.contains("exec") ||
-        vm.heap[owner].fields.get_cloned("exec")!=.Some(.Native("RegExp.prototype.exec")) {return .None}
+        vm.details(owner).getters.contains("exec") ||
+        vm.details(owner).fields.get_cloned("exec")!=.Some(.Native("RegExp.prototype.exec")) {return .None}
     let source=pattern_text(vm.heap[i].items[0],flags)
     let legacy=!flags.contains("u") && !flags.contains("v")
     // If UTF-16 units and scalars differ, legacy exec uses a surrogate encoding.

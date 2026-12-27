@@ -25,8 +25,8 @@ fn Vm.iterator(mut vm:Vm,tree:Vec<Node>,source:Value,asynchronous:bool) -> Itera
 priv fn Vm.iterator_method(mut vm:Vm,tree:Vec<Node>,source:Value,method:Value,asynchronous:bool,sync:bool) -> IteratorRecord needs {Runtime} fails {Fault} {
     if method==Value.Native("Iterator.values") && source is .Ref(i) && vm.heap[i].kind=="array" {
         if vm.core.get_cloned("ArrayIterator.prototype") is .Some(.Ref(proto)) &&
-            vm.heap[proto].fields.get_cloned("next") is .Some(.Native(next)) && next=="Iterator.Array.next" &&
-            !vm.heap[proto].getters.contains("next") {
+            vm.details(proto).fields.get_cloned("next") is .Some(.Native(next)) && next=="Iterator.Array.next" &&
+            !vm.details(proto).getters.contains("next") {
             return IteratorRecord {source:source.clone(),await_items:asynchronous}
         }
     }

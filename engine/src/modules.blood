@@ -268,7 +268,7 @@ fn Vm.load(mut vm: Vm, request: str, importing: bool) -> Value needs { Runtime }
 
 fn Vm.load_file(mut vm:Vm,file:ModuleSource,importing:bool) -> Value needs {Runtime} fails {Fault} {
     if vm.modules.get_cloned(file.path) is .Some(record) {
-        if record is .Ref(r) && vm.heap[r].code==2 {fail Fault {message:"Module evaluation failed",thrown:.Some(vm.heap[r].home.clone())}}
+        if record is .Ref(r) && vm.heap[r].code==2 {fail Fault {message:"Module evaluation failed",thrown:.Some(vm.details(r).home.clone())}}
         if importing && record is .Ref(root) && vm.heap[root].code==1 {vm.link_cycle(root)?}
         return vm.get(record,"exports")?
     }
@@ -294,7 +294,7 @@ fn Vm.load_file(mut vm:Vm,file:ModuleSource,importing:bool) -> Value needs {Runt
     let parent = vm.program
     let scope = vm.scope
     let record = vm.module_frame(file.path)?
-    if record is .Ref(r) {vm.heap[r].program=parent}
+    if record is .Ref(r) {vm.heap[r].details[0].program=parent}
     vm.program = vm.paths.len()
     vm.paths.push(file.path.clone())
     vm.register_tree(parser)
@@ -303,7 +303,7 @@ fn Vm.load_file(mut vm:Vm,file:ModuleSource,importing:bool) -> Value needs {Runt
             vm.program = parent
             vm.scope = scope
             if module && !e.resolution && record is .Ref(index) {
-                vm.heap[index].home=vm.exception_value(e)
+                vm.heap[index].details[0].home=vm.exception_value(e)
                 vm.heap[index].code=2
             } else {let _ = vm.modules.remove(file.path)}
             fail e
@@ -430,7 +430,7 @@ fn Vm.dynamic_import(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>,phase:str) -> Valu
     if invalid {fail Fault {kind:"TypeError",message:"Invalid import attributes"}}
     let promise=vm.alloc(Object {kind:"pending"})
     if promise is .Ref(id) {
-        let job=vm.alloc(Object {kind:"importJob",program:vm.program,code:id,typed:phase.clone(),items:[move specifier,move kind]})
+        let job=vm.alloc(Object {kind:"importJob",code:id,typed:phase.clone(),items:[move specifier,move kind],details:[ObjectDetails {program:vm.program}]})
         vm.timers.push(Timer {callback:move job,args:[],due:0})
     }
     promise
@@ -440,7 +440,7 @@ fn Vm.import_job(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} fails {Fault}
     let parent=vm.program
     let id=vm.heap[job].code
     let request=vm.text(vm.heap[job].items[0])?
-    vm.program=vm.heap[job].program
+    vm.program=vm.details(job).program
     let result=vm.import_phase(tree,job,request) catch {
         e=>{
             vm.program=parent
@@ -457,7 +457,7 @@ fn Vm.import_job(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} fails {Fault}
     }}} else {0u64}
     if evaluation>0 {
         let dep=evaluation-1
-        let ready=vm.alloc(Object {kind:"importReady",code:id,scope:dep,home:result.clone()})
+        let ready=vm.alloc(Object {kind:"importReady",code:id,details:[ObjectDetails {scope:dep,home:result.clone()}]})
         vm.enqueue_reaction(dep,move ready)
         return
     }
@@ -485,11 +485,11 @@ fn Vm.finish_namespace(mut vm:Vm,exports:Value) fails {Fault} {
         vm.heap[i].kind="namespace"
         vm.heap[i].prototype=.Null
         vm.heap[i].extensible=false
-        vm.heap[i].keys.sort()
+        vm.heap[i].details[0].keys.sort()
         let keys=vm.field_keys(i)
-        for key in keys {vm.heap[i].attrs.insert(key.clone(),Attributes {configurable:false})}
+        for key in keys {vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {configurable:false})}
         vm.hidden(exports,"\0Symbol.toStringTag",.Text("Module"))?
-        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false,configurable:false})
+        vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false,configurable:false})
     }
 }
 
@@ -507,24 +507,24 @@ fn Vm.deferred_module(mut vm:Vm,request:str) -> Value needs {Runtime} fails {Fau
     let seen:Map<str,bool>=Map.new()
     let eager:Vec<ModuleSource>=[]
     vm.resolve_deferred(file,mut seen,mut eager,0)?
-    let result=vm.alloc(Object {kind:"deferred",program:vm.program,typed:request.clone(),extensible:false})
+    let result=vm.alloc(Object {kind:"deferred",typed:request.clone(),extensible:false,details:[ObjectDetails {program:vm.program}]})
     if result is .Ref(i) {
         vm.heap[i].prototype=.Null
         vm.hidden(result,"\0Symbol.toStringTag",.Text("Deferred Module"))?
-        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false,configurable:false})
+        vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false,configurable:false})
         vm.deferred_modules.insert(file.path.clone(),result.clone())
         let pending:Vec<u64>=[]
         for path in seen.keys() {vm.heap[i].items.push(.Text(path.clone()))}
         for dep in eager {
             let lib=vm.load_file(dep,true)?
-            if lib is .Ref(ns) && vm.heap[ns].evaluation>0 && vm.heap[vm.heap[ns].evaluation-1].kind!="promise" {pending.push(vm.heap[ns].evaluation-1)}
+            if lib is .Ref(ns) && vm.details(ns).evaluation>0 && vm.heap[vm.details(ns).evaluation-1].kind!="promise" {pending.push(vm.details(ns).evaluation-1)}
         }
         if !pending.is_empty() {
             let id=vm.heap.len()
-            let _=vm.alloc(Object {kind:"pending",scope:pending.len()})
-            vm.heap[i].evaluation=id+1
+            let _=vm.alloc(Object {kind:"pending",details:[ObjectDetails {scope:pending.len()}]})
+            vm.heap[i].details[0].evaluation=id+1
             for dep in pending {
-                let job=vm.alloc(Object {kind:"deferredReady",code:id,scope:dep})
+                let job=vm.alloc(Object {kind:"deferredReady",code:id,details:[ObjectDetails {scope:dep}]})
                 vm.enqueue_reaction(dep,move job)
             }
         }
@@ -535,25 +535,25 @@ fn Vm.deferred_module(mut vm:Vm,request:str) -> Value needs {Runtime} fails {Fau
 fn Vm.evaluate_namespace(mut vm:Vm,i:u64) needs {Runtime} fails {Fault} {
     if vm.heap[i].kind!="deferred" {return}
     if vm.heap[i].code==1 {fail Fault {kind:"TypeError",message:"Module is evaluating"}}
-    if vm.heap[i].code==2 {fail Fault {message:"Deferred module failed",thrown:.Some(vm.heap[i].home.clone())}}
+    if vm.heap[i].code==2 {fail Fault {message:"Deferred module failed",thrown:.Some(vm.details(i).home.clone())}}
     let request=vm.heap[i].typed.clone()
-    let file=resolve_source(request,vm.paths[vm.heap[i].program],true)?
+    let file=resolve_source(request,vm.paths[vm.details(i).program],true)?
     for path in vm.heap[i].items {
         if path is .Text(name) && vm.modules.get_cloned(name) is .Some(.Ref(record)) {
             if vm.heap[record].code==1 {fail Fault {kind:"TypeError",message:"Module is evaluating"}}
-            if vm.get(.Ref(record),"exports")? is .Ref(ns) && vm.heap[ns].evaluation>0 && vm.heap[vm.heap[ns].evaluation-1].kind=="pending" {
+            if vm.get(.Ref(record),"exports")? is .Ref(ns) && vm.details(ns).evaluation>0 && vm.heap[vm.details(ns).evaluation-1].kind=="pending" {
                 fail Fault {kind:"TypeError",message:"Module evaluation is pending"}
             }
         }
     }
     vm.heap[i].code=1
     let parent=vm.program
-    vm.program=vm.heap[i].program
+    vm.program=vm.details(i).program
     let source=vm.load_file(file,true) catch {
         e=>{
             vm.program=parent
             vm.heap[i].code=2
-            vm.heap[i].home=vm.exception_value(e)
+            vm.heap[i].details[0].home=vm.exception_value(e)
             fail e
         }
     }
@@ -562,14 +562,14 @@ fn Vm.evaluate_namespace(mut vm:Vm,i:u64) needs {Runtime} fails {Fault} {
         let keys=vm.field_keys(j)
         for key in keys {
             let value=vm.field_value(j,key) ?? Value.Undefined
-            vm.heap[i].fields.insert(key.clone(),move value)
-            vm.heap[i].attrs.insert(key.clone(),Attributes {configurable:false})
+            vm.heap[i].details[0].fields.insert(key.clone(),move value)
+            vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {configurable:false})
         }
-        vm.heap[i].keys=move keys
+        vm.heap[i].details[0].keys=move keys
     } else {
-        vm.heap[i].fields.insert("default",source.clone())
-        vm.heap[i].attrs.insert("default",Attributes {configurable:false})
-        vm.heap[i].keys.push("default")
+        vm.heap[i].details[0].fields.insert("default",source.clone())
+        vm.heap[i].details[0].attrs.insert("default",Attributes {configurable:false})
+        vm.heap[i].details[0].keys.push("default")
     }
     vm.heap[i].kind="namespace"
 }
@@ -678,11 +678,11 @@ fn Vm.binding_origin(vm:Vm,entry:Value) -> Value {
 // Resolve exports along a back edge without re-entering module evaluation.
 // A cycle can revisit a module with a different requested binding.
 fn Vm.indirect_binding(mut vm:Vm,index:u64,key:str,mut seen:Map<str,bool>,depth:u64) -> Option<Value> needs {Runtime} fails {Fault} {
-    if vm.heap[index].fields.get_cloned(key) is .Some(v) {return .Some(v.clone())}
+    if vm.details(index).fields.get_cloned(key) is .Some(v) {return .Some(v.clone())}
     let pair="$index:$key"
     if seen.contains(pair) || depth>128 || vm.heap[index].code==0 || vm.heap[index].kind!="object" {return .None}
     seen.insert(pair,true)
-    let pg=vm.heap[index].program
+    let pg=vm.details(index).program
     let root=vm.heap[index].code-1
     let result:Option<Value>=.None
     for child in vm.trees[pg][root].kids.clone() {
@@ -723,35 +723,35 @@ fn Vm.start_module(mut vm:Vm,tree:Vec<Node>,root:u64,parent:u64,deps:Vec<u64>) -
     vm.frames[scope].captured=true
     let index=vm.generators.len()
     let id=vm.heap.len()
-    let promise=vm.alloc(Object {kind:"pending",program:index,scope:deps.len()})
+    let promise=vm.alloc(Object {kind:"pending",details:[ObjectDetails {program:index,scope:deps.len()}]})
     let exports=vm.frames[parent].vars.get_cloned("exports") ?? Value.Undefined
-    if exports is .Ref(ns) {vm.heap[ns].evaluation=id+1}
+    if exports is .Ref(ns) {vm.heap[ns].details[0].evaluation=id+1}
     let stack:Vec<GeneratorFrame>=[GeneratorFrame {node:root,parent,active:scope}]
     vm.generators.push(GeneratorState {scope,program:vm.program,body:root,asynchronous:true,started:true,stack:move stack,function_promise:id})
     vm.scope=parent
     if deps.is_empty() {vm.run_request(tree,index,"next",.Undefined)}
     for dep in deps {
-        let job=vm.alloc(Object {kind:"moduleReady",code:id,scope:dep})
+        let job=vm.alloc(Object {kind:"moduleReady",code:id,details:[ObjectDetails {scope:dep}]})
         vm.enqueue_reaction(dep,move job)
     }
     promise
 }
 
 fn Vm.module_ready(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} {
-    let dep=vm.heap[job].scope
+    let dep=vm.details(job).scope
     let id=vm.heap[job].code
     if vm.heap[id].kind!="pending" {return}
     if vm.heap[dep].kind=="rejected" {
         let reason=vm.heap[dep].items[0].clone()
         vm.settle(id,true,move reason)
     } else if vm.heap[job].kind=="importReady" {
-        let ns=vm.heap[job].home.clone()
+        let ns=vm.details(job).home.clone()
         vm.resolve_into(tree,id,move ns)
     } else {
-        vm.heap[id].scope-=1
-        if vm.heap[id].scope==0 {
+        vm.heap[id].details[0].scope-=1
+        if vm.details(id).scope==0 {
             if vm.heap[job].kind=="deferredReady" {vm.settle(id,false,.Undefined);return}
-            let index=vm.heap[id].program
+            let index=vm.details(id).program
             vm.run_request(tree,index,"next",.Undefined)
         }
     }
@@ -765,19 +765,19 @@ fn Vm.link_cycle(mut vm:Vm,root:u64) fails {Fault} {
     for _ in 0..vm.paths.len() {
         let .Some(.Ref(record))=vm.modules.get_cloned(vm.paths[pg]) else {return}
         if record==root {
-            for ns in members {vm.heap[ns].home=.Ref(root)}
+            for ns in members {vm.heap[ns].details[0].home=.Ref(root)}
             return
         }
-        if vm.heap[record].code!=1 || vm.heap[record].program==pg {return}
+        if vm.heap[record].code!=1 || vm.details(record).program==pg {return}
         if vm.get(.Ref(record),"exports")? is .Ref(ns) {members.push(ns)}
-        pg=vm.heap[record].program
+        pg=vm.details(record).program
     }
 }
 
 fn Vm.module_evaluation(vm:Vm,ns:u64) -> u64 fails {Fault} {
-    if vm.heap[ns].kind=="namespace" && vm.heap[ns].home is .Ref(root) {
-        if vm.heap[root].code==2 {fail Fault {message:"Module cycle failed",thrown:.Some(vm.heap[root].home.clone())}}
-        if vm.get(.Ref(root),"exports")? is .Ref(r) && vm.heap[r].evaluation>0 {return vm.heap[r].evaluation}
+    if vm.heap[ns].kind=="namespace" && vm.details(ns).home is .Ref(root) {
+        if vm.heap[root].code==2 {fail Fault {message:"Module cycle failed",thrown:.Some(vm.details(root).home.clone())}}
+        if vm.get(.Ref(root),"exports")? is .Ref(r) && vm.details(r).evaluation>0 {return vm.details(r).evaluation}
     }
-    vm.heap[ns].evaluation
+    vm.details(ns).evaluation
 }

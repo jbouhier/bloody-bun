@@ -13,9 +13,9 @@ fn Vm.install_disposal(mut vm:Vm) fails {Fault} {
         vm.hidden(proto,symbol,.Native("$kind.prototype.$method"))?
         vm.hidden(proto,"\0Symbol.toStringTag",.Text(kind.clone()))?
         if proto is .Ref(i) {
-            vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {writable:false,enumerable:false})
-            vm.heap[i].getters.insert("disposed",.Native("$kind.prototype.get disposed"))
-            vm.heap[i].attrs.insert("disposed",Attributes {enumerable:false})
+            vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {writable:false,enumerable:false})
+            vm.heap[i].details[0].getters.insert("disposed",.Native("$kind.prototype.get disposed"))
+            vm.heap[i].details[0].attrs.insert("disposed",Attributes {enumerable:false})
         }
     }
     vm.global("SuppressedError",.Native("SuppressedError"))
@@ -105,7 +105,7 @@ fn Vm.record_failure(mut vm:Vm,job:u64,reason:Value) fails {Fault} {
 fn Vm.dispose_step(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} fails {Fault} {
     let stack=vm.heap[job].code
     let out=vm.heap[job].items[0].clone()
-    if vm.heap[job].home is .Ref(last) && vm.heap[last].kind=="rejected" {
+    if vm.details(job).home is .Ref(last) && vm.heap[last].kind=="rejected" {
         let reason=vm.heap[last].items[0].clone()
         vm.record_failure(job,reason)?
     }
@@ -129,7 +129,7 @@ fn Vm.dispose_step(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} fails {Faul
                 result=move pending
             }
             if result is .Ref(id) {
-                vm.heap[job].home=result.clone()
+                vm.heap[job].details[0].home=result.clone()
                 vm.enqueue_reaction(id,.Ref(job))
                 return
             }

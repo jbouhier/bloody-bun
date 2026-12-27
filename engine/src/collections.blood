@@ -199,7 +199,7 @@ fn Vm.group_by(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>,map:bool) -> Value needs
             } else {vm.heap[i].items[pos+1].clone()}
         } else {
             let name=vm.to_key(tree,key) catch {e=>{vm.close_iterator(tree,iter) ?? ();fail e}}
-            if vm.heap[i].fields.get_cloned(name) is .Some(array) {array.clone()}
+            if vm.details(i).fields.get_cloned(name) is .Some(array) {array.clone()}
             else {
                 let array=vm.alloc(Object {kind:"array"})
                 vm.put(result,name,array)?
@@ -219,10 +219,10 @@ fn Vm.install_collections(mut vm:Vm) fails {Fault} {
         let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
         if proto is .Ref(i) {
             vm.hidden(proto,"\0Symbol.toStringTag",.Text(name.clone()))?
-            vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
+            vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
             if name.starts_with("Weak") {continue}
-            vm.heap[i].getters.insert("size",.Native("$name.prototype.get size"))
-            vm.heap[i].attrs.insert("size",Attributes {enumerable:false})
+            vm.heap[i].details[0].getters.insert("size",.Native("$name.prototype.get size"))
+            vm.heap[i].details[0].attrs.insert("size",Attributes {enumerable:false})
             let method=if name=="Map" {"entries"} else {"values"}
             vm.hidden(proto,"\0Symbol.iterator",.Native("$name.prototype.$method"))?
             if name=="Set" {vm.hidden(proto,"keys",.Native("Set.prototype.values"))?}
@@ -230,7 +230,7 @@ fn Vm.install_collections(mut vm:Vm) fails {Fault} {
             let iter=vm.alloc(Object {kind:"object",prototype:move parent})
             vm.hidden(iter,"next",.Native("${name}Iterator.prototype.next"))?
             vm.hidden(iter,"\0Symbol.toStringTag",.Text("$name Iterator"))?
-            if iter is .Ref(j) {vm.heap[j].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
+            if iter is .Ref(j) {vm.heap[j].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
             vm.core.insert("${name}Iterator.prototype",move iter)
         }
     }

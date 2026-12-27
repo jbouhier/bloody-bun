@@ -235,9 +235,9 @@ fn Vm.reserve_annex(mut vm:Vm,tree:Vec<Node>,id:u64,body:u64,target:u64,blocked:
             let configurable=vm.frames[body].eval_body
             if configurable {vm.frames[0].deletable.push(name.clone())}
             else {vm.frames[0].script_vars.push(name.clone())}
-            if !vm.heap[g].keys.contains(name) {vm.heap[g].keys.push(name.clone())}
+            if !vm.details(g).keys.contains(name) {vm.heap[g].details[0].keys.push(name.clone())}
             vm.remember_key(g,name)
-            vm.heap[g].attrs.insert(name.clone(),Attributes {configurable})
+            vm.heap[g].details[0].attrs.insert(name.clone(),Attributes {configurable})
         }
         if !vm.frames[target].vars.contains(name) {
             if target!=0 && vm.frames[body].eval_body {vm.frames[target].deletable.push(name.clone())}

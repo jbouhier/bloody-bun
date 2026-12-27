@@ -5,8 +5,8 @@ namespace engine
 // can run user code even when the return expression looks pure.
 priv fn Vm.simple_callback(vm:Vm,tree:Vec<Node>,callback:Value) -> Option<(u64,u64,u64)> {
     let .Ref(i)=callback else {return .None}
-    if vm.depth>90 || vm.heap[i].kind!="fn" || vm.heap[i].is_class ||
-        vm.heap[i].realm!=vm.realm || vm.heap[i].program!=vm.program {return .None}
+    if vm.depth>90 || vm.heap[i].kind!="fn" || vm.details(i).is_class ||
+        vm.heap[i].realm!=vm.realm || vm.details(i).program!=vm.program {return .None}
     let id=vm.heap[i].code
     if id>=tree.len() || tree[id].op!="fn" || tree[id].asynchronous ||
         tree[id].generator || tree[id].kids.len()!=3 {return .None}
@@ -25,8 +25,8 @@ priv fn Vm.simple_callback(vm:Vm,tree:Vec<Node>,callback:Value) -> Option<(u64,u
 fn Vm.sort_numbers(mut vm:Vm,tree:Vec<Node>,target:Value,cmp:Value,len:u64,copy:bool) -> Option<Value> {
     let .Ref(i)=target else {return .None}
     if vm.heap[i].kind!="array" || vm.heap[i].code!=0 || vm.heap[i].items.len()!=len ||
-        vm.heap[i].realm!=vm.realm || !vm.heap[i].attrs.is_empty() ||
-        !vm.heap[i].getters.is_empty() || !vm.heap[i].setters.is_empty() {return .None}
+        vm.heap[i].realm!=vm.realm || !vm.details(i).attrs.is_empty() ||
+        !vm.details(i).getters.is_empty() || !vm.details(i).setters.is_empty() {return .None}
     let .Some((a,b,expr))=vm.simple_callback(tree,cmp) else {return .None}
     if tree[expr].op!="binary" || tree[expr].text!="-" {return .None}
     let left=tree[expr].kids[0]
@@ -59,7 +59,7 @@ priv fn Vm.plain_index_reads(vm:Vm,source:Value,length:u64) -> bool {
     for _ in 0..16 {
         let .Ref(i)=current else {return current is .Null}
         if vm.heap[i].realm!=vm.realm || (vm.heap[i].kind!="object" && vm.heap[i].kind!="bare") {return false}
-        for key in vm.heap[i].getters.keys() {
+        for key in vm.details(i).getters.keys() {
             if property_index(key)<length {return false}
         }
         current=vm.heap[i].prototype.clone()

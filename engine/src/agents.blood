@@ -60,7 +60,7 @@ fn Vm.agent_begin(mut vm:Vm,tree:Vec<Node>,index:u64,args:Vec<Value>) needs {Run
     let receiver=vm.agents[index].receiver.clone()
     let .Ref(f)=receiver else {fail Fault {kind:"TypeError",message:"Expected broadcast receiver"}}
     let code=vm.heap[f].code
-    let program=vm.heap[f].program
+    let program=vm.details(f).program
     let nodes=vm.trees[program].clone()
     if !nodes[code].generator {
         let body=nodes[code].kids[nodes[code].kids.len()-1]

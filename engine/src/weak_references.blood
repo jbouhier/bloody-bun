@@ -11,7 +11,7 @@ fn Vm.install_weak_references(mut vm:Vm) fails {Fault} {
         vm.install_prototype(name,methods)?
         let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
         vm.hidden(proto,"\0Symbol.toStringTag",.Text(name.clone()))?
-        if proto is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
+        if proto is .Ref(i) {vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
     }
 }
 
@@ -22,7 +22,7 @@ fn Vm.init_weak(mut vm:Vm,name:str,arg:Value,receiver:Value) -> Value fails {Fau
     let obj=if receiver is .Undefined {vm.alloc(Object {kind:"object",prototype:vm.core.get_cloned("$name.prototype") ?? Value.Null})} else {receiver.clone()}
     if obj is .Ref(i) {
         vm.heap[i].kind=name.clone()
-        vm.heap[i].home=arg.clone()
+        vm.heap[i].details[0].home=arg.clone()
     }
     obj
 }
@@ -32,7 +32,7 @@ fn Vm.init_weak(mut vm:Vm,name:str,arg:Value,receiver:Value) -> Value fails {Fau
 fn Vm.weak_method(mut vm:Vm,name:str,key:str,obj:Value,args:Vec<Value>) -> Value fails {Fault} {
     let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Invalid weak reference receiver"}}
     if vm.heap[i].kind!=name {fail Fault {kind:"TypeError",message:"Invalid weak reference receiver"}}
-    if key=="deref" {return vm.heap[i].home.clone()}
+    if key=="deref" {return vm.details(i).home.clone()}
     let target=arg_at(args,0)
     if !vm.can_hold_weak(target) {fail Fault {kind:"TypeError",message:"Invalid weak target or token"}}
     if key=="register" {

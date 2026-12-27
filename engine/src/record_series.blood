@@ -32,14 +32,45 @@ fn Vm.load_row(mut vm:Vm,a:u64,j:u64) {
     for k in 0..rows.keys.len() {
         vm.records[slot].values.push(if k==rows.column {.Num(number.to_f64())} else {rows.constants[k].clone()})
     }
-    let obj=Object {kind:"object",realm:vm.heap[a].realm,prototype:rows.prototype.clone(),record:rows.loaded,offset}
+    let obj=Object {kind:"object",details:[],realm:vm.heap[a].realm,prototype:rows.prototype.clone(),record:rows.loaded,offset}
     vm.heap[a].items[j]=.Ref(vm.heap.len())
     vm.heap.push(move obj)
+}
+
+// A fresh series has no aliases to preserve. Allocate one heap object per
+// row and put its complete set of fields in contiguous, row-major storage.
+fn Vm.expand_fresh(mut vm:Vm,a:u64) -> u64 {
+    let group=vm.heap[a].series-1
+    let count=vm.heap[a].items.len()
+    let realm=vm.heap[a].realm
+    let rows=vm.series[group]
+    let width=rows.keys.len()
+    let slot=vm.records.len()
+    let cells=Vec.with_capacity<Value>(count*width)
+    let start=vm.heap.len()
+    let proto=if rows.prototype is .Ref(i) {i} else {std.u64.MAX}
+    vm.heap.reserve(count)
+    for j in 0..count {
+        let number=if rows.numbers.is_empty() {j} else {rows.numbers[j]}
+        for k in 0..width {
+            cells.push(if k==rows.column {.Num(number.to_f64())} else {rows.constants[k].clone()})
+        }
+    }
+    for j in 0..count {
+        vm.heap.push(Object {kind:"object",details:[],realm,prototype:if proto==std.u64.MAX {.Null} else {.Ref(proto)},record:slot+1,offset:j*width})
+    }
+    for j in 0..count {vm.heap[a].items[j]=.Ref(start+j)}
+    vm.records.push(Records {keys:std.mem.take(mut vm.series[group].keys),values:move cells})
+    vm.heap[a].series=0
+    vm.series[group].numbers=[]
+    vm.series[group].constants=[]
+    slot
 }
 
 // Consumers that use the dense storage directly need ordinary references.
 fn Vm.expand_series(mut vm:Vm,a:u64) {
     if vm.heap[a].series==0 {return}
+    if vm.series[vm.heap[a].series-1].loaded==0 {let _=vm.expand_fresh(a);return}
     let count=vm.heap[a].items.len()
     vm.heap.reserve(count)
     let group=vm.heap[a].series-1

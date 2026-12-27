@@ -10,7 +10,7 @@ struct Attributes {
 // Built-in functions initially have no heap allocation. Materialize a backing
 // object only when a property is inspected, modified or removed.
 fn Vm.storage(mut vm: Vm, obj: Value) -> Value fails {Fault} {
-    if obj is .Ref(a) {vm.expand_series(a)}
+    if obj is .Ref(a) {vm.expand_series(a);vm.materialize_record(a)}
     if obj is .Native(name) {
         if vm.native_objects.get_cloned(name) is .Some(v) {return v.clone()}
         let data=vm.alloc(Object {kind:"native",prototype:vm.core.get_cloned("Function.prototype") ?? Value.Null})
@@ -19,14 +19,14 @@ fn Vm.storage(mut vm: Vm, obj: Value) -> Value fails {Fault} {
             if v is .Undefined {continue}
             vm.hidden(data,key,v)?
             if data is .Ref(i) {
-                vm.heap[i].attrs.insert(key.clone(),Attributes {writable:false,enumerable:false,configurable:key!="prototype"})
+                vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {writable:false,enumerable:false,configurable:key!="prototype"})
             }
         }
         for key in intrinsic_statics(name) {
             let v=vm.get(obj,key)?
             vm.hidden(data,key,v)?
             if data is .Ref(i) && v is .Num(_) {
-                vm.heap[i].attrs.insert(key.clone(),Attributes {writable:false,enumerable:false,configurable:false})
+                vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {writable:false,enumerable:false,configurable:false})
             }
         }
         if name=="Array" || name=="Promise" || name=="RegExp" || name=="Map" || name=="Set" || name=="ArrayBuffer" || name=="SharedArrayBuffer" || name=="TypedArray" {
@@ -47,12 +47,12 @@ fn Vm.own(vm:Vm,obj:Value,key:str) -> bool {
             if j<vm.heap[i].items.len() && !(vm.heap[i].items[j] is .Hole) {return true}
         }
         if vm.heap[i].kind=="global" {
-            if vm.heap[i].getters.contains(key) {return true}
+            if vm.details(i).getters.contains(key) {return true}
             let realm=vm.heap[i].realm
             if realm==vm.realm {return vm.frames[0].vars.contains(key)}
             return vm.realms[realm].global.vars.contains(key)
         }
-        return vm.has_field(i,key) || vm.heap[i].getters.contains(key)
+        return vm.has_field(i,key) || vm.details(i).getters.contains(key)
     }
     if obj is .Text(_) | .Units(_) {return key=="length" || !(vm.option(obj,key) is .Undefined) && property_index(key)<4294967295}
     false
@@ -63,10 +63,10 @@ fn Vm.attributes(vm:Vm,obj:Value,key:str) -> Attributes {
         if vm.heap[i].kind=="new String" && (key=="length" || property_index(key)<4294967295) && vm.own(vm.heap[i].items[0],key) {
             return Attributes {writable:false,enumerable:key!="length",configurable:false}
         }
-        if vm.heap[i].store>0 && property_index(key)<vm.heap[i].items.len() && vm.stores[vm.heap[i].store-1].immutable {
+        if vm.details(i).store>0 && property_index(key)<vm.heap[i].items.len() && vm.stores[vm.details(i).store-1].immutable {
             return Attributes {writable:false,configurable:false}
         }
-        if vm.heap[i].attrs.get_cloned(key) is .Some(a) {return a}
+        if vm.details(i).attrs.get_cloned(key) is .Some(a) {return a}
         if vm.heap[i].kind=="array" && vm.heap[i].code==0 && key=="length" {return Attributes {enumerable:false,configurable:false}}
     }
     if obj is .Text(_) | .Units(_) {return Attributes {writable:false,enumerable:key!="length",configurable:false}}
@@ -90,9 +90,9 @@ fn Vm.own_descriptor(mut vm:Vm,obj:Value,key:str) -> Value fails {Fault} {
     if !vm.own(data,key) {return .Undefined}
     let attr=vm.attributes(data,key)
     let desc=vm.alloc(Object {kind:"object"})
-    if data is .Ref(i) && vm.heap[i].getters.contains(key) {
-        let getter=vm.heap[i].getters.get_cloned(key) ?? Value.Undefined
-        let setter=vm.heap[i].setters.get_cloned(key) ?? Value.Undefined
+    if data is .Ref(i) && vm.details(i).getters.contains(key) {
+        let getter=vm.details(i).getters.get_cloned(key) ?? Value.Undefined
+        let setter=vm.details(i).setters.get_cloned(key) ?? Value.Undefined
         vm.put(desc,"get",vm.descriptor_value(data,getter)?)?
         vm.put(desc,"set",vm.descriptor_value(data,setter)?)?
     } else {
@@ -121,7 +121,7 @@ fn Vm.define_property(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,desc:Value) nee
         if index>=vm.heap[i].items.len() || vm.own(fields,"get") || vm.own(fields,"set") {
             fail Fault {kind:"TypeError",message:"Cannot redefine typed index"}
         }
-        let immutable=vm.stores[vm.heap[i].store-1].immutable
+        let immutable=vm.stores[vm.details(i).store-1].immutable
         for field in ["enumerable","configurable","writable"] {
             if vm.own(fields,field) && truth(vm.get(fields,field)?)!=(field=="enumerable" || !immutable) {
                 fail Fault {kind:"TypeError",message:"Cannot redefine typed index"}
@@ -150,8 +150,8 @@ fn Vm.define_property(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,desc:Value) nee
     let accessor=false
     let value_desc=false
     let value=if present {vm.option(data,key)} else {Value.Undefined}
-    let getter=vm.heap[i].getters.get_cloned(key) ?? Value.Undefined
-    let setter=vm.heap[i].setters.get_cloned(key) ?? Value.Undefined
+    let getter=vm.details(i).getters.get_cloned(key) ?? Value.Undefined
+    let setter=vm.details(i).setters.get_cloned(key) ?? Value.Undefined
     for field in ["enumerable","configurable","value","writable","get","set"] {
         if !vm.own(.Ref(d),field) {continue}
         let v=vm.get(fields,field)?
@@ -171,7 +171,7 @@ fn Vm.define_property(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,desc:Value) nee
             !truth(vm.builtin("Object.is",[vm.option(data,key),value.clone()])?) {fail Fault {kind:"TypeError",message:"Cannot redefine a module export"}}
         return
     }
-    let was_accessor=vm.heap[i].getters.contains(key)
+    let was_accessor=vm.details(i).getters.contains(key)
     if was_accessor && value_desc {
         if !vm.own(fields,"writable") {attr.writable=false}
         if !vm.own(fields,"value") {value=.Undefined}
@@ -179,13 +179,13 @@ fn Vm.define_property(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,desc:Value) nee
     if present && !old.configurable {
         if attr.configurable || attr.enumerable!=old.enumerable || accessor && !was_accessor || value_desc && was_accessor ||
             !was_accessor && !old.writable && (attr.writable || !truth(vm.builtin("Object.is",[vm.option(data,key),value.clone()])?)) ||
-            was_accessor && (getter!=(vm.heap[i].getters.get_cloned(key) ?? Value.Undefined) || setter!=(vm.heap[i].setters.get_cloned(key) ?? Value.Undefined)) {
+            was_accessor && (getter!=(vm.details(i).getters.get_cloned(key) ?? Value.Undefined) || setter!=(vm.details(i).setters.get_cloned(key) ?? Value.Undefined)) {
             fail Fault {kind:"TypeError",message:"Cannot redefine $key"}
         }
     }
     if length {
         let ok=vm.resize_array(i,number(value).to_u64())?
-        vm.heap[i].attrs.insert("length",move attr)
+        vm.heap[i].details[0].attrs.insert("length",move attr)
         if !ok {fail Fault {kind:"TypeError",message:"Cannot truncate array"}}
         return
     }
@@ -197,34 +197,34 @@ fn Vm.define_property(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,desc:Value) nee
         }
     }
     vm.remember_key(i,key)
-    let _=vm.heap[i].attrs.remove(key)
+    let _=vm.heap[i].details[0].attrs.remove(key)
     if accessor || was_accessor && !value_desc {
-        let _=vm.heap[i].fields.remove(key)
-        vm.heap[i].getters.insert(key.clone(),move getter)
-        vm.heap[i].setters.insert(key.clone(),move setter)
+        let _=vm.heap[i].details[0].fields.remove(key)
+        vm.heap[i].details[0].getters.insert(key.clone(),move getter)
+        vm.heap[i].details[0].setters.insert(key.clone(),move setter)
     } else {
-        let _=vm.heap[i].getters.remove(key)
-        let _=vm.heap[i].setters.remove(key)
+        let _=vm.heap[i].details[0].getters.remove(key)
+        let _=vm.heap[i].details[0].setters.remove(key)
         vm.put(data,key,value)?
-        if vm.heap[i].kind=="arguments" && !attr.writable {vm.heap[i].fields.insert(key.clone(),value.clone())}
+        if vm.heap[i].kind=="arguments" && !attr.writable {vm.heap[i].details[0].fields.insert(key.clone(),value.clone())}
     }
     if !attr.enumerable {vm.remove_key(i,key)}
-    else if !vm.heap[i].keys.contains(key) && !(vm.heap[i].kind=="array" && property_index(key)<1000000) {
-        vm.heap[i].keys.push(key.clone())
+    else if !vm.details(i).keys.contains(key) && !(vm.heap[i].kind=="array" && property_index(key)<1000000) {
+        vm.heap[i].details[0].keys.push(key.clone())
     }
-    vm.heap[i].attrs.insert(key.clone(),move attr)
+    vm.heap[i].details[0].attrs.insert(key.clone(),move attr)
 }
 
 fn Vm.remove_key(mut vm:Vm,i:u64,key:str) {
     let keys: Vec<str> = []
-    for name in vm.heap[i].keys {if name!=key {keys.push(name.clone())}}
-    vm.heap[i].keys=move keys
+    for name in vm.details(i).keys {if name!=key {keys.push(name.clone())}}
+    vm.heap[i].details[0].keys=move keys
 }
 
 fn Vm.lock_extensions(mut vm:Vm,i:u64) -> bool {
-    if vm.heap[i].store>0 && element_size(vm.heap[i].typed)>0 {
-        let id=vm.heap[i].store-1
-        if vm.stores[id].resizable && (vm.heap[i].view_bytes==std.u64.MAX ||
+    if vm.details(i).store>0 && element_size(vm.heap[i].typed)>0 {
+        let id=vm.details(i).store-1
+        if vm.stores[id].resizable && (vm.details(i).view_bytes==std.u64.MAX ||
             vm.heap[vm.stores[id].owner].typed!="SharedArrayBuffer") {return false}
     }
     vm.heap[i].extensible=false
@@ -242,16 +242,16 @@ fn Vm.integrity(mut vm:Vm,name:str,target:Value) -> Value needs {Runtime} fails 
     }
     if checking && vm.heap[i].extensible {return .Bool(false)}
     if !checking && !vm.lock_extensions(i) {fail Fault {kind:"TypeError",message:"Cannot lock variable-length typed array"}}
-    if vm.heap[i].kind=="array" && vm.heap[i].store>0 && !vm.stores[vm.heap[i].store-1].immutable && !vm.heap[i].items.is_empty() {
+    if vm.heap[i].kind=="array" && vm.details(i).store>0 && !vm.stores[vm.details(i).store-1].immutable && !vm.heap[i].items.is_empty() {
         if checking {return .Bool(false)}
         fail Fault {kind:"TypeError",message:"Cannot lock populated typed array elements"}
     }
     let keys=vm.own_keys(data)?
     if vm.heap[i].kind=="array" && vm.heap[i].code==0 {keys.push("length")}
-    for key in vm.heap[i].attrs.keys() {if !vm.attributes(data,key).enumerable {keys.push(key.clone())}}
+    for key in vm.details(i).attrs.keys() {if !vm.attributes(data,key).enumerable {keys.push(key.clone())}}
     for key in keys {
         let attr=vm.attributes(data,key)
-        let lock=frozen && !vm.heap[i].getters.contains(key)
+        let lock=frozen && !vm.details(i).getters.contains(key)
         if vm.heap[i].kind=="namespace" && !key.starts_with("\0") {
             let _=vm.get(data,key)?
             if !checking && lock {fail Fault {kind:"TypeError",message:"Cannot freeze live exports"}}
@@ -261,7 +261,7 @@ fn Vm.integrity(mut vm:Vm,name:str,target:Value) -> Value needs {Runtime} fails 
         } else {
             attr.configurable=false
             if lock {attr.writable=false}
-            vm.heap[i].attrs.insert(key.clone(),attr)
+            vm.heap[i].details[0].attrs.insert(key.clone(),attr)
         }
     }
     if checking {return .Bool(true)}
@@ -366,11 +366,11 @@ fn Vm.resize_array(mut vm:Vm,i:u64,n:u64) -> bool fails {Fault} {
     if n>4294967295 {fail Fault {kind:"RangeError",message:"Invalid array length"}}
     if vm.heap[i].sparse_length>n {
         let indices:Vec<u64>=[]
-        for name in vm.heap[i].fields.keys() {
+        for name in vm.details(i).fields.keys() {
             let index=property_index(name)
             if index>=1000000 && index>=n && index<4294967295 {indices.push(index)}
         }
-        for name in vm.heap[i].getters.keys() {
+        for name in vm.details(i).getters.keys() {
             let index=property_index(name)
             if index>=1000000 && index>=n && index<4294967295 {indices.push(index)}
         }
@@ -388,7 +388,7 @@ fn Vm.resize_array(mut vm:Vm,i:u64,n:u64) -> bool fails {Fault} {
     while vm.heap[i].items.len()>n {
         let j=vm.heap[i].items.len()-1
         let key="$j"
-        if vm.heap[i].attrs.contains(key) && !vm.delete_key(.Ref(i),key) {return false}
+        if vm.details(i).attrs.contains(key) && !vm.delete_key(.Ref(i),key) {return false}
         let _=vm.heap[i].items.pop() ?? Value.Undefined
     }
     while vm.heap[i].items.len()<n {vm.heap[i].items.push(.Hole)}

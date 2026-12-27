@@ -1,7 +1,7 @@
 namespace timings
 
 // The JS workloads return batch averages. Keep startup outside these timers.
-fn measure(mut data:Report, code:str, first:u64, file:str="") needs { Host } fails { Error } {
+fn measure(mut data:Report, code:str, first:u64, file:str="",checksum:u64=0) needs { Host } fails { Error } {
     let bins=["bun","./bbun"]
     let args:Vec<str>=if file.is_empty() {["-e",code.clone()]} else {[file.clone()]}
     for i in 0..data.runs+data.warmups {
@@ -9,6 +9,7 @@ fn measure(mut data:Report, code:str, first:u64, file:str="") needs { Host } fai
             let j=(i+k)%2
             let text=command(bins[j],args)?
             let values=std.json.decode<Vec<f64>>(text) ?? {fail Error {message:"Invalid batch: $text"}}
+            if checksum!=0 && (values.pop() ?? 0.0)!=checksum.to_f64() {fail Error {message:"Unexpected checksum"}}
             if values.len()!=data.results.len()-first {fail Error {message:"Missing batch values"}}
             for n in 0..values.len() {
                 let ns=values[n]
@@ -60,14 +61,14 @@ fn html(mode:str) needs { Host } fails { Error } {
     publish(mode,data)?
 }
 
-fn phase_names() -> Vec<str> {["Array.from","JSON.stringify","JSON.parse","Total"]}
+fn phase_names() -> Vec<str> {["Array.from","JSON.stringify","JSON.parse","Read and verify","Total"]}
 
 fn json_phases() needs {Host} fails {Error} {
     let data=report("ns")?
     let code=read("bench/fixtures/json-phases.js")?
     for name in phase_names() {
-        data.results.push(Row {name:name.clone(),file:"bench/fixtures/json-phases.js",code:code.clone(),iterations:1})
+        data.results.push(Row {name:name.clone(),file:"bench/fixtures/json-phases.js",expected:"312512500",code:code.clone(),iterations:1})
     }
-    measure(mut data,code,0,"bench/fixtures/json-phases.js")?
+    measure(mut data,code,0,"bench/fixtures/json-phases.js",312512500)?
     publish("json-phases",data)?
 }

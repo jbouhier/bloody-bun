@@ -14,15 +14,15 @@ fn Vm.install_formats(mut vm:Vm,intl:Value) fails {Fault} {
         vm.hidden(intl,name,.Native(name.clone()))?
         let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
         if name=="Collator" && proto is .Ref(k) {
-            vm.heap[k].getters.insert("compare",.Native("Collator.prototype.get compare"))
-            vm.heap[k].attrs.insert("compare",Attributes {enumerable:false})
+            vm.heap[k].details[0].getters.insert("compare",.Native("Collator.prototype.get compare"))
+            vm.heap[k].details[0].attrs.insert("compare",Attributes {enumerable:false})
         }
         if (name=="NumberFormat" || name=="DateTimeFormat") && proto is .Ref(k) {
-            vm.heap[k].getters.insert("format",.Native("$name.prototype.get format"))
-            vm.heap[k].attrs.insert("format",Attributes {enumerable:false})
+            vm.heap[k].details[0].getters.insert("format",.Native("$name.prototype.get format"))
+            vm.heap[k].details[0].attrs.insert("format",Attributes {enumerable:false})
         }
         vm.hidden(proto,"\0Symbol.toStringTag",.Text("Intl.$name"))?
-        if proto is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {writable:false,enumerable:false})}
+        if proto is .Ref(i) {vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {writable:false,enumerable:false})}
     }
 }
 
@@ -68,7 +68,7 @@ fn Vm.new_format(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value nee
     if name=="Segmenter" {
         let mode=vm.format_option(tree,options,"granularity","grapheme|word|sentence")?
         let proto=vm.core.get_cloned("Segmenter.prototype") ?? Value.Null
-        return vm.alloc(Object {kind:"Segmenter",typed:move mode,home:.Text(move tag),prototype:move proto})
+        return vm.alloc(Object {kind:"Segmenter",typed:move mode,prototype:move proto,details:[ObjectDetails {home:.Text(move tag)}]})
     }
     if name=="PluralRules" || name=="RelativeTimeFormat" {
         let requested=if tags.len()>0 {vm.text(tags[0])?} else {tag.clone()}

@@ -8,7 +8,7 @@ fn Vm.typed_create(mut vm:Vm,tree:Vec<Node>,ctor:Value,args:Vec<Value>,source:st
     }
     let .Ref(i)=result else {fail Fault {kind:"TypeError",message:"Expected typed array"}}
     if element_size(vm.heap[i].typed)==0 || !vm.view_valid(i) {fail Fault {kind:"TypeError",message:"Invalid typed array result"}}
-    if args.len()==1 && vm.stores[vm.heap[i].store-1].immutable {fail Fault {kind:"TypeError",message:"Immutable typed array result"}}
+    if args.len()==1 && vm.stores[vm.details(i).store-1].immutable {fail Fault {kind:"TypeError",message:"Immutable typed array result"}}
     if !source.is_empty() && source.starts_with("Big")!=vm.heap[i].typed.starts_with("Big") {
         fail Fault {kind:"TypeError",message:"Incompatible element types"}
     }

@@ -28,8 +28,8 @@ fn Vm.error_trace(vm:Vm,label:str) -> str {
     let trace=label.clone()
     for j in 0..vm.calls.len() {
         let index=vm.calls[vm.calls.len()-1-j]
-        let file=vm.paths.get_cloned(vm.heap[index].program) ?? "[eval]"
-        let name=vm.heap[index].fields.get_cloned("name") ?? Value.Undefined
+        let file=vm.paths.get_cloned(vm.details(index).program) ?? "[eval]"
+        let name=vm.details(index).fields.get_cloned("name") ?? Value.Undefined
         if name is .Text(s) && !s.is_empty() {trace.push("\n    at $s ($file)")}
         else {trace.push("\n    at $file")}
     }

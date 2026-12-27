@@ -6,10 +6,10 @@ fn Vm.install_plain_date(mut vm:Vm,temporal:Value) fails {Fault} {
     vm.hidden(temporal,"PlainDate",.Native("PlainDate"))?
     vm.hidden(proto,"\0Symbol.toStringTag",.Text("Temporal.PlainDate"))?
     if proto is .Ref(i) {
-        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
+        vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
         for key in ["year","month","day","monthCode","calendarId","era","eraYear","dayOfWeek","dayOfYear","weekOfYear","yearOfWeek","daysInWeek","daysInMonth","daysInYear","monthsInYear","inLeapYear"] {
-            vm.heap[i].getters.insert(key.clone(),.Native("PlainDate.prototype.get $key"))
-            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+            vm.heap[i].details[0].getters.insert(key.clone(),.Native("PlainDate.prototype.get $key"))
+            vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable:false})
         }
     }
 }
@@ -184,11 +184,11 @@ fn Vm.calendar_input(mut vm:Vm,tree:Vec<Node>,input:Value,options:Value,base:Val
     if !vm.is_object(input) {fail Fault {kind:"TypeError",message:"Expected date or fields"}}
     if !partial && input is .Ref(i) && vm.heap[i].kind=="zonedDateTime" {
         let _=vm.date_constrain(tree,options)?
-        return DateInput {days:vm.local_slots(input)?.days,calendar:vm.heap[i].calendar.clone()}
+        return DateInput {days:vm.local_slots(input)?.days,calendar:vm.details(i).calendar.clone()}
     }
     if !partial && input is .Ref(i) && (vm.heap[i].kind=="plainDate" || vm.heap[i].kind=="plainDateTime") {
         let _=vm.date_constrain(tree,options)?
-        return DateInput {days:number(vm.heap[i].items[0]).to_i64(),calendar:vm.heap[i].calendar.clone()}
+        return DateInput {days:number(vm.heap[i].items[0]).to_i64(),calendar:vm.details(i).calendar.clone()}
     }
     if partial && input is .Ref(k) && calendar_object(vm.heap[k].kind) {fail Fault {kind:"TypeError",message:"Expected partial fields"}}
     let cal=vm.read_property(tree,input,"calendar")?
@@ -277,7 +277,7 @@ fn Vm.plain_date_call(mut vm:Vm,tree:Vec<Node>,name:str,obj:Value,args:Vec<Value
     let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected PlainDate"}}
     if vm.heap[i].kind!="plainDate" {fail Fault {kind:"TypeError",message:"Expected PlainDate"}}
     let days=number(vm.heap[i].items[0]).to_i64()
-    let id=vm.heap[i].calendar.clone()
+    let id=vm.details(i).calendar.clone()
     let key=name[20..name.len()]
     if key=="toLocaleString" {return vm.temporal_locale(tree,obj,args)?}
     if key.starts_with("get ") {return calendar_field(id,days,key[4..key.len()])?}

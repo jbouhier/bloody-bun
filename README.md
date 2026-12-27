@@ -7,26 +7,27 @@
 Bloody Bun (`bbun`) is an experimental [Bun](https://github.com/oven-sh/bun) port written in [Blood](https://blood-lang.org/). The interpreter, package manager, test runner and bundler are written in Blood. Build from source on Windows x64, macOS ARM64 or Linux x64.
 
 <!-- startup -->
-**2.50 ms to start** with bbun 0.7.0-dev vs 7.79 ms with Bun 1.5.0. Median of [100 runs on Apple M3 Pro](https://jbouhier.github.io/bloody-bun/results/methodology/).
+**2.99 ms to start** with bbun 0.7.0-dev vs 8.78 ms with Bun 1.5.0. Median of [100 runs on Apple M3 Pro](https://jbouhier.github.io/bloody-bun/results/methodology/).
 
 bbun had a lower median in 8/8 runtime cases, 5/5 package operations, 0/4 cached imports, 4/4 builds, 0/8 isolated HTML inputs.
 
-[JSON round trip (25,000 objects)](docs/benchmarks.md#json-profile) took **2.99 ms** on bbun and 9.50 ms on Bun. bbun finished first in 100 of 100 [pairs](site/public/results.json), including startup and exit.
+[JSON round trip (25,000 objects)](docs/benchmarks.md#json-profile) took **5.03 ms** on bbun and 12.94 ms on Bun. bbun finished first in 100 of 100 [pairs](site/public/results.json), including startup and exit.
 
-**JSON without startup**. Median of [100 pairs](site/public/json-phases.json) on the same input. bbun creates individual row objects on access.
+**Full JSON materialization without startup**. Each run reads all 50,000 fields and verifies the checksum of 312,512,500 inside the timer. Medians from [100 pairs](site/public/json-phases.json).
 
 | Phase | bbun | Bun | bbun wins |
 | --- | ---: | ---: | ---: |
-| Array.from | 0.090 ms | 0.584 ms | 100/100 |
-| JSON.stringify | 0.134 ms | 0.256 ms | 100/100 |
-| JSON.parse | 0.231 ms | 0.389 ms | 100/100 |
-| Total | 0.454 ms | 1.229 ms | 100/100 |
+| Array.from | 0.102 ms | 0.653 ms | 100/100 |
+| JSON.stringify | 0.152 ms | 0.266 ms | 100/100 |
+| JSON.parse | 0.248 ms | 0.406 ms | 100/100 |
+| Read and verify | 0.684 ms | 0.241 ms | 3/100 |
+| Total | 1.185 ms | 1.569 ms | 100/100 |
 
-[Numeric sort (50,000 elements)](docs/benchmarks.md#numeric-sort-profile) took **6.75 ms** on bbun and 11.97 ms on Bun.
+[Numeric sort (50,000 elements)](docs/benchmarks.md#numeric-sort-profile) took **7.69 ms** on bbun and 13.90 ms on Bun.
 
-[Regex (50,000 repetitions)](docs/benchmarks.md#regex-profile) took **6.72 ms** on bbun and 8.70 ms on Bun.
+[Regex (50,000 repetitions)](docs/benchmarks.md#regex-profile) took **7.94 ms** on bbun and 10.27 ms on Bun.
 
-[Map (100,000 entries)](docs/benchmarks.md#map-profile) took **5.38 ms** on bbun and 11.21 ms on Bun.
+[Map (100,000 entries)](docs/benchmarks.md#map-profile) took **6.08 ms** on bbun and 12.31 ms on Bun.
 <!-- /startup -->
 
 ## Install the macOS release

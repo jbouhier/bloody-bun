@@ -43,11 +43,11 @@ fn Vm.proxy_access(mut vm:Vm,tree:Vec<Node>,i:u64,op:str,key:str,value:Value,rec
         if op=="deleteProperty" || op=="has" {
             if !attr.configurable || !vm.heap[j].extensible {fail Fault {kind:"TypeError",message:"Cannot hide property"}}
         } else if !attr.configurable {
-            if vm.heap[j].getters.contains(key) {
-                if op=="get" && vm.heap[j].getters.get_cloned(key) is .Some(.Undefined) && !(result is .Undefined) {
+            if vm.details(j).getters.contains(key) {
+                if op=="get" && vm.details(j).getters.get_cloned(key) is .Some(.Undefined) && !(result is .Undefined) {
                     fail Fault {kind:"TypeError",message:"Missing getter"}
                 }
-                if op=="set" && (vm.heap[j].setters.get_cloned(key) ?? Value.Undefined) is .Undefined {
+                if op=="set" && (vm.details(j).setters.get_cloned(key) ?? Value.Undefined) is .Undefined {
                     fail Fault {kind:"TypeError",message:"Missing setter"}
                 }
             } else if !attr.writable {

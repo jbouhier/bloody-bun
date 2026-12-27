@@ -11,10 +11,10 @@ fn Vm.install_plain_datetime(mut vm:Vm,temporal:Value) fails {Fault} {
     let keys=clock_fields()
     for field in ["year","month","day","monthCode","calendarId","era","eraYear","dayOfWeek","dayOfYear","weekOfYear","yearOfWeek","daysInWeek","daysInMonth","daysInYear","monthsInYear","inLeapYear"] {keys.push(field.clone())}
     if proto is .Ref(i) {
-        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
+        vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
         for key in keys {
-            vm.heap[i].getters.insert(key.clone(),.Native("PlainDateTime.prototype.get $key"))
-            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+            vm.heap[i].details[0].getters.insert(key.clone(),.Native("PlainDateTime.prototype.get $key"))
+            vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable:false})
         }
     }
 }
@@ -58,7 +58,7 @@ fn Vm.civil_fields(mut vm:Vm,tree:Vec<Node>,input:Value,options:Value,base:Value
     }
     if !partial && !zoned && input is .Ref(i) && vm.heap[i].kind=="zonedDateTime" {
         let _=vm.date_constrain(tree,options)?
-        return CalendarCivil {calendar:vm.heap[i].calendar.clone(),time:vm.local_slots(input)?}
+        return CalendarCivil {calendar:vm.details(i).calendar.clone(),time:vm.local_slots(input)?}
     }
     if !partial && input is .Text(s) {
         let day=parse_plain_date(s)?
@@ -73,12 +73,12 @@ fn Vm.civil_fields(mut vm:Vm,tree:Vec<Node>,input:Value,options:Value,base:Value
     if input is .Ref(i) && (vm.heap[i].kind=="plainDateTime" || vm.heap[i].kind=="plainDate") {
         if partial {fail Fault {kind:"TypeError",message:"Expected partial fields"}}
         let _=vm.date_constrain(tree,options)?
-        return CalendarCivil {calendar:vm.heap[i].calendar.clone(),time:CivilTime {days:number(vm.heap[i].items[0]).to_i64(),ns:if vm.heap[i].kind=="plainDateTime" {number(vm.heap[i].items[1]).to_u64()} else {0u64}}}
+        return CalendarCivil {calendar:vm.details(i).calendar.clone(),time:CivilTime {days:number(vm.heap[i].items[0]).to_i64(),ns:if vm.heap[i].kind=="plainDateTime" {number(vm.heap[i].items[1]).to_u64()} else {0u64}}}
     }
     let cal=vm.read_property(tree,input,"calendar")?
     if partial && (!(cal is .Undefined) || !(vm.read_property(tree,input,"timeZone")? is .Undefined)) {fail Fault {kind:"TypeError",message:"Expected partial fields"}}
     vm.iso_calendar(cal)?
-    let id=if base is .Ref(k) {vm.heap[k].calendar.clone()} else {vm.calendar_value(cal)?}
+    let id=if base is .Ref(k) {vm.details(k).calendar.clone()} else {vm.calendar_value(cal)?}
     let props=vm.alloc(Object {kind:"bare"})
     if !partial {vm.put(props,"calendar",.Text(id.clone()))?}
     let parts:Vec<f64>=[0.0,0.0,0.0,0.0,0.0,0.0]
@@ -149,7 +149,7 @@ fn Vm.datetime_call(mut vm:Vm,tree:Vec<Node>,name:str,obj:Value,args:Vec<Value>)
     if vm.heap[i].kind!="plainDateTime" {fail Fault {kind:"TypeError",message:"Expected PlainDateTime"}}
     let days=number(vm.heap[i].items[0]).to_i64()
     let ns=number(vm.heap[i].items[1]).to_u64()
-    let id=vm.heap[i].calendar.clone()
+    let id=vm.details(i).calendar.clone()
     let key=name[24..name.len()]
     if key=="toLocaleString" {return vm.temporal_locale(tree,obj,args)?}
     if key.starts_with("get ") {

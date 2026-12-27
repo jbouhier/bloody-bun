@@ -15,12 +15,12 @@ fn Vm.install_temporal(mut vm:Vm) fails {Fault} {
     for obj in [temporal.clone(),instant.clone()] {
         let tag=if obj==temporal {"Temporal"} else {"Temporal.Instant"}
         vm.hidden(obj,"\0Symbol.toStringTag",.Text(tag.clone()))?
-        if obj is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
+        if obj is .Ref(i) {vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
     }
     if instant is .Ref(i) {
         for key in ["epochNanoseconds","epochMilliseconds"] {
-            vm.heap[i].getters.insert(key.clone(),.Native("Instant.prototype.get $key"))
-            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+            vm.heap[i].details[0].getters.insert(key.clone(),.Native("Instant.prototype.get $key"))
+            vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable:false})
         }
     }
 }

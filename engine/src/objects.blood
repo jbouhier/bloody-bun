@@ -31,10 +31,10 @@ fn Vm.this_value(vm: Vm) -> Value fails { Fault } {
 fn Vm.hidden(mut vm: Vm, obj: Value, key: str, v: Value) fails { Fault } {
     let .Ref(i) = obj else { fail Fault {message:"Expected object"} }
     vm.remember_key(i,key)
-    let _=vm.heap[i].getters.remove(key)
-    let _=vm.heap[i].setters.remove(key)
-    vm.heap[i].fields.insert(key.clone(),v.clone())
-    vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+    let _=vm.heap[i].details[0].getters.remove(key)
+    let _=vm.heap[i].details[0].setters.remove(key)
+    vm.heap[i].details[0].fields.insert(key.clone(),v.clone())
+    vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable:false})
 }
 
 fn Vm.method_label(vm:Vm,key:str) -> str {
@@ -67,10 +67,10 @@ priv fn Vm.evaluate_class(mut vm:Vm,tree:Vec<Node>,node:Node,inferred:str) -> Va
     let .Ref(i) = ctor else { fail Fault {message:"Invalid class"} }
     let proto = vm.get(ctor,"prototype")?
     let .Ref(j) = proto else { fail Fault {message:"Invalid prototype"} }
-    vm.heap[i].is_class = true
-    vm.heap[i].home = proto.clone()
+    vm.heap[i].details[0].is_class = true
+    vm.heap[i].details[0].home = proto.clone()
     if tree[node.kids[0]].op != "empty" {
-        vm.heap[i].derived=true
+        vm.heap[i].details[0].derived=true
         if base is .Null {vm.heap[j].prototype=.Null}
         else {
             if !vm.constructible(base) {fail Fault {kind:"TypeError",message:"Invalid base class"}}
@@ -80,7 +80,7 @@ priv fn Vm.evaluate_class(mut vm:Vm,tree:Vec<Node>,node:Node,inferred:str) -> Va
             vm.heap[i].prototype=base.clone()
         }
     }
-    vm.heap[i].attrs.insert("prototype",Attributes {writable:false,configurable:false,enumerable:false})
+    vm.heap[i].details[0].attrs.insert("prototype",Attributes {writable:false,configurable:false,enumerable:false})
     vm.function_name(ctor,if node.text.is_empty() {inferred.clone()} else {node.text.clone()})?
     for k in 2..node.kids.len() {
         let key=tree[node.kids[k]].kids[0]
@@ -104,7 +104,7 @@ priv fn Vm.evaluate_class(mut vm:Vm,tree:Vec<Node>,node:Node,inferred:str) -> Va
         if is_static && name=="prototype" && kind!="field" {fail Fault {kind:"TypeError",message:"Cannot redefine class prototype"}}
         let method=vm.eval(tree,tree[member].kids[if block {0} else {1}])?
         let .Ref(index)=method else {fail Fault {message:"Invalid class member"}}
-        vm.heap[index].home=target.clone()
+        vm.heap[index].details[0].home=target.clone()
         let private_key=!block && tree[tree[member].kids[0]].op=="private"
         let transforms:Vec<Value>=[]
         let label=if private_key {tree[tree[member].kids[0]].text.clone()} else {vm.method_label(name)}
@@ -117,7 +117,7 @@ priv fn Vm.evaluate_class(mut vm:Vm,tree:Vec<Node>,node:Node,inferred:str) -> Va
                 vm.hidden(fun,"length",.Num(if action=="get" {0.0} else {1.0}))?
                 if private_key {
                     let accessor=FieldInitializer {key:name.clone(),func:fun.clone(),private_kind:action.clone()}
-                    if is_static {static_fields.push(move accessor)} else {vm.heap[i].initializers.push(move accessor)}
+                    if is_static {static_fields.push(move accessor)} else {vm.heap[i].details[0].initializers.push(move accessor)}
                 } else {vm.accessor(target,name,action,fun,false)?}
             }
             name=move slot
@@ -134,17 +134,17 @@ priv fn Vm.evaluate_class(mut vm:Vm,tree:Vec<Node>,node:Node,inferred:str) -> Va
             if private_key && kind!="field" {
                 let label=tree[tree[member].kids[0]].text.clone()
                 vm.hidden(method,"name",.Text(if kind=="method" {label.clone()} else {"$kind $label"}))?
-                let _=vm.heap[index].fields.remove("prototype")
+                let _=vm.heap[index].details[0].fields.remove("prototype")
             }
             let field=FieldInitializer {transforms:move transforms,inferred:move field_name,key:move name,func:move method,block,private_kind:if private_key {kind.clone()} else {""}}
             if is_static {static_fields.push(move field)}
-            else {vm.heap[i].initializers.push(move field)}
+            else {vm.heap[i].details[0].initializers.push(move field)}
         } else {
             let label=vm.method_label(name)
             vm.function_name(method,if kind=="method" {label.clone()} else {"$kind $label"})?
             if !tree[tree[member].kids[1]].generator {
-                let _=vm.heap[index].fields.remove("prototype")
-                let _=vm.heap[index].attrs.remove("prototype")
+                let _=vm.heap[index].details[0].fields.remove("prototype")
+                let _=vm.heap[index].details[0].attrs.remove("prototype")
             }
             if kind=="get" || kind=="set" {vm.accessor(target,name,kind,method,false)?}
             else {vm.hidden(target,name,method)?}
@@ -161,11 +161,12 @@ priv fn Vm.evaluate_class(mut vm:Vm,tree:Vec<Node>,node:Node,inferred:str) -> Va
 
 fn Vm.initialize_fields(mut vm:Vm,tree:Vec<Node>,receiver:Value,fields:Vec<FieldInitializer>) needs {Runtime} fails {Fault} {
     let .Ref(i)=receiver else {fail Fault {kind:"TypeError",message:"Invalid receiver"}}
+    if !fields.is_empty() {vm.materialize_record(i)}
     for field in fields {
         if !field.private_kind.is_empty() && (!vm.heap[i].extensible || vm.heap[i].kind=="deferred" || vm.heap[i].kind=="namespace") {
             fail Fault {kind:"TypeError",message:"Cannot add private element"}
         }
-        if !field.private_kind.is_empty() && field.private_kind!="field" && vm.heap[i].private_slots.contains(field.key) {
+        if !field.private_kind.is_empty() && field.private_kind!="field" && vm.details(i).private_slots.contains(field.key) {
             fail Fault {kind:"TypeError",message:"Duplicate private method"}
         }
     }
@@ -173,12 +174,12 @@ fn Vm.initialize_fields(mut vm:Vm,tree:Vec<Node>,receiver:Value,fields:Vec<Field
     for field in fields {
         let kind=field.private_kind.clone()
         if kind.is_empty() || kind=="field" {continue}
-        let slot=vm.heap[i].private_slots.get_cloned(field.key) ?? PrivateSlot {}
+        let slot=vm.details(i).private_slots.get_cloned(field.key) ?? PrivateSlot {}
         slot.kind=kind.clone()
         if kind=="get" {slot.getter=field.func.clone()}
         else if kind=="set" {slot.setter=field.func.clone()}
         else {slot.value=field.func.clone()}
-        vm.heap[i].private_slots.insert(field.key.clone(),move slot)
+        vm.heap[i].details[0].private_slots.insert(field.key.clone(),move slot)
     }
     for field in fields {
         if !field.private_kind.is_empty() && field.private_kind!="field" {continue}
@@ -191,8 +192,8 @@ fn Vm.initialize_fields(mut vm:Vm,tree:Vec<Node>,receiver:Value,fields:Vec<Field
         }
         if field.private_kind=="field" {
             if !vm.heap[i].extensible {fail Fault {kind:"TypeError",message:"Cannot add private field"}}
-            if vm.heap[i].private_slots.contains(field.key) {fail Fault {kind:"TypeError",message:"Duplicate private field"}}
-            vm.heap[i].private_slots.insert(field.key.clone(),PrivateSlot {value:move v})
+            if vm.details(i).private_slots.contains(field.key) {fail Fault {kind:"TypeError",message:"Duplicate private field"}}
+            vm.heap[i].details[0].private_slots.insert(field.key.clone(),PrivateSlot {value:move v})
         } else if !field.block {
             let desc=vm.alloc(Object {kind:"bare"})
             vm.put(desc,"value",v)?
@@ -206,18 +207,18 @@ fn Vm.accessor(mut vm:Vm,target:Value,key:str,kind:str,method:Value,enumerable:b
     let .Ref(i)=target else {fail Fault {message:"Expected object"}}
     vm.materialize_record(i)
     vm.remember_key(i,key)
-    let _=vm.heap[i].fields.remove(key)
-    if kind=="get" {vm.heap[i].getters.insert(key.clone(),method.clone())}
+    let _=vm.heap[i].details[0].fields.remove(key)
+    if kind=="get" {vm.heap[i].details[0].getters.insert(key.clone(),method.clone())}
     else {
-        if !vm.heap[i].getters.contains(key) {vm.heap[i].getters.insert(key.clone(),.Undefined)}
-        vm.heap[i].setters.insert(key.clone(),method.clone())
+        if !vm.details(i).getters.contains(key) {vm.heap[i].details[0].getters.insert(key.clone(),.Undefined)}
+        vm.heap[i].details[0].setters.insert(key.clone(),method.clone())
     }
-    if enumerable && !vm.heap[i].keys.contains(key) {vm.heap[i].keys.push(key.clone())}
-    vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable})
+    if enumerable && !vm.details(i).keys.contains(key) {vm.heap[i].details[0].keys.push(key.clone())}
+    vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable})
 }
 
 fn Vm.read_private(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str) -> Value needs {Runtime} fails {Fault} {
-    if obj is .Ref(i) && vm.heap[i].private_slots.get_cloned(key) is .Some(slot) {
+    if obj is .Ref(i) && vm.details(i).private_slots.get_cloned(key) is .Some(slot) {
         if slot.kind=="field" || slot.kind=="method" {return slot.value.clone()}
         if !(slot.getter is .Undefined) {
             let getter=slot.getter.clone()
@@ -228,9 +229,9 @@ fn Vm.read_private(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str) -> Value needs {R
 }
 
 fn Vm.write_private(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,value:Value) needs {Runtime} fails {Fault} {
-    if obj is .Ref(i) && vm.heap[i].private_slots.get_cloned(key) is .Some(slot) {
+    if obj is .Ref(i) && vm.details(i).private_slots.get_cloned(key) is .Some(slot) {
         if slot.kind=="field" {
-            vm.heap[i].private_slots.insert(key.clone(),PrivateSlot {value:value.clone()})
+            vm.heap[i].details[0].private_slots.insert(key.clone(),PrivateSlot {value:value.clone()})
             return
         }
         if !(slot.setter is .Undefined) {
@@ -251,6 +252,7 @@ fn native_storage_class(name:str) -> bool {
 fn Vm.initialize_native_storage(mut vm:Vm,tree:Vec<Node>,receiver:Value,name:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
     let .Ref(i)=receiver else {fail Fault {kind:"TypeError",message:"Invalid derived instance"}}
     if vm.heap[i].kind!="object" {fail Fault {kind:"ReferenceError",message:"Already initialized"}}
+    vm.materialize_record(i)
     if name=="Function" || dynamic_kind(name) {
         let func=vm.invoke(tree,.Native(name.clone()),args)?
         if func is .Ref(k) {vm.heap[k].prototype=vm.heap[i].prototype.clone()}
@@ -270,17 +272,17 @@ fn Vm.initialize_native_storage(mut vm:Vm,tree:Vec<Node>,receiver:Value,name:str
         let .Ref(slot)=native else {fail Fault {kind:"TypeError",message:"Invalid native constructor result"}}
         let proto=vm.heap[i].prototype.clone()
         vm.heap[i]=vm.heap[slot].clone()
-        if name=="RegExp" {vm.heap[i].derived=true}
+        if name=="RegExp" {vm.heap[i].details[0].derived=true}
         vm.heap[i].prototype=move proto
         return receiver.clone()
     }
     if temporal_class(name) || format_class(name) || name=="Locale" {
         let native=if format_class(name) {vm.new_format(tree,name,args)?} else if name=="Locale" {vm.new_locale(tree,args)?} else {vm.new_temporal(tree,name,args)?}
         let .Ref(slot)=native else {fail Fault {message:"Missing Temporal instance"}}
-        vm.heap[i].home=vm.heap[slot].home.clone()
+        vm.heap[i].details[0].home=vm.details(slot).home.clone()
         vm.heap[i].code=vm.heap[slot].code
         vm.heap[i].typed=vm.heap[slot].typed.clone()
-        vm.heap[i].calendar=vm.heap[slot].calendar.clone()
+        vm.heap[i].details[0].calendar=vm.details(slot).calendar.clone()
         vm.heap[i].kind=vm.heap[slot].kind.clone()
         vm.heap[i].items=vm.heap[slot].items.clone()
         return receiver.clone()
@@ -292,13 +294,13 @@ fn Vm.initialize_native_storage(mut vm:Vm,tree:Vec<Node>,receiver:Value,name:str
     let obj=if element_size(name)>0 {vm.typed_array(tree,name,args)?} else {vm.buffer_constructor(tree,"new $name",args)?}
     let .Ref(src)=obj else {fail Fault {kind:"TypeError",message:"Invalid native instance"}}
     // Adopt the native slots while preserving the derived prototype and identity.
-    let id=vm.heap[src].store-1
+    let id=vm.details(src).store-1
     vm.heap[i].kind=vm.heap[src].kind.clone()
     vm.heap[i].typed=vm.heap[src].typed.clone()
-    vm.heap[i].store=id+1
+    vm.heap[i].details[0].store=id+1
     vm.heap[i].code=vm.heap[src].code
-    vm.heap[i].byte_start=vm.heap[src].byte_start
-    vm.heap[i].view_bytes=vm.heap[src].view_bytes
+    vm.heap[i].details[0].byte_start=vm.details(src).byte_start
+    vm.heap[i].details[0].view_bytes=vm.details(src).view_bytes
     if vm.heap[i].kind=="buffer" {vm.stores[id].owner=i}
     if vm.heap[i].kind=="array" {
         let last=vm.stores[id].views.len()-1
@@ -319,7 +321,7 @@ fn Vm.assign_sources(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>) -> Value needs {R
         else {
             let list=vm.own_keys(obj)?
             if obj is .Ref(i) {
-                for key in vm.heap[i].attrs.keys() {if !list.contains(key) {list.push(key.clone())}}
+                for key in vm.details(i).attrs.keys() {if !list.contains(key) {list.push(key.clone())}}
             }
             move list
         }
@@ -361,7 +363,7 @@ fn Vm.forward_super(mut vm:Vm,tree:Vec<Node>,initial:Value,args:Vec<Value>,recei
     let chain:Vec<u64>=[]
     let target=initial.clone()
     while target is .Ref(k) {
-        if vm.heap[k].kind!="fn" || !vm.heap[k].derived || !vm.heap[k].is_class || vm.heap[k].program!=vm.program {break}
+        if vm.heap[k].kind!="fn" || !vm.details(k).derived || !vm.details(k).is_class || vm.details(k).program!=vm.program {break}
         let code=vm.heap[k].code
         if tree[code].kids.len()!=1 {break}
         let body=tree[code].kids[0]
@@ -383,7 +385,7 @@ fn Vm.forward_super(mut vm:Vm,tree:Vec<Node>,initial:Value,args:Vec<Value>,recei
     if !vm.is_object(result) {result=receiver.clone()}
     while !chain.is_empty() {
         let slot=chain.pop() ?? {break}
-        let fields=vm.heap[slot].initializers.clone()
+        let fields=vm.details(slot).initializers.clone()
         vm.initialize_fields(tree,result,fields)?
     }
     result

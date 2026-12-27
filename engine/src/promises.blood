@@ -73,7 +73,7 @@ fn Vm.promise_static(mut vm:Vm,tree:Vec<Node>,name:str,ctor:Value,args:Vec<Value
 // order alongside queueMicrotask callbacks, before ordinary timers.
 fn Vm.enqueue_reaction(mut vm:Vm,source:u64,move job:Value) {
     if vm.heap[source].kind=="pending" {
-        vm.heap[source].reactions.push(move job)
+        vm.heap[source].details[0].reactions.push(move job)
     } else {
         let due=if vm.heap[source].kind=="promise" {vm.heap[source].code} else {0u64}
         vm.timers.push(Timer {callback:move job,args:[],due})
@@ -89,8 +89,8 @@ fn Vm.settle(mut vm:Vm,id:u64,rejected:bool,move result:Value) {
     }
     vm.heap[id].kind=if rejected {"rejected"} else {"promise"}
     vm.heap[id].items.push(move result)
-    for job in vm.heap[id].reactions {vm.timers.push(Timer {callback:job.clone(),args:[],due:0})}
-    vm.heap[id].reactions=[]
+    for job in vm.heap[id].details[0].reactions {vm.timers.push(Timer {callback:job.clone(),args:[],due:0})}
+    vm.heap[id].details[0].reactions=[]
 }
 
 fn Vm.promise_method(mut vm:Vm,tree:Vec<Node>,promise:Value,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
@@ -116,7 +116,7 @@ fn Vm.promise_method(mut vm:Vm,tree:Vec<Node>,promise:Value,key:str,args:Vec<Val
     if !promise_kind(vm.heap[i].kind) {fail Fault {kind:"TypeError",message:"Invalid promise receiver"}}
     let ctor=vm.species_constructor(tree,promise,.Native("Promise"))?
     let cap=vm.capability(tree,ctor)?
-    let job=vm.alloc(Object {kind:"reaction",scope:i,items:[move handler,arg_at(args,1),cap.resolve.clone(),cap.reject.clone()]})
+    let job=vm.alloc(Object {kind:"reaction",items:[move handler,arg_at(args,1),cap.resolve.clone(),cap.reject.clone()],details:[ObjectDetails {scope:i}]})
     vm.enqueue_reaction(i,move job)
     cap.promise.clone()
 }
@@ -138,7 +138,7 @@ fn Vm.finally_handler(mut vm:Vm,tree:Vec<Node>,i:u64,value:Value) -> Value needs
 }
 
 fn Vm.run_reaction(mut vm:Vm,tree:Vec<Node>,i:u64) needs {Runtime} fails {Fault} {
-    let source=vm.heap[i].scope
+    let source=vm.details(i).scope
     let args=vm.heap[i].items.clone()
     let rejected=false
     let value=vm.await_value(tree,.Ref(source)) catch {
@@ -181,8 +181,8 @@ fn Vm.subscribe_group(mut vm:Vm,tree:Vec<Node>,ctor:Value,source:Value,group:u64
             if desc is .Undefined || !truth(vm.get(desc,"enumerable")?) {continue}
             let prop=vm.to_key(tree,key)?
             let value=vm.read_property(tree,source,prop)?
-            let index=vm.heap[group].keys.len()
-            vm.heap[group].keys.push(move prop)
+            let index=vm.details(group).keys.len()
+            vm.heap[group].details[0].keys.push(move prop)
             vm.subscribe_item(tree,group,index,ctor,resolve,value)?
         }
         vm.finish_element(tree,group)?
@@ -210,11 +210,11 @@ fn Vm.subscribe_item(mut vm:Vm,tree:Vec<Node>,group:u64,index:u64,ctor:Value,res
         vm.put(output,"$index",.Hole)?
         vm.heap[group].code+=1
         if kind!="Promise.any" {
-            yes=vm.alloc(Object {kind:"elementResolve",scope:group,code:index})
+            yes=vm.alloc(Object {kind:"elementResolve",code:index,details:[ObjectDetails {scope:group}]})
             vm.promise_function(yes,1.0)
         }
         if kind!="Promise.all" && kind!="Promise.allKeyed" {
-            no=vm.alloc(Object {kind:"elementReject",scope:group,code:index})
+            no=vm.alloc(Object {kind:"elementReject",code:index,details:[ObjectDetails {scope:group}]})
             vm.promise_function(no,1.0)
         }
     }
@@ -223,7 +223,7 @@ fn Vm.subscribe_item(mut vm:Vm,tree:Vec<Node>,group:u64,index:u64,ctor:Value,res
 }
 
 fn Vm.promise_element(mut vm:Vm,tree:Vec<Node>,i:u64,value:Value) needs {Runtime} fails {Fault} {
-    let group=vm.heap[i].scope
+    let group=vm.details(i).scope
     let index=vm.heap[i].code
     let output=vm.heap[group].items[2].clone()
     let .Ref(j)=output else {fail Fault {message:"Invalid promise group"}}
@@ -247,8 +247,8 @@ fn Vm.finish_element(mut vm:Vm,tree:Vec<Node>,group:u64) needs {Runtime} fails {
     let out=vm.heap[group].items[2].clone()
     if vm.heap[group].typed.ends_with("Keyed") && out is .Ref(index) {
         let result=vm.alloc(Object {kind:"bare"})
-        for j in 0..vm.heap[group].keys.len() {
-            let key=vm.heap[group].keys[j].clone()
+        for j in 0..vm.details(group).keys.len() {
+            let key=vm.details(group).keys[j].clone()
             let item=vm.heap[index].items[j].clone()
             vm.put(result,key,item)?
         }
@@ -304,6 +304,6 @@ fn Vm.promise_function(mut vm:Vm,func:Value,arity:f64) {
     vm.hidden(func,"length",.Num(arity)) ?? ()
     vm.hidden(func,"name",.Text("")) ?? ()
     if func is .Ref(i) {
-        for key in ["length","name"] {vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false,writable:false})}
+        for key in ["length","name"] {vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable:false,writable:false})}
     }
 }

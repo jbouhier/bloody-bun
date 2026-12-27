@@ -11,40 +11,50 @@ enum Value {
 struct PrivateSlot {value:Value = .Undefined, getter:Value = .Undefined, setter:Value = .Undefined, kind:str="field"}
 struct FieldInitializer {transforms:Vec<Value>=[], inferred:str="",key:str, func:Value, block:bool=false, private_kind:str=""}
 
+// Ordinary records need identity, prototype and a range of field slots.
+// Keep descriptors, functions and other optional state off their hot path.
 struct Object {
     series:u64=0
     record:u64=0
     offset:u64=0
-    evaluation:u64=0
-    order:Vec<str>=[]
     sparse_length:u64=0
     realm:u64=0
+    extensible: bool = true
+    typed: str = ""
+    prototype: Value = .Null
+    kind: str
+    direct_keys:u64=0
+    map_slots: ObjectTable<MapKey,u64> = ObjectTable {}
+    items: Vec<Value> = []
+    code: u64 = 0
+    details:Vec<ObjectDetails>=[ObjectDetails {}]
+}
+
+struct ObjectDetails {
+    evaluation:u64=0
+    order:Vec<str>=[]
     calendar:str="iso8601"
     store:u64=0
     byte_start:u64=0
     view_bytes:u64=std.u64.MAX
     raw_json: bool = false
     reactions: Vec<Value> = []
-    extensible: bool = true
     private_slots: ObjectTable<str,PrivateSlot> = ObjectTable {}
     initializers: Vec<FieldInitializer> = []
-    typed: str = ""
-    prototype: Value = .Null
     home: Value = .Undefined
     derived:bool=false
     is_class: bool = false
-    kind: str
     attrs: ObjectTable<str,Attributes> = ObjectTable {}
     setters: ObjectTable<str,Value> = ObjectTable {}
     getters: ObjectTable<str,Value> = ObjectTable {}
     fields: ObjectTable<str,Value> = ObjectTable {}
     keys: Vec<str> = []
-    direct_keys:u64=0
-    map_slots: ObjectTable<MapKey,u64> = ObjectTable {}
-    items: Vec<Value> = []
-    code: u64 = 0
     program: u64 = 0
     scope: u64 = 0
+}
+
+fn Vm.details(vm:Vm,i:u64) -> view ObjectDetails {
+    if vm.heap[i].details.is_empty() {vm.empty_details} else {vm.heap[i].details[0]}
 }
 
 struct Frame {
@@ -101,6 +111,7 @@ struct Vm {
     async_arrays: Vec<AsyncArray> = []
     helpers: Vec<IteratorHelper> = []
     generators: Vec<GeneratorState> = []
+    empty_details:ObjectDetails=ObjectDetails {}
     heap: Vec<Object> = []
     frames: Vec<Frame> = []
     scope: u64 = 0
@@ -152,7 +163,7 @@ fn Vm.find(vm: Vm, name: str) -> u64 fails { Fault } {
     loop {
         if vm.frames[i].vars.contains(name) { return i }
         if i==0 {
-            if vm.frames[0].vars.get_view("globalThis") is .Some(.Ref(g)) && vm.heap[g].getters.contains(name) {return 0}
+            if vm.frames[0].vars.get_view("globalThis") is .Some(.Ref(g)) && vm.details(g).getters.contains(name) {return 0}
             fail Fault {kind:"ReferenceError",message:"ReferenceError: $name is not defined"}
         }
         i = vm.frames[i].parent
@@ -310,7 +321,7 @@ fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
     if v is .Null | .Undefined { fail Fault { kind:"TypeError", message: "Cannot read property $key" } }
     if v is .Native(name) {
         if vm.native_objects.get_cloned(name) is .Some(.Ref(i)) {
-            if vm.heap[i].fields.contains(key) || intrinsic_statics(name).contains(key) || key=="name" || key=="length" || key=="prototype" {
+            if vm.details(i).fields.contains(key) || intrinsic_statics(name).contains(key) || key=="name" || key=="length" || key=="prototype" {
                 return vm.get(.Ref(i),key)?
             }
         }
@@ -334,7 +345,7 @@ fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
         if key=="length" {return .Num(intrinsic_arity(name).to_f64())}
         if vm.core.get_cloned("Function.prototype") is .Some(.Ref(proto)) {
             let owner=vm.property_owner(proto,key)
-            if vm.heap[owner].fields.get_cloned(key) is .Some(method) {return method.clone()}
+            if vm.details(owner).fields.get_cloned(key) is .Some(method) {return method.clone()}
         }
     }
     if v is .Num(_) | .Bool(_) | .Big(_) {
@@ -362,7 +373,7 @@ fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
     if v is .Text(_) | .Units(_) && key!="length" && (key.is_empty() || !digit(key.byte(0))) {
         if vm.core.get_cloned("String.prototype") is .Some(.Ref(i)) {
             let owner=vm.property_owner(i,key)
-            return vm.heap[owner].fields.get_cloned(key) ?? .Undefined
+            return vm.details(owner).fields.get_cloned(key) ?? .Undefined
         }
     }
     if v is .Units(data) {
@@ -375,13 +386,13 @@ fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
     if v is .Ref(i) {
         if vm.heap[i].kind=="new Symbol" && key=="description" {return vm.get(vm.heap[i].items[0],key)?}
         if vm.heap[i].kind=="Symbol" && key=="description" {return vm.heap[i].items[0].clone()}
-        if vm.heap[i].kind=="new String" && (key=="length" || property_index(key)<4294967295) && !vm.heap[i].fields.contains(key) {
+        if vm.heap[i].kind=="new String" && (key=="length" || property_index(key)<4294967295) && !vm.details(i).fields.contains(key) {
             return vm.get(vm.heap[i].items[0],key)?
         }
         if vm.heap[i].kind=="global" && vm.heap[i].realm!=vm.realm {return vm.realms[vm.heap[i].realm].global.vars.get_cloned(key) ?? .Undefined}
         if vm.heap[i].kind=="global" && vm.frames[0].vars.get_cloned(key) is .Some(value) {return value.clone()}
         if vm.heap[i].kind == "array" {
-            if vm.heap[i].code!=0 && vm.heap[i].fields.get_cloned(key) is .Some(own) {return own}
+            if vm.heap[i].code!=0 && vm.details(i).fields.get_cloned(key) is .Some(own) {return own}
             if vm.heap[i].code!=0 && (key=="buffer" || key=="byteOffset" || key=="byteLength") {
                 return vm.typed_property(v,key)?
             }
@@ -400,7 +411,7 @@ fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
                 return inherited
             }
         }
-        if vm.heap[i].kind=="fn" && !vm.heap[owner].fields.contains(key) && vm.heap[i].prototype is .Native(parent) {
+        if vm.heap[i].kind=="fn" && !vm.details(owner).fields.contains(key) && vm.heap[i].prototype is .Native(parent) {
             let inherited=vm.get(.Native(parent.clone()),key)?
             if key=="\0Symbol.species" && inherited==Value.Native(parent.clone()) {return v.clone()}
             return inherited
@@ -428,15 +439,15 @@ fn Vm.put(mut vm: Vm, v: Value, key: str, value: Value) fails { Fault } {
     let .Ref(i) = v else { fail Fault { kind:"TypeError",message: "Invalid assignment" } }
     vm.expand_series(i)
     vm.materialize_record(i)
-    if vm.heap[i].attrs.get_view(key) is .Some(attr) && !attr.writable {return}
-    if vm.heap[i].kind=="arguments" && vm.heap[i].fields.get_cloned(key) is .Some(.Link {frame,key:name}) {
+    if vm.details(i).attrs.get_view(key) is .Some(attr) && !attr.writable {return}
+    if vm.heap[i].kind=="arguments" && vm.details(i).fields.get_cloned(key) is .Some(.Link {frame,key:name}) {
         let _=vm.frames[frame].units.remove(name)
         vm.frames[frame].vars.insert(name.clone(),value.clone())
         return
     }
     if vm.heap[i].kind == "env" {
         let text = vm.text(value)?
-        vm.heap[i].fields.insert(key.clone(),.Text(move text))
+        vm.heap[i].details[0].fields.insert(key.clone(),.Text(move text))
         return
     }
     if vm.heap[i].kind=="global" && vm.heap[i].realm!=vm.realm {vm.realms[vm.heap[i].realm].global.vars.insert(key.clone(),value.clone());return}
@@ -453,11 +464,11 @@ fn Vm.put(mut vm: Vm, v: Value, key: str, value: Value) fails { Fault } {
             if element_size(vm.heap[i].typed)>0 {
                 if n<vm.heap[i].items.len() {
                     let converted=typed_value(vm.heap[i].typed,value)?
-                    if vm.heap[i].store==0 {vm.heap[i].items[n]=move converted}
+                    if vm.details(i).store==0 {vm.heap[i].items[n]=move converted}
                     else {
                         let kind=vm.heap[i].typed.clone()
-                        let offset=vm.heap[i].byte_start+n*vm.heap[i].code
-                        let id=vm.heap[i].store-1
+                        let offset=vm.details(i).byte_start+n*vm.heap[i].code
+                        let id=vm.details(i).store-1
                         vm.write_bytes(id,offset,kind,converted,true)?
                     }
                 }
@@ -471,11 +482,11 @@ fn Vm.put(mut vm: Vm, v: Value, key: str, value: Value) fails { Fault } {
             if n>=vm.indexed_length(i) {vm.heap[i].sparse_length=n+1}
         }
     }
-    if !vm.heap[i].fields.contains(key) && !vm.heap[i].getters.contains(key) {
-        if !vm.heap[i].order.is_empty() {vm.remember_key(i,key)}
-        insert_property_key(mut vm.heap[i].keys,key)
+    if !vm.details(i).fields.contains(key) && !vm.details(i).getters.contains(key) {
+        if !vm.details(i).order.is_empty() {vm.remember_key(i,key)}
+        insert_property_key(mut vm.heap[i].details[0].keys,key)
     }
-    vm.heap[i].fields.insert(key.clone(),value.clone())
+    vm.heap[i].details[0].fields.insert(key.clone(),value.clone())
 }
 
 fn Vm.binary(vm: Vm, op: str, a: Value, b: Value) -> Value fails { Fault } {
@@ -586,8 +597,8 @@ fn signed_bits(n: u64) -> f64 {
 fn Vm.remember_key(mut vm:Vm,i:u64,key:str) {
     if vm.heap[i].kind=="array" && property_index(key)<1000000 {return}
     vm.materialize_record(i)
-    if vm.heap[i].order.is_empty() {vm.heap[i].order=vm.heap[i].keys.clone()}
-    if !vm.heap[i].order.contains(key) {vm.heap[i].order.push(key.clone())}
+    if vm.details(i).order.is_empty() {vm.heap[i].details[0].order=vm.details(i).keys.clone()}
+    if !vm.details(i).order.contains(key) {vm.heap[i].details[0].order.push(key.clone())}
 }
 
 fn Vm.property_keys(vm:Vm,value:Value,all:bool) -> Vec<str> fails {Fault} {
@@ -597,17 +608,17 @@ fn Vm.property_keys(vm:Vm,value:Value,all:bool) -> Vec<str> fails {Fault} {
         let string=vm.heap[i].kind=="new String"
         if array {
             for j in 0..vm.heap[i].items.len() {
-                if (!(vm.heap[i].items[j] is .Hole) || vm.heap[i].getters.contains("$j")) && (all || vm.attributes(value,"$j").enumerable) {keys.push("$j")}
+                if (!(vm.heap[i].items[j] is .Hole) || vm.details(i).getters.contains("$j")) && (all || vm.attributes(value,"$j").enumerable) {keys.push("$j")}
             }
         }
         if string {
             let data=vm.units_of(vm.heap[i].items[0])?
             for j in 0..data.len() {keys.push("$j")}
         }
-        let ordered=!vm.heap[i].order.is_empty() && vm.heap[i].kind!="namespace"
-        let names=if ordered {vm.heap[i].order.clone()} else {vm.field_keys(i)}
+        let ordered=!vm.details(i).order.is_empty() && vm.heap[i].kind!="namespace"
+        let names=if ordered {vm.details(i).order.clone()} else {vm.field_keys(i)}
         if all {
-            for key in vm.heap[i].attrs.keys() {
+            for key in vm.details(i).attrs.keys() {
                 if array && property_index(key)<vm.heap[i].items.len() {continue}
                 if !names.contains(key) {names.push(key.clone())}
             }

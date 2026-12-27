@@ -18,14 +18,14 @@ fn Vm.install_symbols(mut vm:Vm) fails {Fault} {
     vm.hidden(proto,"\0Symbol.toPrimitive",.Native("Symbol.prototype.toPrimitive"))?
     vm.accessor(proto,"description","get",.Native("Symbol.prototype.get description"),false)?
     if proto is .Ref(i) {
-        for key in ["\0Symbol.toStringTag","\0Symbol.toPrimitive"] {vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false,writable:false})}
+        for key in ["\0Symbol.toStringTag","\0Symbol.toPrimitive"] {vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable:false,writable:false})}
     }
     let data=vm.storage(.Native("Symbol"))?
     if data is .Ref(i) {
         for key in ["iterator","asyncIterator","toPrimitive","toStringTag","hasInstance","isConcatSpreadable","match","matchAll","replace","search","species","split","unscopables","dispose","asyncDispose"] {
             let symbol=vm.new_symbol(.Text("Symbol.$key"),"\0Symbol.$key")
             vm.hidden(data,key,symbol)?
-            vm.heap[i].attrs.insert(key.clone(),Attributes {writable:false,enumerable:false,configurable:false})
+            vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {writable:false,enumerable:false,configurable:false})
         }
         for key in ["for","keyFor"] {vm.hidden(data,key,.Native("Symbol.$key"))?}
     }

@@ -335,7 +335,7 @@ fn Vm.bound_format(mut vm:Vm,i:u64,method:str,length:f64) -> Value fails {Fault}
     let bound=vm.alloc(Object {kind:"bound",items:[.Native(method.clone()),.Ref(i)]})
     if bound is .Ref(j) {
         vm.hidden(bound,"length",.Num(length))?
-        vm.heap[j].attrs.insert("length",Attributes {writable:false,enumerable:false})
+        vm.heap[j].details[0].attrs.insert("length",Attributes {writable:false,enumerable:false})
         vm.function_name(bound,"")?
     }
     vm.heap[i].items.push(bound.clone())

@@ -209,7 +209,7 @@ fn calendar_id(raw:str) -> str fails {Fault} {
 
 fn Vm.calendar_value(vm:Vm,input:Value) -> str fails {Fault} {
     if input is .Undefined {return "iso8601"}
-    if input is .Ref(i) && calendar_object(vm.heap[i].kind) && vm.heap[i].kind!="plainTime" {return vm.heap[i].calendar.clone()}
+    if input is .Ref(i) && calendar_object(vm.heap[i].kind) && vm.heap[i].kind!="plainTime" {return vm.details(i).calendar.clone()}
     let .Text(s)=input else {fail Fault {kind:"TypeError",message:"Expected a calendar"}}
     if s.contains("[") {
         let r=IsoReader {text:s.clone()}
@@ -222,7 +222,7 @@ fn Vm.calendar_value(vm:Vm,input:Value) -> str fails {Fault} {
 }
 
 fn Vm.in_calendar(mut vm:Vm,value:Value,id:str) -> Value {
-    if value is .Ref(i) {vm.heap[i].calendar=id.clone()}
+    if value is .Ref(i) {vm.heap[i].details[0].calendar=id.clone()}
     value.clone()
 }
 

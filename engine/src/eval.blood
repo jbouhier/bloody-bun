@@ -367,12 +367,12 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
     }
     if vm.heap[i].kind=="table" {
         let rows = vm.heap[i].items.clone()
-        let api = vm.heap[i].keys[0].clone()
+        let api = vm.details(i).keys[0].clone()
         return vm.table(tree,api,rows,args)?
     }
     if vm.heap[i].kind != "fn" { fail Fault {kind:"TypeError",message:"Object is not callable"} }
-    if vm.heap[i].is_class && new_target is .Undefined { fail Fault {kind:"TypeError",message:"Class requires new"} }
-    let program = vm.heap[i].program
+    if vm.details(i).is_class && new_target is .Undefined { fail Fault {kind:"TypeError",message:"Class requires new"} }
+    let program = vm.details(i).program
     if program != vm.program {
         let parent = vm.program
         let other = vm.trees[program].clone()
@@ -411,7 +411,7 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
 priv fn Vm.invoke_body(mut vm:Vm,tree:Vec<Node>,i:u64,callee:Value,args:Vec<Value>,receiver:Value,new_target:Value) -> Value needs {Runtime} fails {Fault} {
     let code = vm.heap[i].code
     let params = tree[code].kids.len()-1
-    let frame = Frame { parent: vm.heap[i].scope }
+    let frame = Frame { parent: vm.details(i).scope }
     if tree[code].text != "=>" {
         let self_arg=if !tree[code].strict && receiver is .Null | .Undefined {
             vm.frames[0].vars.get_cloned("globalThis") ?? Value.Undefined
@@ -419,18 +419,18 @@ priv fn Vm.invoke_body(mut vm:Vm,tree:Vec<Node>,i:u64,callee:Value,args:Vec<Valu
         frame.vars.insert("this",move self_arg)
         frame.vars.insert("[[NewTarget]]",new_target.clone())
         frame.initializer=tree[code].initializer
-        if vm.heap[i].home is .Ref(home) {
+        if vm.details(i).home is .Ref(home) {
             frame.vars.insert("super",.Ref(home))
         }
 
     }
-    if vm.heap[i].is_class {
-        if vm.heap[i].derived {
+    if vm.details(i).is_class {
+        if vm.details(i).derived {
             frame.vars.insert("[[Receiver]]",receiver.clone())
             frame.vars.insert("this",.Uninitialized)
             frame.vars.insert("[[Derived]]",callee.clone())
         } else {
-            let fields=vm.heap[i].initializers.clone()
+            let fields=vm.details(i).initializers.clone()
             vm.initialize_fields(tree,receiver,fields)?
         }
     }
@@ -472,7 +472,7 @@ priv fn Vm.invoke_body(mut vm:Vm,tree:Vec<Node>,i:u64,callee:Value,args:Vec<Valu
             return vm.rejection(e)
         }
     }
-    if vm.heap[i].derived {
+    if vm.details(i).derived {
         let explicit=vm.flow=="return"
         vm.flow=""
         let initialized=vm.frames[vm.scope].vars.get_cloned("this") ?? Value.Uninitialized
@@ -501,7 +501,7 @@ priv fn Vm.call(mut vm: Vm, tree: Vec<Node>, kids: Vec<u64>, optional: bool, tai
         // Only shortcut a cached string and a side-effect-free numeric
         // position. General calls must fetch the method before coercion.
         if vm.unit_at(name,0,"length") is .Some(_) && vm.core.get_cloned("String.prototype") is .Some(.Ref(proto)) &&
-            vm.heap[proto].fields.get_cloned("charCodeAt") is .Some(.Native(method)) && method=="String.prototype.charCodeAt" {
+            vm.details(proto).fields.get_cloned("charCodeAt") is .Some(.Native(method)) && method=="String.prototype.charCodeAt" {
             let id=kids[1]
             let position:Option<f64>=if tree[id].op=="num" {Option.Some(std.num.parse_f64(tree[id].text) ?? 0.0)}
             else if tree[id].op=="id" {
@@ -634,7 +634,7 @@ priv fn Vm.call(mut vm: Vm, tree: Vec<Node>, kids: Vec<u64>, optional: bool, tai
         if vm.is_object(result) {receiver=result.clone()}
         vm.frames[frame].vars.insert("this",receiver.clone())
         if vm.frames[frame].vars.get_cloned("[[Derived]]") is .Some(.Ref(derived)) {
-            let fields=vm.heap[derived].initializers.clone()
+            let fields=vm.details(derived).initializers.clone()
             vm.initialize_fields(tree,receiver,fields)?
         }
         if result is .Ref(_) {return result}
@@ -642,8 +642,8 @@ priv fn Vm.call(mut vm: Vm, tree: Vec<Node>, kids: Vec<u64>, optional: bool, tai
     }
     if callee is .Undefined && !key.is_empty() { return vm.method(tree,receiver,key,args)? }
     if tail && !construct && callee is .Ref(index) && vm.heap[index].kind=="fn" &&
-        !vm.heap[index].is_class && vm.heap[index].realm==vm.realm && vm.heap[index].program==vm.program &&
-        !vm.calls.is_empty() && !vm.heap[vm.calls[vm.calls.len()-1]].is_class {
+        !vm.details(index).is_class && vm.heap[index].realm==vm.realm && vm.details(index).program==vm.program &&
+        !vm.calls.is_empty() && !vm.details(vm.calls[vm.calls.len()-1]).is_class {
         vm.tail_call=.Some(TailCall {callee:move callee,receiver:move receiver,args:move args})
         return .Undefined
     }
@@ -692,7 +692,7 @@ fn Vm.assign(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value
             if node.text=="=" {Value.Undefined} else {vm.binding_read(tree,scope,name,node.strict)?}
         } else {
         let current = vm.frames[scope].vars.get_cloned(name) ?? Value.Undefined
-        if scope==0 && node.text!="=" && vm.frames[0].vars.get_cloned("globalThis") is .Some(.Ref(g)) && (vm.heap[g].getters.contains(name) || !vm.frames[0].vars.contains(name)) {
+        if scope==0 && node.text!="=" && vm.frames[0].vars.get_cloned("globalThis") is .Some(.Ref(g)) && (vm.details(g).getters.contains(name) || !vm.frames[0].vars.contains(name)) {
             current=vm.read_property(tree,.Ref(g),name)?
         }
         if node.text!="=" && current is .Uninitialized { fail Fault {kind:"ReferenceError",message:"Cannot access $name before initialization"} }
@@ -757,7 +757,7 @@ fn Vm.assign(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value
 
 fn Vm.function_name(mut vm:Vm,func:Value,name:str) fails {Fault} {
     vm.hidden(func,"name",.Text(name.clone()))?
-    if func is .Ref(i) {vm.heap[i].attrs.insert("name",Attributes {enumerable:false,writable:false})}
+    if func is .Ref(i) {vm.heap[i].details[0].attrs.insert("name",Attributes {enumerable:false,writable:false})}
 }
 
 fn Vm.named_eval(mut vm:Vm,tree:Vec<Node>,id:u64,name:str) -> Value needs {Runtime} fails {Fault} {
@@ -812,7 +812,7 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
                 parent = vm.frames[parent].parent
             }
             let program = vm.program
-            let func = vm.alloc(Object { kind: "fn", code: id, scope, program })
+            let func = vm.alloc(Object {kind: "fn",code: id,details:[ObjectDetails {scope,program}]})
             if scope!=vm.scope {vm.frames[scope].vars.insert(s.clone(),func.clone())}
             let arity=0u64
             for j in 0..node.kids.len()-1 {
@@ -831,9 +831,9 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
                 let proto=vm.alloc(Object {kind:"object",prototype:vm.core.get_cloned(parent) ?? Value.Null})
                 if !node.generator {vm.hidden(proto,"constructor",func)?}
                 vm.hidden(func,"prototype",proto)?
-                if func is .Ref(i) {vm.heap[i].attrs.insert("prototype",Attributes {configurable:false,enumerable:false})}
+                if func is .Ref(i) {vm.heap[i].details[0].attrs.insert("prototype",Attributes {configurable:false,enumerable:false})}
             }
-            if func is .Ref(i) {vm.heap[i].attrs.insert("length",Attributes {enumerable:false,writable:false})}
+            if func is .Ref(i) {vm.heap[i].details[0].attrs.insert("length",Attributes {enumerable:false,writable:false})}
             func
         }
         "tagged"=>vm.template_object(tree,id)?
@@ -877,16 +877,16 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
                     let rhs=node.kids[i+1]
                     if tree[rhs].op=="accessor" {
                         let method=vm.eval(tree,tree[rhs].kids[0])?
-                        if method is .Ref(m) {vm.heap[m].home=obj.clone()}
+                        if method is .Ref(m) {vm.heap[m].details[0].home=obj.clone()}
                         vm.function_name(method,"${tree[rhs].text} ${vm.method_label(key)}")?
                         vm.accessor(obj,key,tree[rhs].text,method,true)?
                     } else {
                         let v=vm.named_eval(tree,rhs,vm.method_label(key))?
-                        if tree[rhs].method && v is .Ref(m) {vm.heap[m].home=obj.clone()}
-                        if obj is .Ref(o) && vm.heap[o].getters.contains(key) {
-                            let _=vm.heap[o].getters.remove(key)
-                            let _=vm.heap[o].setters.remove(key)
-                            vm.heap[o].fields.insert(key.clone(),v.clone())
+                        if tree[rhs].method && v is .Ref(m) {vm.heap[m].details[0].home=obj.clone()}
+                        if obj is .Ref(o) && vm.details(o).getters.contains(key) {
+                            let _=vm.heap[o].details[0].getters.remove(key)
+                            let _=vm.heap[o].details[0].setters.remove(key)
+                            vm.heap[o].details[0].fields.insert(key.clone(),v.clone())
                         } else {vm.put(obj,key,v)?}
                     }
                 }
@@ -1082,7 +1082,7 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
             let b = vm.eval(tree,node.kids[1])?
             if s=="in" && tree[node.kids[0]].op=="private" {
                 let .Ref(i)=b else {fail Fault {kind:"TypeError",message:"Expected object"}}
-                return .Bool(vm.heap[i].private_slots.contains(vm.text(a)?))
+                return .Bool(vm.details(i).private_slots.contains(vm.text(a)?))
             }
             if s=="in" && b is .Native(_) {return vm.reflect_call(tree,"Reflect.has",[b.clone(),a.clone()])?}
             if s=="in" && b is .Ref(index) {
@@ -1185,7 +1185,7 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
             if esm {
                 let exports=vm.frames[vm.find("exports")?].vars.get_cloned("exports") ?? Value.Undefined
                 if exports is .Ref(dest) {
-                    vm.heap[dest].program=vm.program
+                    vm.heap[dest].details[0].program=vm.program
                     vm.heap[dest].code=id+1
                 }
             }
@@ -1250,13 +1250,13 @@ fn Vm.read_property(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str) -> Value needs {
         if vm.heap[owner].series!=0 {vm.load_row(owner,property_index(key))}
         if vm.heap[owner].kind=="deferred" {vm.namespace_access(.Ref(owner),key)?}
         if vm.heap[owner].kind=="proxy" {return vm.proxy_access(tree,owner,"get",key,.Undefined,obj)?}
-        if vm.heap[owner].getters.get_cloned(key) is .Some(getter) {
+        if vm.details(owner).getters.get_cloned(key) is .Some(getter) {
             if getter is .Undefined {return .Undefined}
             if (key=="caller" || key=="arguments") && vm.heap[i].kind=="fn" && getter==Value.Native("ThrowTypeError") {return vm.legacy_function_property(i,key)?}
             let func=vm.descriptor_value(.Ref(owner),getter)?
             return vm.invoke_with(tree,func,[],obj)?
         }
-        if vm.heap[owner].realm!=vm.realm && vm.heap[owner].fields.get_cloned(key) is .Some(value) && value is .Native(_) {
+        if vm.heap[owner].realm!=vm.realm && vm.details(owner).fields.get_cloned(key) is .Some(value) && value is .Native(_) {
             return vm.descriptor_value(.Ref(owner),value)?
         }
     }

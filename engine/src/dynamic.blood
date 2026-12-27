@@ -154,18 +154,18 @@ fn Vm.prepare_script(mut vm:Vm,p:Parser,root:u64,evaluated:bool) fails {Fault} {
             if !vm.heap[g].extensible {fail Fault {kind:"TypeError",message:"Cannot create global $name"}}
         } else if functions.contains(name) {
             let attr=vm.attributes(global,name)
-            if !attr.configurable && (!attr.enumerable || !attr.writable || vm.heap[g].getters.contains(name)) {
+            if !attr.configurable && (!attr.enumerable || !attr.writable || vm.details(g).getters.contains(name)) {
                 fail Fault {kind:"TypeError",message:"Cannot declare global function $name"}
             }
         }
     }
     for name in vars {
         if !vm.own(global,name) || functions.contains(name) && vm.attributes(global,name).configurable {
-            let _=vm.heap[g].getters.remove(name)
-            let _=vm.heap[g].setters.remove(name)
-            if !vm.heap[g].keys.contains(name) {vm.heap[g].keys.push(name.clone())}
+            let _=vm.heap[g].details[0].getters.remove(name)
+            let _=vm.heap[g].details[0].setters.remove(name)
+            if !vm.details(g).keys.contains(name) {vm.heap[g].details[0].keys.push(name.clone())}
             vm.remember_key(g,name)
-            vm.heap[g].attrs.insert(name.clone(),Attributes {configurable:evaluated})
+            vm.heap[g].details[0].attrs.insert(name.clone(),Attributes {configurable:evaluated})
         }
         if !evaluated && !vm.frames[0].script_vars.contains(name) {vm.frames[0].script_vars.push(name.clone())}
     }

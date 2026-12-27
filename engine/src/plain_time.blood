@@ -10,10 +10,10 @@ fn Vm.install_plain_time(mut vm:Vm,temporal:Value) fails {Fault} {
     vm.hidden(temporal,"PlainTime",.Native("PlainTime"))?
     vm.hidden(proto,"\0Symbol.toStringTag",.Text("Temporal.PlainTime"))?
     if proto is .Ref(i) {
-        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
+        vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
         for key in clock_fields() {
-            vm.heap[i].getters.insert(key.clone(),.Native("PlainTime.prototype.get $key"))
-            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+            vm.heap[i].details[0].getters.insert(key.clone(),.Native("PlainTime.prototype.get $key"))
+            vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable:false})
         }
     }
 }

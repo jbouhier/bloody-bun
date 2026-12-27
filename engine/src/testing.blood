@@ -143,7 +143,7 @@ fn Vm.register(mut vm: Vm, tree:Vec<Node>, name:str, args:Vec<Value>) -> Value n
     if name.ends_with(".skipIf") { return .Native(if truth(a) { "test.skip" } else { "test" }) }
     if name.ends_with(".each") && a is .Ref(i) {
         let rows = vm.heap[i].items.clone()
-        return vm.alloc(Object {kind:"table",keys:[name.split(".")[0].clone()],items:move rows})
+        return vm.alloc(Object {kind:"table",items:move rows,details:[ObjectDetails {keys:[name.split(".")[0].clone()]}]})
     }
     let group = vm.suite.stack[vm.suite.stack.len()-1]
     match name {

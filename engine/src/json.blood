@@ -79,7 +79,7 @@ fn Vm.json_member(mut vm:Vm,tree:Vec<Node>,holder:Value,key:str,mut format:JsonF
     let .Ref(i)=v else {return vm.render(v,true,0)?}
     if vm.heap[i].kind=="new Number" {return vm.render(.Num(vm.numeric_arg(tree,v)?),true,0)?}
     if vm.heap[i].kind=="new Boolean" || vm.heap[i].kind=="new BigInt" {return vm.render(vm.heap[i].items[0],true,0)?}
-    if vm.heap[i].raw_json {return vm.text(vm.get(v,"rawJSON")?)?}
+    if vm.details(i).raw_json {return vm.text(vm.get(v,"rawJSON")?)?}
     if vm.heap[i].kind=="new String" {return vm.render(vm.string_arg(tree,v,false)?,true,0)?}
     if format.stack.contains(i) {fail Fault {kind:"TypeError",message:"Circular JSON structure"}}
     if format.stack.len()>=128 {fail Fault {kind:"RangeError",message:"JSON nesting too deep"}}
@@ -108,7 +108,7 @@ fn Vm.json_call(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value need
         !vm.callable(arg_at(args,1)) && vm.parse_series(source) is .Some(array) {return array}
     let input=arg_at(args,0)
     if name=="JSON.stringify" {return vm.stringify(tree,args)?}
-    if name=="JSON.isRawJSON" {return .Bool(input is .Ref(i) && vm.heap[i].raw_json)}
+    if name=="JSON.isRawJSON" {return .Bool(input is .Ref(i) && vm.details(i).raw_json)}
     let primitive=vm.primitive(tree,input,"string")?
     if primitive is .Ref(_) {fail Fault {kind:"TypeError",message:"Cannot convert symbol"}}
     let text=vm.text(primitive)?
@@ -146,7 +146,7 @@ fn Vm.json_call(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value need
     let parsed=std.json.Value.parse(text) ?? {fail Fault {kind:"SyntaxError",message:"Invalid JSON"}}
     if name=="JSON.rawJSON" {
         if text.trim()!=text || parsed is .List(_) | .Object {..} {fail Fault {kind:"SyntaxError",message:"Expected JSON primitive"}}
-        let obj=vm.alloc(Object {kind:"bare",raw_json:true})
+        let obj=vm.alloc(Object {kind:"bare",details:[ObjectDetails {raw_json:true}]})
         vm.put(obj,"rawJSON",.Text(text.clone()))?
         return vm.integrity("Object.freeze",obj)?
     }
@@ -243,9 +243,9 @@ fn Vm.revive_json(mut vm:Vm,tree:Vec<Node>,holder:Value,key:str,original:Map<str
                 }
             } else if result is .Undefined {let _=vm.delete_key(v,child)}
             else if vm.attributes(v,child).configurable && (vm.own(v,child) || vm.heap[i].extensible) {
-                let _=vm.heap[i].getters.remove(child)
-                let _=vm.heap[i].setters.remove(child)
-                let _=vm.heap[i].attrs.remove(child)
+                let _=vm.heap[i].details[0].getters.remove(child)
+                let _=vm.heap[i].details[0].setters.remove(child)
+                let _=vm.heap[i].details[0].attrs.remove(child)
                 vm.put(v,child,result)?
             }
         }
@@ -285,7 +285,7 @@ priv fn Vm.json_records(vm:Vm,input:Value) -> Option<str> {
     let .Ref(a)=input else {return .None}
     if vm.heap[a].kind!="array" || vm.heap[a].code!=0 || vm.heap[a].realm!=vm.realm ||
         vm.heap[a].items.is_empty() || vm.indexed_length(a)!=vm.heap[a].items.len() ||
-        !vm.heap[a].getters.is_empty() || vm.heap[a].fields.contains("toJSON") {return .None}
+        !vm.details(a).getters.is_empty() || vm.details(a).fields.contains("toJSON") {return .None}
     let .Some(.Ref(ap))=vm.core.get_cloned("Array.prototype") else {return .None}
     let .Some(.Ref(op))=vm.core.get_cloned("Object.prototype") else {return .None}
     if vm.heap[a].prototype!=.Ref(ap) || vm.heap[ap].prototype!=.Ref(op) ||
@@ -311,9 +311,9 @@ priv fn Vm.json_records(vm:Vm,input:Value) -> Option<str> {
     for j in 0..vm.heap[a].items.len() {
         let .Ref(i)=vm.heap[a].items[j] else {return .None}
         if vm.heap[i].kind!="object" || vm.heap[i].realm!=vm.realm || vm.heap[i].prototype!=.Ref(op) ||
-            !vm.heap[i].attrs.is_empty() || !vm.heap[i].getters.is_empty() || !vm.heap[i].order.is_empty() ||
+            !vm.details(i).attrs.is_empty() || !vm.details(i).getters.is_empty() || !vm.details(i).order.is_empty() ||
             vm.heap[i].record!=group {return .None}
-        if group==0 && (vm.heap[i].fields.len()!=keys.len() || vm.heap[i].keys!=keys) {return .None}
+        if group==0 && (vm.details(i).fields.len()!=keys.len() || vm.details(i).keys!=keys) {return .None}
         if j>0 {out.push(",")}
         out.push("{")
         for k in 0..keys.len() {
@@ -326,7 +326,7 @@ priv fn Vm.json_records(vm:Vm,input:Value) -> Option<str> {
                     out.push(encoded[k])
                 } else {out.push(vm.render(value,true,0) ?? {return .None})}
             } else {
-                let .Some(value)=vm.heap[i].fields.get_view(keys[k]) else {return .None}
+                let .Some(value)=vm.details(i).fields.get_view(keys[k]) else {return .None}
                 if !(value is .Num(_) | .Text(_) | .Bool(_) | .Null) {return .None}
                 out.push(vm.render(value,true,0) ?? {return .None})
             }
@@ -366,7 +366,7 @@ priv fn Vm.pull_json(mut vm:Vm,mut reader:std.json.Pull,kind:std.json.Kind) -> V
                 fields.insert(key.clone(),move value)
                 if fields.len()!=count {insert_property_key(mut keys,key)}
             }
-            vm.alloc(Object {kind:"object",keys:move keys,fields:move fields})
+            vm.alloc(Object {kind:"object",details:[ObjectDetails {keys:move keys,fields:move fields}]})
         }
     }
 }

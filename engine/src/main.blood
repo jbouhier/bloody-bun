@@ -122,7 +122,7 @@ fn Vm.install_global(mut vm:Vm,argv:Vec<str>) needs {Runtime} fails {Fault} {
     vm.hidden(math,"SQRT2",.Num(1.4142135623730951))?
     if math is .Ref(i) {
         for key in ["LN2","LN10","LOG2E","LOG10E","SQRT1_2","PI","E","SQRT2"] {
-            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false,writable:false,configurable:false})
+            vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable:false,writable:false,configurable:false})
         }
     }
     let bun = vm.namespace_object("Bun",["escapeHTML","nanoseconds","sleepSync"])?
@@ -133,7 +133,7 @@ fn Vm.install_global(mut vm:Vm,argv:Vec<str>) needs {Runtime} fails {Fault} {
         for key in vm.frames[0].vars.keys() {
             if key.starts_with("new ") || key=="true" || key=="false" || key=="null" || key=="this" {continue}
             let fixed=key=="NaN" || key=="Infinity" || key=="undefined"
-            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false,writable:!fixed,configurable:!fixed})
+            vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable:false,writable:!fixed,configurable:!fixed})
         }
     }
     for name in ["Math","JSON","Reflect"] {
@@ -141,7 +141,7 @@ fn Vm.install_global(mut vm:Vm,argv:Vec<str>) needs {Runtime} fails {Fault} {
         if obj is .Ref(i) {
             vm.heap[i].prototype=vm.core.get_cloned("Object.prototype") ?? Value.Null
             vm.hidden(obj,"\0Symbol.toStringTag",.Text(name.clone()))?
-            vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {writable:false,enumerable:false})
+            vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {writable:false,enumerable:false})
         }
     }
     let platform = match std.os.target() { .Windows => "win32", .MacOs => "darwin", _ => "linux" }

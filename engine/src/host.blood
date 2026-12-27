@@ -165,7 +165,7 @@ fn Vm.bytes(mut vm: Vm, data: [u8]) -> Value {
     let i=vm.heap.len()
     vm.stores[store-1].views.push(i)
     let proto=vm.core.get_cloned("Uint8Array.prototype") ?? Value.Null
-    vm.alloc(Object {kind:"array",items:move items,code:1,typed:"Uint8Array",store:store,view_bytes:data.len(),prototype:move proto})
+    vm.alloc(Object {kind:"array",items:move items,code:1,typed:"Uint8Array",prototype:move proto,details:[ObjectDetails {store:store,view_bytes:data.len()}]})
 }
 
 fn Vm.bytes_of(vm: Vm, v: Value) -> Vec<u8> needs { Runtime } fails { Fault } {
@@ -175,10 +175,10 @@ fn Vm.bytes_of(vm: Vm, v: Value) -> Vec<u8> needs { Runtime } fails { Fault } {
         if vm.heap[i].kind=="file" {
             return std.sys.Fs.read(path_of(vm,v)?) ?? { fail Fault {message:"Cannot read file"} }
         }
-        if vm.heap[i].store!=0 {
+        if vm.details(i).store!=0 {
             if !vm.view_valid(i) {fail Fault {kind:"TypeError",message:"Invalid byte view"}}
-            let start=vm.heap[i].byte_start
-            return vm.stores[vm.heap[i].store-1].bytes.slice(start,start+vm.view_length(i))
+            let start=vm.details(i).byte_start
+            return vm.stores[vm.details(i).store-1].bytes.slice(start,start+vm.view_length(i))
         }
         if vm.heap[i].kind=="array" {
             for item in vm.heap[i].items {

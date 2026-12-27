@@ -47,90 +47,84 @@ Startup includes printing 42 and exiting.
 
 ## JSON profile
 
-The [phase benchmark](../bench/fixtures/json-phases.js) times three operations on
-25,000 records with an integer ID and the same string. bbun had the lower
-median for each operation and finished all three in **0.454 ms** versus
-**1.229 ms** for Bun. This comparison excludes startup and exit.
+bbun took **1.185 ms** versus Bun’s **1.569 ms** to create, serialize,
+parse and read 25,000 records. That’s 24.5% less elapsed time, excluding
+startup and exit. bbun finished first in all 100 pairs. Bun was faster
+in the final read and verification phase.
 
 | Phase | bbun median | Bun median | bbun P95 | Bun P95 | bbun wins |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Array.from | 0.090 ms | 0.584 ms | 0.109 ms | 0.667 ms | 100/100 |
-| JSON.stringify | 0.134 ms | 0.256 ms | 0.151 ms | 0.275 ms | 100/100 |
-| JSON.parse | 0.231 ms | 0.389 ms | 0.265 ms | 0.413 ms | 100/100 |
-| Total | 0.454 ms | 1.229 ms | 0.522 ms | 1.339 ms | 100/100 |
+| Array.from | 0.102 ms | 0.653 ms | 0.119 ms | 1.227 ms | 100/100 |
+| JSON.stringify | 0.152 ms | 0.266 ms | 0.168 ms | 0.436 ms | 100/100 |
+| JSON.parse | 0.248 ms | 0.406 ms | 0.286 ms | 0.528 ms | 100/100 |
+| Read and verify | 0.684 ms | 0.241 ms | 0.779 ms | 0.653 ms | 3/100 |
+| Total | 1.185 ms | 1.569 ms | 1.322 ms | 2.646 ms | 100/100 |
+
+### What the timer covers
 
 Run `./build-bench json-phases` to repeat the [100 pairs](../site/public/json-phases.json).
-Each fresh process runs the same file once. Four calls to `Bun.nanoseconds()`
-mark the boundaries. Total is the median of each run's elapsed time from
-the first timestamp to the last. Validation checks the 688,891-character
-string, array size, sample values and object identity after timing.
+Both CLIs run the same [JavaScript file](../bench/fixtures/json-phases.js).
+Five calls to `Bun.nanoseconds()` mark the boundaries. Total is the median
+elapsed time from the first timestamp to the last on each run.
 
-### Where the time went
+The loop reads every parsed `id` and compares every `name` to `"blood"`.
+It adds the 25,000 IDs (312,487,500) and one for each matching name
+(25,000). The timer stops after the script verifies **312,512,500**.
+The runner independently checks the printed checksum. Additional checks
+for array length, JSON length and object identity follow the timer.
 
-The [previous phase profile](../bench/results/json-allocation-phases.json)
-measured 1.326 ms for creation, 0.996 ms for serialization and 2.752 ms for
-parsing on bbun. The engine shared keys but still created 50,000 heap
-objects across the two arrays. The writer visited every field and the
-parser decoded repeated keys and values in every row.
+On bbun, the read phase includes creating 25,000 heap objects and storing
+all 50,000 field values. An [engine test](../engine/src/eval_tests.blood)
+checks every reference and field slot after traversal. The
+[earlier benchmark](https://github.com/jbouhier/bloody-bun/blob/0a22d2e/site/public/json-phases.json)
+stopped after parsing and sampled a few fields outside the timer.
 
-- [Array.from](../engine/src/numeric_arrays.blood) recognizes a pure mapper
-  with one index field and constant fields. It stores the index sequence
-  implicitly and keeps one copy of the constants.
-- [JSON.stringify](../engine/src/record_series.blood) encodes the fixed
-  parts once. For consecutive indexes it reuses the leading digits for
-  groups of 100 and writes the last two digits together.
-- [JSON.parse](../engine/src/record_series.blood) reads the first record,
-  then validates the complete input against its punctuation and constant
-  fields. It decodes every unsigned integer independently. Parsing works
-  on standalone text without retaining the source array or a string cache.
+### Bottlenecks and changes
 
-The arrays create an individual object when a row is first accessed.
-Repeated reads return that same object. A workload that visits or mutates
-every row pays additional costs outside these three timers. The
-[regression tests](../tests/json.test.ts) compare output with Bun across
-digit boundaries, edits, aliases, malformed input and serialization hooks.
+Running the full traversal on [0a22d2e](../bench/results/json-materialized-before.json)
+took 56.006 ms on bbun. The loop alone took 55.508 ms. Each iteration
+resolved the same bindings and property names, converted indexes to
+strings and grew object and field storage as rows became visible.
 
-The compact parser accepts canonical arrays of at least 4 KiB with one
-unsigned integer column of up to 15 digits and repeated string, boolean
-or null fields. Other inputs use the [general JSON paths](../engine/src/json.blood).
-Custom serialization and revivers keep their JavaScript calls.
+The [numeric loop planner](../engine/src/numeric_loops.blood) now resolves
+field positions once for eligible counted loops over fresh, uniform
+records. The [engine](../engine/src/record_series.blood) reserves storage
+for the whole array, assigns each row its own heap identity and stores
+its values in consecutive slots. The loop reads those stored values in
+JavaScript addition order. Rows that have already escaped, accessors
+and unsupported expressions use ordinary evaluation.
+
+The [object layout](../engine/src/values.blood) keeps optional state such
+as accessors, private fields and function metadata separate from the
+record header. The [allocation profile](../bench/results/json-materialized-allocations.txt)
+covers the same full traversal before and after the change.
+
+| Blood profiler | Before | After |
+| --- | ---: | ---: |
+| Object header | 528 B | 224 B |
+| Allocations | 53,600 | 3,700 |
+| Cumulative allocated bytes | 43.2 MiB | 11.2 MiB |
+| Instrumented process RSS | 26.8 MiB | 17.3 MiB |
+
+To profile allocations, run the [full workload](../bench/fixtures/json-materialized.js)
+with `blood profile engine.main --alloc --limit 15 -- bench/fixtures/json-materialized.js`.
+Allocation counts are rounded.
+
+These results cover a repeated record shape. The [mapper](../engine/src/numeric_arrays.blood)
+stores one index column and constant fields. The writer reuses encoded
+text across rows. The compact parser validates each integer and checks
+every constant and delimiter. Other shapes and revivers use the
+[general JSON paths](../engine/src/json.blood).
 
 ### Full process
 
-The [CLI workload](../site/public/results.json) includes startup, the same
-three operations, printing the last ID and exit. bbun won all 100 pairs.
+The [CLI benchmark](../site/public/results.json) includes startup, all four
+phases, printing the checksum and exit. bbun won 100 of 100 pairs.
 
-| Full process | [Previous bbun](../bench/results/json-series-before.json) | Current bbun | Bun 1.5.0 |
-| --- | ---: | ---: | ---: |
-| Median | 9.38 ms | 2.99 ms | 9.50 ms |
-| P95 | 10.37 ms | 3.25 ms | 9.97 ms |
-
-### Allocation history
-
-In the [original run](../bench/results/json-allocation-before.json), bbun took
-26.43 ms and Bun took 11.25 ms. The first optimization allocated
-[object tables](../engine/src/object_tables.blood) on demand and shared
-[key lists](../engine/src/records.blood) across records.
-
-| Blood allocation profile | Original | Shared keys | Compact records |
-| --- | ---: | ---: | ---: |
-| VM object before property storage | 1,128 B | 520 B | 528 B |
-| Total allocations | 303,300 | 3,500 | 3,500 |
-| Total bytes allocated | 111.2 MiB | 49.3 MiB | 3.7 MiB |
-| Instrumented process RSS | 88.3 MiB | 39.1 MiB | 9.7 MiB |
-
-The new array representation adds an eight-byte index to each VM object.
-On this workload the two arrays use 1.9 MiB for their slots and the parsed
-integer column reserves 224 KiB. The previous build reserved 37.4 MiB
-on the VM heap to create all the rows up front.
-
-To reproduce the [allocation profile](../bench/results/json-allocations.txt),
-run the same fixture with Blood's allocation counters. Counts are rounded.
-Allocated bytes include buffers that were later released.
-
-```sh
-blood profile engine.main --alloc --limit 15 -- -e 'const data=Array.from({length:25000},(_,id)=>({id,name:"blood"}));console.log(JSON.parse(JSON.stringify(data)).at(-1).id)'
-```
+| Full process | bbun | Bun 1.5.0 |
+| --- | ---: | ---: |
+| Median | 5.03 ms | 12.94 ms |
+| P95 | 7.67 ms | 18.25 ms |
 
 ## Regex profile
 

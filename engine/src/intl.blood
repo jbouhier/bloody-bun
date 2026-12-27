@@ -9,17 +9,17 @@ fn Vm.install_intl(mut vm:Vm) fails {Fault} {
     let proto=vm.core.get_cloned("Locale.prototype") ?? Value.Null
     vm.hidden(proto,"\0Symbol.toStringTag",.Text("Intl.Locale"))?
     if proto is .Ref(i) {
-        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {writable:false,enumerable:false})
+        vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {writable:false,enumerable:false})
         let keys=locale_keys()
         keys.push("baseName")
         for key in keys {
-            vm.heap[i].getters.insert(key.clone(),.Native("Locale.prototype.get $key"))
-            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+            vm.heap[i].details[0].getters.insert(key.clone(),.Native("Locale.prototype.get $key"))
+            vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable:false})
         }
     }
     for key in ["getCanonicalLocales","supportedValuesOf"] {vm.hidden(intl,key,.Native("Intl.$key"))?}
     vm.hidden(intl,"\0Symbol.toStringTag",.Text("Intl"))?
-    if intl is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
+    if intl is .Ref(i) {vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
 }
 
 fn Vm.intl_call(mut vm:Vm,tree:Vec<Node>,name:str,input:Value) -> Value needs {Runtime} fails {Fault} {

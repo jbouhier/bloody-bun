@@ -100,7 +100,7 @@ fn Vm.byte_codec(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value
     if !factory {
         let .Ref(i)=receiver else {fail Fault {kind:"TypeError",message:"Expected Uint8Array"}}
         if vm.heap[i].typed!="Uint8Array" {fail Fault {kind:"TypeError",message:"Expected Uint8Array"}}
-        if !encode && vm.stores[vm.heap[i].store-1].immutable {fail Fault {kind:"TypeError",message:"Immutable buffer"}}
+        if !encode && vm.stores[vm.details(i).store-1].immutable {fail Fault {kind:"TypeError",message:"Immutable buffer"}}
         index=i
     }
     let input=arg_at(args,0)
@@ -127,8 +127,8 @@ fn Vm.byte_codec(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value
     let offset=0u64
     if !factory {
         if !vm.view_valid(index) {fail Fault {kind:"TypeError",message:"Invalid Uint8Array view"}}
-        store=vm.heap[index].store-1
-        offset=vm.heap[index].byte_start
+        store=vm.details(index).store-1
+        offset=vm.details(index).byte_start
         limit=vm.view_length(index)
         if encode {return .Text(encode_bytes(vm.stores[store].bytes.slice(offset,offset+limit),hex,url,pad))}
     }

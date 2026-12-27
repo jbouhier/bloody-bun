@@ -20,7 +20,7 @@ fn Vm.make_buffer(mut vm:Vm,move data:Vec<u8>,maximum:u64,resizable:bool) -> Val
     let owner=vm.heap.len()
     let proto=vm.core.get_cloned("ArrayBuffer.prototype") ?? Value.Null
     vm.stores.push(ByteStore {owner:owner,bytes:move data,maximum:maximum,resizable:resizable})
-    vm.alloc(Object {kind:"buffer",typed:"ArrayBuffer",store:vm.stores.len(),prototype:move proto})
+    vm.alloc(Object {kind:"buffer",typed:"ArrayBuffer",prototype:move proto,details:[ObjectDetails {store:vm.stores.len()}]})
 }
 
 fn Vm.buffer_index(mut vm:Vm,tree:Vec<Node>,value:Value) -> u64 needs {Runtime} fails {Fault} {
@@ -30,19 +30,19 @@ fn Vm.buffer_index(mut vm:Vm,tree:Vec<Node>,value:Value) -> u64 needs {Runtime} 
 }
 
 fn Vm.view_valid(vm:Vm,i:u64) -> bool {
-    if vm.heap[i].store==0 {return false}
-    let store=vm.heap[i].store-1
+    if vm.details(i).store==0 {return false}
+    let store=vm.details(i).store-1
     let size=vm.stores[store].bytes.len()
-    let offset=vm.heap[i].byte_start
-    let length=vm.heap[i].view_bytes
+    let offset=vm.details(i).byte_start
+    let length=vm.details(i).view_bytes
     !vm.stores[store].detached && offset<=size && (length==std.u64.MAX || length<=size-offset)
 }
 
 fn Vm.view_length(vm:Vm,i:u64) -> u64 {
     if !vm.view_valid(i) {return 0}
-    let size=vm.heap[i].view_bytes
+    let size=vm.details(i).view_bytes
     if size!=std.u64.MAX {return size}
-    let bytes=vm.stores[vm.heap[i].store-1].bytes.len()-vm.heap[i].byte_start
+    let bytes=vm.stores[vm.details(i).store-1].bytes.len()-vm.details(i).byte_start
     let width=std.num.max(1u64,vm.heap[i].code)
     bytes-bytes%width
 }
@@ -56,7 +56,7 @@ fn Vm.resize_store(mut vm:Vm,id:u64,size:u64) fails {Fault} {
         let count=vm.view_length(i)/width
         while vm.heap[i].items.len()>count {let _=vm.heap[i].items.pop() ?? Value.Undefined}
         while vm.heap[i].items.len()<count {
-            let pos=vm.heap[i].byte_start+vm.heap[i].items.len()*width
+            let pos=vm.details(i).byte_start+vm.heap[i].items.len()*width
             let value=vm.read_bytes(id,pos,vm.heap[i].typed,true)?
             vm.heap[i].items.push(move value)
         }
@@ -66,7 +66,7 @@ fn Vm.resize_store(mut vm:Vm,id:u64,size:u64) fails {Fault} {
 fn Vm.detach_buffer(mut vm:Vm,obj:Value) -> Value fails {Fault} {
     let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected ArrayBuffer"}}
     if vm.heap[i].kind!="buffer" || vm.heap[i].typed!="ArrayBuffer" {fail Fault {kind:"TypeError",message:"Expected ArrayBuffer"}}
-    let id=vm.heap[i].store-1
+    let id=vm.details(i).store-1
     if vm.stores[id].immutable {fail Fault {kind:"TypeError",message:"Immutable buffer"}}
     vm.stores[id].detached=true
     vm.stores[id].bytes=[]
@@ -104,7 +104,7 @@ fn Vm.construct_buffer(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>,ctor:Va
     }
     let .Ref(i)=first else {fail Fault {kind:"TypeError",message:"Expected ArrayBuffer"}}
     if vm.heap[i].kind!="buffer" {fail Fault {kind:"TypeError",message:"Expected ArrayBuffer"}}
-    let id=vm.heap[i].store-1
+    let id=vm.details(i).store-1
     let start=vm.buffer_index(tree,arg_at(args,1))?
     if vm.stores[id].detached {fail Fault {kind:"TypeError",message:"Detached buffer"}}
     let size=vm.stores[id].bytes.len()
@@ -115,13 +115,13 @@ fn Vm.construct_buffer(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>,ctor:Va
     if vm.stores[id].detached {fail Fault {kind:"TypeError",message:"Detached buffer"}}
     if length!=std.u64.MAX && (start+length>size || start+length>vm.stores[id].bytes.len()) || start>vm.stores[id].bytes.len() {fail Fault {kind:"RangeError",message:"Invalid view length"}}
     let proto=vm.core.get_cloned("DataView.prototype") ?? Value.Null
-    vm.alloc(Object {kind:"view",typed:"DataView",store:id+1,byte_start:start,view_bytes:length,prototype:move proto})
+    vm.alloc(Object {kind:"view",typed:"DataView",prototype:move proto,details:[ObjectDetails {store:id+1,byte_start:start,view_bytes:length}]})
 }
 
 fn Vm.buffer_method(mut vm:Vm,tree:Vec<Node>,obj:Value,kind:str,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
     let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected ArrayBuffer"}}
     if vm.heap[i].kind!="buffer" || vm.heap[i].typed!=kind {fail Fault {kind:"TypeError",message:"Wrong buffer type"}}
-    let id=vm.heap[i].store-1
+    let id=vm.details(i).store-1
     let len=vm.stores[id].bytes.len()
     let max=vm.stores[id].maximum
     let detached=vm.stores[id].detached
@@ -153,7 +153,7 @@ fn Vm.buffer_method(mut vm:Vm,tree:Vec<Node>,obj:Value,kind:str,key:str,args:Vec
         if dest==i || vm.heap[dest].typed!=kind || !vm.view_valid(dest) || vm.view_length(dest)<size || vm.stores[id].detached {
             fail Fault {kind:"TypeError",message:"Invalid slice result"}
         }
-        let target=vm.heap[dest].store-1
+        let target=vm.details(dest).store-1
         if vm.stores[target].immutable {fail Fault {kind:"TypeError",message:"Immutable slice target"}}
         for j in 0..size {
             if start+j>=vm.stores[id].bytes.len() {break}

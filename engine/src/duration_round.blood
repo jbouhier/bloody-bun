@@ -144,7 +144,7 @@ fn Vm.round_duration(mut vm:Vm,tree:Vec<Node>,fields:Vec<Value>,options:Value) -
         let a=zoned_civil(start,zone)?
         zone.select(end)
         let b=zoned_civil(end,zone)?
-        let id=vm.heap[i].calendar.clone()
+        let id=vm.details(i).calendar.clone()
         return vm.make_duration(zoned_difference(id,start,end,zone,a,b,precision)?)?
     }
     let days=vm.civil_input(tree,date,.Undefined,.Undefined)?.days
@@ -166,7 +166,7 @@ fn Vm.duration_anchor(mut vm:Vm,tree:Vec<Node>,options:Value) -> Value needs {Ru
     } else {
         if !vm.is_object(relative) {fail Fault {kind:"TypeError",message:"Expected a relative date"}}
         if relative is .Ref(i) && (vm.heap[i].kind=="plainDate" || vm.heap[i].kind=="plainDateTime") {
-            return vm.in_calendar(vm.make_plain_date(number(vm.heap[i].items[0]).to_i64())?,vm.heap[i].calendar.clone())
+            return vm.in_calendar(vm.make_plain_date(number(vm.heap[i].items[0]).to_i64())?,vm.details(i).calendar.clone())
         }
         let local=vm.civil_fields(tree,relative,.Undefined,.Undefined,true)?
         if !(local.zone is .Undefined) {
@@ -181,7 +181,7 @@ fn Vm.duration_anchor(mut vm:Vm,tree:Vec<Node>,options:Value) -> Value needs {Ru
 
 fn Vm.anchor_datetime(mut vm:Vm,date:Value) -> Value fails {Fault} {
     if date is .Ref(i) && vm.heap[i].kind=="plainDate" {
-        let id=vm.heap[i].calendar.clone()
+        let id=vm.details(i).calendar.clone()
         return vm.in_calendar(vm.make_datetime(number(vm.heap[i].items[0]).to_i64(),0)?,id)
     }
     date.clone()

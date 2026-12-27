@@ -14,10 +14,10 @@ fn Vm.install_partial_dates(mut vm:Vm,temporal:Value) fails {Fault} {
         vm.hidden(temporal,kind,.Native(kind.clone()))?
         vm.hidden(proto,"\0Symbol.toStringTag",.Text("Temporal.$kind"))?
         if proto is .Ref(i) {
-            vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
+            vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
             for key in keys {
-                vm.heap[i].getters.insert(key.clone(),.Native("$kind.prototype.get $key"))
-                vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+                vm.heap[i].details[0].getters.insert(key.clone(),.Native("$kind.prototype.get $key"))
+                vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable:false})
             }
         }
     }
@@ -39,7 +39,7 @@ fn Vm.partial_input(mut vm:Vm,tree:Vec<Node>,kind:str,input:Value,options:Value,
     let partial=!(base is .Undefined)
     if !partial && input is .Ref(i) && vm.heap[i].kind==kind {
         let _=vm.date_constrain(tree,options)?
-        return DateInput {days:number(vm.heap[i].items[0]).to_i64(),calendar:vm.heap[i].calendar.clone()}
+        return DateInput {days:number(vm.heap[i].items[0]).to_i64(),calendar:vm.details(i).calendar.clone()}
     }
     if !partial && input is .Text(text) {
         let s=text.clone()
@@ -134,7 +134,7 @@ fn Vm.partial_date_call(mut vm:Vm,tree:Vec<Node>,name:str,obj:Value,args:Vec<Val
     let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected calendar object"}}
     if vm.heap[i].kind!=kind {fail Fault {kind:"TypeError",message:"Incorrect calendar receiver"}}
     let days=number(vm.heap[i].items[0]).to_i64()
-    let id=vm.heap[i].calendar.clone()
+    let id=vm.details(i).calendar.clone()
     let parts=name.split(".")
     let key=parts[2].clone()
     if key=="toLocaleString" {return vm.temporal_locale(tree,obj,args)?}

@@ -7,10 +7,10 @@ fn Vm.install_regexp_statics(mut vm:Vm) fails {Fault} {
     for j in 0..aliases.len() {
         let key=aliases[j].clone()
         let slot=if j<5 {j} else {j-5}
-        vm.heap[i].keys.push(key.clone())
-        vm.heap[i].getters.insert(key.clone(),.Native("RegExp.get $slot"))
-        if slot==0 {vm.heap[i].setters.insert(key.clone(),.Native("RegExp.set input"))}
-        vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+        vm.heap[i].details[0].keys.push(key.clone())
+        vm.heap[i].details[0].getters.insert(key.clone(),.Native("RegExp.get $slot"))
+        if slot==0 {vm.heap[i].details[0].setters.insert(key.clone(),.Native("RegExp.set input"))}
+        vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable:false})
     }
 }
 
@@ -30,7 +30,7 @@ fn Vm.regexp_static(mut vm:Vm,tree:Vec<Node>,receiver:Value,name:str,arg:Value) 
 
 fn Vm.regexp_recompile(mut vm:Vm,tree:Vec<Node>,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
     let .Ref(i)=receiver else {fail Fault {kind:"TypeError",message:"Expected RegExp"}}
-    if vm.heap[i].kind!="regex" || vm.heap[i].realm!=vm.realm || vm.heap[i].derived {fail Fault {kind:"TypeError",message:"Invalid RegExp receiver"}}
+    if vm.heap[i].kind!="regex" || vm.heap[i].realm!=vm.realm || vm.details(i).derived {fail Fault {kind:"TypeError",message:"Invalid RegExp receiver"}}
     let input=arg_at(args,0)
     let flags=arg_at(args,1)
     let raw=Value.Text("")

@@ -55,7 +55,7 @@ fn Vm.write_bytes(mut vm:Vm,id:u64,pos:u64,name:str,value:Value,little:bool) fai
         vm.stores[id].bytes[pos+offset]=((raw>>(8*j))%256).to_u8()
     }
     for i in vm.stores[id].views {
-        let start=vm.heap[i].byte_start
+        let start=vm.details(i).byte_start
         let stride=vm.heap[i].code
         let end=start+vm.heap[i].items.len()*stride
         if pos>=end || pos+width<=start {continue}
@@ -71,8 +71,8 @@ fn Vm.write_bytes(mut vm:Vm,id:u64,pos:u64,name:str,value:Value,little:bool) fai
 fn Vm.view_method(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
     let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected DataView"}}
     if vm.heap[i].kind!="view" {fail Fault {kind:"TypeError",message:"Expected DataView"}}
-    let id=vm.heap[i].store-1
-    let start=vm.heap[i].byte_start
+    let id=vm.details(i).store-1
+    let start=vm.details(i).byte_start
     if key=="get buffer" {return .Ref(vm.stores[id].owner)}
     if key.starts_with("get ") {
         if !vm.view_valid(i) {return .Num(0.0)}
@@ -106,11 +106,11 @@ fn Vm.install_buffers(mut vm:Vm) fails {Fault} {
         let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
         vm.hidden(proto,"\0Symbol.toStringTag",.Text(name.clone()))?
         let .Ref(i)=proto else {fail Fault {message:"Missing buffer prototype"}}
-        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
+        vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
         let keys:Vec<str>=if name=="DataView" {["buffer","byteOffset","byteLength"]} else if name=="SharedArrayBuffer" {["byteLength","maxByteLength","growable"]} else {["byteLength","maxByteLength","detached","resizable","immutable"]}
         for key in keys {
-            vm.heap[i].getters.insert(key.clone(),.Native("$name.prototype.get $key"))
-            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+            vm.heap[i].details[0].getters.insert(key.clone(),.Native("$name.prototype.get $key"))
+            vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable:false})
         }
     }
 }

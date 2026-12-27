@@ -25,15 +25,15 @@ fn Vm.delete_key(mut vm:Vm,data:Value,key:str) -> bool {
             vm.heap[i].items[j]=.Hole
         }
     }
-    let _=vm.heap[i].fields.remove(key)
-    let _=vm.heap[i].getters.remove(key)
-    let _=vm.heap[i].setters.remove(key)
-    let _=vm.heap[i].attrs.remove(key)
+    let _=vm.heap[i].details[0].fields.remove(key)
+    let _=vm.heap[i].details[0].getters.remove(key)
+    let _=vm.heap[i].details[0].setters.remove(key)
+    let _=vm.heap[i].details[0].attrs.remove(key)
     vm.remove_key(i,key)
-    if !vm.heap[i].order.is_empty() {
+    if !vm.details(i).order.is_empty() {
         let order:Vec<str>=[]
-        for name in vm.heap[i].order {if name!=key {order.push(name.clone())}}
-        vm.heap[i].order=move order
+        for name in vm.details(i).order {if name!=key {order.push(name.clone())}}
+        vm.heap[i].details[0].order=move order
     }
     true
 }
@@ -59,7 +59,7 @@ fn Vm.set_property(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,value:Value,receiv
     let .Ref(i)=data else {return false}
     let owner=vm.property_owner(i,key)
     if vm.heap[owner].kind=="array" && vm.heap[owner].code!=0 && canonical_index(key) {
-        if vm.stores[vm.heap[owner].store-1].immutable {return false}
+        if vm.stores[vm.details(owner).store-1].immutable {return false}
         let valid=property_index(key)<vm.heap[owner].items.len()
         if receiver==Value.Ref(owner) {
             let primitive=vm.primitive(tree,value,"number")?
@@ -71,8 +71,8 @@ fn Vm.set_property(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,value:Value,receiv
     }
     if vm.heap[owner].kind=="namespace" || vm.heap[owner].kind=="deferred" {return false}
     if vm.heap[owner].kind=="proxy" {return truth(vm.proxy_access(tree,owner,"set",key,value,receiver)?)}
-    if vm.heap[owner].getters.contains(key) {
-        let setter=vm.heap[owner].setters.get_cloned(key) ?? Value.Undefined
+    if vm.details(owner).getters.contains(key) {
+        let setter=vm.details(owner).setters.get_cloned(key) ?? Value.Undefined
         if setter is .Undefined {return false}
         let callable=vm.descriptor_value(.Ref(owner),setter)?
         let _=vm.invoke_with(tree,callable,[value.clone()],receiver)?
@@ -94,10 +94,10 @@ fn Vm.set_property(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,value:Value,receiv
     if vm.heap[j].kind=="deferred" {vm.namespace_access(dest,key)?}
     if vm.heap[j].kind=="namespace" {let _=vm.get(dest,key)?;return false}
     if vm.heap[j].kind=="array" && vm.heap[j].code!=0 && canonical_index(key) {
-        if property_index(key)>=vm.heap[j].items.len() || vm.stores[vm.heap[j].store-1].immutable {return false}
+        if property_index(key)>=vm.heap[j].items.len() || vm.stores[vm.details(j).store-1].immutable {return false}
         return vm.set_property(tree,dest,key,value,dest)?
     }
-    if !vm.heap[j].extensible && !vm.own(dest,key) || vm.heap[j].getters.contains(key) || !vm.attributes(dest,key).writable {return false}
+    if !vm.heap[j].extensible && !vm.own(dest,key) || vm.details(j).getters.contains(key) || !vm.attributes(dest,key).writable {return false}
     if vm.heap[j].kind=="array" && vm.heap[j].code==0 {
         if key=="length" {
             let n=vm.length_value(tree,value)?
@@ -121,8 +121,8 @@ fn Vm.constructible(vm:Vm,target:Value) -> bool {
         if vm.heap[i].kind=="realmNative" {return vm.constructible(.Native(vm.heap[i].typed.clone()))}
         if vm.heap[i].kind=="proxy" {return vm.heap[i].code==3}
         if vm.heap[i].kind=="bound" {return vm.constructible(vm.heap[i].items[0])}
-        if vm.heap[i].kind!="fn" || !vm.heap[i].fields.contains("prototype") {return false}
-        let program=vm.heap[i].program
+        if vm.heap[i].kind!="fn" || !vm.details(i).fields.contains("prototype") {return false}
+        let program=vm.details(i).program
         let code=vm.heap[i].code
         if program<vm.trees.len() && code<vm.trees[program].len() {
             return !vm.trees[program][code].generator && !vm.trees[program][code].asynchronous
@@ -160,7 +160,7 @@ fn Vm.reflect_call(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value n
             let wrapper=target.clone()
             while wrapper is .Ref(w) && vm.heap[w].kind=="bound" {
                 if next==wrapper {next=list[0].clone();break}
-                wrapper=vm.heap[w].home.clone()
+                wrapper=vm.details(w).home.clone()
             }
             return vm.reflect_call(tree,name,[list[0].clone(),move params,move next])?
         }
@@ -179,7 +179,7 @@ fn Vm.reflect_call(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value n
         let prepared=if target==Value.Native("RegExp") {vm.regexp_inputs(tree,items,false)?} else {[]}
         let proto=vm.read_property(tree,ctor,"prototype")?
         if buffer is .Ref(view) && vm.heap[view].kind=="view" && !vm.view_valid(view) {
-            if vm.stores[vm.heap[view].store-1].detached {fail Fault {kind:"TypeError",message:"Detached buffer"}}
+            if vm.stores[vm.details(view).store-1].detached {fail Fault {kind:"TypeError",message:"Detached buffer"}}
             fail Fault {kind:"RangeError",message:"Invalid view length"}
         }
         if !vm.is_object(proto) {
@@ -204,7 +204,7 @@ fn Vm.reflect_call(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value n
             }
         } else {vm.invoke_target(tree,target,items,instance,ctor)?}
         if result is .Ref(i) && target is .Native(_) && (target!=ctor || target!=Value.Native("Object")) && vm.is_object(proto) {
-            if target==Value.Native("RegExp") && target!=ctor {vm.heap[i].derived=true}
+            if target==Value.Native("RegExp") && target!=ctor {vm.heap[i].details[0].derived=true}
             vm.heap[i].prototype=proto.clone()
         }
         if result is .Ref(_) | .Native(_) {return result}
@@ -264,7 +264,7 @@ fn Vm.reflect_call(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value n
         return .Bool(vm.own(.Ref(owner),key))
     }
     if vm.heap[owner].kind=="proxy" {return vm.proxy_access(tree,owner,"get",key,.Undefined,if args.len()>2 {third.clone()} else {target.clone()})?}
-    if vm.heap[owner].getters.get_cloned(key) is .Some(getter) {
+    if vm.details(owner).getters.get_cloned(key) is .Some(getter) {
         if getter is .Undefined {return .Undefined}
         let func=getter.clone()
         let receiver=if args.len()>2 {third.clone()} else {target.clone()}

@@ -29,7 +29,7 @@ fn Vm.binding_read(mut vm:Vm,tree:Vec<Node>,scope:u64,name:str,strict:bool) -> V
         }
         return vm.read_property(tree,base,name)?
     }
-    if scope==0 && vm.frames[0].vars.get_cloned("globalThis") is .Some(.Ref(g)) && (vm.heap[g].getters.contains(name) || !vm.frames[0].vars.contains(name)) {
+    if scope==0 && vm.frames[0].vars.get_cloned("globalThis") is .Some(.Ref(g)) && (vm.details(g).getters.contains(name) || !vm.frames[0].vars.contains(name)) {
         return vm.read_property(tree,.Ref(g),name)?
     }
     let value=vm.deref(vm.frames[scope].vars.get_cloned(name) ?? .Undefined)

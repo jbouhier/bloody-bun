@@ -358,7 +358,7 @@ fn Vm.generator_statement(mut vm:Vm,tree:Vec<Node>,i:u64) -> Option<u64> needs {
                         Value.Undefined
                     }}
                     if promise is .Ref(id) {
-                        let job=vm.alloc(Object {kind:"generatorPromise",code:i,scope:id,program:wrapper,typed:"item"})
+                        let job=vm.alloc(Object {kind:"generatorPromise",code:i,typed:"item",details:[ObjectDetails {scope:id,program:wrapper}]})
                         vm.enqueue_reaction(id,move job)
                     }
                     let awaited=vm.promise_static(tree,"Promise.resolve",.Native("Promise"),[move result])?
@@ -480,7 +480,7 @@ fn Vm.install_generators(mut vm:Vm) fails {Fault} {
         vm.hidden(proto,"constructor",.Native(kind.clone()))?
         vm.hidden(proto,"\0Symbol.toStringTag",.Text(kind.clone()))?
         if proto is .Ref(i) {
-            for key in ["constructor","\0Symbol.toStringTag"] {vm.heap[i].attrs.insert(key.clone(),Attributes {writable:false,enumerable:false})}
+            for key in ["constructor","\0Symbol.toStringTag"] {vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {writable:false,enumerable:false})}
         }
         vm.core.insert("$kind.prototype",proto.clone())
         if kind=="AsyncFunction" {continue}
@@ -491,10 +491,10 @@ fn Vm.install_generators(mut vm:Vm) fails {Fault} {
         vm.hidden(iter,"constructor",proto)?
         vm.hidden(iter,"\0Symbol.toStringTag",.Text(name.clone()))?
         if iter is .Ref(i) {
-            for key in ["constructor","\0Symbol.toStringTag"] {vm.heap[i].attrs.insert(key.clone(),Attributes {writable:false,enumerable:false})}
+            for key in ["constructor","\0Symbol.toStringTag"] {vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {writable:false,enumerable:false})}
         }
         vm.hidden(proto,"prototype",iter)?
-        if proto is .Ref(j) {vm.heap[j].attrs.insert("prototype",Attributes {writable:false,enumerable:false})}
+        if proto is .Ref(j) {vm.heap[j].details[0].attrs.insert("prototype",Attributes {writable:false,enumerable:false})}
         vm.core.insert("$name.prototype",move iter)
     }
 }
@@ -606,7 +606,7 @@ priv fn Vm.suspend_promise(mut vm:Vm,tree:Vec<Node>,i:u64,value:Value,action:str
 }
 
 priv fn Vm.enqueue_continuation(mut vm:Vm,i:u64,id:u64,action:str) {
-    let job=vm.alloc(Object {kind:"generatorPromise",code:i,scope:id,typed:action.clone()})
+    let job=vm.alloc(Object {kind:"generatorPromise",code:i,typed:action.clone(),details:[ObjectDetails {scope:id}]})
     vm.enqueue_reaction(id,move job)
 }
 
@@ -625,7 +625,7 @@ priv fn Vm.pause_cleanup(mut vm:Vm,tree:Vec<Node>,i:u64,scope:u64) -> bool needs
 
 fn Vm.resume_promise(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} fails {Fault} {
     let i=vm.heap[job].code
-    let id=vm.heap[job].scope
+    let id=vm.details(job).scope
     if vm.heap[id].kind=="fetch" {
         let response=vm.fetch_result(tree,id) catch {e=>{
             let reason=vm.exception_value(e)
@@ -644,7 +644,7 @@ fn Vm.resume_promise(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} fails {Fa
         return
     }
     if vm.heap[job].typed=="item" {
-        let wrapper=vm.heap[job].program
+        let wrapper=vm.details(job).program
         let rejected=vm.heap[id].kind=="rejected"
         vm.settle(wrapper,rejected,move value)
         return

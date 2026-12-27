@@ -38,7 +38,7 @@ for (const file of ['../README.md', 'dist/index.html', 'dist/docs/compatibility/
 const phases = JSON.parse(read('dist/json-phases.json'))
 const table = read('dist/results/index.html').split('id="json-phases"')[1].split('</table>')[0]
 const rows = [...table.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].slice(1)
-assert.equal(rows.length, 4)
+assert.equal(rows.length, 5)
 for (const [i, {name, samples}] of phases.results.entries()) {
   assert.ok(rows[i][1].includes(name))
   const times = samples.map(series => {

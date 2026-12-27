@@ -179,7 +179,7 @@ fn Vm.regexp(mut vm:Vm,pattern:str,flags:str) -> Value fails {Fault} {
     let proto=vm.core.get_cloned("RegExp.prototype") ?? Value.Null
     let obj=vm.alloc(Object {kind:"regex",prototype:move proto,typed:move sorted,items:[.Text(move source)]})
     vm.hidden(obj,"lastIndex",.Num(0.0))?
-    if obj is .Ref(i) {vm.heap[i].attrs.insert("lastIndex",Attributes {enumerable:false,configurable:false})}
+    if obj is .Ref(i) {vm.heap[i].details[0].attrs.insert("lastIndex",Attributes {enumerable:false,configurable:false})}
     obj
 }
 
@@ -210,7 +210,7 @@ fn regex_length(text:str,legacy:bool) -> u64 {
 fn Vm.record_match(mut vm:Vm,i:u64,original:Value,text:str,data:Vec<u16>,legacy:bool,encoded:bool,caps:Vec<Option<regex.Span>>) {
     let span=caps[0] ?? {return}
     if vm.heap[i].realm==vm.realm {
-        if vm.heap[i].derived {
+        if vm.details(i).derived {
             for j in 0..14 {vm.core.insert("regexp:$j",.Uninitialized)}
         } else {
             vm.core.insert("regexp:0",original.clone())

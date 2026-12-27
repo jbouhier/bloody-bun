@@ -77,7 +77,7 @@ fn Vm.install_zoned(mut vm:Vm,temporal:Value) fails {Fault} {
     let now=vm.alloc(Object {kind:"object"})
     vm.hidden(temporal,"Now",now)?
     vm.hidden(now,"\0Symbol.toStringTag",.Text("Temporal.Now"))?
-    if now is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
+    if now is .Ref(i) {vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
     for key in ["instant","timeZoneId","plainDateISO","plainTimeISO","plainDateTimeISO","zonedDateTimeISO"] {
         vm.hidden(now,key,.Native("TemporalNow.$key"))?
     }
@@ -88,10 +88,10 @@ fn Vm.install_zoned(mut vm:Vm,temporal:Value) fails {Fault} {
     let keys=clock_fields()
     for field in ["epochMilliseconds","epochNanoseconds","offset","offsetNanoseconds","timeZoneId","hoursInDay","year","month","day","monthCode","calendarId","era","eraYear","dayOfWeek","dayOfYear","weekOfYear","yearOfWeek","daysInWeek","daysInMonth","daysInYear","monthsInYear","inLeapYear"] {keys.push(field.clone())}
     if proto is .Ref(i) {
-        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
+        vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
         for key in keys {
-            vm.heap[i].getters.insert(key.clone(),.Native("ZonedDateTime.prototype.get $key"))
-            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+            vm.heap[i].details[0].getters.insert(key.clone(),.Native("ZonedDateTime.prototype.get $key"))
+            vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable:false})
         }
     }
 }
@@ -121,7 +121,7 @@ fn Vm.zoned_input(mut vm:Vm,tree:Vec<Node>,input:Value,options:Value) -> Value n
         let _=vm.date_constrain(tree,options)?
         let .Big(ns)=vm.heap[i].items[0].clone() else {fail Fault {message:"Invalid instant"}}
         let zone=vm.zone_argument(input)?
-        let id=vm.heap[i].calendar.clone()
+        let id=vm.details(i).calendar.clone()
         return vm.in_calendar(vm.make_zoned(ns,zone)?,id)
     }
     if input is .Text(s) {
@@ -199,7 +199,7 @@ fn Vm.zoned_call(mut vm:Vm,tree:Vec<Node>,name:str,obj:Value,args:Vec<Value>) ->
     let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Expected ZonedDateTime"}}
     if vm.heap[i].kind!="zonedDateTime" {fail Fault {kind:"TypeError",message:"Expected ZonedDateTime"}}
     let .Big(ns)=vm.heap[i].items[0].clone() else {fail Fault {message:"Invalid epoch"}}
-    let id=vm.heap[i].calendar.clone()
+    let id=vm.details(i).calendar.clone()
     let key=name[24..name.len()]
     if key=="toLocaleString" {return vm.temporal_locale(tree,obj,args)?}
     let zone=vm.zone_argument(obj)?

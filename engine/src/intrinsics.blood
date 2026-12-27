@@ -28,11 +28,11 @@ fn Vm.install_prototype(mut vm: Vm, name: str, methods: Vec<str>) fails {Fault} 
             vm.put(blocked,key,.Bool(true))?
         }
         vm.hidden(proto,"\0Symbol.unscopables",blocked)?
-        vm.heap[i].attrs.insert("\0Symbol.unscopables",Attributes {enumerable:false,writable:false})
+        vm.heap[i].details[0].attrs.insert("\0Symbol.unscopables",Attributes {enumerable:false,writable:false})
     }
     if (name=="BigInt" || name=="Promise") && proto is .Ref(i) {
         vm.hidden(proto,"\0Symbol.toStringTag",.Text(name.clone()))?
-        vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
+        vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})
     }
     if name=="String" && proto is .Ref(i) {vm.heap[i].kind="new String";vm.heap[i].items.push(.Text(""))}
     if name=="Boolean" && proto is .Ref(i) {vm.heap[i].kind="new Boolean";vm.heap[i].items.push(.Bool(false))}
@@ -61,9 +61,9 @@ fn Vm.intrinsics(mut vm: Vm) fails {Fault} {
         vm.heap[i].kind="functionPrototype"
         vm.hidden(functions,"length",.Num(0.0))?
         vm.function_name(functions,"")?
-        vm.heap[i].attrs.insert("length",Attributes {enumerable:false,writable:false})
+        vm.heap[i].details[0].attrs.insert("length",Attributes {enumerable:false,writable:false})
         vm.hidden(functions,"\0Symbol.hasInstance",.Native("Function.hasInstance"))?
-        vm.heap[i].attrs.insert("\0Symbol.hasInstance",Attributes {writable:false,enumerable:false,configurable:false})
+        vm.heap[i].details[0].attrs.insert("\0Symbol.hasInstance",Attributes {writable:false,enumerable:false,configurable:false})
     }
     vm.install_prototype("Array",["toLocaleString","flat","flatMap","findLast","findLastIndex","sort","toSorted","fill","copyWithin","splice","toSpliced","toReversed","with","at","includes","indexOf","lastIndexOf","push","pop","slice","join","map","filter","find","findIndex","forEach","some","every","reduce","reduceRight","reverse","shift","unshift","concat","toString"])?
     vm.install_prototype("String",["localeCompare","anchor","big","blink","bold","fixed","fontcolor","fontsize","italics","link","small","strike","sub","sup","normalize","toLocaleLowerCase","toLocaleUpperCase","replace","replaceAll","match","matchAll","search","padStart","padEnd","trimStart","trimEnd","isWellFormed","toWellFormed","lastIndexOf","substr","concat","at","charAt","charCodeAt","codePointAt","slice","substring","repeat","startsWith","endsWith","includes","indexOf","split","trim","toLowerCase","toUpperCase","toString","valueOf"])?
@@ -83,14 +83,14 @@ fn Vm.intrinsics(mut vm: Vm) fails {Fault} {
     let date=vm.core.get_cloned("Date.prototype") ?? Value.Null
     vm.hidden(date,"toGMTString",.Native("Date.prototype.toUTCString"))?
     vm.hidden(date,"\0Symbol.toPrimitive",.Native("Date.prototype.toPrimitive"))?
-    if date is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toPrimitive",Attributes {enumerable:false,writable:false})}
+    if date is .Ref(i) {vm.heap[i].details[0].attrs.insert("\0Symbol.toPrimitive",Attributes {enumerable:false,writable:false})}
     vm.install_prototype("RegExp",["test","exec","toString","compile"])?
     vm.install_regexp_statics()?
     let regexp=vm.core.get_cloned("RegExp.prototype") ?? Value.Undefined
     if regexp is .Ref(i) {
         for key in ["source","flags","hasIndices","global","ignoreCase","multiline","dotAll","unicode","unicodeSets","sticky"] {
-            vm.heap[i].getters.insert(key.clone(),.Native("RegExp.prototype.get $key"))
-            vm.heap[i].attrs.insert(key.clone(),Attributes {enumerable:false})
+            vm.heap[i].details[0].getters.insert(key.clone(),.Native("RegExp.prototype.get $key"))
+            vm.heap[i].details[0].attrs.insert(key.clone(),Attributes {enumerable:false})
         }
     }
     for key in ["match","matchAll","search","split","replace"] {vm.hidden(regexp,"\0Symbol.$key",.Native("RegExp.prototype.$key"))?}
@@ -98,13 +98,13 @@ fn Vm.intrinsics(mut vm: Vm) fails {Fault} {
         let proto=vm.alloc(Object {kind:"object",prototype:iterator.clone()})
         vm.hidden(proto,"next",.Native("Iterator.$kind.next"))?
         vm.hidden(proto,"\0Symbol.toStringTag",.Text("$kind Iterator"))?
-        if proto is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
+        if proto is .Ref(i) {vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
         vm.core.insert("${kind}Iterator.prototype",move proto)
     }
     let matches=vm.alloc(Object {kind:"object",prototype:iterator.clone()})
     vm.hidden(matches,"next",.Native("RegExpStringIterator.prototype.next"))?
     vm.hidden(matches,"\0Symbol.toStringTag",.Text("RegExp String Iterator"))?
-    if matches is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
+    if matches is .Ref(i) {vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
     vm.core.insert("RegExpStringIterator.prototype",move matches)
     vm.install_buffers()?
     vm.install_atomics()?
@@ -120,7 +120,7 @@ fn Vm.intrinsics(mut vm: Vm) fails {Fault} {
     vm.install_prototype("ShadowRealm",["evaluate","importValue"])?
     let shadow=vm.core.get_cloned("ShadowRealm.prototype") ?? Value.Null
     vm.hidden(shadow,"\0Symbol.toStringTag",.Text("ShadowRealm"))?
-    if shadow is .Ref(i) {vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
+    if shadow is .Ref(i) {vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
     vm.install_errors()?
     for kind in ["Number","Boolean"] {
         if kind=="Number" {vm.install_prototype(kind,["toString","valueOf","toLocaleString","toExponential","toPrecision","toFixed"])?}
@@ -255,11 +255,11 @@ fn Vm.call_function_method(mut vm: Vm, tree: Vec<Node>, receiver: Value, key: st
             vm.heap[j].items.clone()
         } else { [receiver.clone(),self_arg.clone()] }
         for v in rest { items.push(v.clone()) }
-        let bound=vm.alloc(Object {kind:"bound",items:move items,home:receiver.clone()})
+        let bound=vm.alloc(Object {kind:"bound",items:move items,details:[ObjectDetails {home:receiver.clone()}]})
         if bound is .Ref(i) {
             vm.heap[i].prototype=proto.clone()
             vm.hidden(bound,"length",.Num(length))?
-            vm.heap[i].attrs.insert("length",Attributes {writable:false,enumerable:false})
+            vm.heap[i].details[0].attrs.insert("length",Attributes {writable:false,enumerable:false})
             vm.function_name(bound,"bound $name")?
         }
         return bound
@@ -271,7 +271,7 @@ fn Vm.call_function_method(mut vm: Vm, tree: Vec<Node>, receiver: Value, key: st
         return vm.invoke_with(tree,receiver,params,self_arg)?
     }
     if receiver is .Ref(i) && vm.heap[i].kind=="fn" {
-        let program=vm.heap[i].program
+        let program=vm.details(i).program
         let code=vm.heap[i].code
         if program<vm.sources.len() && code<vm.trees[program].len() {
             let start=vm.trees[program][code].start
@@ -375,7 +375,7 @@ fn Vm.prototype_call(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<V
     if parts[0]=="TypedArray" {
         if key.starts_with("get ") {return vm.typed_property(receiver,key[4..key.len()])?}
         if !(receiver is .Ref(i) && element_size(vm.heap[i].typed)>0 && (key=="set" || key=="subarray" || vm.view_valid(i))) {fail Fault {kind:"TypeError",message:"Expected typed array"}}
-        if receiver is .Ref(view) && vm.stores[vm.heap[view].store-1].immutable && (key=="set" || key=="reverse" || key=="copyWithin" || key=="sort" || key=="fill") {
+        if receiver is .Ref(view) && vm.stores[vm.details(view).store-1].immutable && (key=="set" || key=="reverse" || key=="copyWithin" || key=="sort" || key=="fill") {
             fail Fault {kind:"TypeError",message:"Immutable typed array"}
         }
         if key=="subarray" || key=="slice" || key=="set" || key=="reverse" {return vm.typed_method(tree,receiver,key,args)?}

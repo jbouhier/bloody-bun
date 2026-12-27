@@ -63,12 +63,12 @@ import '../scripts/blood'
 </section>)}
 <section class="compare warm" id="json-phases">
 <aside><h2>JSON without startup</h2>
-<p>25,000 objects. Median milliseconds across {phases.runs} pairs.</p>
+<p>25,000 objects, 50,000 field reads. Median milliseconds across {phases.runs} pairs.</p>
 <a href={base+'results/methodology/#json-profile'}>JSON profile</a></aside>
 <div class="results">
 <table><thead><tr><th>Phase</th><th>Bun<br/>{phases.versions[0]}</th><th>bbun<br/>{phases.versions[1]}</th><th>bbun<br/>wins</th></tr></thead>
 <tbody>{phaseRows.map(row=><tr><th scope="row">{row.name}</th>{row.ms.map(ms=><td class:list={{fast:ms===Math.min(...row.ms)}}>{ms.toFixed(3)}</td>)}<td>{row.wins}/{phases.runs}</td></tr>)}</tbody></table>
-<p class="note">Each process creates the rows, serializes them and parses the result. The timer stops before validation. The total is the median elapsed time across all three operations. bbun creates individual row objects on access.</p>
+<p class="note">Each run creates, serializes and parses the rows, then reads every ID and compares every name with <code>blood</code>. The timer stops after verifying the checksum of 312,512,500. Read and verify includes creating all 25,000 parsed objects on bbun. Total is the median elapsed time per run.</p>
 <footer><a href={base+'json-phases.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/fixtures/json-phases.js'}>Workload ↗</a></footer>
 </div></section>
 {comparisons.map(item=><section class="compare warm" id={item.id+'-bench'}>
