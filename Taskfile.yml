@@ -1,0 +1,105 @@
+version: '3'
+
+tasks:
+  default:
+    silent: true
+    cmds:
+      - task --list
+
+  setup:
+    desc: Fetch Blood packages and install site dependencies
+    cmds:
+      - blood pkg fetch
+      - task: site:install
+
+  build:
+    desc: Compile bbun
+    cmds:
+      - bash tools/build.sh
+
+  check:
+    desc: Type-check and lint the engine
+    cmds:
+      - blood check
+      - blood lint
+
+  test:
+    desc: Run engine tests, rebuild bbun and run integration tests
+    cmds:
+      - blood test
+      - task: build
+      - bun test ./tests
+      - ./bbun test bench/fixtures/check.cjs
+
+  bench:build:
+    desc: Build the benchmark runner
+    dir: bench
+    cmds:
+      - blood build -o ../build-bench
+
+  bench:
+    desc: Run benchmarks and update results (task bench -- runtime for one suite)
+    cmds:
+      - task: build
+      - task: bench:build
+      - ./build-bench {{.CLI_ARGS}}
+
+  bench:check:
+    desc: Test the benchmark runner and validate saved results and README
+    cmds:
+      - (cd bench && blood test)
+      - task: bench:build
+      - ./build-bench --check
+
+  site:install:
+    desc: Install site dependencies from bun.lock
+    dir: site
+    cmds:
+      - bun install --frozen-lockfile
+
+  dev:
+    aliases: [site, 'site:dev']
+    desc: Start the local site (task dev -- --port 4322 to change port)
+    dir: site
+    cmds:
+      - bun run dev {{.CLI_ARGS}}
+
+  site:build:
+    desc: Build the local site into site/dist
+    dir: site
+    cmds:
+      - bun run build
+
+  site:check:
+    desc: Build and validate the GitHub Pages site
+    dir: site
+    cmds:
+      - bun run build --base /bloody-bun/
+      - node tests/verify-pages.mjs
+
+  site:test:
+    desc: Run browser tests against the running site (override SITE_URL as needed)
+    dir: site
+    cmds:
+      - node tests/verify.mjs
+
+  film:
+    desc: Render the trailer and preview GIF
+    dir: site
+    cmds:
+      - bun run film
+
+  media:
+    desc: Regenerate all site artwork, audio and film
+    dir: site
+    cmds:
+      - bun run media
+
+  verify:
+    desc: Run local CI checks after setup
+    cmds:
+      - task: check
+      - task: test
+      - bash -n site/public/install
+      - task: bench:check
+      - task: site:check

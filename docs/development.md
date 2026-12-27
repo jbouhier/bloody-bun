@@ -1,5 +1,22 @@
 # Development
 
+## Project commands
+
+With [Task](https://taskfile.dev/) v3 installed, run `task` at the repository root to list commands.
+Run `task setup` once after installing the [build tools](#build-and-test).
+For site work alone, run `task site:install` followed by `task dev`.
+
+| Command | Action |
+| --- | --- |
+| `task dev` | Serve the site and docs locally. Use `task dev -- --port 4322` to change ports. |
+| `task build` | Compile bbun. |
+| `task test` | Run engine tests, rebuild bbun and run integration tests. |
+| `task bench:check` | Validate saved benchmark data and README numbers. |
+| `task bench` | Rerun benchmarks and replace site data and README numbers. |
+| `task site:check` | Build and validate the GitHub Pages output. |
+| `task site:test` | Run browser checks against the running site in a second terminal. |
+| `task verify` | Run the local CI checks, including benchmark validation and Pages. |
+
 ## Repository layout
 
 The [root package](../package.blood) builds one executable from [engine.main](../engine/src/main.blood). The [build script](../tools/build.sh) and [native CI matrix](../.github/workflows/engine.yml) use the same entry point.
