@@ -3,11 +3,11 @@ import modules from '../public/modules.json'
 import bundles from '../public/bundles.json'
 const comparisons=[
   {source:bundles,id:'bundle',title:'Single-file builds',unit:'milliseconds per build',label:'Graph',
-    caseName:'graphs',precision:2,anchor:'reusing-the-first-syntax-tree',link:'Parser counts',
-    note:'Each build starts a fresh process and writes a new output file. The chain has 33 TypeScript files. The other graphs have 32 branches sharing one dependency. Every output ran on Bun. Both bbun versions produced identical bytes.'},
+    caseName:'graphs',precision:2,anchor:'single-file-builds',link:'Build methodology',
+    note:'Each build starts a fresh process and writes a new output file. The chain has 33 TypeScript files. The other graphs have 32 branches sharing one dependency. Every output ran on Bun. Repeated bbun builds produced identical bytes.'},
   {source:modules,id:'module',title:'Repeated imports',unit:'nanoseconds per request',label:'Module',
-    caseName:'cached loads',precision:1,anchor:'repeated-module-loads',link:'Inside the cache',
-    note:`Each process loads one module before timing ${modules.iterations} requests from the same file. We check that every request returns the same object. Dynamic import includes awaiting the promise. Startup and the initial load are excluded.`}
+    caseName:'cached loads',precision:1,anchor:'repeated-module-loads',link:'Import methodology',
+    note:`Each process loads one module before timing ${modules.results[0].iterations} requests from the same file. We check that every request returns the same object. Dynamic import includes awaiting the promise. Startup and the initial load are excluded.`}
 ].map(item=>({...item,rows:item.source.results.map(row=>({...row,times:row.samples.map(samples=>{
   const a=samples.toSorted((x,y)=>x-y)
   return (a[49]+a[50])/2
@@ -24,10 +24,10 @@ const profiles=[isolated,html,reversed,boundary].map((source,i)=>{
       return (sorted[49]+sorted[50])/2
     })}
   })
-  return {rows,wins:rows.filter(r=>r.times[2]<r.times[0]).length,
+  return {rows,wins:rows.filter(r=>r.times[1]<r.times[0]).length,
     label:['ISOLATED','ORIGINAL','REVERSED','SHORT'][i],
     url:['escape-isolated.json','escape.json','escape-reverse.json','escape-boundary.json'][i],
-    note:['Each input gets a fresh process.','All inputs share a process, starting with short plain text.','All inputs share a process, starting with dense UTF-16.','Separate short-string tests around the 16-unit cutoff. Wide inputs use non-Latin characters.'][i]}
+    note:['Each input gets a fresh process.','All inputs share a process, starting with short plain text.','All inputs share a process, starting with dense UTF-16.','Separate short-string tests near 16 and 32 UTF-16 units. Wide inputs use non-Latin characters.'][i]}
 })
 import packages from '../public/packages.json'
 const repo='https://github.com/jbouhier/bloody-bun'
@@ -38,7 +38,7 @@ const packageCases: Record<string,[string,string,string]> = {
  remove:['Remove','bbun remove bbun-example-pkg','Remove the direct package and verify that its dependency was pruned.'],
  update:['Update','bbun update bbun-example-pkg','Upgrade the installed version from 1.0.0 to 1.1.0 within a caret range.']
 }
-const groups=[data.results,packages.results.map(({cmd,samples})=>({
+const groups=[data.results,packages.results.map(({name:cmd,samples})=>({
  name:packageCases[cmd][0],code:packageCases[cmd][1],expected:packageCases[cmd][2],samples,file:undefined
 }))].map(entries=>entries.map(({name,code,samples,expected,file})=>({
   samples,file,peak:Math.max(...samples.flat()),
@@ -48,9 +48,9 @@ const groups=[data.results,packages.results.map(({cmd,samples})=>({
   })
 })))
 const wins=groups.map(rows=>rows.filter(row=>row.values[1][0]<row.values[0][0]).length)
-const maxima=groups.map(rows=>Math.max(...rows.flatMap(r=>r.values.map(v=>v[0]))))
 
-export {repo,groups,wins,maxima,comparisons,profiles,html,packages,data}
+
+export {repo,groups,wins,comparisons,profiles,html,packages,data}
 
 function suite(label:string, id:string, file:string, source:typeof data | typeof packages | typeof bundles | typeof modules | typeof isolated,
   unit:string, context:string, rows:{name:string,times:number[]}[]) {

@@ -2,7 +2,7 @@
 import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
 import '../styles/base.css'
-import {repo,groups,wins,maxima,comparisons,profiles,html,packages,data} from '../benchmarks'
+import {repo,groups,wins,comparisons,profiles,html,packages,data} from '../benchmarks'
 const base=import.meta.env.BASE_URL
 ---
 <!doctype html>
@@ -23,18 +23,18 @@ import '../scripts/blood'
 {groups.map((rows,g)=><section class="compare" id={g?'package-bench':'bench'}>
 {g?<aside><h2>Package timings</h2>
 <p>bbun recorded a lower median than Bun in <mark>{wins[g]} of {rows.length}</mark> local tests.</p>
-<p>{packages.runs} runs per CLI per test on an {packages.cpu}. Lower is faster.</p>
+<p>{packages.runs} runs per CLI per test on an {packages.cpu}. Lower is faster. Bars scale within each row.</p>
 <a href={base+'packages.json'} download>raw data ↓</a></aside>:
 <aside><h2>Benchmarks</h2>
 <p>bbun recorded a lower median than Bun in <mark>{wins[g]} of {rows.length}</mark> runtime tests.</p>
-<p>{data.runs} runs per CLI per test on an {data.cpu}. Lower is faster.</p>
+<p>{data.runs} runs per CLI per test on an {data.cpu}. Lower is faster. Bars scale within each row.</p>
 <a href={base+'results.json'} download>raw data ↓</a></aside>}
 <div class="results"><div class="head"><div class="tabs">{['MEDIAN','P95','MEAN'].map((label,i)=><button aria-pressed={i===0}>{label}</button>)}</div></div>
 
 <div class="legend"><span>Bloody Bun {(g?packages:data).versions[1]}</span><span>Bun {(g?packages:data).versions[0]}</span></div>
 {rows.map(row=><details>
 <summary><strong>{row.name}</strong><div class="bars">
-{[1,0].map(index=><div class="track"><div class="bar" style={'width:'+100*row.values[index][0]/maxima[g]+'%'}></div>
+{[1,0].map(index=><div class="track"><div class="bar" style={'width:'+100*row.values[index][0]/Math.max(...row.values.map(v=>v[0]))+'%'}></div>
 <output data-values={JSON.stringify(row.values[index])} aria-label={index?'Bloody Bun':'Bun'}>{row.values[index][0].toFixed(2)} ms</output></div>)}
 </div></summary>
 <div class="run" data-samples={JSON.stringify(row.samples)}>
@@ -47,33 +47,33 @@ import '../scripts/blood'
 {row.file && <a href={repo+'/blob/main/'+row.file}>{row.file} ↗</a>}
 <pre><code>{row.code}</code></pre><p>{g?'':'Both printed '}{row.expected.trim()}</p>
 </details>)}
-{g?<p class="note">Both CLIs use the same two packages, fresh project directories and a local HTTP registry. Setup runs outside the timer. Each run checks package versions or removal. Public npm uses HTTPS. Its network and TLS costs are excluded.</p>:<p class="note">Each run starts a new process. bbun uses the system JavaScriptCore with JIT and its small VM profile. ESM and TypeScript load files. Six scripts use <code>-e</code>. Times include startup, execution and exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every time. Expand any row to inspect all 100 pairs and the source.</p>}
-<footer><a href={repo+'/blob/main/bench/'+(g?'packages':'run')+'.ts'}>Runner ↗</a><time>{(g?packages:data).date.slice(0,10)}</time></footer></div>
+{g?<p class="note">Both CLIs use the same two packages, fresh project directories and a local HTTP registry. Setup runs outside the timer. Each run checks package versions or removal. Public npm uses HTTPS. Its network and TLS costs are excluded.</p>:<p class="note">Each run starts a new process. bbun uses the Blood interpreter. See profiles for <a href={base+'results/methodology/#json-profile'}>JSON (25,000 objects)</a>, <a href={base+'results/methodology/#numeric-sort-profile'}>numeric sort (50,000 numbers)</a>, <a href={base+'results/methodology/#regex-profile'}>regex (100,000 matches)</a> and <a href={base+'results/methodology/#map-profile'}>Map (100,000 entries)</a>. ESM and TypeScript load files. Six scripts use <code>-e</code>. Times include startup, execution and exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every time. Expand any row to inspect all 100 pairs and the source.</p>}
+<footer><a href={repo+'/blob/main/bench/src/'+(g?'packages':'main')+'.blood'}>Runner ↗</a><time>{(g?packages:data).date.slice(0,10)}</time></footer></div>
 </section>)}
 {comparisons.map(item=><section class="compare warm" id={item.id+'-bench'}>
 <aside><h2>{item.title}</h2>
 <p>Median {item.unit} across {item.source.runs} trials. Lower is faster.</p>
-<a href={base+'engineering/performance/#'+item.anchor}>{item.link}</a></aside>
+<a href={base+'results/methodology/#'+item.anchor}>{item.link}</a></aside>
 <div class="results">
-<p>bbun beat Bun on <mark>{item.rows.filter(r=>r.times[2]<r.times[0]).length} of {item.rows.length}</mark> {item.caseName}.</p>
+<p>bbun had the lower median on <mark>{item.rows.filter(r=>r.times[1]<r.times[0]).length} of {item.rows.length}</mark> {item.caseName}.</p>
 <table><thead><tr><th>{item.label}</th>{item.source.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
 <tbody>{item.rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map(t=><td class:list={{fast:t===Math.min(...row.times)}}>{t.toFixed(item.precision)}</td>)}</tr>)}</tbody></table>
 <p class="note">{item.note}</p>
-<footer><a href={base+item.id+'s.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/'+item.id+'s.ts'}>Runner ↗</a></footer>
+<footer><a href={base+item.id+'s.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/src/'+(item.id==='module'?'warm':'bundles')+'.blood'}>Runner ↗</a></footer>
 </div></section>)}
 <section class="compare warm" id="escape-bench">
 <aside><h2>Warm HTML calls</h2>
 <p>Median nanoseconds per call across {html.runs} trials. Lower is faster.</p>
 <p>Change the order to see how earlier calls affect the result.</p>
-<a href={base+'engineering/html-escaping/'}>HTML performance analysis</a></aside>
+<a href={base+'results/methodology/#warm-html-calls'}>HTML methodology</a></aside>
 <div class="results">
 <div role="group" aria-label="HTML benchmark suite" class="orders">{profiles.map((p,i)=><button data-order={i} aria-pressed={i===0}>{p.label}</button>)}</div>
 {profiles.map((p,i)=><div data-profile={i} hidden={i!==0}>
-<p>{p.note} bbun beat Bun on <mark>{p.wins} of {p.rows.length}</mark> inputs.</p>
+<p>{p.note} bbun had the lower median on <mark>{p.wins} of {p.rows.length}</mark> inputs.</p>
 <table><thead><tr><th>Input</th>{html.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
 <tbody>{p.rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map(t=><td class:list={{fast:t===Math.min(...row.times)}}>{t.toFixed(1)}</td>)}</tr>)}</tbody></table>
 <p class="note">Each process checks the escaped string and warms up before timing. Startup is excluded.</p>
-<footer><a href={base+p.url} download>raw data ↓</a><a href={repo+'/blob/main/bench/escape.ts'}>Runner ↗</a></footer>
+<footer><a href={base+p.url} download>raw data ↓</a><a href={repo+'/blob/main/bench/src/warm.blood'}>Runner ↗</a></footer>
 </div>)}
 </div></section>
 </main>
@@ -86,14 +86,17 @@ orders.forEach(button=>button.onclick=()=>{
   })
 })
 document.querySelectorAll<HTMLElement>('.compare').forEach(section=>{
-const outputs=[...section.querySelectorAll('output[data-values]')]
+const bars=section.querySelectorAll<HTMLElement>('.bars')
 const tabs=section.querySelectorAll<HTMLButtonElement>('.tabs button')
 tabs.forEach((button,i)=>button.onclick=()=>{
   tabs.forEach(b=>b.setAttribute('aria-pressed',String(button===b)))
-  const values=outputs.map(el=>JSON.parse(el.dataset.values!)[i])
-  outputs.forEach((el,j)=>{
-    el.value=values[j].toFixed(2)+' ms'
-    ;(el.previousElementSibling as HTMLElement).style.width=values[j]*100/Math.max(...values)+'%'
+  bars.forEach(pair=>{
+    const outputs=[...pair.querySelectorAll<HTMLOutputElement>('output[data-values]')]
+    const values=outputs.map(el=>JSON.parse(el.dataset.values!)[i])
+    outputs.forEach((el,j)=>{
+      el.value=values[j].toFixed(2)+' ms'
+      ;(el.previousElementSibling as HTMLElement).style.width=values[j]*100/Math.max(...values)+'%'
+    })
   })
 })
 })

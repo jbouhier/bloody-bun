@@ -13,7 +13,8 @@ const base=import.meta.env.BASE_URL
   {suites.map(({id,file,context,unit,rows,wins,source},i)=>
     <div role="tabpanel" id={'panel-'+id} aria-labelledby={'tab-'+id} tabindex="0" hidden={i!==0}>
       <aside>
-        <p>bbun was faster in <mark>{wins} of {rows.length}</mark> {context}.</p>
+        <p>bbun had the lower median in <mark>{wins} of {rows.length}</mark> {context}.</p>
+        {id==='bench' && <p>100,000 regex matches and 100,000 Map entries per run.</p>}
         <p>Median of {source.runs} runs<br/><span>{source.cpu}</span></p>
       </aside>
       <div class="chart">
@@ -78,7 +79,7 @@ small{margin-right:auto;color:var(--muted);font-size:inherit}
 .row{display:grid;grid-template-columns:28% 1fr;border-top:1px solid #ffffff19;align-items:center;padding:.65em 0;font-size:.92em}
 .name{grid-row:span 2;padding-right:.6em}
 .reading{display:grid;grid-template-columns:1fr 9em;align-items:center;text-align:right;color:#b6afb0;font-size:.94em;line-height:1.48}
-.key span:first-child{color:var(--red)}
+.key span:first-of-type{color:var(--red)}
 .name+.reading{color:#ff4159}
 .fill{height:.54em;background:#978f91}
 .name+.reading .fill{background:var(--red)}

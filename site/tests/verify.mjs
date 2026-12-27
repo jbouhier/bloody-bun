@@ -97,6 +97,19 @@ for(const width of [1300,375]){
      }))
    }
  }
+ const runtime=await (await page.request.get(base+'results.json')).json()
+ const roundTrip=runtime.results.find(row=>row.name==='JSON round trip')
+ assert.ok(roundTrip.code.includes('length:25000'))
+ assert.equal(roundTrip.expected.trim(),'24999')
+ const sort=runtime.results.find(row=>row.name==='Numeric sort')
+ assert.ok(sort.code.includes('length:50000'))
+ assert.equal(sort.expected.trim(),'32123')
+ const regex=runtime.results.find(row=>row.name==='Regular expressions')
+ const map=runtime.results.find(row=>row.name==='Map lookups')
+ assert.ok(regex.code.includes('.repeat(50000)'))
+ assert.equal(regex.expected.trim(),'100000')
+ assert.ok(map.code.includes('i<100000'))
+ assert.equal(map.expected.trim(),'333328333350000')
  const out=page.locator('output').first()
  const initial=await out.textContent()
  for(const [order,suffix] of [[1,''],[2,'-reverse'],[3,'-boundary'],[0,'-isolated']]){

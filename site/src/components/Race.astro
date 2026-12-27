@@ -11,7 +11,7 @@ const median=(a:number[])=>{
 const groups=[runtime,packages,bundles,modules,html].map((source,i)=>({
  name:['Runtime','Packages','Builds','Imports','Isolated HTML'][i],
  unit:i<3?'ms':'ns',
- rows:source.results.map(row=>({name:'cmd' in row?row.cmd:row.name,times:[median(row.samples.at(-1)!),median(row.samples[0])]}))
+ rows:source.results.map(row=>({name:row.name,times:[median(row.samples.at(-1)!),median(row.samples[0])]}))
 }))
 const base=import.meta.env.BASE_URL
 ---
