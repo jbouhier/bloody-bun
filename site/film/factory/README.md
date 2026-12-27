@@ -6,7 +6,7 @@ One minute, 3,600 frames at 1920 × 1080, stereo at 48 kHz. The site’s sixth m
 
 ## Render
 
-From the site directory, run `bun run film` with Blood 0.0.22, Git, Bash, FFmpeg with libx264, and ffprobe installed. For an offline build, set `BLOOD_SRC` to a local checkout of [Blood aa125881](https://github.com/anomalyco/blood/tree/aa125881d7d57b630ba001fdc11c8612951fd9cb). The build copies the five required packages into a temporary workspace. It updates the site MP4 and README GIF after checking the frame count and decoding the full movie.
+From the site directory, run `bun run film` with Blood 0.0.22, Git, Bash, FFmpeg with libx264, and ffprobe installed. For an offline build, set `BLOOD_SRC` to a local checkout of [Blood aa125881](https://github.com/anomalyco/blood/tree/aa125881d7d57b630ba001fdc11c8612951fd9cb). The build copies the five required packages into a temporary workspace. It updates the site MP4 and media kit GIF after checking the frame count and decoding the full movie.
 
 ## Edit
 

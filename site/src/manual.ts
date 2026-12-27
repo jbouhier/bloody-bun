@@ -1,3 +1,4 @@
+import preview from '../../docs/assets/preview.gif?url'
 import { posix } from 'node:path'
 
 export const pages = [
@@ -11,6 +12,7 @@ export const pages = [
   ['docs/benchmarks.md', 'results/methodology/', 'Benchmark methodology'],
   ['docs/performance.md', 'engineering/performance/', 'Runtime performance'],
   ['docs/html-profile.md', 'engineering/html-escaping/', 'HTML escaping'],
+  ['docs/media.md', 'docs/media/', 'Media kit'],
 ] as const
 
 const base = import.meta.env.BASE_URL
@@ -18,6 +20,7 @@ export const source = 'https://github.com/jbouhier/bloody-bun/blob/main/'
 
 // Keep repository-relative Markdown usable on GitHub and in release archives.
 export function siteLinks(html: string, file: string) {
+  if (file === 'docs/media.md') html = html.replaceAll('"assets/preview.gif"', '"'+preview+'"')
   return html.replace(/href="([^"]+)"/g, (attr, href: string) => {
     if (href.startsWith('https://jbouhier.github.io/bloody-bun/')) {
       return `href="${base}${href.slice('https://jbouhier.github.io/bloody-bun/'.length)}"`

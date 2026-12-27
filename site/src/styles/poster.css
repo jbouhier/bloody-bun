@@ -15,7 +15,10 @@
 .poster nav>*:hover,.poster #sound[aria-pressed=true]{color:var(--blood);text-decoration:underline}
 .hero{display:grid;grid-template-columns:55% 45%;align-items:center;padding:clamp(20px,3vw,60px) 0}
 .intro{position:relative;z-index:1;pointer-events:none}
-.intro a{pointer-events:auto}
+.intro a,#watch{pointer-events:auto}
+#watch{margin-top:1.25em;padding:.45em 0;font-size:.94em;font-weight:bold}
+#watch span{color:var(--blood)}
+#watch:hover{text-decoration:underline;text-underline-offset:.25em}
 .hero h1{
  display:block;position:relative;width:max-content;transform:rotate(-4deg);margin:0 0 .39em -.025em;
  font:400 min(11.35vw,189px)/1.1 Anton,sans-serif;letter-spacing:-.025em;

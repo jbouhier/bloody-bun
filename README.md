@@ -1,7 +1,7 @@
 <div align="center">
   <a href="https://jbouhier.github.io/bloody-bun/"><img src="docs/assets/banner.png" width="900" alt="Bloody Bun. Bun, rewritten in Blood."></a>
 
-  [Docs](https://jbouhier.github.io/bloody-bun/docs/) · [Playground](https://jbouhier.github.io/bloody-bun/play/) · [Benchmarks](https://jbouhier.github.io/bloody-bun/results/) · [Releases](https://github.com/jbouhier/bloody-bun/releases/latest)
+  [Docs](https://jbouhier.github.io/bloody-bun/docs/) · [Playground](https://jbouhier.github.io/bloody-bun/play/) · [Benchmarks](https://jbouhier.github.io/bloody-bun/results/) · [Releases](https://github.com/jbouhier/bloody-bun/releases/latest) · [▶ Watch trailer (60s)](https://jbouhier.github.io/bloody-bun/#trailer)
 </div>
 
 Bloody Bun (`bbun`) is an experimental [Bun](https://github.com/oven-sh/bun) port written in [Blood](https://blood-lang.org/). The interpreter, package manager, test runner and bundler are written in Blood. Build from source on Windows x64, macOS ARM64 or Linux x64. The published 0.6.9 benchmark below measures the earlier JavaScriptCore release.
@@ -42,11 +42,3 @@ blood build -o bbun
 On Windows use `blood build -o bbun.exe` and `.\bbun.exe`. Run `bun test ./tests` to check the compiled CLI. Bun is only needed for the integration harness and development tools.
 
 See the [repository layout](docs/development.md#repository-layout) for the engine, tests, benchmarks and site sources.
-
-## Media kit
-
-<div align="center">
-  <a href="site/public/trailer.mp4"><img src="docs/assets/preview.gif" width="640" alt="Bloody Bun factory workers running JavaScript and TypeScript"></a>
-
-  [Watch The Factory (60 seconds)](site/public/trailer.mp4) · [Logo](site/public/logo.png) · [X](site/public/x.png) · [LinkedIn](site/public/linkedin.png)
-</div>
