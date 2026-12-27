@@ -366,10 +366,10 @@ fn Vm.module_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs {
         let key = tree[kid].op.clone()
         let alias = tree[kid].text.clone()
         if !tree[kid].grouped && key == "*" && alias == "*" && lib is .Ref(i) {
-            let keys = vm.heap[i].keys.clone()
+            let keys = vm.field_keys(i)
             for name in keys {
                 if name == "default" { continue }
-                let v = vm.heap[i].fields.get_cloned(name) ?? Value.Undefined
+                let v = vm.field_value(i,name) ?? Value.Undefined
                 let slot="[[Star:$name]]"
                 if vm.frames[scope].vars.get_cloned(slot) is .Some(previous) {
                     if vm.binding_origin(previous)!=vm.binding_origin(v) && exports is .Ref(dest) {
@@ -384,7 +384,7 @@ fn Vm.module_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs {
             continue
         }
         let v = if key == "*" && !tree[kid].grouped { lib.clone() }
-            else if lib is .Ref(i) && vm.heap[i].fields.contains(key) { vm.heap[i].fields.get_cloned(key) ?? Value.Undefined }
+            else if lib is .Ref(i) && vm.has_field(i,key) { vm.field_value(i,key) ?? Value.Undefined }
             else if lib is .Ref(src) && vm.heap[src].kind=="object" && vm.heap[src].code>0 {
                 let seen:Map<str,bool>=Map.new()
                 vm.indirect_binding(src,key,mut seen,0)? ?? {fail Fault {resolution:true,kind:"SyntaxError",message:"Missing export $key"}}
@@ -486,7 +486,7 @@ fn Vm.finish_namespace(mut vm:Vm,exports:Value) fails {Fault} {
         vm.heap[i].prototype=.Null
         vm.heap[i].extensible=false
         vm.heap[i].keys.sort()
-        let keys=vm.heap[i].keys.clone()
+        let keys=vm.field_keys(i)
         for key in keys {vm.heap[i].attrs.insert(key.clone(),Attributes {configurable:false})}
         vm.hidden(exports,"\0Symbol.toStringTag",.Text("Module"))?
         vm.heap[i].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false,configurable:false})
@@ -559,9 +559,9 @@ fn Vm.evaluate_namespace(mut vm:Vm,i:u64) needs {Runtime} fails {Fault} {
     }
     vm.program=parent
     if source is .Ref(j) && vm.heap[j].kind=="namespace" {
-        let keys=vm.heap[j].keys.clone()
+        let keys=vm.field_keys(j)
         for key in keys {
-            let value=vm.heap[j].fields.get_cloned(key) ?? Value.Undefined
+            let value=vm.field_value(j,key) ?? Value.Undefined
             vm.heap[i].fields.insert(key.clone(),move value)
             vm.heap[i].attrs.insert(key.clone(),Attributes {configurable:false})
         }

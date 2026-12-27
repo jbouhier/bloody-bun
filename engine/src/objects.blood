@@ -204,6 +204,7 @@ fn Vm.initialize_fields(mut vm:Vm,tree:Vec<Node>,receiver:Value,fields:Vec<Field
 
 fn Vm.accessor(mut vm:Vm,target:Value,key:str,kind:str,method:Value,enumerable:bool) fails {Fault} {
     let .Ref(i)=target else {fail Fault {message:"Expected object"}}
+    vm.materialize_record(i)
     vm.remember_key(i,key)
     let _=vm.heap[i].fields.remove(key)
     if kind=="get" {vm.heap[i].getters.insert(key.clone(),method.clone())}

@@ -1,0 +1,180 @@
+namespace engine
+
+// Lower side-effect-free numeric expressions once per counted loop. Registers
+// 0 and 1 hold the induction variable and the optional assignment target.
+// All other bindings are invariant: the only permitted side effect is the
+// final assignment or builtin Map.set. No calls into JS occur in this plan.
+struct SlowLoop {}
+
+@derive(Copy)
+enum NumericOp {
+    Add, Sub, Mul, Div, Rem, Lt, Le, Gt, Ge, Size, Lookup
+}
+
+struct NumericStep { op:NumericOp, a:u64, b:u64, out:u64 }
+
+struct NumericPlan {
+    counter:str
+    index_only:bool=false
+    target:str=""
+    registers:Vec<f64>=[]
+    steps:Vec<NumericStep>=[]
+}
+
+fn NumericPlan.emit(mut p:NumericPlan,op:NumericOp,a:u64,b:u64) -> u64 {
+    let out=p.registers.len()
+    p.registers.push(0.0)
+    p.steps.push(NumericStep {op,a,b,out})
+    out
+}
+
+fn Vm.loop_local(vm:Vm,name:str) -> u64 fails {SlowLoop} {
+    let frame=vm.find(name) ?? {fail SlowLoop {}}
+    if frame==0 || !(vm.frames[frame].with_base is .Undefined) {fail SlowLoop {}}
+    frame
+}
+
+// Resolve only ordinary, same-realm Maps with the original data method
+// or size getter. Speculative planning must never invoke an accessor.
+fn Vm.loop_map(vm:Vm,tree:Vec<Node>,id:u64,key:str) -> u64 fails {SlowLoop} {
+    if tree[id].op!="get" {fail SlowLoop {}}
+    let base=tree[id].kids[0]
+    let prop=tree[id].kids[1]
+    if tree[base].op!="id" || tree[base].text=="super" || tree[prop].op!="str" || tree[prop].text!=key {fail SlowLoop {}}
+    let frame=vm.loop_local(tree[base].text)?
+    let .Some(.Ref(i))=vm.frames[frame].vars.get_cloned(tree[base].text) else {fail SlowLoop {}}
+    let .Some(.Ref(proto))=vm.core.get_cloned("Map.prototype") else {fail SlowLoop {}}
+    if vm.heap[i].kind!="map" || vm.heap[i].realm!=vm.realm || vm.heap[i].prototype!=Value.Ref(proto) ||
+        vm.own(.Ref(i),key) {fail SlowLoop {}}
+    if key=="size" {
+        if vm.heap[proto].getters.get_cloned(key)!=.Some(.Native("Map.prototype.get size")) {fail SlowLoop {}}
+    } else if vm.heap[proto].getters.contains(key) ||
+        vm.heap[proto].fields.get_cloned(key)!=.Some(.Native("Map.prototype.$key")) {fail SlowLoop {}}
+    i
+}
+
+fn Vm.loop_number(vm:Vm,tree:Vec<Node>,id:u64,mut p:NumericPlan,depth:u64) -> u64 fails {SlowLoop} {
+    if depth>24 || p.registers.len()>128 {fail SlowLoop {}}
+    let op=tree[id].op.clone()
+    let text=tree[id].text.clone()
+    if op=="binary" {
+        let operation:NumericOp=match text {
+            "+"=>.Add, "-"=>.Sub, "*"=>.Mul, "/"=>.Div, "%"=>.Rem
+            _=>fail SlowLoop {}
+        }
+        let left=vm.loop_number(tree,tree[id].kids[0],mut p,depth+1)?
+        let right=vm.loop_number(tree,tree[id].kids[1],mut p,depth+1)?
+        return p.emit(operation,left,right)
+    }
+    if p.index_only && op!="num" && !(op=="id" && text==p.counter) {fail SlowLoop {}}
+    if op=="call" && tree[id].kids.len()==2 {
+        let map=vm.loop_map(tree,tree[id].kids[0],"get")?
+        let key=vm.loop_number(tree,tree[id].kids[1],mut p,depth+1)?
+        return p.emit(.Lookup,map,key)
+    }
+    if op=="get" {return p.emit(.Size,vm.loop_map(tree,id,"size")?,0)}
+    let value=if op=="num" {std.num.parse_f64(text) ?? {fail SlowLoop {}}}
+    else if op=="id" {
+        if text==p.counter {return 0}
+        if text==p.target {return 1}
+        let frame=vm.loop_local(text)?
+        let .Some(.Num(n))=vm.frames[frame].vars.get_cloned(text) else {fail SlowLoop {}}
+        n
+    } else {fail SlowLoop {}}
+    p.registers.push(value)
+    p.registers.len()-1
+}
+
+fn Vm.numeric_steps(vm:Vm,mut p:NumericPlan,start:u64,end:u64) -> bool {
+    for j in start..end {
+        let step=p.steps[j]
+        let a=step.a
+        let b=p.registers[step.b]
+        let value=match step.op {
+            .Add=>p.registers[a]+b
+            .Sub=>p.registers[a]-b
+            .Mul=>p.registers[a]*b
+            .Div=>p.registers[a]/b
+            .Rem=>p.registers[a]%b
+            .Lt=>if p.registers[a]<b {1.0} else {0.0}
+            .Le=>if p.registers[a]<=b {1.0} else {0.0}
+            .Gt=>if p.registers[a]>b {1.0} else {0.0}
+            .Ge=>if p.registers[a]>=b {1.0} else {0.0}
+            .Size=>vm.collection_size(a).to_f64()
+            .Lookup=>{
+                let pos=vm.heap[a].number_slot(b)
+                if pos==vm.heap[a].items.len() {return false}
+                let .Num(n)=vm.heap[a].items[pos+1] else {return false}
+                n
+            }
+        }
+        p.registers[step.out]=value
+    }
+    true
+}
+
+fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop} {
+    let init=node.kids[0]
+    let check_id=node.kids[1]
+    let update=node.kids[2]
+    let body=node.kids[3]
+    if tree[body].op=="block" && tree[body].kids.len()==1 {body=tree[body].kids[0]}
+    if vm.has_with || vm.depth>90 || vm.frames[vm.scope].captured || !vm.frames[vm.scope].operands.is_empty() ||
+        tree[init].op!="let" || tree[tree[init].kids[1]].op!="id" || tree[check_id].op!="binary" ||
+        (tree[update].op!="update" && tree[update].op!="prefix") {fail SlowLoop {}}
+    if tree[update].text!="++" && tree[update].text!="--" {fail SlowLoop {}}
+    let counter=tree[init].text.clone()
+    let variable=tree[update].kids[0]
+    if tree[variable].op!="id" || tree[variable].text!=counter {fail SlowLoop {}}
+    let .Some(.Num(first))=vm.frames[vm.scope].vars.get_cloned(counter) else {fail SlowLoop {}}
+    let delta=if tree[update].text=="++" {1.0} else {-1.0}
+    let p=NumericPlan {counter:counter.clone(),registers:[first,0.0]}
+    let frame=0u64
+    let store=tree[body].op=="call" && tree[body].kids.len()==3
+    if !store {
+        if tree[body].op!="assign" {fail SlowLoop {}}
+        let lhs=tree[body].kids[0]
+        if tree[lhs].op!="id" || tree[lhs].text==counter {fail SlowLoop {}}
+        p.target=tree[lhs].text.clone()
+        frame=vm.loop_local(p.target)?
+        if vm.frames[frame].function_binding || vm.frames[frame].constants.contains(p.target) {fail SlowLoop {}}
+        let .Some(.Num(n))=vm.frames[frame].vars.get_cloned(p.target) else {fail SlowLoop {}}
+        p.registers[1]=n
+    }
+    let compare:NumericOp=match tree[check_id].text {
+        "<"=>.Lt, "<="=>.Le, ">"=>.Gt, ">="=>.Ge
+        _=>fail SlowLoop {}
+    }
+    let left=vm.loop_number(tree,tree[check_id].kids[0],mut p,0)?
+    let right=vm.loop_number(tree,tree[check_id].kids[1],mut p,0)?
+    let condition=p.emit(compare,left,right)
+    let split=p.steps.len()
+    let map=if store {vm.loop_map(tree,tree[body].kids[0],"set")?} else {0u64}
+    let key=if store {vm.loop_number(tree,tree[body].kids[1],mut p,0)?} else {0u64}
+    let rhs=vm.loop_number(tree,tree[body].kids[if store {2} else {1}],mut p,0)?
+    let result=if store {rhs} else {match tree[body].text {
+        "="=>rhs, "+="=>p.emit(.Add,1,rhs), "-="=>p.emit(.Sub,1,rhs)
+        "*="=>p.emit(.Mul,1,rhs), "/="=>p.emit(.Div,1,rhs), "%="=>p.emit(.Rem,1,rhs)
+        _=>fail SlowLoop {}
+    }}
+    let end=p.steps.len()
+    let done=false
+    let ran=false
+    loop {
+        if !vm.numeric_steps(mut p,0,split) {break}
+        if p.registers[condition]==0.0 {done=true;break}
+        if !vm.numeric_steps(mut p,split,end) {break}
+        if store {vm.heap[map].put_number(p.registers[key],.Num(p.registers[result]))}
+        else {p.registers[1]=p.registers[result]}
+        p.registers[0]+=delta
+        ran=true
+    }
+    // A missing or nonnumeric read resumes at the first uncommitted
+    // iteration. Neither the initializer nor earlier stores are replayed.
+    if ran {
+        vm.frames[vm.scope].vars.insert(counter.clone(),.Num(p.registers[0]))
+        if !store {vm.frames[frame].vars.insert(p.target.clone(),.Num(p.registers[1]))}
+    }
+    if !done {fail SlowLoop {}}
+    if !ran {.Undefined} else if store {.Ref(map)} else {.Num(p.registers[1])}
+}

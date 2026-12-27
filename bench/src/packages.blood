@@ -1,0 +1,72 @@
+namespace timings
+
+fn version(dir:str,name:str) -> str needs { Host } fails { Error } {
+    let text=read("$dir/node_modules/$name/package.json")?
+    try {std.json.Cursor.new(text).field("version")?.as_str()?} catch {
+        std.json.Bad {..}=>fail Error {message:"Missing installed version for $name"}
+    }
+}
+
+fn sample(bin:str,cmd:str,url:str) -> f64 needs { Host } fails { Error } {
+    let tmp=std.r#test.TempDir.with_prefix("bbun-timing-") ?? {fail Error {message:"Cannot create project"}}
+    let dir=tmp.path()
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let env:Vec<str>=["HOME=$dir","LOCALAPPDATA=$dir","BBUN_REGISTRY=$url","BUN_INSTALL_REGISTRY=$url",
+        "BUN_INSTALL_CACHE_DIR=$dir/cache","npm_config_registry=$url"]
+    for key in ["PATH","TMPDIR"] {
+        if std.sys.Env.var(key) is .Some(value) {env.push("$key=$value")}
+    }
+    let name="bbun-example-pkg"
+    let child="bbun-example-leaf"
+    let path="$dir/package.json"
+    let manifest="{\"private\":true,\"dependencies\":{\"$name\":\"^1.0.0\"}}"
+    save(path,match cmd {
+        "add"=>"{\"private\":true,\"dependencies\":{}}"
+        "update"=>manifest.replace("^","")
+        _=>manifest.clone()
+    })?
+    if cmd=="locked" || cmd=="remove" || cmd=="update" {
+        let _=timed(bin,["install"],dir,.Some(env.clone()))?
+        if cmd=="update" {
+            if version(dir,name)?!="1.0.0" {fail Error {message:"Invalid update setup"}}
+            save(path,manifest)?
+        }
+        if cmd=="locked" {std.sys.Fs.remove_tree("$dir/node_modules") ?? {fail Error {message:"Cannot clear installed tree"}}}
+    }
+    let args:Vec<str>=if cmd=="install" || cmd=="locked" {["install"]} else {[cmd.clone(),name.clone()]}
+    let (_,ms)=timed(bin,args,dir,.Some(env.clone()))?
+    let text=read(path)?
+    let present=try {
+        match std.json.Cursor.new(text).get_field("dependencies")? {
+            .Some(deps)=>deps.get_field(name)? is .Some(_)
+            .None=>false
+        }
+    } catch {std.json.Bad {..}=>fail Error {message:"Invalid manifest after $cmd"}}
+    if cmd=="remove" {
+        if present || (std.sys.Fs.exists("$dir/node_modules/$name") ?? true) || (std.sys.Fs.exists("$dir/node_modules/$child") ?? true) {
+            fail Error {message:"$bin did not prune both packages"}
+        }
+    } else if !present || version(dir,name)?!="1.1.0" || version(dir,child)?!="1.0.0" {
+        fail Error {message:"$bin $cmd installed incorrect dependencies"}
+    }
+    ms
+}
+
+fn package_runs(url:str) -> Report needs { Host } fails { Error } {
+    let data=report("ms per command")?
+    let root=command("pwd",[])?
+    let bins=["bun","$root/bbun"]
+    for cmd in ["install","locked","add","remove","update"] {
+        std.sys.Stdio.eprintln(cmd)
+        let row=Row {name:cmd.clone()}
+        for i in 0..data.runs+data.warmups {
+            for k in 0..2 {
+                let j=(i+k)%2
+                let ms=sample(bins[j],cmd,url)?
+                if i>=data.warmups {row.samples[j].push(ms)}
+            }
+        }
+        data.results.push(move row)
+    }
+    data
+}

@@ -1,5 +1,7 @@
 # HTML escaping
 
+This archive covers the JavaScriptCore releases through v0.6.9. See the [Blood engine benchmarks](benchmarks.md) for current measurements.
+
 On Apple M3 Pro, bbun 0.6.2 lost every one of the 100 pairs on each of
 these five inputs. All 13 process-level cases still had lower median, mean
 and p95 times than Bun. The two harnesses time different work.
@@ -174,7 +176,7 @@ output size.
 [Isolated samples](https://github.com/jbouhier/bloody-bun/blob/afdbd09/site/public/escape-isolated.json) ·
 [Original order](https://github.com/jbouhier/bloody-bun/blob/afdbd09/site/public/escape.json) ·
 [Reverse order](https://github.com/jbouhier/bloody-bun/blob/afdbd09/site/public/escape-reverse.json) ·
-[Runner](../bench/escape.ts)
+[Runner](https://github.com/jbouhier/bloody-bun/blob/c549645/bench/escape.ts)
 
 ### Does short markup just need more warmup?
 
@@ -225,7 +227,7 @@ ASCII median from 107.4 to 51.2 ns. It raised the 31-unit final-match
 median from 204.7 to 242.7 ns because the binding and native scanner
 both traversed the prefix. We retained 16. To reproduce the prototype,
 change the short guard in src/main.blood to 32, rebuild, then run the
-[boundary suite](benchmarks.md#short-strings) with a separate output copy.
+[boundary suite](benchmarks.md#warm-html-calls) with a separate output copy.
 
 The first version combined the length and intrinsic checks into a single
 branch. Its 24-call UTF-16 plain batch took 6.38 µs versus 6.08 µs in 0.6.6.
@@ -329,7 +331,7 @@ within each harness. The effect of the call site deserves its own control.
 
 In a separate checkout at c35ef48, apply the [experimental patch](../bench/patches/markup-descriptors.patch)
 with `git apply --unidiff-zero /path/to/markup-descriptors.patch`. Build
-with `bash tools/build.sh` and run the [runner](../bench/markup-call.ts)
+with `bash tools/build.sh` and run the [runner](https://github.com/jbouhier/bloody-bun/blob/c549645/bench/markup-call.ts)
 from that checkout using `bun /path/to/markup-call.ts /path/to/v0.6.8/bbun`.
 Both binaries report 0.6.8. The baseline is the release. The candidate
 matches Bun's namespace and escapeHTML descriptors and checks the length
@@ -394,7 +396,7 @@ On the M3 Pro, `otool -tvV bbun` shows six `umin.8h` instructions combining
 eight 128-bit registers before one mask check for 64 units. A 128-unit
 prototype slowed both sparse fixtures and dense Latin-1. We dropped it.
 
-[100 isolated pairs](../site/public/escape-isolated.json) per input on the
+[100 isolated pairs](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/site/public/escape-isolated.json) per input on the
 M3 Pro, in ns per call. Wins count pairs faster than 0.6.8.
 
 | Input | Bun 1.5 | 0.6.8 | 0.6.9 | Wins |
@@ -428,7 +430,7 @@ dense Latin-1 by 8.2% in the isolated suite and was discarded.
 
 Both bbun builds identify as 0.6.9. Compare the tagged release at 55aae86
 with source at 82e91f2. With the new binary built locally and the runner
-from this checkout, use `bun bench/escape.ts /path/to/release/bbun --filter`.
+from the c549645 checkout, use `bun bench/escape.ts /path/to/release/bbun --filter`.
 The [20 diagnostics](../bench/results/escape-filter.json) use 16,384 copies of
 ASCII a or wide 東 with selected units replaced by a digit or equals sign.
 None requires escaping. Each cell is a median in ns per call over 100

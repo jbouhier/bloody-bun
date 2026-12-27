@@ -31,8 +31,8 @@ The [root package](../package.blood) builds one executable from [engine.main](..
 ### Tests and benchmarks
 
 - `tests/` runs the compiled CLI against command, bundle, package and HTTP cases. Portable evaluator tests live in [engine/src/eval_tests.blood](../engine/src/eval_tests.blood).
-- `bench/` holds [benchmark runners](benchmarks.md). Both runners and integration tests use `bench/fixtures/`. The [local registry](../bench/registry.ts) serves package tests and benchmarks.
-- `bench/results/` stores raw profiling samples. `bench/patches/` holds experimental changes used in those profiles. Published chart data lives in `site/public/`. Run `bun bench/report.ts --check` to validate the published samples and README startup numbers.
+- `bench/` holds [benchmark runners](benchmarks.md). Both runners and integration tests use `bench/fixtures/`. The benchmarks use a [Blood registry](../bench/src/registry.blood). Integration tests use a [Bun fixture](../tests/registry.ts).
+- `bench/results/` stores raw profiling samples. `bench/patches/` holds experimental changes used in those profiles. Published chart data lives in `site/public/`. Run `./build-bench --check` after [building the runner](benchmarks.md) to validate the published samples and README startup numbers.
 
 ### Documentation and site
 

@@ -185,7 +185,7 @@ fn Vm.table(mut vm:Vm,tree:Vec<Node>,api:str,rows:Vec<Value>,args:Vec<Value>) ->
         if row is .Ref(j) {
             if vm.heap[j].kind=="array" { params=vm.heap[j].items.clone() }
             else {
-                for key in vm.heap[j].keys {
+                for key in vm.field_keys(j) {
                     title=title.replace("$$$key",vm.text(vm.get(row,key)?)?)
                 }
             }
@@ -257,12 +257,12 @@ fn Vm.deep_equal(vm:Vm,a:Value,b:Value,subset:bool,depth:u64) -> bool {
     let .Ref(i)=a else { return false }
     let .Ref(j)=b else { return false }
     if vm.heap[i].kind!=vm.heap[j].kind || vm.heap[i].items.len()!=vm.heap[j].items.len() { return false }
-    if !subset && vm.heap[i].keys.len()!=vm.heap[j].keys.len() { return false }
+    if !subset && vm.field_keys(i).len()!=vm.field_keys(j).len() { return false }
     for k in 0..vm.heap[j].items.len() {
         if !vm.deep_equal(vm.heap[i].items[k],vm.heap[j].items[k],subset,depth+1) { return false }
     }
-    for key in vm.heap[j].keys {
-        if !vm.heap[i].fields.contains(key) { return false }
+    for key in vm.field_keys(j) {
+        if !vm.has_field(i,key) { return false }
         if !vm.deep_equal(vm.get(a,key) ?? .Undefined,vm.get(b,key) ?? .Undefined,subset,depth+1) { return false }
     }
     true
@@ -277,7 +277,7 @@ fn Vm.property(vm:Vm,value:Value,args:Vec<Value>) -> bool fails {Fault} {
     for key in keys {
         let .Ref(j)=cursor else { return false }
         let v = vm.get(cursor,key)?
-        if v is .Undefined && !vm.heap[j].fields.contains(key) { return false }
+        if v is .Undefined && !vm.has_field(j,key) { return false }
         cursor=v.clone()
     }
     args.len()<2 || vm.deep_equal(cursor,args[1],false,0)

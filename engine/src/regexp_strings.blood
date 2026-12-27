@@ -62,6 +62,7 @@ fn Vm.regexp_string(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,args:Vec<Value>) 
     let unicode=flags.contains("u") || flags.contains("v")
     if !flags.contains("g") {return vm.regexp_exec(tree,obj,input)?}
     vm.regexp_set_index(tree,obj,.Num(0.0))?
+    if vm.global_matches(obj,input,flags)? is .Some(result) {return result}
     let data=vm.units_of(input)?
     let hits:Vec<Value>=[]
     loop {
@@ -156,4 +157,63 @@ fn Vm.regexp_next(mut vm:Vm,tree:Vec<Node>,obj:Value) -> Value needs {Runtime} f
         }
     }
     vm.iteration(move hit,false)?
+}
+
+// Builtin global match exposes only whole matches and the last successful
+// captures. Keep the observable exec loop for custom hooks and receivers.
+fn Vm.global_matches(mut vm:Vm,obj:Value,input:Value,flags:str) -> Option<Value> fails {Fault} {
+    let .Ref(i)=obj else {return .None}
+    let .Text(text)=input else {return .None}
+    if vm.heap[i].kind!="regex" || vm.heap[i].realm!=vm.realm || vm.heap[i].typed!=flags {return .None}
+    let owner=vm.property_owner(i,"exec")
+    if vm.heap[owner].realm!=vm.realm || vm.heap[owner].kind=="proxy" || vm.heap[owner].kind=="deferred" ||
+        vm.heap[owner].getters.contains("exec") ||
+        vm.heap[owner].fields.get_cloned("exec")!=.Some(.Native("RegExp.prototype.exec")) {return .None}
+    let source=pattern_text(vm.heap[i].items[0],flags)
+    let legacy=!flags.contains("u") && !flags.contains("v")
+    // If UTF-16 units and scalars differ, legacy exec uses a surrogate encoding.
+    let ascii=std.text.is_ascii(text)
+    let data=if ascii {[]} else {vm.units_of(input)?}
+    if legacy && (!ascii && regex_length(text,true)!=data.len() || regex_length(source,true)!=std.utf16.utf8_to_utf16(source).len()) {return .None}
+    let .Linear(matcher)=regex_compile(source,flags)? else {return .None}
+    let sticky=flags.contains("y")
+    let hits:Vec<Value>=[]
+    let offset=0u64
+    // Leftmost-longest spans agree with JS for greedy concatenations
+    // without alternatives, lazy quantifiers, groups or Unicode expansions.
+    if ascii && flags=="g" && std.text.is_ascii(source) && !source.contains("(") &&
+        !source.contains("|") && !source.contains("?") && !source.contains("\\") && !source.contains("{") {
+        let final_span:Option<regex.Span>=.None
+        while offset<=text.len() {
+            let .Some(span)=matcher.find_bytes_at(text,offset) else {break}
+            hits.push(.Text(text[span.lo..span.hi].clone()))
+            if hits.len()>1000000 {fail Fault {kind:"RangeError",message:"Too many matches"}}
+            offset=span.hi
+            if span.lo==span.hi {offset+=1}
+            final_span=.Some(move span)
+        }
+        if hits.is_empty() {return .Some(.Null)}
+        vm.record_match(i,input,text,data,legacy,false,[move final_span])
+        return .Some(vm.alloc(Object {kind:"array",items:move hits}))
+    }
+    let last:Option<regex.Captures>=.None
+    loop {
+        let .Some(caps)=matcher.captures_at(text,offset) else {break}
+        let .Some(span)=caps.get(0) else {break}
+        if sticky && span.lo!=offset {break}
+        hits.push(.Text(text[span.lo..span.hi].clone()))
+        last=.Some(move caps)
+        if hits.len()>1000000 {fail Fault {kind:"RangeError",message:"Too many matches"}}
+        offset=span.hi
+        if span.lo==span.hi {
+            if offset==text.len() {break}
+            offset+=std.text.scalar_len(text.byte(offset))
+        }
+    }
+    // The caller already reset lastIndex. No JS can observe intermediate writes.
+    let .Some(final_caps)=last else {return .Some(.Null)}
+    let spans:Vec<Option<regex.Span>>=[]
+    for j in 0..final_caps.len() {spans.push(final_caps.get(j))}
+    vm.record_match(i,input,text,data,legacy,false,spans)
+    .Some(vm.alloc(Object {kind:"array",items:move hits}))
 }

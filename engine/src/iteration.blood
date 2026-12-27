@@ -206,6 +206,10 @@ fn Vm.array_from(mut vm:Vm,tree:Vec<Node>,ctor:Value,args:Vec<Value>,asynchronou
         vm.timers.push(Timer {callback:move job,args:[],due:0})
         return promise
     }
+    if !iterable && !custom && result is .Ref(r) && vm.index_array(tree,source,mapper,length,r) is .Some(items) {
+        vm.heap[r].items=move items
+        return result
+    }
     let j=0u64
     while iterable || j<length {
         let item=if iterable {vm.next_item(tree,mut iter)? ?? {break}} else {vm.read_property(tree,source,"$j")?}

@@ -10,6 +10,7 @@ struct Attributes {
 // Built-in functions initially have no heap allocation. Materialize a backing
 // object only when a property is inspected, modified or removed.
 fn Vm.storage(mut vm: Vm, obj: Value) -> Value fails {Fault} {
+    if obj is .Ref(a) {vm.expand_series(a)}
     if obj is .Native(name) {
         if vm.native_objects.get_cloned(name) is .Some(v) {return v.clone()}
         let data=vm.alloc(Object {kind:"native",prototype:vm.core.get_cloned("Function.prototype") ?? Value.Null})
@@ -51,7 +52,7 @@ fn Vm.own(vm:Vm,obj:Value,key:str) -> bool {
             if realm==vm.realm {return vm.frames[0].vars.contains(key)}
             return vm.realms[realm].global.vars.contains(key)
         }
-        return vm.heap[i].fields.contains(key) || vm.heap[i].getters.contains(key)
+        return vm.has_field(i,key) || vm.heap[i].getters.contains(key)
     }
     if obj is .Text(_) | .Units(_) {return key=="length" || !(vm.option(obj,key) is .Undefined) && property_index(key)<4294967295}
     false
@@ -107,6 +108,7 @@ fn Vm.own_descriptor(mut vm:Vm,obj:Value,key:str) -> Value fails {Fault} {
 fn Vm.define_property(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,desc:Value) needs {Runtime} fails {Fault} {
     let data=vm.storage(obj)?
     let .Ref(i)=data else {fail Fault {kind:"TypeError",message:"Expected object"}}
+    vm.materialize_record(i)
     if vm.heap[i].kind=="proxy" {
         if !truth(vm.proxy_descriptor(tree,i,key,desc,true)?) {fail Fault {kind:"TypeError",message:"Cannot define proxy property"}}
         return

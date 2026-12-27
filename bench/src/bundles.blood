@@ -1,0 +1,71 @@
+namespace timings
+
+fn graph(dir:str,name:str) -> str needs { Host } fails { Error } {
+    let shared=""
+    let imports=""
+    let terms:Vec<str>=[]
+    let aliases=["./shared","./shared.ts","././shared","./shared.js"]
+    for i in 0..32 {
+        let file="$dir/m$i.ts"
+        if name=="Linear chain" {
+            save(file,if i==0 {"export const n:number=1;"} else {
+                "import {n as prev} from \"./m${i-1}\";export const n:number=prev+1;"
+            })?
+            continue
+        }
+        let target=match name {
+            "Shared package"=>"shared"
+            "Mixed aliases"=>aliases[i%4].clone()
+            _=>"./shared"
+        }
+        shared.push("export const n$i:number=${i+1};\n")
+        save(file,"import {n$i} from \"$target\";export const n:number=n$i;")?
+        imports.push("import {n as v$i} from \"./m$i\";\n")
+        terms.push("v$i")
+    }
+    if name=="Linear chain" {
+        save("$dir/index.ts","import {n} from \"./m31\";console.log(n)")?
+        return "32\n"
+    }
+    if name=="Shared package" {
+        let pkg="$dir/node_modules/shared"
+        std.sys.Fs.make_dir_all(pkg) ?? {fail Error {message:"Cannot create $pkg"}}
+        save("$pkg/package.json","{\"name\":\"shared\",\"exports\":\"./index.ts\"}")?
+        save("$pkg/index.ts",shared)?
+    } else {save("$dir/shared.ts",shared)?}
+    let sum=std.text.join(terms,"+")
+    save("$dir/index.ts","${imports}console.log($sum)")?
+    "528\n"
+}
+
+fn bundles() needs { Host } fails { Error } {
+    let data=report("ms per build")?
+    let root=command("pwd",[])?
+    let bins=["bun","$root/bbun"]
+    for name in ["Linear chain","Shared TypeScript","Shared package","Mixed aliases"] {
+        std.sys.Stdio.eprintln(name)
+        let tmp=std.r#test.TempDir.with_prefix("bbun-graph-") ?? {fail Error {message:"Cannot create temp directory"}}
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let expected=graph(dir,name)?
+        let row=Row {name:name.clone(),expected:expected.clone()}
+        let original=""
+        for i in 0..data.runs+data.warmups {
+            for k in 0..2 {
+                let j=(i+k)%2
+                let (_,ms)=timed(bins[j],["build","index.ts","--outfile","app.js"],dir)?
+                if j==1 {
+                    let bytes=read("$dir/app.js")?
+                    if original.is_empty() {original=bytes.clone()}
+                    if original!=bytes {fail Error {message:"Unstable output for $name"}}
+                }
+                let (out,_)=timed("bun",["app.js"],dir)?
+                if out!=expected {fail Error {message:"Incorrect bundle for $name"}}
+                std.sys.Fs.remove("$dir/app.js") ?? {fail Error {message:"Cannot remove bundle"}}
+                if i>=data.warmups {row.samples[j].push(ms)}
+            }
+        }
+        data.results.push(move row)
+    }
+    publish("bundles",data)?
+}

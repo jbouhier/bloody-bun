@@ -314,6 +314,7 @@ fn Vm.run_loop(mut vm:Vm,tree:Vec<Node>,node:Node,index:u64) -> Value needs {Run
             vm.scope=vm.frames.len()
             vm.frames.push(move frame)
         }
+        if (try vm.numeric_loop(tree,node)) is .Ok(value) {return value}
     }
     let last=Value.Undefined
     let first = op == "do"

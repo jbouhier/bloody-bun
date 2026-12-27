@@ -1,4 +1,4 @@
-// Self-contained npm registry for deterministic tests and paired benchmarks.
+// Self-contained npm registry for deterministic tests.
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,8 +42,7 @@ export function registry(){
 export async function invoke(bin:string,args:string[],cwd:string,registry:string){
   const env={...process.env,HOME:cwd,LOCALAPPDATA:cwd,BBUN_REGISTRY:registry,BUN_INSTALL_REGISTRY:registry,
     BUN_INSTALL_CACHE_DIR:join(cwd,"cache"),npm_config_registry:registry};
-  const start=performance.now();
   const p=Bun.spawn([bin,...args],{cwd,env,stdout:"pipe",stderr:"pipe"});
   const [status,stdout,stderr]=await Promise.all([p.exited,p.stdout.text(),p.stderr.text()]);
-  return {status,stdout,stderr,ms:performance.now()-start};
+  return {status,stdout,stderr};
 }

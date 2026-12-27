@@ -136,3 +136,109 @@ test "prototypes, key identity, sparse arrays and conversions" {
         assert result_of("Number('0x2a')")? == "42"
     }
 }
+
+test "Map index preserves SameValueZero, types and live insertion order" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("const m=new Map();m.set(-0,1).set(0,2).set(NaN,3).set(0/0,4);[m.size,m.get(-0),m.get(NaN),1/m.keys().next().value].join()")?=="2,2,4,Infinity"
+        assert result_of("const a={},b={},m=new Map();for(const k of [a,b,1,1n,'1',true,null,undefined,Symbol(),Symbol()])m.set(k,m.size);[m.size,m.get(a),m.get(b),m.get(1n),m.get('1')].join()")?=="10,0,1,3,4"
+        assert result_of(r#"const m=new Map([['🙂',1],['\uD800',2],['\uFFFD',3]]);[m.size,m.get('\uD83D'+'\uDE42'),m.get('\uD800')].join()"#)?=="3,1,2"
+        assert result_of("const m=new Map([[1,2],[3,4]]),it=m.keys();it.next();m.delete(3);m.set(3,5);const k=it.next().value;m.clear();m.set(1,6);[k,m.size,it.next().value,m.get(1),m.has(3)].join()")?=="3,1,1,6,false"
+    }
+}
+
+test "global matches preserve captures, empty advances, sticky gaps and exec hooks" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of(r#"const r=/(a|ab)(\d)/g;r.lastIndex=2;const hits='a1 ab2!'.match(r);[hits.join(),r.lastIndex,RegExp.lastMatch,RegExp.lastParen,RegExp.leftContext,RegExp.rightContext].join('|')"#)?=="a1,ab2|0|ab2|2|a1 |!"
+        assert result_of("['🙂é'.match(/(?:)/gu).length,'🙂é'.match(/(?:)/g).length,'aaa'.match(/a|aa/g).length].join()")?=="3,4,3"
+        assert result_of("const r=/a/gy;['aa a'.match(r).length,r.lastIndex,'ba'.match(r)===null].join()")?=="2,0,true"
+        assert result_of("let calls=0;const r=/x/g;Object.defineProperty(r,'exec',{get(){calls++;return RegExp.prototype.exec}});'xx'.match(r);calls")?=="3"
+    }
+}
+
+test "direct Map slots coexist with sparse keys, deletion and live iterators" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("const m=new Map();for(let j=0;j<7;j++){m.set(j,j+1)}const it=m.keys();it.next();m.delete(2);m.set(2,40);m.set(3,50);[m.size,m.get(2),m.get(3),...it].join()")?=="7,40,50,1,3,4,5,6,2"
+        assert result_of("const m=new Map([[2,1],['x',2]]);m.set(2,3).set(0,4).set(3,5);m.delete(3);m.set(3,6);[m.size,m.get(2),m.get(3),...m.keys()].join()")?=="4,3,6,2,x,0,3"
+        assert result_of("const m=new Map([[0,1],[1,2]]);m.clear();m.set(-0,3).set(3,4).set(NaN,5);[m.size,m.has(1),m.get(0),m.get(3),m.get(NaN)].join()")?=="3,false,3,4,5"
+    }
+}
+
+test "numeric loop plans guard methods and resume before an uncommitted iteration" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("const a=new Map();for(let j=9;j>=0;--j){a.set(j*2,j+3)}let z=0;for(let k=0;k<a.size;k++){z+=a.get(2*k)}z")?=="75"
+        assert result_of("const m=new Map([[0,2],[1,4],[2,'s'],[3,7]]);let total=1;for(let i=0;i<m.size;i++)total+=m.get(i);total")?=="7s7"
+        assert result_of("const m=new Map([[0,4],[2,5]]);let n=0;for(let i=0;i<3;i++)n+=m.get(i);Number.isNaN(n)")?=="true"
+        assert result_of("const m=new Map([[0,1],[1,2],[2,'x']]);for(let i=0;i<3;i++)m.set(i,m.get(i)+1);[...m.values()].join()")?=="2,3,x1"
+        assert result_of("const m=new Map([[0,42]]);let c=0;Object.defineProperty(m,'get',{get(){c++;return x=>x+2}});let a=0;for(let i=0;i<3;i++)a+=m.get(i);[a,c].join()")?=="9,3"
+        assert result_of("const m=new Map();let reads=0;Object.defineProperty(m,'size',{get(){reads++;return 4}});let a=0;for(let i=0;i<m.size;i++)a+=i;[a,reads].join()")?=="6,5"
+        assert result_of("const m=new Map();Map.prototype.set=function(k,v){this.value=k+v};for(let j=0;j<4;j++)m.set(j,3);[m.value,m.size].join()")?=="6,0"
+        assert result_of("let x=1;for(let j=0;j<10;j++)x=x*2+j;x")?=="2037"
+    }
+}
+
+test "numeric sort orders dense arrays stably and toSorted preserves its input" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("const a=[2,-0,0,1,-0,-1];const b=a.toSorted((x,y)=>x-y);[a[0],b[0],1/b[1],1/b[2],1/b[3],b[5]].join()")?=="2,-1,-Infinity,Infinity,-Infinity,2"
+        assert result_of("const a=[2,Infinity,-3,2,-Infinity];const b=a.sort(function(x,y){return y-x});[a===b,...a].join()")?=="true,Infinity,2,2,-3,-Infinity"
+        assert result_of("const a=Array.from({length:1200},(_,j)=>(j*17+1)%1200);a.sort((x,y)=>x-y);a.every((x,i)=>x===i)")?=="true"
+    }
+}
+
+test "sort preserves observable callbacks, property access and coercion" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("let calls=0;const a=[3,1,2];a.sort((x,y)=>{calls++;return x-y});[calls>0,...a].join()")?=="true,1,2,3"
+        assert result_of("let n=0;const a=[3,1];Object.defineProperty(a,'0',{get(){n++;return 3},set(v){n+=10*v}});a.sort((x,y)=>x-y);[n,a[1]].join()")?=="11,3"
+        assert result_of("let n=0;const a=[3,{valueOf(){n++;return 1}},,undefined,2];a.sort((x,y)=>x-y);[n>0,typeof a[0],a[1],a[2],3 in a,4 in a].join()")?=="true,object,2,3,true,false"
+        assert result_of("const a=[2,1];Object.defineProperty(a,'0',{writable:false});let failed=false;try{a.sort((x,y)=>x-y)}catch(e){failed=e instanceof TypeError}failed")?=="true"
+        assert result_of("const a=[10,2,1];a.sort();a.join()")?=="1,10,2"
+    }
+}
+
+test "Array.from index mappers respect getters, closures and parameter initialization" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("let calls=0;const proto={get 1(){calls++;return 9}};const a=Array.from({__proto__:proto,length:3},(_,i)=>i*2);[calls,...a].join()")?=="1,0,2,4"
+        assert result_of("let x=5;const f=x=>(_,i)=>i+x;Array.from({length:3},f(2)).join()")?=="2,3,4"
+        assert result_of("let calls=0;Array.from({length:4},(x=++calls,i)=>i+1);calls")?=="4"
+        assert result_of("Array.from({length:2,0:3,1:7},(x,i)=>x+i).join()")?=="3,8"
+    }
+}
+
+test "index records have independent fields and JSON preserves key order" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("const a=Array.from({length:3},(_,n)=>({n,s:'ok'}));a[0].s='x';a[1].extra=4;[a[2].s,a[1].n,a[0]!==a[2],Object.keys(a[2])].join()")?=="ok,1,true,n,s"
+        assert result_of("const rows=Array.from({length:3},(_,j)=>({id:j,label:'ok'}));const copy=JSON.parse(JSON.stringify(rows));[copy[2].id,copy[0].label,Object.keys(copy[1])].join()")?=="2,ok,id,label"
+        assert result_of("let n=0;const rows=Array.from({length:3},(_,j)=>({j,x:++n}));JSON.stringify(rows);n")?=="3"
+    }
+}
+
+test "JSON record serialization honors hooks and restarts before getters" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("let n=0;const a=[{x:1},{get x(){return ++n}}];JSON.stringify(a);n")?=="1"
+        assert result_of("Object.prototype.toJSON=function(){return 42};JSON.stringify([{id:1}])")?=="42"
+        assert result_of("JSON.stringify([{id:1},{id:2}],(k,v)=>k==='id'?0:v)")?=="[{\"id\":0},{\"id\":0}]"
+        assert result_of("JSON.stringify([{x:NaN},{x:-0},{x:Infinity}])")?=="[{\"x\":null},{\"x\":0},{\"x\":null}]"
+    }
+}
+
+test "global matches retain legacy contexts, priority and empty matches" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("const re=/[a-z]+-[0-9]+/g;const hits='x-1 yz-22!'.match(re);[hits,re.lastIndex,RegExp.leftContext,RegExp.lastMatch,RegExp.rightContext].join('|')")?=="x-1,yz-22|0|x-1 |yz-22|!"
+        assert result_of("'abc'.match(/a|ab/g).join()")?=="a"
+        assert result_of("'aa'.match(/a+?/g).join()")?=="a,a"
+        assert result_of("'ba'.match(/a*/g).join()")?==",a,"
+        assert result_of("'abc'.match(/(b)/g);[RegExp.leftContext,RegExp.$$1,RegExp.rightContext].join()")?=="a,b,c"
+    }
+}
+
+test "JSON.parse keeps duplicate values, numeric ordering and own proto data" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("const a=JSON.parse('{\"z\":1,\"4\":4,\"2\":2,\"z\":3,\"__proto__\":7}');[Object.keys(a),a.z,a.__proto__,Object.getPrototypeOf(a)===Object.prototype].join()")?=="2,4,z,__proto__,3,7,true"
+    }
+}
+
+test "JSON.parse validates the full input before returning objects" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("let n=0;for(const s of ['[{},]','[{}]{}','[{},false]x','{\"a\":1,}']){try{JSON.parse(s)}catch(e){if(e instanceof SyntaxError)n++}}[n,JSON.parse('[1,2]')[1]].join()")?=="4,2"
+        assert result_of("const a=JSON.parse('[1,2]',(k,v,c)=>k==='0'?c.source+'x':v);a.join()")?=="1x,2"
+    }
+}

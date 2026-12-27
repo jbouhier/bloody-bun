@@ -1,0 +1,50 @@
+[
+  {
+    "name": "Startup",
+    "code": "console.log(42)",
+    "expected": "42\n",
+    "file": ""
+  },
+  {
+    "name": "HTML escaping",
+    "code": "console.log(Bun.escapeHTML(\"<a href='x'>&🙂</a>\".repeat(25000)).length)",
+    "expected": "1125000\n",
+    "file": ""
+  },
+  {
+    "name": "JSON round trip",
+    "code": "const data=Array.from({length:25000},(_,id)=>({id,name:\"blood\"}));console.log(JSON.parse(JSON.stringify(data)).at(-1).id)",
+    "expected": "24999\n",
+    "file": ""
+  },
+  {
+    "name": "Numeric sort",
+    "code": "console.log(Array.from({length:50000},(_,i)=>i*7919%50000).sort((a,b)=>a-b)[32123])",
+    "expected": "32123\n",
+    "file": ""
+  },
+  {
+    "name": "Regular expressions",
+    "code": "console.log(\"bun-42 blood-13 \".repeat(50000).match(/[a-z]+-[0-9]+/g).length)",
+    "expected": "100000\n",
+    "file": ""
+  },
+  {
+    "name": "Map lookups",
+    "code": "const m=new Map;for(let i=0;i<100000;i++)m.set(i,i*i);let sum=0;for(let i=0;i<m.size;i++)sum+=m.get(i);console.log(sum)",
+    "expected": "333328333350000\n",
+    "file": ""
+  },
+  {
+    "name": "ES modules",
+    "code": "",
+    "file": "bench/fixtures/esm.mjs",
+    "expected": "42 2 true\n"
+  },
+  {
+    "name": "TypeScript",
+    "code": "",
+    "file": "bench/fixtures/typescript.ts",
+    "expected": "42 blood\n"
+  }
+]

@@ -3,6 +3,16 @@ import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
 import '../styles/base.css'
 import {repo,groups,wins,comparisons,profiles,html,packages,data} from '../benchmarks'
+import phases from '../../public/json-phases.json'
+const phaseRows=phases.results.map(({name,samples})=>({
+  name,
+  wins:samples[1].filter((v,i)=>v<samples[0][i]).length,
+  ms:samples.map(series=>{
+    const sorted=series.toSorted((a,b)=>a-b)
+    const mid=sorted.length/2
+    return (sorted[mid-1]+sorted[mid])/2e6
+  })
+}))
 const base=import.meta.env.BASE_URL
 ---
 <!doctype html>
@@ -45,11 +55,22 @@ import '../scripts/blood'
 <div class="trace-label"><output></output><input aria-label="Run number" type="range" min="1" max="100" value="1"/></div>
 </div>
 {row.file && <a href={repo+'/blob/main/'+row.file}>{row.file} ↗</a>}
+<p>bbun finished first in {row.samples[1].filter((ms,i)=>ms<row.samples[0][i]).length} of {row.samples[1].length} pairs.</p>
 <pre><code>{row.code}</code></pre><p>{g?'':'Both printed '}{row.expected.trim()}</p>
 </details>)}
-{g?<p class="note">Both CLIs use the same two packages, fresh project directories and a local HTTP registry. Setup runs outside the timer. Each run checks package versions or removal. Public npm uses HTTPS. Its network and TLS costs are excluded.</p>:<p class="note">Each run starts a new process. bbun uses the Blood interpreter. See profiles for <a href={base+'results/methodology/#json-profile'}>JSON (25,000 objects)</a>, <a href={base+'results/methodology/#numeric-sort-profile'}>numeric sort (50,000 numbers)</a>, <a href={base+'results/methodology/#regex-profile'}>regex (100,000 matches)</a> and <a href={base+'results/methodology/#map-profile'}>Map (100,000 entries)</a>. ESM and TypeScript load files. Six scripts use <code>-e</code>. Times include startup, execution and exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every time. Expand any row to inspect all 100 pairs and the source.</p>}
+{g?<p class="note">Both CLIs use the same two packages, fresh project directories and a local HTTP registry. Setup runs outside the timer. Each run checks package versions or removal. Public npm uses HTTPS. Its network and TLS costs are excluded.</p>:<p class="note">Each run starts a new process. bbun uses the Blood interpreter. See <a href="#json-phases">JSON without startup</a> and profiles for <a href={base+'results/methodology/#numeric-sort-profile'}>numeric sort (50,000 numbers)</a>, <a href={base+'results/methodology/#regex-profile'}>regex (100,000 matches)</a> and <a href={base+'results/methodology/#map-profile'}>Map (100,000 entries)</a>. ESM and TypeScript load files. Six scripts use <code>-e</code>. Times include startup, execution and exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every time. Expand any row to inspect all 100 pairs and the source.</p>}
 <footer><a href={repo+'/blob/main/bench/src/'+(g?'packages':'main')+'.blood'}>Runner ↗</a><time>{(g?packages:data).date.slice(0,10)}</time></footer></div>
 </section>)}
+<section class="compare warm" id="json-phases">
+<aside><h2>JSON without startup</h2>
+<p>25,000 objects. Median milliseconds across {phases.runs} pairs.</p>
+<a href={base+'results/methodology/#json-profile'}>JSON profile</a></aside>
+<div class="results">
+<table><thead><tr><th>Phase</th><th>Bun<br/>{phases.versions[0]}</th><th>bbun<br/>{phases.versions[1]}</th><th>bbun<br/>wins</th></tr></thead>
+<tbody>{phaseRows.map(row=><tr><th scope="row">{row.name}</th>{row.ms.map(ms=><td class:list={{fast:ms===Math.min(...row.ms)}}>{ms.toFixed(3)}</td>)}<td>{row.wins}/{phases.runs}</td></tr>)}</tbody></table>
+<p class="note">Each process creates the rows, serializes them and parses the result. The timer stops before validation. The total is the median elapsed time across all three operations. bbun creates individual row objects on access.</p>
+<footer><a href={base+'json-phases.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/fixtures/json-phases.js'}>Workload ↗</a></footer>
+</div></section>
 {comparisons.map(item=><section class="compare warm" id={item.id+'-bench'}>
 <aside><h2>{item.title}</h2>
 <p>Median {item.unit} across {item.source.runs} trials. Lower is faster.</p>

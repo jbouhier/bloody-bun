@@ -207,6 +207,39 @@ fn regex_length(text:str,legacy:bool) -> u64 {
     n
 }
 
+fn Vm.record_match(mut vm:Vm,i:u64,original:Value,text:str,data:Vec<u16>,legacy:bool,encoded:bool,caps:Vec<Option<regex.Span>>) {
+    let span=caps[0] ?? {return}
+    if vm.heap[i].realm==vm.realm {
+        if vm.heap[i].derived {
+            for j in 0..14 {vm.core.insert("regexp:$j",.Uninitialized)}
+        } else {
+            vm.core.insert("regexp:0",original.clone())
+            if !encoded && original is .Text(_) && (legacy || std.text.is_ascii(text)) {
+                vm.core.insert("regexp:3",.Text(text[0..span.lo].clone()))
+                vm.core.insert("regexp:4",.Text(text[span.hi..text.len()].clone()))
+            } else {
+                let lo=regex_length(text[0..span.lo],legacy)
+                let hi=lo+regex_length(text[span.lo..span.hi],legacy)
+                vm.core.insert("regexp:3",string_units(data.slice(0,lo)))
+                vm.core.insert("regexp:4",string_units(data.slice(hi,data.len())))
+            }
+            for slot in 1..14 {
+                if slot==3 || slot==4 {continue}
+                let j=if slot==1 {0u64} else if slot==2 {if caps.len()>1 {caps.len()-1} else {caps.len()}} else {slot-4}
+                let value=Value.Text("")
+                if j<caps.len() && caps[j] is .Some(part) {
+                    if encoded || original is .Units(_) {
+                        let start=regex_length(text[0..part.lo],legacy)
+                        let end=start+regex_length(text[part.lo..part.hi],legacy)
+                        value=string_units(data.slice(start,end))
+                    } else {value=.Text(text[part.lo..part.hi].clone())}
+                }
+                vm.core.insert("regexp:$slot",move value)
+            }
+        }
+    }
+}
+
 fn Vm.regex_call(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,input:Value) -> Value needs {Runtime} fails {Fault} {
     if key=="toString" {
         if !vm.is_object(obj) {fail Fault {kind:"TypeError",message:"Invalid RegExp receiver"}}
@@ -274,30 +307,7 @@ fn Vm.regex_call(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,input:Value) -> Valu
         let end=regex_length(text[0..span.hi],legacy)
         vm.regex_position_set(obj,end)?
     }
-    if vm.heap[i].realm==vm.realm {
-        if vm.heap[i].derived {
-            for j in 0..14 {vm.core.insert("regexp:$j",.Uninitialized)}
-        } else {
-            vm.core.insert("regexp:0",original.clone())
-            let lo=regex_length(text[0..span.lo],legacy)
-            let hi=lo+regex_length(text[span.lo..span.hi],legacy)
-            vm.core.insert("regexp:3",string_units(data.slice(0,lo)))
-            vm.core.insert("regexp:4",string_units(data.slice(hi,data.len())))
-            for slot in 1..14 {
-                if slot==3 || slot==4 {continue}
-                let j=if slot==1 {0u64} else if slot==2 {if caps.len()>1 {caps.len()-1} else {caps.len()}} else {slot-4}
-                let value=Value.Text("")
-                if j<caps.len() && caps[j] is .Some(part) {
-                    if encoded || original is .Units(_) {
-                        let start=regex_length(text[0..part.lo],legacy)
-                        let end=start+regex_length(text[part.lo..part.hi],legacy)
-                        value=string_units(data.slice(start,end))
-                    } else {value=.Text(text[part.lo..part.hi].clone())}
-                }
-                vm.core.insert("regexp:$slot",move value)
-            }
-        }
-    }
+    vm.record_match(i,original,text,data,legacy,encoded,caps)
     if key=="test" {return .Bool(true)}
     let items:Vec<Value>=[]
     let ranges:Vec<Value>=[]

@@ -1,5 +1,7 @@
 # Runtime performance
 
+This archive covers the JavaScriptCore releases through v0.6.9. See the [Blood engine benchmarks](benchmarks.md) for current measurements.
+
 The [benchmark protocol](benchmarks.md) separates CLI launch time from hot function calls. See [HTML escaping](html-profile.md) for the scanner, JavaScriptCore binding costs and short-string experiments.
 
 ## Repeated module loads
@@ -91,7 +93,7 @@ the slower path. This trades coverage for a conservative fallback.
 The [instrumented builds](../bench/results/bundle-probe.json) counted one parse per
 file on these four graphs. All four are static TypeScript graphs. Results
 for mixed CommonJS and ESM projects can differ. The timed
-[runner](../bench/bundles.ts) also compares output bytes to the previous
+[runner](https://github.com/jbouhier/bloody-bun/blob/c549645/bench/bundles.ts) also compares output bytes to the previous
 version and executes every generated file on Bun.
 
 Across [100 paired trials per graph](https://github.com/jbouhier/bloody-bun/blob/04d31da/site/public/bundles.json), median
@@ -122,7 +124,7 @@ validates paths separately.
 
 Build 455c6a6 separately and 9fba849 in the current directory. Both report
 0.6.9. Run `bun bench/dirname.ts /path/to/baseline/bbun` with the
-[runner](../bench/dirname.ts) from this checkout. The [raw samples](../bench/results/dirname.json)
+[runner](https://github.com/jbouhier/bloody-bun/blob/c549645/bench/dirname.ts) from the c549645 checkout. The [raw samples](../bench/results/dirname.json)
 cover 100 paired trials on Apple M3 Pro after five discarded warmups.
 Each trial rotates the order of the three executables and starts fresh
 processes. Wins count pairs faster than the previous bbun.
@@ -146,7 +148,7 @@ The remaining path still crosses the public JavaScriptCore string API.
 ### First execution of TypeScript graphs
 
 Median ms per process, including startup, first load and output. Each
-[graph](../bench/bundle-graphs.ts) is generated once and run from source.
+[graph](https://github.com/jbouhier/bloody-bun/blob/c549645/bench/bundle-graphs.ts) is generated once and run from source.
 Every process must print the expected total. The previously published
 build and repeated-import tests measure different work.
 

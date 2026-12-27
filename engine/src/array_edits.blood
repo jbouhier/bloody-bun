@@ -173,6 +173,7 @@ fn Vm.sort_array(mut vm:Vm,tree:Vec<Node>,obj:Value,cmp:Value,method:str,numeric
     if n>1000000.0 {fail Fault {kind:"RangeError",message:"Array too large"}}
     let len=if n>0.0 {n.to_u64()} else {0u64}
     if !copy && len<2 {return target}
+    if !numeric && vm.sort_numbers(tree,target,cmp,len,copy) is .Some(sorted) {return sorted}
     let items:Vec<Value>=[]
     for i in 0..len {
         let item=if copy {vm.read_property(tree,target,"$i")?} else {vm.edit_read(tree,target,i)?}

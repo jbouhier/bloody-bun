@@ -1,0 +1,114 @@
+[
+  {
+    "name": "ASCII 15",
+    "chunk": "aaaaaaaaaaaaaaa",
+    "repeats": 1,
+    "iterations": 5000,
+    "escaped": "aaaaaaaaaaaaaaa",
+    "units": 15
+  },
+  {
+    "name": "ASCII 16",
+    "chunk": "aaaaaaaaaaaaaaaa",
+    "repeats": 1,
+    "iterations": 5000,
+    "escaped": "aaaaaaaaaaaaaaaa",
+    "units": 16
+  },
+  {
+    "name": "Wide 15",
+    "chunk": "東東東東東東東東東東東東東東東",
+    "repeats": 1,
+    "iterations": 5000,
+    "escaped": "東東東東東東東東東東東東東東東",
+    "units": 15
+  },
+  {
+    "name": "Wide 16",
+    "chunk": "東東東東東東東東東東東東東東東東",
+    "repeats": 1,
+    "iterations": 5000,
+    "escaped": "東東東東東東東東東東東東東東東東",
+    "units": 16
+  },
+  {
+    "name": "ASCII 31",
+    "chunk": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "repeats": 1,
+    "iterations": 5000,
+    "escaped": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "units": 31
+  },
+  {
+    "name": "ASCII 32",
+    "chunk": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "repeats": 1,
+    "iterations": 5000,
+    "escaped": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "units": 32
+  },
+  {
+    "name": "Wide 31",
+    "chunk": "東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東",
+    "repeats": 1,
+    "iterations": 5000,
+    "escaped": "東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東",
+    "units": 31
+  },
+  {
+    "name": "Wide 32",
+    "chunk": "東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東",
+    "repeats": 1,
+    "iterations": 5000,
+    "escaped": "東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東",
+    "units": 32
+  },
+  {
+    "name": "Late match 31",
+    "chunk": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&",
+    "repeats": 1,
+    "iterations": 5000,
+    "escaped": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&amp;",
+    "units": 31
+  },
+  {
+    "name": "Astral and markup",
+    "chunk": "🙂東𐀀<",
+    "repeats": 1,
+    "iterations": 5000,
+    "escaped": "🙂東𐀀&lt;",
+    "units": 6
+  },
+  {
+    "name": "Apostrophe",
+    "chunk": "o'connor",
+    "repeats": 1,
+    "iterations": 5000,
+    "escaped": "o&#x27;connor",
+    "units": 8
+  },
+  {
+    "name": "Early match",
+    "chunk": "<aaaaaaaaaaaaaa",
+    "repeats": 1,
+    "iterations": 5000,
+    "escaped": "&lt;aaaaaaaaaaaaaa",
+    "units": 15
+  },
+  {
+    "name": "Late match",
+    "chunk": "aaaaaaaaaaaaaa>",
+    "repeats": 1,
+    "iterations": 5000,
+    "escaped": "aaaaaaaaaaaaaa&gt;",
+    "units": 15
+  },
+  {
+    "name": "Entity lookalikes",
+    "chunk": "ĢĦħļľĢĦħļľĢĦħļľ",
+    "repeats": 1,
+    "iterations": 5000,
+    "escaped": "ĢĦħļľĢĦħļľĢĦħļľ",
+    "units": 15
+  }
+]

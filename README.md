@@ -4,10 +4,29 @@
   [Docs](https://jbouhier.github.io/bloody-bun/docs/) · [Playground](https://jbouhier.github.io/bloody-bun/play/) · [Benchmarks](https://jbouhier.github.io/bloody-bun/results/) · [Releases](https://github.com/jbouhier/bloody-bun/releases/latest) · [▶ Watch trailer (60s)](https://jbouhier.github.io/bloody-bun/#trailer)
 </div>
 
-Bloody Bun (`bbun`) is an experimental [Bun](https://github.com/oven-sh/bun) port written in [Blood](https://blood-lang.org/). The interpreter, package manager, test runner and bundler are written in Blood. Build from source on Windows x64, macOS ARM64 or Linux x64. The published 0.6.9 benchmark below measures the earlier JavaScriptCore release.
+Bloody Bun (`bbun`) is an experimental [Bun](https://github.com/oven-sh/bun) port written in [Blood](https://blood-lang.org/). The interpreter, package manager, test runner and bundler are written in Blood. Build from source on Windows x64, macOS ARM64 or Linux x64.
 
 <!-- startup -->
-**6.53 ms to start** with bbun 0.6.9 vs 8.02 ms with Bun 1.5.0. Median of [100 runs on an Apple M3 Pro](https://jbouhier.github.io/bloody-bun/results/methodology/).
+**2.50 ms to start** with bbun 0.7.0-dev vs 7.79 ms with Bun 1.5.0. Median of [100 runs on Apple M3 Pro](https://jbouhier.github.io/bloody-bun/results/methodology/).
+
+bbun had a lower median in 8/8 runtime cases, 5/5 package operations, 0/4 cached imports, 4/4 builds, 0/8 isolated HTML inputs.
+
+[JSON round trip (25,000 objects)](docs/benchmarks.md#json-profile) took **2.99 ms** on bbun and 9.50 ms on Bun. bbun finished first in 100 of 100 [pairs](site/public/results.json), including startup and exit.
+
+**JSON without startup**. Median of [100 pairs](site/public/json-phases.json) on the same input. bbun creates individual row objects on access.
+
+| Phase | bbun | Bun | bbun wins |
+| --- | ---: | ---: | ---: |
+| Array.from | 0.090 ms | 0.584 ms | 100/100 |
+| JSON.stringify | 0.134 ms | 0.256 ms | 100/100 |
+| JSON.parse | 0.231 ms | 0.389 ms | 100/100 |
+| Total | 0.454 ms | 1.229 ms | 100/100 |
+
+[Numeric sort (50,000 elements)](docs/benchmarks.md#numeric-sort-profile) took **6.75 ms** on bbun and 11.97 ms on Bun.
+
+[Regex (50,000 repetitions)](docs/benchmarks.md#regex-profile) took **6.72 ms** on bbun and 8.70 ms on Bun.
+
+[Map (100,000 entries)](docs/benchmarks.md#map-profile) took **5.38 ms** on bbun and 11.21 ms on Bun.
 <!-- /startup -->
 
 ## Install the macOS release
@@ -39,6 +58,6 @@ blood build -o bbun
 # 42
 ```
 
-On Windows use `blood build -o bbun.exe` and `.\bbun.exe`. Run `bun test ./tests` to check the compiled CLI. Bun is only needed for the integration harness and development tools.
+On Windows use `blood build -o bbun.exe` and `.\bbun.exe`. Run `bun test ./tests` to check the compiled CLI. The integration tests use Bun. The [Blood benchmark harness](docs/benchmarks.md) uses Bun as the comparison runtime.
 
 See the [repository layout](docs/development.md#repository-layout) for the engine, tests, benchmarks and site sources.

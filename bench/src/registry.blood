@@ -1,0 +1,92 @@
+namespace timings
+
+struct Resource { path:str, body:Vec<u8> }
+
+fn registry(url:str) -> Vec<Resource> needs { Host } fails { Error } {
+    let tmp=std.r#test.TempDir.with_prefix("bbun-tar-") ?? {fail Error {message:"Cannot create tar directory"}}
+    let dir=tmp.path()
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    std.sys.Fs.make_dir_all("$dir/package") ?? {fail Error {message:"Cannot create package"}}
+    let files:Vec<Resource>=[]
+    for name in ["bbun-example-leaf","bbun-example-pkg"] {
+        let leaf=name=="bbun-example-leaf"
+        let deps=if leaf {"{}"} else {"{\"bbun-example-leaf\":\"^1.0.0\"}"}
+        let latest=if leaf {"1.0.0"} else {"1.1.0"}
+        let versions:Vec<str>=[]
+        for version in ["1.0.0","1.1.0"] {
+            let fields="\"name\":\"$name\",\"version\":\"$version\",\"dependencies\":$deps,\"main\":\"index.js\""
+            save("$dir/package/package.json","{$fields}")?
+            save("$dir/package/index.js","module.exports=\"$version\"")?
+            let _=timed("env",["COPYFILE_DISABLE=1","tar","-czf","pkg.tgz","package"],dir)?
+            let bytes=std.sys.Fs.read("$dir/pkg.tgz") ?? {fail Error {message:"Missing tarball"}}
+            let hash=std.enc.base64_str(std.crypto.sha512(bytes),.Standard)
+            let path="/$name/-/$name-$version.tgz"
+            files.push(Resource {path:path.clone(),body:move bytes})
+            versions.push("\"$version\":{$fields,\"dist\":{\"integrity\":\"sha512-$hash\",\"tarball\":\"$url$path\"}}")
+            if leaf {break}
+        }
+        let entries=std.text.join(versions,",")
+        let info="{\"name\":\"$name\",\"dist-tags\":{\"latest\":\"$latest\"},\"versions\":{$entries}}"
+        files.push(Resource {path:"/$name",body:std.bytes.of_str(info)})
+    }
+    files
+}
+
+fn serve(listener:std.os.Fd, files:Vec<Resource>) -> u64 needs { std.sys.Net } {
+    let count=0u64
+    loop {
+        let peer=std.sys.Net.accept(listener) ?? {return count}
+        defer std.sys.Net.close_quiet(move peer)
+        let data=std.bytes.Bytes.new()
+        let request=""
+        while data.len()<16384 {
+            if (std.sys.Net.recv_upto(peer,mut data,8192) ?? 0)==0 {break}
+            request=data.to_str() ?? ""
+            if request.contains("\r\n\r\n") {break}
+        }
+        if request=="stop\n\n" {return count}
+        let path=request.split(" ").get_cloned(1) ?? ""
+        let found=for file in files {
+            if file.path!=path {continue}
+            let kind=if path.ends_with(".tgz") {"application/octet-stream"} else {"application/json"}
+            let wire=std.bytes.Bytes.new()
+            wire.push_str("HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nContent-Length: ${file.body.len()}\r\nConnection: close\r\n\r\n")
+            wire.push_bytes(file.body)
+            std.sys.Net.send(peer,wire) ?? ()
+            count+=1
+            break true
+        } else {false}
+        if !found {std.sys.Net.send(peer,"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n") ?? ()}
+    }
+}
+
+fn loopback(port:u16) -> std.sys.SocketAddr {
+    .V4 {ip:std.sys.Ipv4Addr {addr:2130706433},port}
+}
+
+fn stop(port:u16) needs { std.sys.Net } {
+    let peer=std.sys.Net.connect(loopback(port),.None) ?? {return}
+    std.sys.Net.send(peer,"stop\n\n") ?? ()
+    std.sys.Net.close_quiet(move peer)
+}
+
+fn packages() needs { Host, std.sys.Net, std.tasks.Tasks } fails { Error } {
+    let listener=std.sys.Net.listen(loopback(0),std.sys.ListenOptions {}) ?? {fail Error {message:"Cannot bind loopback registry"}}
+    defer std.sys.Net.close_quiet(move listener)
+    let port=std.sys.Net.local_port(listener) ?? {fail Error {message:"Missing registry port"}}
+    let url="http://127.0.0.1:$port"
+    let files=registry(url)?
+    scope {
+        let server=fork {serve(listener,files)}
+        let data=try package_runs(url)
+        stop(port)
+        let requests=std.tasks.Task.join_ok(move server)
+        match data {
+            .Ok(report_data)=>{
+                if requests<=report_data.runs {fail Error {message:"Too few registry requests"}}
+                publish("packages",report_data)?
+            }
+            .Err(e)=>fail e
+        }
+    }
+}

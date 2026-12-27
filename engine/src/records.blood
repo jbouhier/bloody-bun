@@ -1,0 +1,52 @@
+namespace engine
+
+// Rows keep their normal heap identity and prototype. Until a write, they
+// share one ordered key vector and own disjoint ranges of primitive values.
+struct Records {keys:Vec<str>, values:Vec<Value>}
+
+fn Vm.record_items(mut vm:Vm,move rows:Records,count:u64) -> Vec<Value> {
+    let width=rows.keys.len()
+    vm.records.push(move rows)
+    let group=vm.records.len()
+    let proto=vm.core.get_cloned("Object.prototype") ?? Value.Null
+    let items=Vec.with_capacity<Value>(count)
+    vm.heap.reserve(count+1)
+    for j in 0..count {
+        items.push(.Ref(vm.heap.len()))
+        vm.heap.push(Object {kind:"object",prototype:proto.clone(),realm:vm.realm,record:group,offset:j*width})
+    }
+    items
+}
+
+fn Vm.field_keys(vm:Vm,i:u64) -> Vec<str> {
+    let group=vm.heap[i].record
+    if group==0 {vm.heap[i].keys.clone()} else {vm.records[group-1].keys.clone()}
+}
+
+fn Vm.has_field(vm:Vm,i:u64,key:str) -> bool {
+    if vm.heap[i].record==0 {vm.heap[i].fields.contains(key)} else {vm.records[vm.heap[i].record-1].keys.contains(key)}
+}
+
+fn Vm.field_value(vm:Vm,i:u64,key:str) -> Option<Value> {
+    let group=vm.heap[i].record
+    if group==0 {return vm.heap[i].fields.get_cloned(key)}
+    let rows=vm.records[group-1]
+    for j in 0..rows.keys.len() {
+        if rows.keys[j]==key {return .Some(rows.values[vm.heap[i].offset+j].clone())}
+    }
+    .None
+}
+
+fn Vm.materialize_record(mut vm:Vm,i:u64) {
+    let group=vm.heap[i].record
+    if group==0 {return}
+    let keys=vm.records[group-1].keys.clone()
+    let offset=vm.heap[i].offset
+    let fields=ObjectTable.with_capacity<str,Value>(keys.len())
+    for j in 0..keys.len() {
+        fields.insert(keys[j].clone(),std.mem.replace(mut vm.records[group-1].values[offset+j],.Undefined))
+    }
+    vm.heap[i].fields=move fields
+    vm.heap[i].keys=move keys
+    vm.heap[i].record=0
+}

@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 
 const cases = {
+  "global spans preserve priority, empty matches and final context": String.raw`
+    for(const re of [/[a-z]+-[0-9]+/g,/a*/g,/a|aa/g,/a+?/g,/(a+)/g,/^/g,/$/g]){
+      const hits="aa-12 b-34!".match(re);
+      console.log(JSON.stringify([hits,re.lastIndex,RegExp.leftContext,RegExp.lastMatch,RegExp.rightContext,RegExp.$1]));
+    }`,
   "Unicode patterns distinguish escaped syntax from incomplete quantifiers":String.raw`
     console.log(/\$/u.test("$"),/\{/u.test("{"),/\p{Letter}/u.test("x"));
     for(const pattern of ["a{","a{2,","a}","a]"]){

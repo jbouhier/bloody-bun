@@ -1,6 +1,82 @@
 import { expect, test } from "bun:test";
 
 const cases = {
+  "record serialization agrees across decimal boundaries, reordered fields and escapes": String.raw`
+    for(const length of [128,199,200,201,1001,10001,25000]){
+      const data=Array.from({length},(_,i)=>({label:"a\n😅",i,tail:"z"}));
+      const text=JSON.stringify(data);
+      console.log(text);
+      const copy=JSON.parse(text);
+      console.log(copy.at(-1).i,copy[100]===copy[100],copy[101].tail);
+    }`,
+  "compact records preserve aliases across reads, iteration and array edits": `
+    const rows=Array.from({length:300},(_,i)=>({tag:"same",serial:i,extra:17}));
+    const first=rows[0], last=rows.at(-1);
+    first.tag="changed";
+    console.log(first===rows[0],last===rows[299],rows[1].tag,JSON.stringify(rows).length);
+    const fromIterator=[...rows];
+    console.log(fromIterator[0]===first,fromIterator[299]===last);
+    rows.reverse();
+    delete rows[2];
+    rows[1]=null;
+    console.log(rows[0]===last,rows.at(-1)===first,2 in rows,JSON.stringify(rows.slice(0,4))); `,
+  "standalone JSON validates every number and constant and preserves descriptors": `
+    const prefix='['+'{"key":"a","n":97,"live":true},'.repeat(200);
+    for(const part of ["0","123456789012345","-0","1.25","1e2","01","1.","9999999999999999",""]){
+      try{
+        const rows=JSON.parse(prefix+'{"key":"a","n":'+part+',"live":true}]');
+        const copy=JSON.stringify(rows);
+        const last=rows.at(-1);
+        console.log(copy.slice(-60),Object.is(last.n,-0),Object.keys(last).join(),
+          last===Object.getOwnPropertyDescriptor(rows,"200").value);
+      }catch(e){console.log(e.name)}
+    }
+    const changed=JSON.parse(prefix+'{"key":"b","n":42,"live":true}]');
+    console.log(changed[200].key,changed[199].key);`,
+  "compact rows observe JSON hooks and changes made by replacers": `
+    const rows=Array.from({length:200},(_,n)=>({n,label:"x"}));
+    console.log(JSON.stringify(rows,function(k,v){
+      if(k==="0")this[1].label="replacement";
+      return v;
+    }).slice(0,70));
+    const next=Array.from({length:200},(_,n)=>({n,label:"x"}));
+    Object.prototype.toJSON=function(){return Array.isArray(this)?this:this.n};
+    console.log(JSON.stringify(next));`,
+  "shared record keys survive mutation, reflection and serialization": `
+    const src=Array.from({length:512},(_,i)=>({pos:i,text:"shared"}));
+    for(const rows of [src,JSON.parse(JSON.stringify(src))]){
+      const a=rows[0], b=rows[1], c=rows[2];
+      console.log(a===b, a===rows[0], Object.keys(a).join(), Object.hasOwn(a,"pos"));
+      console.log(JSON.stringify(Object.getOwnPropertyDescriptor(a,"text")));
+      a.pos=17;
+      delete a.text;
+      a.extra=true;
+      Object.defineProperty(b,"text",{get(){return this.pos+1}});
+      Object.freeze(c);
+      console.log(Reflect.set(c,"pos",9),Object.isFrozen(c),JSON.stringify([a,b,c,rows[511]]));
+    }`,
+  "record serialization preserves changing string values and escaped keys": String.raw`
+    const text='['+'{"k":"x","flag":true},'.repeat(256)+'{"\\u006b":"line\\n2","flag":null}]';
+    const rows=JSON.parse(text);
+    console.log(JSON.stringify(rows),rows[256].k,Object.keys(rows[256]).join());
+    Object.prototype.toJSON=function(){return "hook"};
+    console.log(JSON.stringify(rows));`,
+  "large JSON arrays fall back on late shape changes and preserve duplicate keys": `
+    const prefix='['+'{"a":false,"b":null},'.repeat(256);
+    for(const tail of ['{"b":2,"a":3}', '{"a":1,"a":2}', '{"a":[],"b":{}}',
+        '{"a":1}', '{"a":1,"b":2,"0":3}', 'null']){
+      const rows=JSON.parse(prefix+tail+']');
+      console.log(rows.length,JSON.stringify([rows[0],rows.at(-1)]));
+    }`,
+  "large record arrays keep every field, reject trailing data and recover": String.raw`
+    const rows=Array.from({length:512},(_,i)=>({position:i,label:"a\n😅"}));
+    const s=JSON.stringify(rows);
+    for(const broken of [s+"[]",s.slice(0,-1)+",]"]){
+      try{JSON.parse(broken); console.log("accepted")}catch(e){console.log(e.name)}
+    }
+    const copy=JSON.parse(s);
+    copy[0].label="changed";
+    console.log(JSON.stringify(copy));`,
   "boxed string values, replacers and gaps use the live conversion methods": `
     String.prototype.toString=function(){return 42};
     console.log(JSON.stringify(new String(5)));

@@ -1,0 +1,66 @@
+[
+  {
+    "name": "short plain",
+    "chunk": "alpha beta",
+    "repeats": 1,
+    "iterations": 5000,
+    "escaped": "alpha beta",
+    "units": 10
+  },
+  {
+    "name": "short markup",
+    "chunk": "<p id=\"x\">a&b</p>",
+    "repeats": 1,
+    "iterations": 3000,
+    "escaped": "&lt;p id=&quot;x&quot;&gt;a&amp;b&lt;/p&gt;",
+    "units": 17
+  },
+  {
+    "name": "Latin-1 plain",
+    "chunk": "hello world hello world hello world hello world hello world ",
+    "repeats": 1024,
+    "iterations": 24,
+    "escaped": "hello world hello world hello world hello world hello world ",
+    "units": 61440
+  },
+  {
+    "name": "Latin-1 sparse",
+    "chunk": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&",
+    "repeats": 256,
+    "iterations": 16,
+    "escaped": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&amp;",
+    "units": 65536
+  },
+  {
+    "name": "Latin-1 dense",
+    "chunk": "<a href=\"x\">y&z</a>",
+    "repeats": 3200,
+    "iterations": 10,
+    "escaped": "&lt;a href=&quot;x&quot;&gt;y&amp;z&lt;/a&gt;",
+    "units": 60800
+  },
+  {
+    "name": "UTF-16 plain",
+    "chunk": "🐇 hello 東京 🐇 hello 東京 🐇 hello 東京 🐇 hello 東京 🐇 hello 東京 ",
+    "repeats": 1024,
+    "iterations": 24,
+    "escaped": "🐇 hello 東京 🐇 hello 東京 🐇 hello 東京 🐇 hello 東京 🐇 hello 東京 ",
+    "units": 61440
+  },
+  {
+    "name": "UTF-16 sparse",
+    "chunk": "東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東<",
+    "repeats": 256,
+    "iterations": 16,
+    "escaped": "東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東東&lt;",
+    "units": 65536
+  },
+  {
+    "name": "UTF-16 dense",
+    "chunk": "<a href='x'>&🙂</a>",
+    "repeats": 3200,
+    "iterations": 10,
+    "escaped": "&lt;a href=&#x27;x&#x27;&gt;&amp;🙂&lt;/a&gt;",
+    "units": 60800
+  }
+]

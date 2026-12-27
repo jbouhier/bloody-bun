@@ -12,6 +12,9 @@ struct PrivateSlot {value:Value = .Undefined, getter:Value = .Undefined, setter:
 struct FieldInitializer {transforms:Vec<Value>=[], inferred:str="",key:str, func:Value, block:bool=false, private_kind:str=""}
 
 struct Object {
+    series:u64=0
+    record:u64=0
+    offset:u64=0
     evaluation:u64=0
     order:Vec<str>=[]
     sparse_length:u64=0
@@ -23,7 +26,7 @@ struct Object {
     raw_json: bool = false
     reactions: Vec<Value> = []
     extensible: bool = true
-    private_slots: Map<str,PrivateSlot> = Map.new()
+    private_slots: ObjectTable<str,PrivateSlot> = ObjectTable {}
     initializers: Vec<FieldInitializer> = []
     typed: str = ""
     prototype: Value = .Null
@@ -31,11 +34,13 @@ struct Object {
     derived:bool=false
     is_class: bool = false
     kind: str
-    attrs: Map<str,Attributes> = Map.new()
-    setters: Map<str,Value> = Map.new()
-    getters: Map<str,Value> = Map.new()
-    fields: Map<str,Value> = Map.new()
+    attrs: ObjectTable<str,Attributes> = ObjectTable {}
+    setters: ObjectTable<str,Value> = ObjectTable {}
+    getters: ObjectTable<str,Value> = ObjectTable {}
+    fields: ObjectTable<str,Value> = ObjectTable {}
     keys: Vec<str> = []
+    direct_keys:u64=0
+    map_slots: ObjectTable<MapKey,u64> = ObjectTable {}
     items: Vec<Value> = []
     code: u64 = 0
     program: u64 = 0
@@ -70,6 +75,8 @@ struct Frame {
 }
 
 struct Vm {
+    series:Vec<RecordSeries>=[]
+    records:Vec<Records>=[]
     tail_call:Option<TailCall>=.None
     zone_offsets:Map<u64,f64>=Map.new()
     realm:u64=0
@@ -264,7 +271,20 @@ fn Vm.render(vm: Vm, v: Value, json: bool, depth: u64) -> str fails { Fault } {
             }
             let parts: Vec<str> = []
             if vm.heap[i].kind == "array" {
-                for item in vm.heap[i].items {
+                for j in 0..vm.heap[i].items.len() {
+                    let item=vm.heap[i].items[j]
+                    if vm.heap[i].series!=0 && item is .Uninitialized {
+                        if !json {parts.push("[object Object]");continue}
+                        let rows=vm.series[vm.heap[i].series-1]
+                        let number=if rows.numbers.is_empty() {j} else {rows.numbers[j]}
+                        let members:Vec<str>=[]
+                        for k in 0..rows.keys.len() {
+                            let text=if k==rows.column {"$number"} else {vm.render(rows.constants[k],true,depth+2)?}
+                            members.push("${std.json.encode(rows.keys[k])}:$text")
+                        }
+                        parts.push("{${std.text.join(members,",")}}")
+                        continue
+                    }
                     if json && vm.omitted(item) {parts.push("null")}
                     else if !json && item is .Null | .Undefined | .Hole { parts.push("") }
                     else { parts.push(vm.render(item,json,depth+1)?) }
@@ -272,8 +292,8 @@ fn Vm.render(vm: Vm, v: Value, json: bool, depth: u64) -> str fails { Fault } {
                 let body = std.text.join(parts,",")
                 if json { "[$body]" } else { body.clone() }
             } else if json {
-                for key in vm.heap[i].keys {
-                    let item = vm.heap[i].fields.get_cloned(key) ?? Value.Undefined
+                for key in vm.field_keys(i) {
+                    let item = vm.field_value(i,key) ?? Value.Undefined
                     if vm.omitted(item) { continue }
                     let text = vm.render(item,true,depth+1)?
                     parts.push("${std.json.encode(key)}:$text")
@@ -385,7 +405,7 @@ fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
             if key=="\0Symbol.species" && inherited==Value.Native(parent.clone()) {return v.clone()}
             return inherited
         }
-        let member=vm.deref(vm.heap[owner].fields.get_cloned(key) ?? .Undefined)
+        let member=vm.deref(vm.field_value(owner,key) ?? .Undefined)
         if member is .Uninitialized {fail Fault {kind:"ReferenceError",message:"Cannot access $key before initialization"}}
         return member
     }
@@ -406,6 +426,8 @@ fn Vm.put(mut vm: Vm, v: Value, key: str, value: Value) fails { Fault } {
         return
     }
     let .Ref(i) = v else { fail Fault { kind:"TypeError",message: "Invalid assignment" } }
+    vm.expand_series(i)
+    vm.materialize_record(i)
     if vm.heap[i].attrs.get_view(key) is .Some(attr) && !attr.writable {return}
     if vm.heap[i].kind=="arguments" && vm.heap[i].fields.get_cloned(key) is .Some(.Link {frame,key:name}) {
         let _=vm.frames[frame].units.remove(name)
@@ -451,18 +473,7 @@ fn Vm.put(mut vm: Vm, v: Value, key: str, value: Value) fails { Fault } {
     }
     if !vm.heap[i].fields.contains(key) && !vm.heap[i].getters.contains(key) {
         if !vm.heap[i].order.is_empty() {vm.remember_key(i,key)}
-        // Canonical integer indices precede the remaining insertion-ordered keys.
-        let n = property_index(key)
-        let j = vm.heap[i].keys.len()
-        vm.heap[i].keys.push(key.clone())
-        if n < 4294967295 {
-            while j>0 && property_index(vm.heap[i].keys[j-1])>n {
-                let prev = vm.heap[i].keys[j-1].clone()
-                vm.heap[i].keys[j] = move prev
-                j-=1
-            }
-            vm.heap[i].keys[j] = key.clone()
-        }
+        insert_property_key(mut vm.heap[i].keys,key)
     }
     vm.heap[i].fields.insert(key.clone(),value.clone())
 }
@@ -574,6 +585,7 @@ fn signed_bits(n: u64) -> f64 {
 // objects with only enumerable data use their existing key list directly.
 fn Vm.remember_key(mut vm:Vm,i:u64,key:str) {
     if vm.heap[i].kind=="array" && property_index(key)<1000000 {return}
+    vm.materialize_record(i)
     if vm.heap[i].order.is_empty() {vm.heap[i].order=vm.heap[i].keys.clone()}
     if !vm.heap[i].order.contains(key) {vm.heap[i].order.push(key.clone())}
 }
@@ -593,7 +605,7 @@ fn Vm.property_keys(vm:Vm,value:Value,all:bool) -> Vec<str> fails {Fault} {
             for j in 0..data.len() {keys.push("$j")}
         }
         let ordered=!vm.heap[i].order.is_empty() && vm.heap[i].kind!="namespace"
-        let names=if ordered {vm.heap[i].order.clone()} else {vm.heap[i].keys.clone()}
+        let names=if ordered {vm.heap[i].order.clone()} else {vm.field_keys(i)}
         if all {
             for key in vm.heap[i].attrs.keys() {
                 if array && property_index(key)<vm.heap[i].items.len() {continue}
@@ -637,6 +649,7 @@ fn Vm.iterable(mut vm: Vm, value: Value) -> Vec<Value> fails { Fault } {
     if value is .Ref(i) && vm.heap[i].kind=="map" { return vm.collection_items(i,"entries") }
     if value is .Ref(i) && vm.heap[i].kind=="set" { return vm.collection_items(i,"values") }
     if value is .Ref(i) && vm.heap[i].kind == "array" {
+        vm.expand_series(i)
         let items: Vec<Value> = []
         for item in vm.heap[i].items { items.push(element(item)) }
         return move items
@@ -668,6 +681,19 @@ fn relative_index(value: Value, len: u64, fallback: u64) -> u64 {
 
 fn element(v: Value) -> Value {
     if v is .Hole { .Undefined } else { v.clone() }
+}
+
+// Canonical integer indices precede the remaining insertion-ordered keys.
+fn insert_property_key(mut keys:Vec<str>,key:str) {
+    let index=property_index(key)
+    let j=keys.len()
+    keys.push(key.clone())
+    if index<4294967295 {
+        while j>0 && property_index(keys[j-1])>index {
+            keys.swap(j-1,j)
+            j-=1
+        }
+    }
 }
 
 fn property_index(key: str) -> u64 {

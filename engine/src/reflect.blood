@@ -10,6 +10,8 @@ fn Vm.install_reflect(mut vm:Vm) fails {Fault} {
 
 fn Vm.delete_key(mut vm:Vm,data:Value,key:str) -> bool {
     let .Ref(i)=data else {return true}
+    vm.expand_series(i)
+    vm.materialize_record(i)
     if !vm.attributes(data,key).configurable {return false}
     if vm.heap[i].kind=="global" {
         let realm=vm.heap[i].realm
@@ -268,5 +270,6 @@ fn Vm.reflect_call(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value n
         let receiver=if args.len()>2 {third.clone()} else {target.clone()}
         return vm.invoke_with(tree,func,[],receiver)?
     }
+    if vm.heap[owner].series!=0 {vm.load_row(owner,property_index(key))}
     vm.get(target,key)?
 }

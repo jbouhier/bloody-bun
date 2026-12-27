@@ -23,7 +23,7 @@ fn Vm.option(vm:Vm,obj:Value,key:str) -> Value {
 fn Vm.headers(mut vm:Vm,source:Value) -> Value fails {Fault} {
     let result=vm.alloc(Object {kind:"headers"})
     if source is .Ref(i) {
-        let keys=vm.heap[i].keys.clone()
+        let keys=vm.field_keys(i)
         for key in keys {
             let text=vm.text(vm.get(source,key)?)?
             let check=http.ClientHeaders.new()
@@ -134,7 +134,7 @@ fn Vm.request(vm:Vm,obj:Value) -> http.ClientRequest fails {Fault} {
     if !body.is_empty() {req=req.with_text_body(body)}
     let headers=vm.get(obj,"headers")?
     if headers is .Ref(j) {
-        for k in vm.heap[j].keys {
+        for k in vm.field_keys(j) {
             let value=vm.text(vm.get(headers,k)?)?
             req=req.with_header(k,value) ?? {fail web_error("Invalid header")}
         }
@@ -230,7 +230,7 @@ fn Vm.serve_pending(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
                     let wire="HTTP/1.1 $status ${http.reason(status.to_u16())}\r\nConnection: close\r\n"
                     let fields=vm.get(r,"headers")?
                     if fields is .Ref(j) {
-                        for key in vm.heap[j].keys {
+                        for key in vm.field_keys(j) {
                             if key=="connection" || key=="transfer-encoding" {continue}
                             let value=vm.text(vm.get(fields,key)?)?
                             if key.contains("\r") || key.contains("\n") || value.contains("\r") || value.contains("\n") {break}

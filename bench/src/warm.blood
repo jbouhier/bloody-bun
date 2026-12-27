@@ -1,0 +1,73 @@
+namespace timings
+
+// The JS workloads return batch averages. Keep startup outside these timers.
+fn measure(mut data:Report, code:str, first:u64, file:str="") needs { Host } fails { Error } {
+    let bins=["bun","./bbun"]
+    let args:Vec<str>=if file.is_empty() {["-e",code.clone()]} else {[file.clone()]}
+    for i in 0..data.runs+data.warmups {
+        for k in 0..2 {
+            let j=(i+k)%2
+            let text=command(bins[j],args)?
+            let values=std.json.decode<Vec<f64>>(text) ?? {fail Error {message:"Invalid batch: $text"}}
+            if values.len()!=data.results.len()-first {fail Error {message:"Missing batch values"}}
+            for n in 0..values.len() {
+                let ns=values[n]
+                if !(ns>0.0 && ns.is_finite()) {fail Error {message:"Invalid duration"}}
+                if i>=data.warmups {data.results[first+n].samples[j].push(ns)}
+            }
+        }
+    }
+}
+
+fn modules() needs { Host } fails { Error } {
+    let data=report("ns per request")?
+    let template=read("bench/fixtures/import.js")?
+    for (name,file,load,check) in [
+        ("CommonJS","module.js","require(path)","m.answer"),
+        ("JSON","data.json","require(path)","m.n"),
+        ("TypeScript","typed.ts","require(path)","m.pick([{id:42}],42).id"),
+        ("Dynamic import","math.mjs","await import(path)","m.add(40,2)")
+    ] {
+        std.sys.Stdio.eprintln(name)
+        let code=template.replace("FILE",file).replace("LOAD",load).replace("READ",check)
+        let index=data.results.len()
+        data.results.push(Row {name:name.clone(),file:file.clone(),iterations:128,code:code.clone()})
+        measure(mut data,code,index)?
+    }
+    publish("modules",data)?
+}
+
+@derive(std.Json)
+struct Html {name:str, chunk:str, repeats:u64, iterations:u64, escaped:str, units:u64}
+
+fn html(mode:str) needs { Host } fails { Error } {
+    let data=report("ns per call")?
+    let file=if mode=="escape-boundary" {"boundary"} else {"html"}
+    let fixtures=std.json.decode<Vec<Html>>(read("bench/fixtures/$file.json")?) ?? {fail Error {message:"Invalid HTML inputs"}}
+    let script=read("bench/fixtures/escape.js")?
+    let group:Vec<Html>=[]
+    for i in 0..fixtures.len() {
+        let f=fixtures[if mode=="escape-reverse" {fixtures.len()-1-i} else {i}]
+        std.sys.Stdio.eprintln("$mode: ${f.name}")
+        data.results.push(Row {name:f.name.clone(),iterations:f.iterations,units:f.units})
+        group.push(f.clone())
+        if mode=="escape-isolated" || mode=="escape-boundary" || i+1==fixtures.len() {
+            let start=data.results.len()-group.len()
+            measure(mut data,"const fixtures=${std.json.encode(group)};\n$script",start)?
+            group.clear()
+        }
+    }
+    publish(mode,data)?
+}
+
+fn phase_names() -> Vec<str> {["Array.from","JSON.stringify","JSON.parse","Total"]}
+
+fn json_phases() needs {Host} fails {Error} {
+    let data=report("ns")?
+    let code=read("bench/fixtures/json-phases.js")?
+    for name in phase_names() {
+        data.results.push(Row {name:name.clone(),file:"bench/fixtures/json-phases.js",code:code.clone(),iterations:1})
+    }
+    measure(mut data,code,0,"bench/fixtures/json-phases.js")?
+    publish("json-phases",data)?
+}

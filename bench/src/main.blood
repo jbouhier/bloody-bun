@@ -1,0 +1,122 @@
+namespace timings
+
+struct Error { message:str }
+
+bundle Host = { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio }
+
+@derive(std.Json)
+struct Input { name:str, code:str, file:str, expected:str }
+
+fn read(path:str) -> str needs { Host } fails { Error } {
+    std.sys.Fs.read_text(path) ?? {fail Error {message:"Cannot read $path"}}
+}
+
+fn save(path:str, data:str) needs { Host } fails { Error } {
+    std.sys.write_text(path,data) ?? {fail Error {message:"Cannot write $path"}}
+}
+
+fn timed(bin:str, args:Vec<str>, cwd:str="", env:Option<Vec<str>> = .None) -> (str,f64) needs { Host } fails { Error } {
+    let cmd=std.sys.command(bin)
+    cmd.args=args.clone()
+    cmd.cwd=cwd.clone()
+    cmd.env=env.clone()
+    let start=std.sys.Clock.now()
+    let out=std.sys.Process.run_status(cmd) ?? {fail Error {message:"Cannot run $bin"}}
+    let ms=(std.sys.Clock.now()-start).to_f64()/1000000.0
+    if out.status != .Code(0) {fail Error {message:"$bin: ${out.stderr}"}}
+    (out.stdout.clone(),ms)
+}
+
+fn command(bin:str,args:Vec<str>) -> str needs { Host } fails { Error } {
+    let (text,_)=timed(bin,args)?
+    text.trim()
+}
+
+@derive(std.Json)
+struct Row {
+    name:str
+    code:str=""
+    file:str=""
+    expected:str=""
+    iterations:u64=0
+    units:u64=0
+    samples:Vec<Vec<f64>>=[[],[]]
+}
+
+@derive(std.Json)
+struct Report {
+    date:str, cpu:str, os:str, arch:str, blood:str, versions:Vec<str>
+    runs:u64, warmups:u64, unit:str, results:Vec<Row>=[]
+}
+
+fn report(unit:str, runs:u64=100, warmups:u64=5) -> Report needs { Host } fails { Error } {
+    let cpu=std.sys.Env.var("BENCH_CPU") ?? command("sysctl",["-n","machdep.cpu.brand_string"])?
+    Report {
+        date:command("date",["-u","+%Y-%m-%dT%H:%M:%SZ"])?,
+        cpu:cpu.clone(),os:command("uname",["-sr"])?,arch:command("uname",["-m"])?,
+        blood:command("blood",["--version"])?,
+        versions:[command("bun",["--version"])?,command("./bbun",["--version"])?],
+        runs,warmups,unit:unit.clone()
+    }
+}
+
+fn publish(name:str,data:Report) needs { Host } fails { Error } {
+    let json=std.json.format_pretty(std.json.encode(data)) ?? {fail Error {message:"Invalid report"}}
+    save("site/public/$name.json","$json\n")?
+}
+
+fn inputs() -> Vec<Input> needs { Host } fails { Error } {
+    std.json.decode<Vec<Input>>(read("bench/fixtures/runtime.json")?) ?? {fail Error {message:"Invalid inputs"}}
+}
+
+fn runtime() needs { Host } fails { Error } {
+    let data=report("ms")?
+    let bins=["bun","./bbun"]
+    for input in inputs()? {
+        std.sys.Stdio.eprintln(input.name)
+        let row=Row {name:input.name.clone(),expected:input.expected.clone(),file:input.file.clone(),code:input.code.clone()}
+        let args:Vec<str>=[]
+        if input.file.is_empty() {
+            args=["-e",input.code.clone()]
+        } else {
+            row.code=read(input.file)?
+            args=[input.file.clone()]
+        }
+        for i in 0..data.warmups+data.runs {
+            for k in 0..2 {
+                let j=(i+k)%2
+                let (output,ms)=timed(bins[j],args)?
+                if output.trim().is_empty() || output!=input.expected {fail Error {message:"${bins[j]}: unexpected output $output"}}
+                if i>=data.warmups {row.samples[j].push(ms)}
+            }
+        }
+        data.results.push(move row)
+    }
+    publish("results",data)?
+}
+
+fn run() needs { Host, std.sys.Net, std.tasks.Tasks } fails { Error } {
+    let suite=std.sys.Env.arg(0) ?? "all"
+    if suite=="--check" || suite=="report" {summary(suite=="--check")?;return}
+    let suites:Vec<str>=["all","paired","runtime","json-phases","modules","packages","bundles","escape","escape-reverse","escape-isolated","escape-boundary"]
+    if !suites.contains(suite) {fail Error {message:"Unknown suite: $suite"}}
+    let paired=suite=="all" || suite=="paired"
+    if suite=="runtime" || paired {runtime()?}
+    if suite=="json-phases" || paired {json_phases()?}
+    if suite=="modules" || paired {modules()?}
+    if suite=="bundles" || paired {bundles()?}
+    if suite=="packages" || paired {packages()?}
+    for mode in ["escape","escape-reverse","escape-isolated","escape-boundary"] {
+        if suite==mode || paired {html(mode)?}
+    }
+    if paired {summary(false)?}
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        run() catch {
+            Error {message} => {std.sys.Stdio.eprintln(message);return 1}
+        }
+        0
+    }
+}

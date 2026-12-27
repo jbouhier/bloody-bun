@@ -60,6 +60,7 @@ fn Vm.stringify(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>) -> Value needs {Runtim
         while units.len()>10 {let _=units.pop() ?? 0u16}
         format.gap=std.utf16.utf16_to_utf8_lossy(units)
     }
+    if args.len()==1 && vm.json_records(args[0]) is .Some(text) {return .Text(move text)}
     let root=vm.json_wrapper(arg_at(args,0))?
     let out=vm.json_member(tree,root,"",mut format)?
     if out.is_empty() {.Undefined} else {.Text(move out)}
@@ -103,12 +104,45 @@ fn Vm.json_member(mut vm:Vm,tree:Vec<Node>,holder:Value,key:str,mut format:JsonF
 }
 
 fn Vm.json_call(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    if name=="JSON.parse" && !args.is_empty() && args[0] is .Text(source) &&
+        !vm.callable(arg_at(args,1)) && vm.parse_series(source) is .Some(array) {return array}
     let input=arg_at(args,0)
     if name=="JSON.stringify" {return vm.stringify(tree,args)?}
     if name=="JSON.isRawJSON" {return .Bool(input is .Ref(i) && vm.heap[i].raw_json)}
     let primitive=vm.primitive(tree,input,"string")?
     if primitive is .Ref(_) {fail Fault {kind:"TypeError",message:"Cannot convert symbol"}}
     let text=vm.text(primitive)?
+    if name=="JSON.parse" && !vm.callable(arg_at(args,1)) {
+        // The pull parser creates only fresh objects. If a number overflows
+        // or validation fails, discard them before the compatibility parser.
+        let mark=vm.heap.len()
+        let reader=std.json.Pull.new(text)
+        let value:Option<Value>=try {
+            let kind=reader.next_doc()? ?? .Null
+            if kind is .Array && text.len()>=4096 {
+                let trial=reader
+                if read_records(mut trial,text.len())? is .Some((rows,count)) {
+                    let items=vm.record_items(move rows,count)
+                    return vm.alloc(Object {kind:"array",items:move items})
+                }
+                // A growing heap copies all existing VM objects. Count only
+                // immediate containers, without allocating a JSON tree.
+                let scan=reader
+                scan.enter_array()?
+                let count=0u64
+                while scan.next_elem_kind()? is .Some(child) {
+                    if child is .Object | .Array {count+=1}
+                    scan.skip_value()?
+                }
+                vm.heap.reserve(count+1)
+            }
+            .Some(vm.pull_json(mut reader,kind)?)
+        } catch {
+            std.json.Bad { .. }=>.None
+        }
+        if value is .Some(result) && reader.at_end() {return result.clone()}
+        vm.heap.truncate(mark)
+    }
     let parsed=std.json.Value.parse(text) ?? {fail Fault {kind:"SyntaxError",message:"Invalid JSON"}}
     if name=="JSON.rawJSON" {
         if text.trim()!=text || parsed is .List(_) | .Object {..} {fail Fault {kind:"SyntaxError",message:"Expected JSON primitive"}}
@@ -243,4 +277,131 @@ fn json_units(data:Vec<u16>) -> str {
         parts.push(part[1..part.len()-1].clone())
     }
     "\"${std.text.join(parts,"")}\""
+}
+
+// No JS calls while trying this path. If a row needs ordinary property
+// access, discard the prefix and let json_member handle the entire value.
+priv fn Vm.json_records(vm:Vm,input:Value) -> Option<str> {
+    let .Ref(a)=input else {return .None}
+    if vm.heap[a].kind!="array" || vm.heap[a].code!=0 || vm.heap[a].realm!=vm.realm ||
+        vm.heap[a].items.is_empty() || vm.indexed_length(a)!=vm.heap[a].items.len() ||
+        !vm.heap[a].getters.is_empty() || vm.heap[a].fields.contains("toJSON") {return .None}
+    let .Some(.Ref(ap))=vm.core.get_cloned("Array.prototype") else {return .None}
+    let .Some(.Ref(op))=vm.core.get_cloned("Object.prototype") else {return .None}
+    if vm.heap[a].prototype!=.Ref(ap) || vm.heap[ap].prototype!=.Ref(op) ||
+        !(vm.heap[op].prototype is .Null) || vm.own(.Ref(ap),"toJSON") || vm.own(.Ref(op),"toJSON") {return .None}
+    if vm.heap[a].series!=0 {return vm.write_series(a,op)}
+    let .Ref(first)=vm.heap[a].items[0] else {return .None}
+    let keys=vm.field_keys(first)
+    let group=vm.heap[first].record
+    let labels:Vec<str>=[]
+    for key in keys {
+        if key=="toJSON" || key.starts_with("\0") || vm.symbol_keys.contains(key) {return .None}
+        labels.push("${std.json.encode(key)}:")
+    }
+    // A repeated string column needs escaping only once.
+    let encoded:Vec<str>=[]
+    if group!=0 {
+        for k in 0..keys.len() {
+            let value=vm.records[group-1].values[vm.heap[first].offset+k]
+            encoded.push(if value is .Text(s) {std.json.encode(s)} else {""})
+        }
+    }
+    let out="["
+    for j in 0..vm.heap[a].items.len() {
+        let .Ref(i)=vm.heap[a].items[j] else {return .None}
+        if vm.heap[i].kind!="object" || vm.heap[i].realm!=vm.realm || vm.heap[i].prototype!=.Ref(op) ||
+            !vm.heap[i].attrs.is_empty() || !vm.heap[i].getters.is_empty() || !vm.heap[i].order.is_empty() ||
+            vm.heap[i].record!=group {return .None}
+        if group==0 && (vm.heap[i].fields.len()!=keys.len() || vm.heap[i].keys!=keys) {return .None}
+        if j>0 {out.push(",")}
+        out.push("{")
+        for k in 0..keys.len() {
+            if k>0 {out.push(",")}
+            out.push(labels[k])
+            if group!=0 {
+                let value=vm.records[group-1].values[vm.heap[i].offset+k]
+                if !(value is .Num(_) | .Text(_) | .Bool(_) | .Null) {return .None}
+                if !encoded[k].is_empty() && value==vm.records[group-1].values[vm.heap[first].offset+k] {
+                    out.push(encoded[k])
+                } else {out.push(vm.render(value,true,0) ?? {return .None})}
+            } else {
+                let .Some(value)=vm.heap[i].fields.get_view(keys[k]) else {return .None}
+                if !(value is .Num(_) | .Text(_) | .Bool(_) | .Null) {return .None}
+                out.push(vm.render(value,true,0) ?? {return .None})
+            }
+        }
+        out.push("}")
+    }
+    out.push("]")
+    .Some(move out)
+}
+
+// Consume each token once, straight into JS values. Do not retain a second
+// tree of JSON nodes alongside the VM heap. Revivers need the original text.
+priv fn Vm.pull_json(mut vm:Vm,mut reader:std.json.Pull,kind:std.json.Kind) -> Value fails {std.json.Bad} {
+    match kind {
+        .Null=>{reader.read_null()?; .Null}
+        .Bool=>.Bool(reader.read_bool()?)
+        .Number=>.Num(reader.read_f64()?)
+        .Str=>.Text(reader.read_str()?)
+        .Array=>{
+            reader.enter_array()?
+            let items:Vec<Value>=[]
+            while reader.next_elem_kind()? is .Some(item) {
+                items.push(vm.pull_json(mut reader,item)?)
+            }
+            vm.alloc(Object {kind:"array",items:move items})
+        }
+        .Object=>{
+            reader.enter_object()?
+            let fields=ObjectTable.with_capacity<str,Value>(2)
+            let keys=Vec.with_capacity<str>(2)
+            while reader.next_field_key()? is .Some(raw) {
+                let name=std.json.key_str(raw)?
+                let key=if name.starts_with("\0") {"\0$name"} else {move name}
+                let child=reader.peek_kind()?
+                let value=vm.pull_json(mut reader,child)?
+                let count=fields.len()
+                fields.insert(key.clone(),move value)
+                if fields.len()!=count {insert_property_key(mut keys,key)}
+            }
+            vm.alloc(Object {kind:"object",keys:move keys,fields:move fields})
+        }
+    }
+}
+
+// Speculate only on flat arrays. Commit after validating the entire document.
+// A different layout, duplicate or index key requires ordinary JS key handling.
+priv fn read_records(mut reader:std.json.Pull,size:u64) -> Option<(Records,u64)> fails {std.json.Bad} {
+    reader.enter_array()?
+    let keys:Vec<str>=[]
+    let values:Vec<Value>=[]
+    let count=0u64
+    while reader.next_elem_kind()? is .Some(kind) {
+        if !(kind is .Object) {return .None}
+        reader.enter_object()?
+        let n=0u64
+        while reader.next_field_key()? is .Some(raw) {
+            if count==0 {
+                let key=std.json.key_str(raw)?
+                if n>=32 || key.starts_with("\0") || property_index(key)<4294967295 || keys.contains(key) {return .None}
+                keys.push(move key)
+            } else if n>=keys.len() || !std.json.key_eq(raw,keys[n]) {return .None}
+            let value:Value=match reader.peek_kind()? {
+                .Null=>{reader.read_null()?; .Null}
+                .Bool=>.Bool(reader.read_bool()?)
+                .Number=>.Num(reader.read_f64()?)
+                .Str=>.Text(reader.read_str()?)
+                _=>return .None
+            }
+            if values.is_empty() {values.reserve(std.num.min(size/12,262144))}
+            values.push(move value)
+            n+=1
+        }
+        if n!=keys.len() || n==0 {return .None}
+        count+=1
+    }
+    if count==0 || !reader.at_end() {return .None}
+    .Some((Records {keys:move keys,values:move values},count))
 }

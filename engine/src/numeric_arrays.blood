@@ -1,0 +1,128 @@
+namespace engine
+
+// Inspect only a local, synchronous function with two plain parameters
+// and one return expression. Defaults, destructuring and other statements
+// can run user code even when the return expression looks pure.
+priv fn Vm.simple_callback(vm:Vm,tree:Vec<Node>,callback:Value) -> Option<(u64,u64,u64)> {
+    let .Ref(i)=callback else {return .None}
+    if vm.depth>90 || vm.heap[i].kind!="fn" || vm.heap[i].is_class ||
+        vm.heap[i].realm!=vm.realm || vm.heap[i].program!=vm.program {return .None}
+    let id=vm.heap[i].code
+    if id>=tree.len() || tree[id].op!="fn" || tree[id].asynchronous ||
+        tree[id].generator || tree[id].kids.len()!=3 {return .None}
+    let a=tree[id].kids[0]
+    let b=tree[id].kids[1]
+    if tree[a].op!="id" || tree[b].op!="id" || tree[a].text==tree[b].text {return .None}
+    let body=tree[id].kids[2]
+    if tree[body].op=="block" && tree[body].kids.len()==1 {body=tree[body].kids[0]}
+    if tree[body].op!="return" || tree[body].kids.len()!=1 {return .None}
+    .Some((a,b,tree[body].kids[0]))
+}
+
+// For two numbers, the sign of a-b is the ordering of a and b. A
+// subtraction comparator treats both signs of zero as equal. Keep NaNs
+// on the ordinary merge path because their comparisons are inconsistent.
+fn Vm.sort_numbers(mut vm:Vm,tree:Vec<Node>,target:Value,cmp:Value,len:u64,copy:bool) -> Option<Value> {
+    let .Ref(i)=target else {return .None}
+    if vm.heap[i].kind!="array" || vm.heap[i].code!=0 || vm.heap[i].items.len()!=len ||
+        vm.heap[i].realm!=vm.realm || !vm.heap[i].attrs.is_empty() ||
+        !vm.heap[i].getters.is_empty() || !vm.heap[i].setters.is_empty() {return .None}
+    let .Some((a,b,expr))=vm.simple_callback(tree,cmp) else {return .None}
+    if tree[expr].op!="binary" || tree[expr].text!="-" {return .None}
+    let left=tree[expr].kids[0]
+    let right=tree[expr].kids[1]
+    if tree[left].op!="id" || tree[right].op!="id" {return .None}
+    let descending=tree[left].text==tree[b].text && tree[right].text==tree[a].text
+    if !descending && !(tree[left].text==tree[a].text && tree[right].text==tree[b].text) {return .None}
+
+    let values=Vec.with_capacity<f64>(len)
+    for item in vm.heap[i].items {
+        let .Num(x)=item else {return .None}
+        if x.is_nan() {return .None}
+        values.push(x)
+    }
+    // Blood's stable sort preserves insertion order for ties.
+    values.sort_by(|x,y| if x==y {.Equal} else if (x<y)!=descending {.Less} else {.Greater})
+    if copy {
+        let items=Vec.with_capacity<Value>(len)
+        for x in values {items.push(.Num(x))}
+        return .Some(vm.alloc(Object {kind:"array",items:move items}))
+    }
+    for j in 0..len {vm.heap[i].items[j]=.Num(values[j])}
+    .Some(target.clone())
+}
+
+// An index-only mapper ignores the element, but Array.from must still
+// perform observable Get operations on the source and its prototypes.
+priv fn Vm.plain_index_reads(vm:Vm,source:Value,length:u64) -> bool {
+    let current=source.clone()
+    for _ in 0..16 {
+        let .Ref(i)=current else {return current is .Null}
+        if vm.heap[i].realm!=vm.realm || (vm.heap[i].kind!="object" && vm.heap[i].kind!="bare") {return false}
+        for key in vm.heap[i].getters.keys() {
+            if property_index(key)<length {return false}
+        }
+        current=vm.heap[i].prototype.clone()
+    }
+    false
+}
+
+fn Vm.index_array(mut vm:Vm,tree:Vec<Node>,source:Value,mapper:Value,length:u64,a:u64) -> Option<Vec<Value>> {
+    let .Some((_,index,expr))=vm.simple_callback(tree,mapper) else {return .None}
+    if !vm.plain_index_reads(source,length) {return .None}
+    if tree[expr].op=="object" {return vm.index_records(tree,expr,tree[index].text,length,a)}
+    let plan=NumericPlan {counter:tree[index].text.clone(),index_only:true,registers:[0.0]}
+    let output=vm.loop_number(tree,expr,mut plan,0) ?? {return .None}
+    let end=plan.steps.len()
+    let items=Vec.with_capacity<Value>(length)
+    for j in 0..length {
+        plan.registers[0]=j.to_f64()
+        if !vm.numeric_steps(mut plan,0,end) {return .None}
+        items.push(.Num(plan.registers[output]))
+    }
+    .Some(move items)
+}
+
+// Precompute static keys and constants once. Each result still gets its own
+// ordinary, mutable properties. Computed names and effects use the evaluator.
+priv fn Vm.index_records(mut vm:Vm,tree:Vec<Node>,expr:u64,index:str,length:u64,a:u64) -> Option<Vec<Value>> {
+    let keys:Vec<str>=[]
+    let values:Vec<Value>=[]
+    let k=0u64
+    while k<tree[expr].kids.len() {
+        let key=tree[expr].kids[k]
+        let rhs=tree[expr].kids[k+1]
+        let name=tree[key].text.clone()
+        if tree[key].op!="str" || tree[key].encoded_source || name.starts_with("\0") ||
+            property_index(name)<4294967295 || keys.contains(name) {return .None}
+        keys.push(move name)
+        if tree[rhs].op=="id" && tree[rhs].text==index {values.push(.Hole)}
+        else if tree[rhs].op=="str" {values.push(if tree[rhs].encoded_source {source_value(tree[rhs].text)} else {.Text(tree[rhs].text.clone())})}
+        else if tree[rhs].op=="quoted" && !tree[rhs].encoded_source {values.push(quoted(tree[rhs].text) ?? {return .None})}
+        else if tree[rhs].op=="num" {values.push(.Num(std.num.parse_f64(tree[rhs].text) ?? {return .None}))}
+        else {return .None}
+        k+=2
+    }
+    if keys.len()>32 {return .None}
+    if length>=128 && !keys.contains("__proto__") {
+        let column=std.u64.MAX
+        let single=true
+        for n in 0..values.len() {
+            if values[n] is .Hole {
+                if column!=std.u64.MAX {single=false}
+                column=n
+            }
+        }
+        if single && column!=std.u64.MAX {
+            let rows=RecordSeries {keys:move keys,constants:move values,column,prototype:vm.core.get_cloned("Object.prototype") ?? Value.Null}
+            return .Some(vm.series_items(a,move rows,length))
+        }
+    }
+    let cells=Vec.with_capacity<Value>(length*keys.len())
+    for j in 0..length {
+        for value in values {
+            cells.push(if value is .Hole {.Num(j.to_f64())} else {value.clone()})
+        }
+    }
+    .Some(vm.record_items(Records {keys:move keys,values:move cells},length))
+}

@@ -41,7 +41,8 @@ jobs:
           bun test ./tests
           ./bbun test bench/fixtures/check.cjs
           bash -n site/public/install
-          bun bench/report.ts --check
+          (cd bench && blood test && blood build -o ../build-bench)
+          ./build-bench --check
       - name: Build and check GitHub Pages site
         working-directory: site
         run: |
