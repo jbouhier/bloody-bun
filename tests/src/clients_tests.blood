@@ -190,3 +190,24 @@ test "clients: Redis pipeline order, errors and reuse" {
         }
     }
 }
+
+test "clients: SQL file parameters and binary round trips" {
+    provide {std.sys.Host} {
+        assert lines(evaluate(r#"
+            const db=new Bun.SQL("invalid://localhost");
+            try {await db.file("missing.sql")}catch(e){console.log(e.message)}
+            await db.close();
+        "#)?)=="Cannot read SQL file\n"
+        if std.sys.Env.var("BBUN_TEST_POSTGRES_URL") is .Some(_) {
+            assert lines(evaluate(r#"
+                const db=new Bun.SQL(process.env.BBUN_TEST_POSTGRES_URL);
+                const bytes=new Uint8Array([99,0,128,255,72]).subarray(1,4);
+                const row=(await db.file("tests/fixtures/binary.sql",[bytes,"O'Brien"]))[0];
+                console.log(row.data instanceof Uint8Array,row.data.join(","),row.name);
+                const [empty]=await db`select ${new Uint8Array(0)}::bytea as data`;
+                console.log(empty.data.length);
+                await db.end();
+            "#)?)=="true 0,128,255 O'Brien\n0\n"
+        }
+    }
+}

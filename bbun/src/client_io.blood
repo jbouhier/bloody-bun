@@ -41,7 +41,7 @@ fn DbIo.release(move io:DbIo) {
     std.sync.Channel.release(move replies)
 }
 
-fn db_worker(queue:std.sync.Channel<DbRequest>,output:std.sync.Sink<DbCompletion>) needs {std.sys.Net,std.sys.Dns,std.sys.Poll,std.sys.Clock,std.sys.TlsRoots,std.sys.Random} {
+fn db_worker(queue:std.sync.Channel<DbRequest>,output:std.sync.Sink<DbCompletion>) needs {std.sys.Fs,std.sys.Net,std.sys.Dns,std.sys.Poll,std.sys.Clock,std.sys.TlsRoots,std.sys.Random} {
     let slots=Vec.new_linear<ClientSlot>()
     defer {Vec.drain_with(move slots) {move slot=>ClientSlot.dispose(move slot)}}
     loop {
@@ -105,7 +105,7 @@ fn ClientSlot.connected(slot:ClientSlot) -> bool {
     (!slot.postgres.is_empty() && !slot.postgres[0].is_closed())
 }
 
-fn ClientSlot.execute_request(mut slot:ClientSlot,req:DbRequest) -> DbResult needs {std.sys.Net,std.sys.Dns,std.sys.Poll,std.sys.Clock,std.sys.TlsRoots,std.sys.Random} fails {Fault} {
+fn ClientSlot.execute_request(mut slot:ClientSlot,req:DbRequest) -> DbResult needs {std.sys.Fs,std.sys.Net,std.sys.Dns,std.sys.Poll,std.sys.Clock,std.sys.TlsRoots,std.sys.Random} fails {Fault} {
     if req.method=="close" {slot.shutdown();return .Done}
     // Replace a broken transport on the next request. Never replay a write.
     if !slot.connected() {slot.shutdown()}
@@ -132,6 +132,9 @@ fn ClientSlot.execute_request(mut slot:ClientSlot,req:DbRequest) -> DbResult nee
         if req.method=="exists" && reply is .Int(n) {return .Reply(.Bool(n>0))}
         return .Reply(move reply)
     }
+    let query=if req.method=="file" {
+        std.sys.Fs.read_text(req.query) ?? {fail Fault {message:"Cannot read SQL file"}}
+    } else {req.query.clone()}
     if slot.postgres.is_empty() {
         let cfg=pg.Config.from_url(req.url) catch {e=>fail pg_fault(e)}
         let conn=pg.connect(cfg) catch {e=>fail pg_fault(e)}
@@ -145,7 +148,7 @@ fn ClientSlot.execute_request(mut slot:ClientSlot,req:DbRequest) -> DbResult nee
         let _=slot.postgres[0].simple_query(req.query) catch {e=>fail pg_fault(e)}
         return .Done
     }
-    let rows=slot.postgres[0].query(req.query,req.params.view_of(),0,.None) catch {e=>fail pg_fault(e)}
+    let rows=slot.postgres[0].query(query,req.params.view_of(),0,.None) catch {e=>fail pg_fault(e)}
     .Rows(move rows)
 }
 

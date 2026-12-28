@@ -24,7 +24,7 @@ fn ClientSlot.shutdown(mut slot:ClientSlot) needs {std.sys.Net,std.sys.Poll} {
 }
 
 fn Vm.install_clients(mut vm:Vm,bun:Value) needs {Runtime} fails {Fault} {
-    vm.install_prototype("SQL",["connect","unsafe","begin","close","end"])?
+    vm.install_prototype("SQL",["connect","unsafe","file","begin","close","end"])?
     let proto=vm.core.get_cloned("SQL.prototype") ?? Value.Null
     if proto is .Ref(i) {vm.heap[i].prototype=vm.core.get_cloned("Function.prototype") ?? Value.Null}
     vm.install_prototype("RedisClient",["connect","close","send","pipeline","ping","get","set","del","exists","incr","decr","incrby","decrby","mget","mset","expire","ttl","persist","hget","hset","hdel","hgetall","lpush","rpush","lpop","rpop","lrange","sadd","srem","smembers","publish",
@@ -115,7 +115,7 @@ fn Vm.pg_call(mut vm:Vm,tree:Vec<Node>,id:u64,method:str,args:Vec<Value>,receive
             let .Text(chunk)=vm.heap[t].items[j] else {fail Fault {kind:"TypeError",message:"Invalid SQL template"}}
             query.push(chunk)
         }
-    } else if method=="unsafe" {
+    } else if method=="unsafe" || method=="file" {
         let .Text(s)=input else {fail Fault {kind:"TypeError",message:"Expected SQL text"}}
         query=s.clone()
         if args.len()>1 {
@@ -125,8 +125,12 @@ fn Vm.pg_call(mut vm:Vm,tree:Vec<Node>,id:u64,method:str,args:Vec<Value>,receive
     }
     for v in values {
         if v is .Null {params.push(pg.Param.null())}
+        else if v is .Ref(i) && vm.details(i).store!=0 {
+            let data=vm.bytes_of(v)?
+            params.push(pg.Param.text(pg.encode_bytea_hex(data.view_of())))
+        }
         else if v is .Text(_) | .Units(_) | .Num(_) | .Bool(_) | .Big(_) {params.push(pg.Param.text(vm.text(v)?))}
-        else {fail Fault {kind:"TypeError",message:"Expected a scalar SQL parameter"}}
+        else {fail Fault {kind:"TypeError",message:"Expected a scalar or binary SQL parameter"}}
     }
     if method=="begin" {
         let result=vm.pg_begin(tree,id,input)?
@@ -144,7 +148,11 @@ fn Vm.pg_rows(mut vm:Vm,tree:Vec<Node>,res:pg.QueryResult) -> Value needs {Runti
             if row[j] is .Some(bytes) {
                 let s=std.text.from_utf8_lossy(bytes)
                 let oid=res.fields[j].type_oid
-                if oid==pg.BOOL {value=.Bool(s=="t")}
+                if oid==pg.BYTEA {
+                    let data=pg.decode_bytea_text(s) catch {e=>fail pg_fault(e)}
+                    value=vm.bytes(data.view_of())
+                }
+                else if oid==pg.BOOL {value=.Bool(s=="t")}
                 else if oid==pg.INT2 || oid==pg.INT4 || oid==pg.FLOAT4 || oid==pg.FLOAT8 {value=.Num(std.num.parse_f64(s) ?? std.f64.NAN)}
                 else if oid==pg.JSON || oid==pg.JSONB {value=vm.json_call(tree,"JSON.parse",[.Text(s.clone())])?}
                 else {value=.Text(move s)}
