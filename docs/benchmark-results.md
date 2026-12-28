@@ -1,6 +1,6 @@
 # Results & methodology
 
-Choose Windows, Linux, or macOS to see timings from that platform. The race, charts and raw downloads use the selected platform.
+The site starts with your desktop operating system when it can identify it. Choose Windows, Linux, or macOS to save a preference in this browser. Shared platform links open the selected platform. The race, charts and raw downloads use the selected platform.
 
 The [benchmark chart](https://jbouhier.github.io/bloody-bun/#bench) compares median times for bbun and Bun. A **2×** result means bbun took half as long as Bun. The bars show elapsed time, so shorter is faster. Each pair uses its own scale.
 

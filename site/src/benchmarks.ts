@@ -69,7 +69,7 @@ function load(folder:string) {
     }))
     return {...item,source,rows}
   })
-  return {id,label,arch,path:base+folder,report,groups,wins,comparisons,profiles,html,packages,data,suites}
+  return {id,label,arch,route:base+id+'/',path:base+folder,report,groups,wins,comparisons,profiles,html,packages,data,suites}
 }
 
 // Keep the original macOS URLs and allow a checkout with just the saved samples.
@@ -78,7 +78,7 @@ export const platforms=[
   ...['windows/','linux/'].filter(folder=>existsSync('public/'+folder+'benchmark-data.json')).map(load),
   primary
 ]
-export const platformPaths=()=>platforms.filter(p=>p!==primary).map(p=>({params:{platform:p.id}}))
+export const platformPaths=()=>platforms.map(p=>({params:{platform:p.id}}))
 export function benchmarkPlatform(id?:string){
   if(!id)return primary
   const selected=platforms.find(p=>p.id===id)

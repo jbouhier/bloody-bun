@@ -1,4 +1,5 @@
 ---
+import BenchmarkDefault from '../components/BenchmarkDefault.astro'
 import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
 import '../styles/base.css'
@@ -21,6 +22,7 @@ const base=import.meta.env.BASE_URL
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
+<BenchmarkDefault results/>
 <meta name="viewport" content="width=device-width"/>
 <title>{platform.label} benchmark results | Bloody Bun</title>
 <link rel="icon" href={base+'favicon.png'}/>
@@ -29,7 +31,7 @@ const base=import.meta.env.BASE_URL
 <script>
 import '../scripts/blood'
 </script>
-<header><a href={path} class="logo"><img src={base+'bun.svg'} alt=""/>BLOODY BUN</a><nav><a href={base+'docs/'}>docs</a><a href={base+'results/methodology/'}>methodology</a></nav></header>
+<header><a href={platform.route} class="logo"><img src={base+'bun.svg'} alt=""/>BLOODY BUN</a><nav><a href={base+'docs/'}>docs</a><a href={base+'results/methodology/'}>methodology</a></nav></header>
 <main>
 <h1>Benchmark results</h1>
 <Platform {platform} section="results"/>
