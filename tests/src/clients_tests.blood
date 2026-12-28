@@ -167,3 +167,26 @@ test "clients: two pooled sessions, queued reuse, transaction affinity and concu
         }
     }
 }
+
+test "clients: Redis pipeline order, errors and reuse" {
+    provide {std.sys.Host} {
+        assert lines(evaluate(r#"
+            const r=new Bun.RedisClient("invalid://localhost");
+            console.log(JSON.stringify(await r.pipeline([])));
+            try {await r.pipeline([[]])}catch(e){console.log(e.name)}
+        "#)?)=="[]\nTypeError\n"
+        if std.sys.Env.var("BBUN_TEST_REDIS_URL") is .Some(_) {
+            assert lines(evaluate(r#"
+                const r=new Bun.RedisClient(process.env.BBUN_TEST_REDIS_URL);
+                const k="bbun:test:"+Math.random();
+                try {
+                    const results=await r.pipeline([["SET",k,"7"],["INCR",k],["GET",k],["MGET",k,k+":null"]]);
+                    console.log(JSON.stringify(results));
+                    try {await r.pipeline([["HGET",k,"x"],["INCR",k]])} catch(e){console.log(e.name)}
+                    console.log(await r.getdel(k),await r.zadd(k,3,"bob"),await r.zcard(k));
+                    console.log(JSON.stringify(await r.zrange(k,0,-1)));
+                } finally {await r.del(k);r.close()}
+            "#)?)=="[\"OK\",8,\"8\",[\"8\",null]]\nRedisError\n9 1 1\n[\"bob\"]\n"
+        }
+    }
+}

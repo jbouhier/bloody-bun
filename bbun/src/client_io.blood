@@ -11,6 +11,7 @@ struct DbRequest {
     query:str=""
     params:Vec<pg.Param>=[]
     command:Vec<str>=[]
+    batch:Vec<Vec<str>>=[]
 }
 
 enum DbResult {
@@ -108,10 +109,24 @@ fn ClientSlot.execute_request(mut slot:ClientSlot,req:DbRequest) -> DbResult nee
     if req.method=="close" {slot.shutdown();return .Done}
     // Replace a broken transport on the next request. Never replay a write.
     if !slot.connected() {slot.shutdown()}
-    if !req.command.is_empty() {
+    if !req.command.is_empty() || !req.batch.is_empty() {
         if slot.cache.is_empty() {
             let conn=redis.Client.connect_url(req.url) catch {e=>fail redis_fault(e)}
             slot.cache.push_linear(move conn)
+        }
+        if !req.batch.is_empty() {
+            let pipeline=redis.Pipeline.new()
+            for command in req.batch {pipeline.cmd_strs(command.view_of())}
+            let replies=slot.cache[0].exec_pipeline(move pipeline) catch {e=>fail redis_fault(e)}
+            // The driver drains the entire batch, including replies after an error.
+            let values:Vec<redis.Value>=[]
+            for item in replies {
+                match item {
+                    .Ok(v)=>values.push(v.clone())
+                    .Err(err)=>fail Fault {kind:"RedisError",message:err.raw.clone()}
+                }
+            }
+            return .Reply(.Array(move values))
         }
         let reply=slot.cache[0].cmd_strs(req.command.view_of()) catch {e=>fail redis_fault(e)}
         if req.method=="exists" && reply is .Int(n) {return .Reply(.Bool(n>0))}
