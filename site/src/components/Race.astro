@@ -1,44 +1,36 @@
 ---
-import runtime from '../../public/results.json'
-import packages from '../../public/packages.json'
-import bundles from '../../public/bundles.json'
-import modules from '../../public/modules.json'
-import html from '../../public/escape-isolated.json'
-const median=(a:number[])=>{
- const sorted=a.toSorted((x,y)=>x-y)
- return (sorted[49]+sorted[50])/2
-}
-const groups=[runtime,packages,bundles,modules,html].map((source,i)=>({
+import {suites,report} from '../benchmarks'
+const runtime=report.results
+const groups=suites.map(({source,unit},i)=>({
  name:['Runtime','Packages','Builds','Imports','Isolated HTML'][i],
- unit:i<3?'ms':'ns',
- rows:source.results.map(row=>({name:row.name,times:[median(row.samples.at(-1)!),median(row.samples[0])]}))
+ unit,rows:source.rows
 }))
 const base=import.meta.env.BASE_URL
 ---
 <section id="race" aria-labelledby="race-title">
  <aside>
   <h2 id="race-title">Race the runtimes</h2>
-  <p>Replay the median of {runtime.runs} runs on {runtime.cpu}. Both lanes use the same slow motion.</p>
+  <p>Replay the median of {runtime.runs} runs. Both lanes use the same slow motion.</p>
   <button data-sound aria-pressed="true">Sound <span>on</span></button>
  </aside>
  <div class="circuit">
   <div class="controls">
    <select aria-label="Race benchmark">
     {groups.map(g=><optgroup label={g.name}>{g.rows.map(r=>
-      <option data-times={JSON.stringify(r.times)} data-unit={g.unit}>{g.name} / {r.name}</option>)}</optgroup>)}
+      <option data-times={JSON.stringify([r.times[1],r.times[0]])} data-unit={g.unit} data-winner={r.winner} data-saved={r.savedPercent}>{g.name} / {r.name}</option>)}</optgroup>)}
    </select>
    <button class="go" data-fx>Race ▶</button>
   </div>
   <div class="track">
    {['bbun','Bun'].map((name,i)=><div class="lane">
      <div><strong>{name}</strong><small>{runtime.versions[i?0:1]}</small></div>
-     <div class="road"><div class="trail"></div><img src={base+'buns/6.svg'} alt=""/></div>
+     <div class="road"><div class="trail"></div><img src={base+'bun.svg'} alt=""/></div>
      <span class="time">0.00 ms</span>
    </div>)}
    <canvas aria-hidden="true"></canvas>
   </div>
   <div class="board"><div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
-  <div class="verdict" role="status">Choose a benchmark and start the race.</div></div>
+  <div class="verdict" role="status">Choose a benchmark to race.</div></div>
  </div>
 </section>
 <script>
@@ -59,35 +51,34 @@ const reset=()=>{
  lights.forEach(l=>l.classList.remove('lit'))
  for(const lane of lanes){lane.style.setProperty('--pos','0%');lane.classList.remove('winner')}
  go.textContent='Race ▶'
- verdict.innerText='Choose a benchmark and start the race.'
+ verdict.innerText='Choose a benchmark to race.'
  times.forEach(el=>el.textContent=select.selectedOptions[0].dataset.unit==='ns'?'0.0 ns':'0.00 ms')
 }
-select.onchange=reset
-go.onclick=()=>{
- if(go.textContent==='Stop'){reset();return}
+select.onchange=startRace
+go.onclick=()=>go.textContent==='Stop'?reset():startRace()
+function startRace(){
  reset()
  const option=select.selectedOptions[0],unit=option.dataset.unit!
  const values:number[]=JSON.parse(option.dataset.times!)
  const limit=Math.max(...values),duration=3000,finish=values.map(n=>duration*n/limit)
- const winner=values[0]===values[1]?-1:values[0]<values[1]?0:1
- const start=performance.now()+1050
+ const winner=['bbun','Bun'].indexOf(option.dataset.winner!)
+ const saved=Number(option.dataset.saved)
+ const start=performance.now()
  const done=[false,false]
- let last=-1
  const d=Math.min(2,devicePixelRatio)
  canvas.width=canvas.clientWidth*d;canvas.height=canvas.clientHeight*d;ctx.scale(d,d)
  const sparks:{x:number,y:number,vx:number,vy:number,t:number,color:string}[]=[]
  go.textContent='Stop'
+ lights.forEach(l=>l.classList.add('lit'))
+ if(!reduce.matches){
+   verdict.innerText='Racing…'
+   tone(915,980,.27)
+   rush(.8)
+ }
  function paint(now:number){
-   const t=reduce.matches?duration:now-start
+   const t=reduce.matches?duration:Math.max(0,now-start)
    ctx.clearRect(0,0,canvas.width,canvas.height)
-   const beat=Math.min(3,Math.max(0,Math.floor((t+1050)/350)))
-   if(beat!==last){
-     last=beat
-     lights.forEach((l,i)=>l.classList.toggle('lit',i<=beat))
-     if(beat<3){verdict.innerText='Ready in '+(3-beat);tone(490,430,.12,.1,'triangle')}
-     else if(!reduce.matches){verdict.innerText='Racing…';tone(915,980,.27);rush(.8)}
-   }
-   if(t>=0)lanes.forEach((lane,i)=>{
+   lanes.forEach((lane,i)=>{
      const pos=Math.min(1,t/finish[i])
      lane.style.setProperty('--pos',pos*100+'%')
      times[i].textContent=Math.min(values[i],limit*t/duration).toFixed(unit==='ms'?2:1)+' '+unit
@@ -114,7 +105,7 @@ go.onclick=()=>{
    }
    if(t>=duration&&go.textContent==='Stop'){
      go.textContent='Replay ↻'
-     verdict.innerText=winner<0?'Dead heat':(winner?'Bun':'bbun')+' wins · '+(100*(1-values[winner]/limit)).toFixed(1)+'% less time'
+     verdict.innerText=winner<0?'Dead heat':(winner?'Bun':'bbun')+' wins · '+saved.toFixed(1)+'% less time'
      tone(550,1150,.28,.07,'triangle')
    }
    if(!reduce.matches&&t<duration+700)frame=requestAnimationFrame(paint)

@@ -40,11 +40,11 @@ the incision and applies the spring displacements. Resets preserve the map.
 and 16 uses a translucent-looking vascular membrane. Run the browser checks
 with `MIN_BUN=13` to test just these four.
 
-## Marbled cleaver (17)
+## Logo and cleaver (17)
 
-The `knife` export draws the native cursor with its hotspot on the blade tip.
+The host rasterizes `public/bun.svg` into the material map at state offset 28,000. The `knife` export draws the cleaver cursor with its hotspot on the blade tip.
 The `carve` export takes the pointer path in local coordinates. Dragging
 opens a cut as the pointer moves. Each stroke has a 4 px distance grid
-after the marbled texture buffer. Taps propagate outward from the contact
+after the logo texture buffer. Taps propagate outward from the contact
 point. On the fifth cut the pieces fall away, a ghost rises and Bun pops back up. Partial sequences reset
 after eight seconds. Run `node tests/verify-carve.mjs` with the preview URL above.

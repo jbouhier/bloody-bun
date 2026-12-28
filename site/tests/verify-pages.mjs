@@ -31,8 +31,14 @@ for (const page of pages) {
 const compatibility = read('dist/docs/compatibility/index.html')
 assert.ok(compatibility.includes('id="ecmascript"'))
 assert.ok(compatibility.includes('github.com/tc39/test262/tree/'))
-for (const file of ['../README.md', 'dist/index.html', 'dist/docs/compatibility/index.html']) {
+assert.ok(read('../README.md').includes('docs/runtime.md#ecmascript'))
+for (const file of ['../docs/runtime.md', 'dist/index.html', 'dist/docs/compatibility/index.html']) {
   assert.ok(read(file).includes('103,970'), file + ' should show the verified Test262 scenario count')
+}
+
+for (const suite of ['results', 'packages', 'modules', 'bundles', 'json-phases',
+  'escape', 'escape-isolated', 'escape-reverse', 'escape-boundary', 'escape-fresh', 'escape-for', 'escape-wrapper']) {
+  assert.equal(read(`dist/${suite}.json`), read(`public/${suite}.json`), suite)
 }
 
 const phases = JSON.parse(read('dist/json-phases.json'))
@@ -61,7 +67,95 @@ for (const [i, {name, samples}] of phases.results.entries()) {
 
 const comparison = read('dist/results/html-imports/index.html')
 const {samples} = JSON.parse(read('../bench/results/html-imports.json'))
-const timings = [...comparison.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].slice(1)
+const tables = [...comparison.matchAll(/<table[^>]*>(.*?)<\/table>/gs)]
+const rowsOf = table => [...table.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].slice(1)
+const baseline = JSON.parse(read('../bench/results/loop-baseline.json'))
+const median100 = values => {
+  assert.equal(values.length, 100)
+  const sorted = [...values].sort((a,b) => a-b)
+  return (sorted[49]+sorted[50])/2
+}
+for (const suite of ['escape-wrapper','escape-for','escape-fresh']) {
+  const fresh = JSON.parse(read('dist/'+suite+'.json'))
+  const freshTable = read('dist/results/index.html').split('id="'+suite+'"')[1].split('</table>')[0]
+  const freshRows = rowsOf(freshTable)
+  assert.equal(freshRows.length, 8)
+  for (const [i,{name,units,samples}] of fresh.results.entries()) {
+    assert.ok(freshRows[i][1].includes('>'+name+'</th>'))
+    const cells = [...freshRows[i][1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(m=>m[1].replace(/<[^>]+>/g,''))
+    assert.deepEqual(cells,samples.map(series=>{
+      const ns=median100(series)
+      return ns.toFixed(1)+' ns'+(units/ns*1e9/1048576).toFixed(1)+' MiB/s'
+    }))
+  }
+}
+const wrapperCases = JSON.parse(read('dist/escape-wrapper.json')).results
+const forCases = JSON.parse(read('dist/escape-for.json')).results
+const mapCases = JSON.parse(read('dist/escape-fresh.json')).results
+for (const [i,{name,units,iterations,code}] of forCases.entries()) {
+  const wrapped=wrapperCases[i]
+  assert.deepEqual([wrapped.name,wrapped.units,wrapped.iterations],[name,units,iterations])
+  assert.equal(wrapped.code.replace('function escapeOne(value) {\n  return Bun.escapeHTML(value);\n}\n','')
+    .replace('escapeOne(strings[i])','Bun.escapeHTML(strings[i])'),code)
+  assert.ok(wrapped.code.includes('outputs[i] = escapeOne(strings[i])'))
+  const other=mapCases[i]
+  assert.deepEqual([name,units,iterations],[other.name,other.units,other.iterations])
+  assert.equal(code.split('\n')[0],other.code.split('\n')[0])
+  assert.ok(code.includes('outputs[i] = Bun.escapeHTML(strings[i])'))
+  assert.ok(!code.includes('.map('))
+}
+for (const [suite,anchor,baseline=suite+'-before'] of [
+  ['block','wrapper-block-results','loop-after'],
+  ['loop','wrapper-loop-results','return-after'],
+  ['return','wrapper-call-results'],
+  ['escape-wrapper','fresh-html-wrapper'],
+  ['escape-for','fresh-html-for-loop'],
+  ['escape-fresh','fresh-string-results-on-apple-m3-pro']
+]) {
+  const beforeFresh = JSON.parse(read('../bench/results/'+baseline+'.json')).results
+  const afterFresh = JSON.parse(read('../bench/results/'+suite+'-after.json')).results
+  const history = read('dist/results/methodology/index.html').split('id="'+anchor+'"')[1]
+  const historyRows = rowsOf(history.split('</table>')[0])
+  assert.equal(historyRows.length, afterFresh.length)
+  for (const [i,{name,code,samples:[bun,after]}] of afterFresh.entries()) {
+    assert.equal(beforeFresh[i].code,code)
+    const cells = [...historyRows[i][1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(m=>m[1])
+    const wins = after.filter((v,j)=>v<bun[j]).length
+    assert.deepEqual(cells,[name,...[beforeFresh[i].samples[1],after,bun].map(v=>median100(v).toFixed(1)),wins+'/100'])
+  }
+}
+const profiles = read('dist/results/index.html').split('data-profile="').slice(1)
+assert.equal(profiles.length, 4)
+for (const [i,suite] of ['escape-isolated','escape','escape-reverse','escape-boundary'].entries()) {
+  const {results} = JSON.parse(read(`dist/${suite}.json`))
+  const rows = rowsOf(profiles[i].split('</table>')[0])
+  assert.equal(rows.length, results.length)
+  for (const {name,samples} of results) {
+    const row = rows.find(([,html]) => html.includes('>'+name+'</th>'))
+    assert.ok(row, suite+' '+name)
+    const cells = [...row[1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(m=>m[1])
+    assert.deepEqual(cells, samples.map(values=>median100(values).toFixed(1)))
+  }
+}
+
+for (const [i,suite] of ['escape-isolated','escape-boundary','escape','escape-reverse'].entries()) {
+  const {results} = JSON.parse(read('../bench/results/loop-after/'+suite+'.json'))
+  const rows = rowsOf(tables[i][1])
+  assert.equal(rows.length, results.length)
+  for (const [j,{name,samples:[bun,after]}] of results.entries()) {
+    const cells = [...rows[j][1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(m=>m[1])
+    assert.deepEqual(cells, [name,...[baseline[suite][name],after,bun].map(v=>median100(v).toFixed(1))])
+  }
+}
+const imports = JSON.parse(read('../bench/results/loop-after/modules.json')).results
+const importRows = rowsOf(tables[4][1])
+assert.equal(importRows.length, imports.length)
+for (const [i,{name,samples:[bun,after]}] of imports.entries()) {
+  const cells = [...importRows[i][1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(m=>m[1])
+  const wins = after.filter((v,j)=>v<bun[j]).length
+  assert.deepEqual(cells, [name,...[baseline.modules[name],after,bun].map(v=>median100(v).toFixed(1)),wins+'/100'])
+}
+const timings = rowsOf(tables.at(-1)[1])
 assert.equal(timings.length, 27)
 assert.equal(timings.length, Object.keys(samples).length)
 let faster = 0

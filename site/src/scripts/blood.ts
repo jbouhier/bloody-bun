@@ -80,16 +80,24 @@ function letters(el:HTMLElement,w:number,h:number):Stream[]{
 
 function borders(w:number,h:number,header:boolean):Stream[]{
  const count=header?Math.ceil(w/310)+1:w>260&&Math.random()>.45?2:1
- const sign=Math.random()<.5?1:-1
  return Array.from({length:count},(_,i)=>{
-   const side=i%2?sign:-sign,edge=side===1?-2:w+2
-   const x=header?w*(i+range(.12,.85))/count:edge+side*range(6,Math.min(64,w*.31))
-   const r=w>260?range(2,6.3):range(2,3.8)
-   const path=header?'M'+(x-range(12,55))+' '+h+'H'+x:
-     'M'+(edge+side*range(15,Math.min(156,w*.64)))+' 0 H'+(edge+side*6)+
-     ' Q'+edge+' 0 '+edge+' 6 V'+(h-6)+' Q'+edge+' '+h+' '+(edge+side*6)+' '+h+' H'+x
-   return {x,y:h,path,r,length:range(9,header?31:23)}
+   const x=w*(i+range(.18,.82))/count
+   const r=header?range(2,6.3):range(2,4)
+   const lip=Math.min(x-2,range(2,5)*r)
+   const path=`M${x-lip} ${h}q${lip*.6} ${-r*.4} ${lip} 0`
+   return {x,y:h,path,r,length:header?range(9,31):range(5,15)}
  })
+}
+
+function cornerPool(w:number,h:number,right:boolean){
+ const anchor=svg('g',{transform:`translate(${right?w:0} ${h}) scale(${right?-1:1} 1)`})
+ const pool=svg('g',{class:'corner-pool',style:`--period:${range(12,19)}s;--lag:${range(-9,0)}s`})
+ pool.append(
+   svg('path',{d:'M0 -5 Q2 0 12 -1 T35 0 Q25 1 20 3 C14 6 11 3 7 6 Q-3 10 0 -5Z',fill:pigment()}),
+   svg('path',{d:'M2 1 Q6 -1 12 1 Q6 1 3 3Z',fill:'#ff7480'})
+ )
+ anchor.append(pool)
+ return anchor
 }
 
 function stream({path,x,y,r,length}:Stream){
@@ -163,7 +171,7 @@ function mount(el:HTMLElement){
  const small=el.matches('#watch')
  const reduced=matchMedia('(prefers-reduced-motion: reduce)')
  const front=()=>{
-   if(!title&&!header&&!reduced.matches&&!el.matches('.studio:focus-within')&&el.classList.contains('in-view')){
+   if(!title&&!header&&!el.matches('.chart,.results')&&!reduced.matches&&!el.matches('.studio:focus-within')&&el.classList.contains('in-view')){
      overflow(layer,el.clientWidth,el.clientHeight,small)
    }
  }
@@ -182,6 +190,7 @@ function mount(el:HTMLElement){
    }else if(!title&&!el.matches('header,#watch')){
      const right=Math.random()<.5
      const bottom=Math.random()<.36
+     layer.append(cornerPool(w,h,!right))
      layer.append(splash(right?w+2:-2,bottom?h:0,range(.32,.78),bottom?(right?121:235):(right?47:-47)))
    }
  })

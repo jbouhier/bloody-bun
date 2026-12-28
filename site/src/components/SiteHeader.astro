@@ -1,0 +1,35 @@
+---
+import {repo} from '../benchmarks'
+import SoundToggle from './SoundToggle.astro'
+const base=import.meta.env.BASE_URL
+---
+<header class="site-header">
+  <a href={base} class="logo"><img src={base+'bun.svg'} alt=""/>BLOODY BUN</a>
+  <nav>
+    <a href={base+'docs/'}>Docs</a>
+    <a href={repo}>GitHub</a>
+    <SoundToggle/>
+  </nav>
+</header>
+<script>
+import {soundControls} from '../scripts/sound'
+soundControls()
+</script>
+<style>
+.site-header{
+  --type:#fff1df;--blood:#ff253c;
+  position:relative;padding:1.2rem 0;
+  border-bottom:1px solid #ffffff40;font-weight:bold;color:var(--type)
+}
+.site-header:before{content:"";position:absolute;bottom:-2px;height:3px;width:24%;left:-6%;background:linear-gradient(90deg,#b6051d 90%,transparent)}
+.logo{letter-spacing:-.025em;color:inherit}
+.logo img{width:1.55em;rotate:-10deg}
+nav{gap:1.5em}
+nav a,.site-header nav :global(#sound){color:var(--type);display:flex;align-items:center;min-height:40px}
+nav :global(#sound){padding:0 0 0 1.3em;position:relative}
+nav :global(#sound):before{content:"";position:absolute;left:0;width:1px;height:1.3em;background:#fff1df40}
+nav a:is(:hover,:focus-visible),.site-header nav :global(#sound:is(:hover,:focus-visible)){color:var(--blood)}
+@media(max-width:1050px){nav{gap:1em}}
+@media(max-width:800px){.site-header{gap:.4em;font-size:12px;padding:12px 0}}
+@media(max-width:600px){nav{font-size:11px;gap:.8em}.logo{font-size:18px}}
+</style>

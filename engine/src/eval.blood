@@ -32,6 +32,24 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
                 for arg in args {if arg is .Ref(a) {vm.expand_series(a)}}
             }
         }
+        if name=="Bun.escapeHTML" {
+            // Primitive arguments can be borrowed from the call vector.
+            // Coercions still run in the caller and can throw.
+            if !args.is_empty() {
+                if args[0] is .Text(s) {return .Text(escape_borrowed(s))}
+                if args[0] is .Units(data) {return escape_units(data)}
+            }
+            let input=vm.string_arg(tree,arg_at(args,0),false)?
+            if input is .Units(data) {return escape_units(data)}
+            return .Text(escape_borrowed(vm.text(input)?))
+        }
+        if name=="import" || name=="import.source" || name=="import.defer" {
+            return vm.dynamic_import(tree,args,name) catch {e=>{vm.rejection(e)}}
+        }
+        if name == "require" {
+            let .Text(request) = args.get_cloned(0) ?? Value.Undefined else { fail Fault { message: "Expected module name" } }
+            return vm.load(request,false)?
+        }
         // The caller has already resolved the method, including overrides.
         if receiver is .Ref(i) && vm.heap[i].kind=="map" {
             if name=="Map.prototype.get size" {return .Num(vm.collection_size(i).to_f64())}
@@ -280,21 +298,9 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
             vm.promise_executor(tree,promise,arg_at(args,0))?
             return promise
         }
-        if name=="import" || name=="import.source" || name=="import.defer" {
-            return vm.dynamic_import(tree,args,name) catch {e=>{vm.rejection(e)}}
-        }
-        if name == "require" {
-            let .Text(request) = args.get_cloned(0) ?? Value.Undefined else { fail Fault { message: "Expected module name" } }
-            return vm.load(request,false)?
-        }
-        if name=="Bun.escapeHTML" || name.ends_with(".dirname") {
-            let input=vm.string_arg(tree,arg_at(args,0),name.ends_with(".dirname"))?
-            if name=="Bun.escapeHTML" {
-                if input is .Units(data) {return escape_units(data)}
-                if input is .Text(s) {return .Text(html_escape(s.clone()))}
-            }
-            let text=vm.text(input)?
-            return vm.builtin(name,[.Text(move text)])?
+        if name.ends_with(".dirname") {
+            let input=vm.string_arg(tree,arg_at(args,0),true)?
+            return vm.builtin(name,[.Text(vm.text(input)?)])?
         }
         if is_test_api(name) { return vm.register(tree,name,args)? }
         return vm.builtin(name,args)?
@@ -348,7 +354,6 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
     if vm.heap[i].kind=="generatorPromise" {vm.resume_promise(tree,i)?;return .Undefined}
     if vm.heap[i].kind=="generatorComplete" {vm.finish_request(tree,i);return .Undefined}
     if vm.heap[i].kind=="deferredReady" || vm.heap[i].kind=="moduleReady" || vm.heap[i].kind=="importReady" {vm.module_ready(tree,i);return .Undefined}
-    if vm.heap[i].kind=="importJob" {vm.import_job(tree,i)?;return .Undefined}
     if vm.heap[i].kind=="disposal" {vm.dispose_step(tree,i)?;return .Undefined}
     if vm.heap[i].kind=="asyncArray" {
         vm.resume_array(tree,i)
@@ -384,35 +389,43 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
         vm.program = parent
         return result
     }
-    let active=i
-    let target=callee.clone()
-    let context=receiver.clone()
-    let params=args.clone()
-    let construct=new_target.clone()
-    loop {
-        vm.calls.push(active)
-        vm.call_args.push(if tree[vm.heap[active].code].strict {[]} else {params.clone()})
-        let result=vm.invoke_body(tree,active,target,params,context,construct) catch {e=>{
-            let _=vm.calls.pop() ?? 0u64
-            let _=vm.call_args.pop() ?? []
-            vm.tail_call=.None
-            fail e
-        }}
-        let _=vm.calls.pop() ?? 0u64
-        let _=vm.call_args.pop() ?? []
-        let .Some(next)=vm.tail_call else {return result}
-        let .Ref(index)=next.callee else {return result}
-        active=index
-        target=next.callee.clone()
-        context=next.receiver.clone()
-        params=next.args.clone()
-        construct=.Undefined
-        vm.tail_call=.None
-    }
+    vm.local_function(tree,i,callee,args.clone(),receiver,new_target)?
 }
 
-priv fn Vm.invoke_body(mut vm:Vm,tree:Vec<Node>,i:u64,callee:Value,args:Vec<Value>,receiver:Value,new_target:Value) -> Value needs {Runtime} fails {Fault} {
+// Calls from the evaluator transfer the argument vector to parameter
+// binding. Indirect callers which retain their arguments supply a copy.
+priv fn Vm.local_function(mut vm:Vm,tree:Vec<Node>,i:u64,callee:Value,move args:Vec<Value>,receiver:Value,new_target:Value) -> Value needs {Runtime} fails {Fault} {
+    let result=vm.call_frame(tree,i,callee,move args,receiver,new_target)?
+    while vm.tail_call is .Some(next) {
+        let .Ref(index)=next.callee else {return result}
+        let call=next.clone()
+        vm.tail_call=.None
+        result=vm.call_frame(tree,index,call.callee,move call.args,call.receiver,.Undefined)?
+    }
+    result
+}
+
+priv fn Vm.call_frame(mut vm:Vm,tree:Vec<Node>,i:u64,callee:Value,move args:Vec<Value>,receiver:Value,new_target:Value) -> Value needs {Runtime} fails {Fault} {
+    vm.calls.push(i)
+    let fn_node=tree[vm.heap[i].code]
+    let legacy=!fn_node.strict && !fn_node.method && !fn_node.generator && !fn_node.asynchronous &&
+        fn_node.text!="=>" && !vm.details(i).is_class
+    vm.call_args.push(if legacy {args.clone()} else {[]})
+    let result=vm.invoke_body(tree,i,callee,move args,receiver,new_target) catch {e=>{
+        let _=vm.calls.pop() ?? 0u64
+        let _=vm.call_args.pop() ?? []
+        vm.tail_call=.None
+        fail e
+    }}
+    let _=vm.calls.pop() ?? 0u64
+    let _=vm.call_args.pop() ?? []
+    result
+}
+
+priv fn Vm.invoke_body(mut vm:Vm,tree:Vec<Node>,i:u64,callee:Value,move args:Vec<Value>,receiver:Value,new_target:Value) -> Value needs {Runtime} fails {Fault} {
     let code = vm.heap[i].code
+    if new_target is .Undefined && receiver is .Undefined && !vm.details(i).is_class &&
+        vm.simple_return(tree,i,args)? is .Some(result) {return move result}
     let params = tree[code].kids.len()-1
     let frame = Frame { parent: vm.details(i).scope }
     if tree[code].text != "=>" {
@@ -444,7 +457,7 @@ priv fn Vm.invoke_body(mut vm:Vm,tree:Vec<Node>,i:u64,callee:Value,args:Vec<Valu
         let arguments=vm.arguments_object(tree,code,callee,args) catch {e=>{vm.leave(saved);fail e}}
         vm.frames[vm.scope].vars.insert("arguments",move arguments)
     }
-    vm.bind_parameters(tree,code,params,args) catch {
+    vm.bind_parameters(tree,code,params,move args) catch {
         e=>{
             vm.leave(saved)
             if tree[code].asynchronous && !tree[code].generator {return vm.rejection(e)}
@@ -540,9 +553,15 @@ priv fn Vm.call(mut vm: Vm, tree: Vec<Node>, kids: Vec<u64>, optional: bool, tai
             }
             return .ShortCircuit
         }
-        let prop = vm.eval(tree,tree[target].kids[1])?
-        if parent_call {receiver=vm.super_base(receiver)?}
-        key = vm.to_key(tree,prop)?
+        let prop_id=tree[target].kids[1]
+        if tree[prop_id].op=="str" && !tree[prop_id].encoded_source && !tree[prop_id].text.starts_with("\0") && !parent_call &&
+            vm.frames[vm.scope].operands.is_empty() && vm.depth<120 {
+            key=tree[prop_id].text.clone()
+        } else {
+            let prop=vm.eval(tree,prop_id)?
+            if parent_call {receiver=vm.super_base(receiver)?}
+            key=vm.to_key(tree,prop)?
+        }
         let method = if vm.frames[vm.scope].operands.get_cloned(target) is .Some(saved) {saved.clone()}
             else if parent_call {vm.reflect_call(tree,"Reflect.get",[receiver.clone(),vm.proxy_key(key),vm.this_value()?])?}
             else if tree[tree[target].kids[1]].op=="private" {vm.read_private(tree,receiver,key)?}
@@ -564,6 +583,13 @@ priv fn Vm.call(mut vm: Vm, tree: Vec<Node>, kids: Vec<u64>, optional: bool, tai
     let args: Vec<Value> = []
     for i in 1..kids.len() {
         let value = vm.eval(tree,kids[i])?
+        // A resolved loader with one primitive string needs no argument
+        // vector, coercion, spread handling or import-attribute lookup.
+        if kids.len()==2 && !construct && value is .Text(request) &&
+            callee is .Native(loader) && tree[kids[i]].op!="..." && tree[target].text!="super" {
+            if loader=="require" {return vm.load(request,false)?}
+            if loader=="import" {return vm.queue_import(move value,.Undefined,loader)}
+        }
         if tree[kids[i]].op == "..." {
             let items = vm.collect_values(tree,value)?
             for item in items { args.push(item.clone()) }
@@ -650,12 +676,43 @@ priv fn Vm.call(mut vm: Vm, tree: Vec<Node>, kids: Vec<u64>, optional: bool, tai
         vm.tail_call=.Some(TailCall {callee:move callee,receiver:move receiver,args:move args})
         return .Undefined
     }
+    if callee is .Ref(i) && vm.heap[i].kind=="fn" && vm.heap[i].realm==vm.realm &&
+        !vm.details(i).is_class && vm.details(i).program==vm.program {
+        return vm.local_function(tree,i,callee,move args,receiver,.Undefined)?
+    }
     vm.invoke_with(tree,callee,args,receiver)?
+}
+
+// The destination is already known to contain a hole. Plain inherited
+// writable data permits an own store. Only descriptors and exotic
+// prototypes can change the outcome, even after a side-effecting RHS.
+priv fn Vm.can_fill_hole(vm:Vm,a:u64,index:u64) -> bool {
+    let key="$index"
+    let i=a
+    while vm.heap[i].prototype is .Ref(parent) {
+        i=parent
+        if vm.heap[i].realm!=vm.realm || vm.heap[i].record!=0 || vm.heap[i].code!=0 ||
+            (vm.heap[i].kind!="array" && vm.heap[i].kind!="object" && vm.heap[i].kind!="bare") ||
+            vm.details(i).attrs.contains(key) || vm.details(i).getters.contains(key) ||
+            vm.details(i).setters.contains(key) {return false}
+    }
+    vm.heap[i].prototype is .Null
 }
 
 fn Vm.assign(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value
     needs { Runtime } fails { Fault } {
     let lhs = node.kids[0]
+    if !vm.has_with && tree[lhs].op=="id" && (node.op=="update" || node.op=="prefix") &&
+        (node.text=="++" || node.text=="--") {
+        let key=tree[lhs].text
+        let frame=vm.find(key) ?? 0
+        if frame!=0 && !vm.frames[frame].function_binding && !vm.frames[frame].constants.contains(key) &&
+            vm.frames[frame].vars.get_cloned(key) is .Some(.Num(n)) {
+            let next=if node.text=="++" {n+1.0} else {n-1.0}
+            vm.frames[frame].vars.insert(key.clone(),.Num(next))
+            return .Num(if node.op=="update" {n} else {next})
+        }
+    }
     if tree[lhs].op=="call" {
         let _=vm.eval(tree,lhs)?
         fail Fault {kind:"ReferenceError",message:"Invalid assignment to call"}
@@ -714,7 +771,7 @@ fn Vm.assign(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value
         else if tree[lhs].op=="id" && !tree[lhs].grouped && (node.text=="=" || node.text=="&&=" || node.text=="||=" || node.text=="??=") {
             vm.named_eval(tree,node.kids[1],name)?
         } else { vm.eval(tree,node.kids[1])? }
-    let value = if node.text == "=" { rhs.clone() } else if update {
+    let value = if node.text == "=" { move rhs } else if update {
         if old is .Big(n) {
             let one=std.bigint.BigInt.one()
             Value.Big(if node.text=="++" {n.add(one)} else {n.sub(one)})
@@ -723,6 +780,20 @@ fn Vm.assign(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value
     if tree[lhs].op == "get" {
         if node.text=="=" {
             if obj is .Null | .Undefined {fail Fault {kind:"TypeError",message:"Cannot assign property"}}
+            // Recheck the receiver after evaluating the right side. A
+            // callback may have installed a setter or frozen the array.
+            if property is .Num(n) && obj is .Ref(a) && vm.heap[a].kind=="array" &&
+                vm.heap[a].code==0 && vm.heap[a].realm==vm.realm && vm.heap[a].series==0 &&
+                n>=0.0 && n<vm.heap[a].items.len().to_f64() && n.trunc()==n &&
+                tree[tree[lhs].kids[0]].text!="super" && tree[tree[lhs].kids[1]].op!="private" &&
+                vm.details(a).attrs.is_empty() && vm.details(a).getters.is_empty() &&
+                vm.details(a).setters.is_empty() && vm.details(a).fields.is_empty() {
+                let j=n.to_u64()
+                if !(vm.heap[a].items[j] is .Hole) || vm.heap[a].extensible && vm.can_fill_hole(a,j) {
+                    vm.heap[a].items[j]=value.clone()
+                    return value
+                }
+            }
             name=vm.to_key(tree,property)?
         }
         if tree[tree[lhs].kids[1]].op=="private" {
@@ -772,10 +843,50 @@ fn Vm.named_eval(mut vm:Vm,tree:Vec<Node>,id:u64,name:str) -> Value needs {Runti
     value
 }
 
+// Probe only local data bindings. A computed getter, missing element,
+// suspended expression or unusual receiver still uses ordinary Get.
+fn Vm.local_array_read(vm:Vm,tree:Vec<Node>,node:Node) -> Option<Value> {
+    let base=tree[node.kids[0]]
+    let key=tree[node.kids[1]]
+    if base.op!="id" || base.text=="super" || (key.op!="str" && key.op!="id") {return .None}
+    let frame=vm.loop_local(base.text) ?? {return .None}
+    let .Some(.Ref(a))=vm.frames[frame].vars.get_view(base.text) else {return .None}
+    if vm.heap[a].kind!="array" || vm.heap[a].realm!=vm.realm || vm.heap[a].code!=0 {return .None}
+    if key.op=="str" {
+        if key.text=="length" && !key.encoded_source {return .Some(.Num(vm.indexed_length(a).to_f64()))}
+        return .None
+    }
+    if vm.heap[a].series!=0 || !vm.details(a).getters.is_empty() {return .None}
+    let scope=vm.loop_local(key.text) ?? {return .None}
+    let .Some(.Num(n))=vm.frames[scope].vars.get_view(key.text) else {return .None}
+    if !(n>=0.0 && n<vm.heap[a].items.len().to_f64() && n.trunc()==n) {return .None}
+    let item=vm.heap[a].items[n.to_u64()]
+    if item is .Hole {return .None}
+    .Some(item.clone())
+}
+
 fn Vm.eval(mut vm: Vm, tree: Vec<Node>, id: u64) -> Value
     needs { Runtime } fails { Fault } {
-    if vm.frames[vm.scope].operands.get_cloned(id) is .Some(cached) {return cached}
+    if !vm.frames[vm.scope].operands.is_empty() && vm.frames[vm.scope].operands.get_cloned(id) is .Some(cached) {return cached}
     if vm.depth >= 128+std.num.min(96u64,vm.super_depth) { fail Fault {kind:"RangeError", message: "Maximum call depth exceeded" } }
+    if tree[id].op=="get" && !vm.has_with && vm.frames[vm.scope].operands.is_empty() &&
+        vm.depth<120 && vm.local_array_read(tree,tree[id]) is .Some(value) {return move value}
+    // Read ordinary lexical bindings in one pass. Global accessors,
+    // module links and uninitialized bindings retain full resolution.
+    if !vm.has_with && tree[id].op=="id" {
+        let scope=vm.scope
+        while scope!=0 {
+            if vm.frames[scope].vars.get_cloned(tree[id].text) is .Some(value) {
+                if value is .Link {..} | .Uninitialized {break}
+                return move value
+            }
+            scope=vm.frames[scope].parent
+        }
+        if scope==0 && vm.frames[0].vars.get_view("globalThis") is .Some(.Ref(g)) &&
+            !vm.details(g).getters.contains(tree[id].text) &&
+            vm.frames[0].vars.get_cloned(tree[id].text) is .Some(global) &&
+            !(global is .Link {..} | .Uninitialized) {return move global}
+    }
     vm.depth += 1
     let scope = vm.scope
     let result = vm.step(tree,tree[id],id) catch {
@@ -1100,6 +1211,12 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
             let a = vm.eval(tree,node.kids[0])?
             if s == "&&" && !truth(a) || s == "||" && truth(a) || s == "??" && !(a is .Null | .Undefined) { return a }
             let b = vm.eval(tree,node.kids[1])?
+            if a is .Num(x) && b is .Num(y) {
+                if s=="<" {return .Bool(x<y)}
+                if s=="<=" {return .Bool(x<=y)}
+                if s==">" {return .Bool(x>y)}
+                if s==">=" {return .Bool(x>=y)}
+            }
             if s=="in" && tree[node.kids[0]].op=="private" {
                 let .Ref(i)=b else {fail Fault {kind:"TypeError",message:"Expected object"}}
                 return .Bool(vm.details(i).private_slots.contains(vm.text(a)?))
@@ -1160,6 +1277,16 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
                 vm.frames.push(Frame { parent: saved, block: true })
             }
             let scope = vm.scope
+            // A lone return or assignment has no declarations to hoist.
+            // Keep the block frame for direct eval and captured bindings.
+            if op=="block" && node.kids.len()==1 && !node.eval_root && !vm.frames[saved].split_body &&
+                (tree[node.kids[0]].op=="return" || tree[node.kids[0]].op=="assign") &&
+                !vm.frames[saved].vars.contains("module") {
+                vm.frames[scope].body=node.body
+                let value=vm.eval(tree,node.kids[0]) catch {e=>{vm.leave(saved);fail e}}
+                vm.leave(saved)
+                return value
+            }
             let target=saved
             while vm.frames[target].block {target=vm.frames[target].parent}
             if node.body {
@@ -1258,6 +1385,9 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
 fn Vm.read_property(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str) -> Value needs {Runtime} fails {Fault} {
     if obj is .Ref(i) && vm.heap[i].kind=="Symbol" && vm.heap[i].realm!=vm.realm {return vm.read_property(tree,vm.boxed(obj)?,key)?}
     if obj is .Ref(i) && vm.heap[i].realm!=vm.realm && vm.heap[i].kind!="proxy" {return vm.realm_read(tree,i,key)?}
+    if key=="length" && obj is .Ref(a) && vm.heap[a].kind=="array" && vm.heap[a].code==0 {
+        return .Num(vm.indexed_length(a).to_f64())
+    }
     // Own data properties take precedence over every prototype hook.
     if obj is .Ref(i) && vm.heap[i].kind=="object" && vm.details(i).getters.is_empty() &&
         vm.field_value(i,key) is .Some(field) && !(field is .Link {..} | .Uninitialized) {
@@ -1288,7 +1418,7 @@ fn Vm.read_property(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str) -> Value needs {
     vm.get(obj,key)?
 }
 
-priv fn Vm.bind_parameters(mut vm:Vm,tree:Vec<Node>,code:u64,params:u64,args:Vec<Value>) needs {Runtime} fails {Fault} {
+priv fn Vm.bind_parameters(mut vm:Vm,tree:Vec<Node>,code:u64,params:u64,move args:Vec<Value>) needs {Runtime} fails {Fault} {
     let scope=vm.scope
     let split=false
     for j in 0..params {
@@ -1307,19 +1437,23 @@ priv fn Vm.bind_parameters(mut vm:Vm,tree:Vec<Node>,code:u64,params:u64,args:Vec
         }
         let value = if tree[param].op == "rest" || tree[param].op=="restPattern" {
             let rest: Vec<Value> = []
-            for k in j..args.len() { rest.push(args[k].clone()) }
+            for k in j..args.len() { rest.push(args.replace(k,.Undefined) ?? Value.Undefined) }
             vm.alloc(Object { kind: "array", items: move rest })
-        } else { args.get_cloned(j) ?? Value.Undefined }
+        } else { args.replace(j,.Undefined) ?? Value.Undefined }
         if tree[param].op == "default" {
             if value is .Undefined { value = vm.named_eval(tree,tree[param].kids[1],tree[tree[param].kids[0]].text)? }
             param = tree[param].kids[0]
         }
-        if tree[param].op=="id" && value is .Text(_) | .Units(_) {
-            let data=vm.units_of(value)?
-            let scope=vm.scope
-            vm.frames[scope].units.insert(tree[param].text.clone(),move data)
-        }
-        vm.bind_pattern(tree,param,value,vm.scope,false)?
+        if tree[param].op=="id" {
+            let name=tree[param].text.clone()
+            // Delay UTF-16 materialization until the first indexed read.
+            if value is .Text(_) | .Units(_) {
+                vm.frames[scope].units.insert(name.clone(),[])
+            } else if !vm.frames[scope].units.is_empty() {
+                let _=vm.frames[scope].units.remove(name)
+            }
+            vm.frames[scope].vars.insert(move name,move value)
+        } else {vm.bind_pattern(tree,param,value,vm.scope,false)?}
     }
     vm.frames[scope].split_body=split
 }

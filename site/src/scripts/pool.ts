@@ -6,7 +6,7 @@ document.body.append(canvas)
 const ctx=canvas.getContext('2d')!
 const reduce=matchMedia('(prefers-reduced-motion: reduce)')
 const bun=new Image()
-bun.src=import.meta.env.BASE_URL+'buns/6.svg'
+bun.src=import.meta.env.BASE_URL+'bun.svg'
 const drops:{x:number,y:number,vx:number,vy:number,r:number}[]=[]
 const n=180
 const offset=new Float32Array(n+1),velocity=new Float32Array(n+1)

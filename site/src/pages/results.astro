@@ -2,17 +2,16 @@
 import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
 import '../styles/base.css'
-import {repo,groups,wins,comparisons,profiles,html,packages,data} from '../benchmarks'
-import phases from '../../public/json-phases.json'
-const phaseRows=phases.results.map(({name,samples})=>({
-  name,
-  wins:samples[1].filter((v,i)=>v<samples[0][i]).length,
-  ms:samples.map(series=>{
-    const sorted=series.toSorted((a,b)=>a-b)
-    const mid=sorted.length/2
-    return (sorted[mid-1]+sorted[mid])/2e6
-  })
-}))
+import {report,repo,groups,wins,comparisons,profiles,html,packages,data} from '../benchmarks'
+const phases=report['json-phases']
+const fresh=report['escape-fresh']
+const forLoop=report['escape-for']
+const wrapper=report['escape-wrapper']
+const freshSuites=[
+  {id:'escape-wrapper',source:wrapper,title:'Fresh HTML · JS wrapper',action:'an indexed loop and a JavaScript function call per string',anchor:'wrapper-block-results'},
+  {id:'escape-for',source:forLoop,title:'Fresh HTML · for loop',action:'a plain for loop with indexed reads and writes',anchor:'fresh-html-for-loop'},
+  {id:'escape-fresh',source:fresh,title:'Fresh HTML · Array.map',action:'array mapping',anchor:'fresh-string-results-on-apple-m3-pro'}
+].map(item=>({...item,rows:item.source.rows}))
 const base=import.meta.env.BASE_URL
 ---
 <!doctype html>
@@ -21,13 +20,13 @@ const base=import.meta.env.BASE_URL
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width"/>
 <title>Benchmark results | Bloody Bun</title>
-<link rel="icon" href={base+'bun.svg'}/>
+<link rel="icon" href={base+'favicon.png'}/>
 </head>
 <body>
 <script>
 import '../scripts/blood'
 </script>
-<header><a href={base} class="logo"><img src={base+'buns/6.svg'} alt=""/>BLOODY BUN</a><nav><a href={base+'docs/'}>docs</a><a href={base+'results/methodology/'}>methodology</a></nav></header>
+<header><a href={base} class="logo"><img src={base+'bun.svg'} alt=""/>BLOODY BUN</a><nav><a href={base+'docs/'}>docs</a><a href={base+'results/methodology/'}>methodology</a></nav></header>
 <main>
 <h1>Benchmark results</h1>
 {groups.map((rows,g)=><section class="compare" id={g?'package-bench':'bench'}>
@@ -55,7 +54,7 @@ import '../scripts/blood'
 <div class="trace-label"><output></output><input aria-label="Run number" type="range" min="1" max="100" value="1"/></div>
 </div>
 {row.file && <a href={repo+'/blob/main/'+row.file}>{row.file} ↗</a>}
-<p>bbun finished first in {row.samples[1].filter((ms,i)=>ms<row.samples[0][i]).length} of {row.samples[1].length} pairs.</p>
+<p>bbun finished first in {row.pairedWins} of {row.samples[1].length} pairs.</p>
 <pre><code>{row.code}</code></pre><p>{g?'':'Both printed '}{row.expected.trim()}</p>
 </details>)}
 {g?<p class="note">Both CLIs use the same two packages, fresh project directories and a local HTTP registry. Setup runs outside the timer. Each run checks package versions or removal. Public npm uses HTTPS. Its network and TLS costs are excluded.</p>:<p class="note">Each run starts a new process. bbun uses the Blood interpreter. See <a href="#json-phases">JSON without startup</a> and profiles for <a href={base+'results/methodology/#numeric-sort-profile'}>numeric sort (50,000 numbers)</a>, <a href={base+'results/methodology/#regex-profile'}>regex (100,000 matches)</a> and <a href={base+'results/methodology/#map-profile'}>Map (100,000 entries)</a>. JSON, ESM and TypeScript load files. Five scripts use <code>-e</code>. Times include startup, execution and exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every time. Expand any row to inspect all 100 pairs and the source.</p>}
@@ -67,40 +66,53 @@ import '../scripts/blood'
 <a href={base+'results/methodology/#json-profile'}>JSON profile</a></aside>
 <div class="results">
 <table><thead><tr><th>Phase</th><th>Bun<br/>{phases.versions[0]}</th><th>bbun<br/>{phases.versions[1]}</th><th>bbun<br/>wins</th></tr></thead>
-<tbody>{phaseRows.map(row=><tr><th scope="row">{row.name}</th>{row.ms.map(ms=><td class:list={{fast:ms===Math.min(...row.ms)}}>{ms.toFixed(3)}</td>)}<td>{row.wins}/{phases.runs}</td></tr>)}</tbody></table>
+<tbody>{phases.rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map((ms,i)=><td class:list={{fast:row.winner==='tie'||row.winner===(i?'bbun':'Bun')}}>{ms.toFixed(3)}</td>)}<td>{row.pairedWins}/{phases.runs}</td></tr>)}</tbody></table>
 <p class="note">Both CLIs load the same seeded input columns before timing. Each run creates, serializes and parses 25,000 records with 25,000 nested profiles. The loop weights each ID by position, adds each score and compares each name with the original. Timing ends after verifying 3,898,291,333,121.</p>
 <footer><a href={base+'json-phases.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/fixtures/json-phases.js'}>Workload ↗</a></footer>
 </div></section>
 <section class="compare warm" id="html-imports">
 <aside><h2>Before and after</h2>
-<p>HTML escaping and cached imports on an Apple M3 Pro.</p>
-<a href={base+'results/html-imports/'}>All 27 comparisons →</a></aside>
+<p>Repeated HTML strings and cached imports on an Apple M3 Pro.</p>
+<a href={base+'results/html-imports/'}>All comparisons →</a></aside>
 <div class="results">
-<p>bbun improved on all 27 cases and beat Bun on <mark>14 of 27</mark>. Short plain HTML fell from 2,488 to 22.6 ns per call. With four changing inputs, bbun took 56.2 ns and Bun took 36.0 ns.</p>
-<p class="note">This comparison rotated Bun and two bbun builds. It used 30 trials per build for fixed inputs and imports, and 100 for changing inputs. The tables below use separate 100-pair runs.</p>
+<p>With inputs in reverse order, short plain text fell from 22.0 to <mark>1.5 ns</mark> per iteration. Bun took 6.9 ns. Rotating four strings fell from 59.0 to 28.6 ns with per-slot reuse. Bun took 37.3 ns.</p>
+<p>Cached dynamic import fell from 2,458 to <mark>2,004 ns</mark> per request. Bun took 2,150 ns. bbun won 72 of 100 pairs.</p>
+<p class="note">Each fixed input ran for 100 pairs per build. The changing-input control rotated all three binaries across 100 trials.</p>
 </div></section>
 {comparisons.map(item=><section class="compare warm" id={item.id+'-bench'}>
 <aside><h2>{item.title}</h2>
 <p>Median {item.unit} across {item.source.runs} trials. Lower is faster.</p>
 <a href={base+'results/methodology/#'+item.anchor}>{item.link}</a></aside>
 <div class="results">
-<p>bbun had the lower median on <mark>{item.rows.filter(r=>r.times[1]<r.times[0]).length} of {item.rows.length}</mark> {item.caseName}.</p>
+<p>bbun had the lower median on <mark>{item.source.wins} of {item.rows.length}</mark> {item.caseName}.</p>
 <table><thead><tr><th>{item.label}</th>{item.source.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
-<tbody>{item.rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map(t=><td class:list={{fast:t===Math.min(...row.times)}}>{t.toFixed(item.precision)}</td>)}</tr>)}</tbody></table>
+<tbody>{item.rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map((t,i)=><td class:list={{fast:row.winner==='tie'||row.winner===(i?'bbun':'Bun')}}>{t.toFixed(item.precision)}</td>)}</tr>)}</tbody></table>
 <p class="note">{item.note}</p>
 <footer><a href={base+item.id+'s.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/src/'+(item.id==='module'?'warm':'bundles')+'.blood'}>Runner ↗</a></footer>
 </div></section>)}
+{freshSuites.map(({id,source,title,action,anchor,rows})=><section class="compare warm" id={id}>
+<aside><h2>{title}</h2>
+<p>Each string is escaped once. Median time per string and input throughput across {source.runs} pairs on {source.cpu}.</p>
+<a href={base+'results/methodology/#fresh-html-strings'}>Fresh input methodology</a>
+<a href={base+'results/methodology/#'+anchor}>Before and after →</a></aside>
+<div class="results">
+<p>bbun had the lower median on <mark>{source.wins} of {rows.length}</mark> inputs.</p>
+<table><thead><tr><th>Input</th>{source.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
+<tbody>{rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map((ns,i)=><td class:list={{fast:row.winner==='tie'||row.winner===(i?'bbun':'Bun')}}>{ns.toFixed(1)} ns<br/><small>{row.rates[i].toFixed(1)} MiB/s</small></td>)}</tr>)}</tbody></table>
+<p class="note">The timer covers {action}, escaping and output allocation. Warmup uses a separate batch. Every output is checked after timing. Rates use UTF-8 input bytes.</p>
+<footer><a href={base+id+'.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/fixtures/'+id+'.js'}>Workload ↗</a></footer>
+</div></section>)}
 <section class="compare warm" id="escape-bench">
 <aside><h2>Warm HTML calls</h2>
-<p>Median nanoseconds per call across {html.runs} trials. Lower is faster.</p>
-<p>Change the order to see how earlier calls affect the result.</p>
+<p>Median nanoseconds per iteration across {html.runs} trials. Lower is faster.</p>
+<p>Each batch repeats one string. bbun escapes it once and reuses the result inside the loop.</p>
 <a href={base+'results/methodology/#warm-html-calls'}>HTML methodology</a></aside>
 <div class="results">
 <div role="group" aria-label="HTML benchmark suite" class="orders">{profiles.map((p,i)=><button data-order={i} aria-pressed={i===0}>{p.label}</button>)}</div>
 {profiles.map((p,i)=><div data-profile={i} hidden={i!==0}>
 <p>{p.note} bbun had the lower median on <mark>{p.wins} of {p.rows.length}</mark> inputs.</p>
 <table><thead><tr><th>Input</th>{html.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
-<tbody>{p.rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map(t=><td class:list={{fast:t===Math.min(...row.times)}}>{t.toFixed(1)}</td>)}</tr>)}</tbody></table>
+<tbody>{p.rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map((t,i)=><td class:list={{fast:row.winner==='tie'||row.winner===(i?'bbun':'Bun')}}>{t.toFixed(1)}</td>)}</tr>)}</tbody></table>
 <p class="note">Each process checks the escaped string and warms up before timing. Startup is excluded.</p>
 <footer><a href={base+p.url} download>raw data ↓</a><a href={repo+'/blob/main/bench/src/warm.blood'}>Runner ↗</a></footer>
 </div>)}

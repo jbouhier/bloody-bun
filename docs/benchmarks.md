@@ -2,7 +2,11 @@
 
 The [Blood harness](../bench/src/main.blood) compares Bun 1.5.0 with the
 bbun 0.7.0-dev interpreter built from the [engine source](../engine/src/main.blood).
-The published run used Blood 0.0.22 on an Apple M3 Pro running macOS ARM64.
+Each deployment runs all twelve suites on a macOS ARM64 GitHub runner with
+Blood 0.0.22. The [results page](https://jbouhier.github.io/bloody-bun/results/)
+shows the runner CPU, date and raw samples. CI validates the new reports
+before building the site. The README and profiles below use the saved
+Apple M3 Pro measurements.
 Bun runs the comparison workloads and checks generated bundles.
 
 From the repository root on macOS with Blood, Bun and tar on PATH, run
@@ -15,11 +19,15 @@ bash tools/build.sh
 ./build-bench --check
 ```
 
-The default run replaces the nine data files in `site/public/` and updates
-the README results. To run one suite, pass `runtime`, `json-phases`, `packages`, `bundles`, `modules`,
-`escape-isolated`, `escape`, `escape-reverse` or `escape-boundary`. Use
-`./build-bench report` to validate the results and refresh the README.
-`--check` checks the saved data and README without running either CLI.
+The default run replaces the twelve data files in `site/public/` and updates
+the generated site statistics and README results. To run one suite, pass `runtime`, `json-phases`, `packages`, `bundles`, `modules`,
+`escape-isolated`, `escape`, `escape-reverse`, `escape-boundary`, `escape-fresh`, `escape-for` or `escape-wrapper`. After a single suite, regenerate the report.
+
+Run `task bench:report` (or `./build-bench report` with a current runner)
+to regenerate `site/src/benchmark-data.json` and the README from saved samples.
+Keep the generated file with the raw data so `task site:build` works without Blood.
+Run `task bench:check` to test the runner and check both outputs for drift.
+Neither command reruns measurements.
 Set `BENCH_CPU` to the machine's model if sysctl is unavailable.
 
 ## Timing protocol
@@ -62,7 +70,7 @@ serialization, the closest phase.
 
 ### What the timer covers
 
-Run `./build-bench json-phases` to repeat the [100 pairs](../site/public/json-phases.json).
+Run `./build-bench json-phases` to repeat the [100 pairs](https://github.com/jbouhier/bloody-bun/blob/eb1db72/site/public/json-phases.json).
 Both CLIs run the same [JavaScript file](../bench/fixtures/json-phases.js).
 Five calls to `Bun.nanoseconds()` mark the boundaries. Total is the median
 elapsed time from the first timestamp to the last on each run.
@@ -118,7 +126,7 @@ including fixture loading. To reproduce the profile, run
 
 ### Full process
 
-The [CLI benchmark](../site/public/results.json) includes startup, loading
+The [CLI benchmark](https://github.com/jbouhier/bloody-bun/blob/eb1db72/site/public/results.json) includes startup, loading
 the input columns, all four phases, printing the checksum and exit.
 bbun won 100 of 100 pairs.
 
@@ -348,7 +356,7 @@ sum and checks repeated bbun builds for byte equality.
 
 ## HTML and import improvements
 
-In a separate [before and after comparison](html-imports.md), bbun improved
+In an earlier [before and after comparison](html-imports.md), bbun improved
 on all 27 cases and finished ahead of Bun on 14. Short plain HTML fell from
 2,488 to 22.6 ns per call. Rotating four different strings took 56.2 ns,
 down from 2,881.1 ns. Bun took 36.0 ns on that workload.
@@ -372,6 +380,219 @@ Exact local paths now hit the module cache before filesystem lookup.
 The [loader](../engine/src/modules.blood) reads the current exports from
 the cached record. Extension searches and packages still use the resolver.
 
+## Fresh HTML strings
+
+Run `./build-bench escape-fresh` for [100 pairs](../site/public/escape-fresh.json)
+per case. The [workload](../bench/fixtures/escape-fresh.js) builds two disjoint
+arrays before timing. Each [input body](../bench/fixtures/html.json) gets a
+unique five-digit suffix. Warmup starts at 10000 and measurement at 20000.
+Short batches contain 1,024 strings. Long batches use 10 to 24 strings.
+
+The timer covers `fresh.map(Bun.escapeHTML)`, including callback dispatch,
+any string flattening and output allocation. Each input is visited once.
+After timing, every output must equal the independently specified escaped
+body plus its own suffix. The harness reports median batch time divided by
+string count. Throughput uses original UTF-8 bytes including the suffix,
+divided by elapsed time in seconds and 1,048,576.
+
+### Fresh HTML wrapper
+
+Run `./build-bench escape-wrapper` for [100 pairs per case](../site/public/escape-wrapper.json).
+The [wrapper workload](../bench/fixtures/escape-wrapper.js) changes one detail
+of the plain loop. Each indexed assignment calls a JavaScript function.
+
+```js
+function escapeOne(value) {
+  return Bun.escapeHTML(value);
+}
+```
+
+The timer includes function calls, array reads, escapes and output allocation.
+The interpreter resolves the JavaScript function on each iteration and
+executes its body on the JavaScript call stack. Neither the native mapping
+path nor direct indexed string stores apply. Both batches check each
+returned string. The timed inputs are distinct from the warmup inputs.
+
+Short plain strings started at 2,716.5 ns on bbun versus 230.7 ns
+on Bun. The [first pass](https://github.com/jbouhier/bloody-bun/blob/5edb818/site/public/escape-wrapper.json)
+deferred UTF-16 decoding of string parameters until needed. That helped
+wide plain strings most. The [second pass](https://github.com/jbouhier/bloody-bun/blob/e6acddf/site/public/escape-wrapper.json)
+reduced work on local reads, array writes, numeric updates and native
+argument dispatch. Direct JavaScript calls now transfer their argument
+vector into parameter binding. The runtime still checks the method on
+every call, so a getter or replacement takes effect during the loop.
+
+Median ns per string on Apple M3 Pro. The [baseline](../bench/results/escape-wrapper-before.json)
+uses `9bd229f`. Bun 1.5.0 medians and pair counts come from the
+[final run](../bench/results/escape-wrapper-after.json). All eight bbun
+medians fell. Bun retained the lead on short strings and on plain and
+dense Latin-1. The wrapper includes interpreter overhead, which dominates
+the shortest cases.
+
+| Input | bbun before | bbun after | Bun | bbun wins |
+|---|---:|---:|---:|---:|
+| short plain | 2716.5 | 1241.4 | 220.3 | 0/100 |
+| short markup | 2778.4 | 1314.8 | 254.7 | 0/100 |
+| Latin-1 plain | 28334.2 | 14060.8 | 9145.0 | 0/100 |
+| Latin-1 sparse | 37830.8 | 16574.2 | 36869.8 | 100/100 |
+| Latin-1 dense | 87993.8 | 62793.8 | 59939.6 | 24/100 |
+| UTF-16 plain | 108987.0 | 18240.5 | 22262.1 | 95/100 |
+| UTF-16 sparse | 123104.2 | 42849.0 | 52190.1 | 95/100 |
+| UTF-16 dense | 127547.9 | 75852.1 | 101477.1 | 99/100 |
+
+### Wrapper call results
+
+The slowest case relative to Bun was short plain text. A function with
+one parameter and a simple return can now read its argument directly
+from the call vector. This saves building a local scope. The runtime
+keeps the call stack and argument snapshot, resolves the receiver and
+checks the method every time. Accessors and JavaScript methods use
+the full frame.
+
+Median ns per string on Apple M3 Pro, 100 pairs per case.
+The [baseline](../bench/results/return-before.json) uses `f83f3b8`.
+Bun medians and wins use the [new run](../bench/results/return-after.json).
+Short plain and markup times fell by 41% and 39%. UTF-16 plain rose 3%.
+
+| Input | bbun before | bbun after | Bun | bbun wins |
+| --- | ---: | ---: | ---: | ---: |
+| short plain | 1220.4 | 714.1 | 208.2 | 0/100 |
+| short markup | 1274.6 | 773.8 | 244.3 | 0/100 |
+| Latin-1 plain | 13057.3 | 11393.2 | 8624.1 | 0/100 |
+| Latin-1 sparse | 15734.4 | 14832.0 | 35363.3 | 100/100 |
+| Latin-1 dense | 60622.9 | 60733.3 | 57964.6 | 19/100 |
+| UTF-16 plain | 16286.5 | 16821.2 | 21471.3 | 99/100 |
+| UTF-16 sparse | 40285.2 | 38740.9 | 50191.4 | 100/100 |
+| UTF-16 dense | 78627.1 | 71222.9 | 97160.4 | 100/100 |
+
+### Wrapper loop results
+
+The next pass reduced the cost of numeric loop comparisons and writes
+to empty array slots. Each comparison reads the current counter and
+bound. After the right side runs, the store checks for inherited
+descriptors, including setters installed by the callback.
+
+Median ns per string on Apple M3 Pro, 100 pairs per case.
+The [previous run](../bench/results/return-after.json) uses `def4bff`.
+Bun medians and bbun wins come from the [loop run](../bench/results/loop-after.json).
+Short plain and short markup fell another 7.6% and 7.3%. Bun still led
+on both short inputs and plain and dense Latin-1. Dense Latin-1 and
+all three UTF-16 medians rose by less than 1.5% in this pass.
+
+| Input | bbun before | bbun after | Bun | bbun wins |
+| --- | ---: | ---: | ---: | ---: |
+| short plain | 714.1 | 659.7 | 221.5 | 0/100 |
+| short markup | 773.8 | 717.3 | 248.3 | 0/100 |
+| Latin-1 plain | 11393.2 | 11105.9 | 8523.5 | 1/100 |
+| Latin-1 sparse | 14832.0 | 14556.0 | 35580.7 | 100/100 |
+| Latin-1 dense | 60733.3 | 61383.3 | 55606.3 | 9/100 |
+| UTF-16 plain | 16821.2 | 16863.7 | 20816.0 | 100/100 |
+| UTF-16 sparse | 38740.9 | 39289.1 | 50083.3 | 99/100 |
+| UTF-16 dense | 71222.9 | 71622.9 | 97952.1 | 97/100 |
+
+### Wrapper block results
+
+A loop with one simple assignment inside braces can skip creating an
+empty scope each iteration. The interpreter checks the expression once
+before entering the loop. Direct eval, nested functions and suspended
+expressions retain their block scopes. Each string still goes through
+the JavaScript wrapper.
+
+Median ns per string on Apple M3 Pro, 100 pairs per case. The
+[previous run](../bench/results/loop-after.json) uses `d5f0238`.
+Bun medians and bbun wins come from the [block run](../bench/results/block-after.json).
+Short plain and markup fell another 15% and 14%. Across all three passes,
+they fell 54% and 52% from `f83f3b8`. Bun still leads by 2.59× and 2.50×.
+
+UTF-16 plain rose 14% across the separate runs. A follow-up rotated
+`f83f3b8`, `d5f0238` and the block build on the same fixtures for three
+warmups and 29 measured rounds. UTF-16 plain medians were 21,734, 21,788
+and 21,783 ns respectively. The slowdown did not reproduce in that check.
+
+| Input | bbun before | bbun after | Bun | bbun wins |
+| --- | ---: | ---: | ---: | ---: |
+| short plain | 659.7 | 560.1 | 216.2 | 1/100 |
+| short markup | 717.3 | 616.1 | 246.7 | 0/100 |
+| Latin-1 plain | 11105.9 | 11296.0 | 8873.3 | 4/100 |
+| Latin-1 sparse | 14556.0 | 14553.4 | 35319.0 | 98/100 |
+| Latin-1 dense | 61383.3 | 61554.1 | 58372.9 | 31/100 |
+| UTF-16 plain | 16863.7 | 18545.1 | 21653.6 | 96/100 |
+| UTF-16 sparse | 39289.1 | 41910.1 | 53355.5 | 94/100 |
+| UTF-16 dense | 71622.9 | 72893.8 | 100687.5 | 99/100 |
+
+### Fresh HTML for loop
+
+Run `./build-bench escape-for` for [100 pairs per case](../site/public/escape-for.json).
+The [plain loop](../bench/fixtures/escape-for.js) uses the same unique inputs,
+disjoint warmup and complete output checks as the mapping suite. The timer
+includes a new output array and one indexed assignment per input.
+
+```js
+const outputs = new Array(strings.length);
+for (let i = 0; i < strings.length; i++) {
+  outputs[i] = Bun.escapeHTML(strings[i]);
+}
+```
+
+The [loop planner](../engine/src/string_loops.blood) recognizes forward
+indexed string stores. It checks the native method, input elements and
+destination descriptors before writing. Each iteration escapes its own
+string directly. Accessors, holes in the source, custom methods and
+observable writes go through the interpreter. This path uses neither
+`Array.map` nor a cache of escaped values.
+
+Short plain text had the largest initial gap at 1,722.1 ns per string
+against Bun’s 174.9 ns. The [first pass](https://github.com/jbouhier/bloody-bun/blob/2afdfb8/site/public/escape-for.json)
+brought it to 28.1 ns. Dense Latin-1 was then closest at 60,352.1 ns
+against Bun’s 62,418.7 ns. Borrowing the source string until the scan
+finishes and checking the maximum expansion before the dense loop cut
+that median to 55,247.9 ns.
+
+Median ns per string on Apple M3 Pro, 100 pairs per case after five
+warmups. The [baseline](../bench/results/escape-for-before.json) used
+the engine at `edd814a`. Bun 1.5.0 medians and pair counts are from
+the [final run](../bench/results/escape-for-after.json).
+
+| Input | bbun before | bbun after | Bun | bbun wins |
+|---|---:|---:|---:|---:|
+| short plain | 1722.1 | 25.6 | 176.1 | 100/100 |
+| short markup | 1824.0 | 76.9 | 212.0 | 100/100 |
+| Latin-1 plain | 14853.3 | 5357.6 | 6467.0 | 87/100 |
+| Latin-1 sparse | 20434.9 | 9585.9 | 37372.4 | 100/100 |
+| Latin-1 dense | 78372.9 | 55247.9 | 61283.3 | 90/100 |
+| UTF-16 plain | 20739.6 | 9105.9 | 20033.0 | 100/100 |
+| UTF-16 sparse | 49888.0 | 28532.5 | 53815.1 | 100/100 |
+| UTF-16 dense | 85700.0 | 66937.5 | 107858.4 | 99/100 |
+
+### Fresh-string results on Apple M3 Pro
+
+The largest initial gap was plain Latin-1 at 2.04× Bun’s time. Direct
+mapping cut it to 4,948.8 ns in the [first pass](https://github.com/jbouhier/bloody-bun/blob/808d38e/site/public/escape-fresh.json).
+The engine checks array species and dense primitive elements first. Holes,
+accessors and coercion use the general callback path. Each string goes
+through the escaper independently.
+
+Dense Latin-1 was then the slowest relative to Bun. Writing packed entities
+and borrowing input strings reduced its median from 86,954.1 to 58,820.8 ns.
+Bun took 63,691.7 ns in the final run. The Latin-1 fixtures contain ASCII.
+The UTF-16 fixtures include Japanese text or emoji.
+
+Median ns per string from 100 pairs per case. The [baseline](../bench/results/escape-fresh-before.json)
+used the engine at `a60bba9`. Bun 1.5.0 and pair counts are from the
+[final run](../bench/results/escape-fresh-after.json). Run-to-run variation
+matters most for the two closest results, Latin-1 plain and dense.
+
+| Input | bbun before | bbun after | Bun | bbun wins |
+|---|---:|---:|---:|---:|
+| short plain | 326.6 | 26.1 | 217.8 | 100/100 |
+| short markup | 406.7 | 78.4 | 258.9 | 100/100 |
+| Latin-1 plain | 14345.5 | 6064.2 | 7156.3 | 77/100 |
+| Latin-1 sparse | 19932.3 | 11618.5 | 38871.1 | 100/100 |
+| Latin-1 dense | 101618.8 | 58820.8 | 63691.7 | 74/100 |
+| UTF-16 plain | 18842.9 | 9309.0 | 21842.0 | 99/100 |
+| UTF-16 sparse | 50644.5 | 33950.5 | 68645.8 | 97/100 |
+| UTF-16 dense | 117514.6 | 71191.6 | 115289.6 | 96/100 |
+
 ## Warm HTML calls
 
 [JS workload](../bench/fixtures/escape.js) · [Inputs](../bench/fixtures/html.json) · [Short strings](../bench/fixtures/boundary.json)
@@ -380,10 +601,13 @@ The script checks the escaped string against the fixture, warms one batch,
 then times one batch with Bun.nanoseconds(). Both batches must produce the
 same checksum. Nanoseconds per call include the loop, length and a sampled
 character read. Startup is excluded. The [loop planner](../engine/src/string_loops.blood)
-reuses length for stable strings while still escaping on each iteration.
+escapes a stable primitive string once per nonempty batch when the native
+method is intact. Short sequential and cyclic character sums read the
+prepared result directly. The reported cost per iteration includes reuse.
+See [before and after measurements](html-imports.md#repeated-strings).
 The [changing-input control](../bench/fixtures/escape-varied.js) rotates
 plain text, markup, Unicode and an apostrophe and checks the result against
-independently escaped strings.
+independently escaped strings. The planner can reuse short strings by array slot within one loop. See the [rotating-input results](html-imports.md#rotating-four-strings).
 
 [Isolated](../site/public/escape-isolated.json) runs each input in a fresh
 process. [Original](../site/public/escape.json) and [reversed](../site/public/escape-reverse.json)

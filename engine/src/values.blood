@@ -127,6 +127,9 @@ struct Vm {
     sources:Vec<str>=[]
     trees: Vec<Vec<Node>> = []
     paths: Vec<str> = []
+    last_program:u64=std.u64.MAX
+    last_request:str=""
+    last_path:str=""
     deferred_modules: Map<str,Value> = Map.new()
     modules: Map<str,Value> = Map.new()
     registry: Map<str,Value> = Map.new()

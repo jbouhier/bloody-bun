@@ -8,7 +8,7 @@ try{
  const errors=[]
  page.on('pageerror',e=>errors.push(e.message))
  for(const mode of [1,2,3,4,5,6]){
-  await page.goto(mode===1?base:base+'?bun='+mode)
+  await page.goto(base+'?bun='+mode)
   const button=page.locator('#mascot')
   await button.locator('canvas').waitFor()
   await button.locator('img').evaluate(el=>el.decode())

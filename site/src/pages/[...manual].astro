@@ -1,7 +1,7 @@
 ---
-import GitHubLink from '../components/GitHubLink.astro'
+import SiteHeader from '../components/SiteHeader.astro'
 import { getEntry } from 'astro:content'
-import { pages, siteLinks, source } from '../manual'
+import { pages, siteLinks } from '../manual'
 import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
 import '../styles/base.css'
@@ -28,13 +28,10 @@ const base = import.meta.env.BASE_URL
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width"/>
   <title>{title} | Bloody Bun docs</title>
-  <link rel="icon" href={base+'bun.svg'}/>
+  <link rel="icon" href={base+'favicon.png'}/>
 </head>
 <body>
-<header>
-  <a href={base} class="logo"><img src={base+'buns/6.svg'} alt=""/>BLOODY BUN</a>
-  <nav><a href={base+'play/'}>playground</a><a href={base+'results/'}>benchmarks</a><GitHubLink href={source+file}/></nav>
-</header>
+<SiteHeader/>
 <main>
   <aside>
     <details open>
@@ -43,50 +40,112 @@ const base = import.meta.env.BASE_URL
         {pages.map(([name, route, label]) =>
           <a aria-current={name === file ? 'page' : undefined} href={base+route}>{label}</a>)}
       </nav>
-      {sections.length > 1 && <nav class="sections" aria-label="On this page">
-        <b>On this page</b>
-        {sections.map(h => <a href={'#'+h.slug}>{h.text}</a>)}
-      </nav>}
     </details>
-    <script>
-      const menu = document.querySelector('aside details')!
-      const desktop = matchMedia('(min-width:861px)')
-      const update = () => menu.toggleAttribute('open', desktop.matches)
-      desktop.addEventListener('change', update)
-      update()
-    </script>
   </aside>
   <article set:html={siteLinks(rendered.html, file)}/>
+  {sections.length > 1 && <details class="sections" open>
+    <summary>On this page</summary>
+    <nav aria-label="On this page">
+      {sections.map(h => <a href={'#'+h.slug}>{h.text}</a>)}
+    </nav>
+  </details>}
+  <script>
+    const trailer=document.querySelector<HTMLVideoElement>('.trailer video')
+    const play=document.querySelector<HTMLButtonElement>('.trailer button')
+    if(trailer && play){
+      play.hidden=false
+      play.onclick=()=>trailer.play()
+      trailer.onplay=()=>{play.hidden=true}
+      trailer.onended=()=>{play.hidden=false}
+    }
+    const menu = document.querySelector('aside details')!
+    const desktop = matchMedia('(min-width:861px)')
+    const update = () => menu.toggleAttribute('open', desktop.matches)
+    desktop.addEventListener('change', update)
+    update()
+
+    const contents = document.querySelector<HTMLDetailsElement>('.sections')
+    if(contents){
+      const wide = matchMedia('(min-width:1200px)')
+      const article = document.querySelector('article')!
+      const links = [...contents.querySelectorAll('a')]
+      const headings = [...article.querySelectorAll('h2')]
+      let active:HTMLAnchorElement|undefined
+      function highlight(){
+        const bottom = scrollY>0 && scrollY+innerHeight>=document.documentElement.scrollHeight-2
+        const index = bottom ? headings.length-1 : headings.findLastIndex(h=>h.getBoundingClientRect().top<=innerHeight*.22)
+        const next = links[Math.max(0,index)]
+        if(next===active)return
+        active?.removeAttribute('aria-current')
+        active=next
+        active.setAttribute('aria-current','location')
+        if(wide.matches){
+          const box=contents!.getBoundingClientRect(),link=active.getBoundingClientRect()
+          if(link.bottom>box.bottom)contents!.scrollTop+=link.bottom-box.bottom
+          else if(link.top<box.top)contents!.scrollTop+=link.top-box.top
+        }
+      }
+      const position = ()=>{
+        const anchor=wide.matches?article:article.querySelector('h1')!
+        anchor.after(contents)
+        contents.open=wide.matches
+        highlight()
+      }
+      wide.addEventListener('change',position)
+      position()
+      window.addEventListener('scroll',highlight,{passive:true})
+      window.addEventListener('resize',highlight)
+      document.fonts.ready.then(highlight)
+    }
+  </script>
 </main>
 </body>
 </html>
 
 <style>
-header{border-bottom:1px solid #ffffff40;max-width:1260px}
-main{display:grid;grid-template-columns:230px minmax(0,780px);gap:6vw;max-width:1260px;padding:clamp(32px,5vw,78px) 0 12vh}
-aside{position:sticky;top:24px;align-self:start;max-height:calc(100vh - 48px);overflow:auto;font-size:14px}
-aside nav{display:grid;gap:0}
-aside a{padding:.35em .8em;border-left:2px solid #40363a}
-aside a[aria-current]{color:#ff536a;border-color:var(--red);background:linear-gradient(90deg,#fa29461f,transparent)}
+main{display:grid;grid-template-columns:230px minmax(0,1fr);gap:clamp(28px,3.5vw,88px);padding:clamp(32px,5vw,78px) 0 12vh}
+aside,.sections{position:sticky;top:24px;align-self:start;max-height:calc(100vh - 48px);overflow:auto;font-size:clamp(16px,1.25vw,18px)}
+aside nav,.sections nav{display:grid;gap:0;font-size:inherit;overflow-wrap:anywhere}
+aside a,.sections a{padding:.35em .8em;border-left:2px solid #40363a}
+aside a[aria-current],.sections a[aria-current]{color:#ff536a;border-color:var(--red);background:linear-gradient(90deg,#fa29461f,transparent)}
 summary{cursor:pointer;font:32px Anton;margin-bottom:16px}
-.sections{margin-top:2.2em;font-size:13px}
-.sections b{margin-bottom:.7em}
-.sections a{color:#bfb4b7}
-.sections a:hover{color:white}
-article{font:clamp(16px,1.25vw,19px)/1.7 system-ui,sans-serif;color:#d8d1d2;overflow-wrap:anywhere;min-width:0}
+@media(min-width:1200px){
+  main{grid-template-columns:clamp(230px,15%,320px) minmax(0,1fr) clamp(220px,14%,300px)}
+  .sections summary{display:block}
+}
+.sections{font-family:'Space Mono',monospace;line-height:1.5}
+.sections summary{font:inherit;font-weight:bold;color:#fff5e7}
+.sections nav a{color:#bfb4b7;text-decoration:none}
+.sections nav a:hover{color:white}
+.sections nav a[aria-current]{color:#ff536a}
+@media(max-width:1199px){
+  .sections{position:static;max-height:none;border-block:1px solid #ffffff30;margin-bottom:1.5em}
+  .sections summary{margin:12px 0}
+  .sections nav{margin-bottom:12px}
+}
+article{font:var(--body-size)/1.7 system-ui,sans-serif;color:#d8d1d2;overflow-wrap:anywhere;min-width:0}
+article :global(:is(p,ul,ol)){max-width:76ch}
+article :global(.trailer){display:block;position:relative}
+article :global(.trailer video){display:block;width:100%;height:auto}
+article :global(.trailer button){
+  position:absolute;inset:0;margin:auto;width:fit-content;height:fit-content;
+  background:#100c0ded;border:2px solid #fff1df;color:#fff1df;border-radius:5px;
+  padding:.5em 1em;font:bold 16px 'Space Mono',monospace
+}
+article :global(.trailer button:hover){background:#d80924}
 article :global(h1){display:block;font:clamp(46px,5.1vw,80px)/1.12 Anton;margin:0 0 .5em;color:#fff5e7}
-article :global(h2){font-size:clamp(28px,2.6vw,38px);margin:1.6em 0 .55em;color:#fff5e7;scroll-margin-top:24px}
+article :global(h2){font-size:var(--section-size);margin:1.6em 0 .55em;color:#fff5e7;scroll-margin-top:24px}
 article :global(h3){margin-top:2em}
 article :global(a){color:#ff6175;text-decoration:underline;text-underline-offset:3px}
 article :global(a:hover){color:white}
-article :global(code){font: .86em/1.65 'Space Mono',monospace}
+article :global(code){font:var(--body-size)/1.65 'Space Mono',monospace}
 article :global(:not(pre)>code){background:#ffffff0f;color:#fff5e7;padding:.1em .28em;border-radius:3px}
 article :global(pre){overflow:auto;padding:1em 1.2em;border-left:3px solid var(--red);background:#1c1719!important}
-article :global(table){display:block;overflow:auto;border-collapse:collapse;font-size:.88em;line-height:1.5;margin:1.6em 0}
+article :global(table){display:block;overflow:auto;border-collapse:collapse;font-size:inherit;line-height:1.5;margin:1.6em 0}
 article :global(:is(th,td)){padding:.72em .9em;border-bottom:1px solid #ffffff25;min-width:9em;vertical-align:top}
 article :global(th){background:#2b2022;color:white;text-align:left}
 @media(min-width:861px){
-  summary{display:block}
+  aside summary{display:block}
 }
 @media(max-width:860px){
   main{display:block;padding-top:0}
@@ -94,6 +153,5 @@ article :global(th){background:#2b2022;color:white;text-align:left}
   summary{font-size:22px;margin:12px 0}
   aside nav{margin-bottom:16px}
   article :global(pre){white-space:pre-wrap;overflow-wrap:anywhere}
-  header{flex-wrap:wrap;gap:12px;padding:16px 0}
 }
 </style>

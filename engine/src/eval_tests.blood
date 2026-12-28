@@ -320,3 +320,100 @@ test "nested parsing builds distinct parents and children with all fields before
         }
     }
 }
+
+test "native map preserves holes, inherited reads, coercion and species" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("['<','&','東🙂'].map(Bun.escapeHTML).join('|')")?=="&lt;|&amp;|東🙂"
+        assert result_of("const a=['<',,'>'].map(Bun.escapeHTML); (1 in a)+' '+a.length")?=="false 3"
+        assert result_of("const a=['x',,'z'];Object.setPrototypeOf(a,{get 1(){a[2]='&';return '<'}});Array.prototype.map.call(a,Bun.escapeHTML).join('|')")?=="x|&lt;|&amp;"
+        assert result_of("const a=[{toString(){a[1]='>';return '<'}},'x'];a.map(Bun.escapeHTML).join('|')")?=="&lt;|&gt;"
+        assert result_of("class A extends Array{};const a=new A('<','>');a.map(Bun.escapeHTML) instanceof A")?=="true"
+    }
+}
+
+test "indexed string stores run native calls once and preserve observable fallbacks" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let run="function run(a,b,api){for(let i=0;i<a.length;i++){b[i]=api.escapeHTML(a[i])}return b}"
+        assert result_of("$run;run(['a&','東🙂','<'],new Array(3),Bun).join('|')")?=="a&amp;|東🙂|&lt;"
+        assert result_of("$run;run([],[],Bun).length")?=="0"
+        assert result_of("$run;let n=0;run(['<','>'],new Array(2),{get escapeHTML(){n++;return Bun.escapeHTML}});n")?=="2"
+        assert result_of("$run;const a=['a',{toString(){a[2]='&';return 'x'}},'b'];run(a,new Array(3),Bun).join('|')")?=="a|x|&amp;"
+        assert result_of("$run;const a=['a','b'];const b=new Array(2);Object.setPrototypeOf(b,{set 0(v){a[1]='<'}});run(a,b,Bun)[1]")?=="&lt;"
+        assert result_of("$run;const a=['<',,'>'];Object.setPrototypeOf(a,{get 1(){return '&'}});run(a,new Array(3),Bun).join('|')")?=="&lt;|&amp;|&gt;"
+        assert result_of("$run;const a=['<','&'];run(a,a,Bun).join('|')")?=="&lt;|&amp;"
+        assert result_of("$run;const a=['<','>'];run(a,Object.freeze(['x','y']),Bun).join('|')")?=="x|y"
+        assert result_of("function copy(a,b){for(let i=0;i<a.length;i++)b[i]=a[i];return b}copy(['x','y'],new Array(2)).join('')")?=="xy"
+    }
+}
+
+test "ordinary calls preserve parameter reads, argument snapshots and return scopes" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("function f(x){return x.length+':'+x.charCodeAt(1)}f('a東🙂')")?=="4:26481"
+        assert result_of("function f(x){let n=x.length;arguments[0]='東京';return n+x.length}f('abc')")?=="5"
+        assert result_of("function f(x,x){return x.length}f('bad','ok')")?=="2"
+        assert result_of("function f(x){return (x=42,f.arguments[0])}f('kept')")?=="kept"
+        assert result_of("function f(x){return ()=>x}f('retained')()")?=="retained"
+        assert result_of("function f(x){return eval('x+1')}f(41)")?=="42"
+        assert result_of("function f(x){return x.toUpperCase()}try{f(null)}catch{} f('ok')")?=="OK"
+    }
+}
+
+test "ordinary array assignments recheck hooks after evaluating the right side" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("const a=new Array(2);let n=0;function rhs(){Object.defineProperty(a,1,{set(v){n=v}});return 42}a[1]=rhs();n")?=="42"
+        assert result_of("const a=[1];a[0]=(Object.freeze(a),2);a[0]")?=="1"
+        assert result_of("const a=new Array(1);let n=0;Object.setPrototypeOf(a,{set 0(v){n=v}});a[0]=3;n")?=="3"
+        assert result_of("const a=[];a[0.5]=7;a.length+':'+a[0.5]")?=="0:7"
+        assert result_of("function f(v){return v.m()}const x={get m(){return function(){return this.n}},n:42};f(x)")?=="42"
+        assert result_of("function f(x){return x++ + ++x}f(20)")?=="42"
+        assert result_of("function outer(x){return function(){return ++x}}const inc=outer(40);inc();inc()")?=="42"
+    }
+}
+
+test "wrapper calls resolve the method again and preserve coercion order" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let code="function wrap(x){return Bun.escapeHTML(x)}function run(a){let b=new Array(a.length);for(let i=0;i<a.length;i++){b[i]=wrap(a[i])}return b.join('|')}"
+        assert result_of("$code;run(['<',{toString(){Bun.escapeHTML=x=>'changed';return '&'}},'>'])")?=="&lt;|&amp;|changed"
+        assert result_of("$code;let calls=0;const escape=Bun.escapeHTML;Object.defineProperty(Bun,'escapeHTML',{get(){calls++;return escape}});run(['a','b','c']);calls")?=="3"
+    }
+}
+
+test "argument transfer keeps defaults, rest, closures and indirect calls intact" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("function f(a,b=a,...rest){return [a,b,...rest].join('|')}f('a',undefined,'c','d')")?=="a|a|c|d"
+        assert result_of("function f(a,b){return ()=>a+b}const g=f(20,22);g()")?=="42"
+        assert result_of("function f(a){return [a,arguments[0],f.arguments[0]].join('|')}f.call(null,'ok')")?=="ok|ok|ok"
+        assert result_of("function read(a,i){return a[i]}const a=['x',,'z'];Object.setPrototypeOf(a,{1:'y'});read(a,1)")?=="y"
+        assert result_of("function read(a,i){return a[i]}const a=[1];Object.defineProperty(a,0,{get(){return 42}});read(a,0)")?=="42"
+        assert result_of("function read(a,i){return a[i]}const a=[1];a[0.5]=42;read(a,0.5)")?=="42"
+    }
+}
+
+test "simple returns keep lexical receivers, method changes and caller reflection" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("function id(x){return x} const a={};id(a)===a")?=="true"
+        assert result_of("function plus(x){return x+1}plus(2)+':'+plus('x')")?=="3:x1"
+        assert result_of("function make(api){return function(x){return api.f(x)}}const api={f:Math.floor};const f=make({f:Math.ceil});f(1.2)")?=="2"
+        assert result_of("const api={f:Math.floor};function f(x){return api.f(x)}let a=f(1.2);api.f=Math.ceil;let b=f(1.2);api.f=function(){return this===api?3:0};a+b+f(1.2)")?=="6"
+        assert result_of("const api={f:Number};function f(x){return api.f(x)}const obj={valueOf(){return f.arguments[0]===obj?42:0}};f(obj)")?=="42"
+        assert result_of("const api={f:Math.floor};function f(api){return api.f(api)}f({f(){return 42}})")?=="42"
+    }
+}
+
+test "loop comparisons and hole writes observe callbacks" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("function f(a){let s=0;for(let i=0;i<a.length;i++){s+=a[i];if(i===0)a=[1,2]}return s}f([1,4,5])")?=="3"
+        assert result_of("function f(a){let n=0;while(n<a.length){a.pop();n++}return n}f([1,2,3])")?=="2"
+        assert result_of("function f(){let a=new Array(1),p={},seen=0;Object.setPrototypeOf(a,p);function g(){Object.defineProperty(p,'0',{set(x){seen=x}});return 42}a[0]=g();return seen}f()")?=="42"
+        assert result_of("function f(){let a=new Array(1),p={};Object.defineProperty(p,'0',{value:42});Object.setPrototypeOf(a,p);a[0]=7;return a[0]}f()")?=="42"
+    }
+}
+
+test "assignment blocks preserve completions, direct eval, closures and exceptions" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("let a=[];for(let i=0;i<3;i++){a[i]=i+40}")?=="42"
+        assert result_of("let a=[];for(let i=0;i<3;i++){a[i]=eval('i+40')}a[2]")?=="42"
+        assert result_of("let a=[];for(let i=0;i<3;i++){a[i]=()=>i}a[0]()+a[2]()")?=="2"
+        assert result_of("let a=[];function f(i){if(i===1)throw 2;return 40}try{for(let i=0;i<3;i++){a[i]=f(i)}}catch(e){a[0]+=e}a[0]")?=="42"
+    }
+}

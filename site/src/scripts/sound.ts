@@ -5,6 +5,9 @@ let buffer: AudioBuffer
 let enabled=true
 // Two faded liquid tails, with the impact transients trimmed out.
 const cuts={trickle:0,drops:.6} as const
+// Match the loudest 400 ms of each recording to a benchmark click.
+// Raw loudness (LUFS): trickle -29.8, drops -28.8, knockout -19.5.
+const levels={trickle:.25,drops:.223,knockout:.055}
 let reel:AudioBuffer|undefined
 let loading:Promise<void>|undefined
 let nextHit:keyof typeof cuts=Math.random()<.5?'trickle':'drops'
@@ -26,7 +29,7 @@ function play(cut:keyof typeof cuts,level:number,pitch:number){
  const source=ctx.createBufferSource(),gain=ctx.createGain()
  source.buffer=reel
  source.playbackRate.value=pitch*(.94+.12*Math.random())
- gain.gain.value=level
+ gain.gain.value=levels[cut]*level
  source.connect(gain).connect(master)
  if(voices.size>=10)voices.values().next().value?.stop()
  voices.add(source)
@@ -50,7 +53,7 @@ export function knockout(){
    if(!ctx||!enabled||!clip||performance.now()-start>300)return
    const source=ctx.createBufferSource(),gain=ctx.createGain()
    source.buffer=clip
-   gain.gain.value=.85
+   gain.gain.value=levels.knockout
    source.connect(gain).connect(master)
    voices.add(source)
    source.onended=()=>voices.delete(source)
@@ -58,23 +61,23 @@ export function knockout(){
  })
 }
 export function grab(){
- play('trickle',.25,1.28)
+ play('trickle',.32,1.28)
 }
 export function chop(){
  if(!ctx||!enabled)return
  lastChop=ctx.currentTime
- splash(.85)
+ splash(.92)
 }
-function splash(level:number){
+function splash(level=1){
  if(!enabled||!ctx)return
  play(nextHit,level,.8+Math.random()*.42)
  nextHit=nextHit==='trickle'?'drops':'trickle'
 }
 export function bounce(strength:number){
  if(!ctx||ctx.currentTime-lastChop<.38)return
- play('drops',.65*strength,1.1+Math.random()*.55)
+ play('drops',strength,1.1+Math.random()*.55)
 }
-export function tone(from:number,to:number,seconds:number,level=.09,type:OscillatorType='sine',delay=0,pan=0){
+export function tone(from:number,to:number,seconds:number,level=.055,type:OscillatorType='sine',delay=0,pan=0){
  if(!enabled||!ctx)return
  const start=ctx.currentTime+delay,osc=ctx.createOscillator(),gain=ctx.createGain(),pos=ctx.createStereoPanner()
  pos.pan.value=pan
@@ -87,7 +90,7 @@ export function tone(from:number,to:number,seconds:number,level=.09,type:Oscilla
  osc.connect(gain).connect(pos).connect(master)
  osc.start(start);osc.stop(start+seconds)
 }
-export function rush(duration:number,level=.12){
+export function rush(duration:number,level=.07){
  if(!enabled||!ctx)return
  const src=ctx.createBufferSource(),filter=ctx.createBiquadFilter(),gain=ctx.createGain(),t=ctx.currentTime
  src.buffer=buffer;src.loop=true
@@ -99,7 +102,7 @@ export function rush(duration:number,level=.12){
  src.connect(filter).connect(gain).connect(master);src.start();src.stop(t+duration)
 }
 export function impact(strength=1){
- splash(.6*strength)
+ splash(strength)
 }
 export function soundControls(){
  const toggles=document.querySelectorAll<HTMLButtonElement>('[data-sound],#sound')
@@ -126,7 +129,7 @@ export function soundControls(){
    enabled=!enabled
    if(enabled){
      activate()
-     splash(.58)
+     splash()
    }else if(ctx){
      master.gain.setTargetAtTime(0,ctx.currentTime,.008)
      for(const source of voices)source.stop(ctx.currentTime+.04)
@@ -143,6 +146,6 @@ export function soundControls(){
  document.addEventListener('click',e=>{
    if(!(e.target instanceof Element))return
    const b=e.target.closest('button,summary')
-   if(b&&!b.matches('#mascot,#sound,[data-sound],[data-fx]'))splash(.24)
+   if(b&&!b.matches('#mascot,#sound,[data-sound],[data-fx]'))splash()
  })
 }

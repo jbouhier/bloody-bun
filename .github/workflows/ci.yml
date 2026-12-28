@@ -12,7 +12,7 @@ permissions:
 jobs:
   verify:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -42,7 +42,11 @@ jobs:
           ./bbun test bench/fixtures/check.cjs
           bash -n site/public/install
           (cd bench && blood test && blood build -o ../build-bench)
-          ./build-bench --check
+      - name: Measure all suites for GitHub Pages
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: ./build-bench all
+      - name: Validate benchmark reports and README
+        run: ./build-bench --check
       - name: Build and check GitHub Pages site
         working-directory: site
         run: |

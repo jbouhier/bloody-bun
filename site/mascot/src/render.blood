@@ -36,7 +36,13 @@ fn pigment(x: f64, y: f64, arcade: bool, blink: bool, cut: f64) -> u32 {
         if sq(long-46.0)+sq(short-6.0)<10.0 { return INK }
         return CREAM
     }
-    if y>220.0 && u<(y-220.0)*0.125 { return INK }
+    // Rounded cap and flared sides of the crease in public/bun.svg.
+    if y<280.0 {
+        if sq(u)+sq(y-280.0)<=49.0 { return INK }
+    } else {
+        let depth=y-280.0
+        if u<7.0+0.064*depth+0.0035*sq(depth) { return INK }
+    }
     if x < -135.0 && y<145.0 && edge>0.62 && edge<0.73 { return CREAM }
     if x < -211.0 && sq(x+222.0)+sq(y-165.0)<65.0 { return ROSE }
     if y>235.0 && sq((u-112.0)/149.0)+sq((y-177.0)/166.0)>1.0 { return SHADE }

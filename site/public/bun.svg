@@ -1,22 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 470">
- <defs>
-  <path id="bun" d="M250 78C140-72 16 123 16 232C16 350 110 419 197 383Q237 366 249 326Q261 366 302 384C388 421 484 350 484 232C484 123 360-72 250 78Z"/>
-  <clipPath id="edge"><use href="#bun"/></clipPath>
-  <g id="strip" fill="#fff1d9" stroke="#1c0e0c" stroke-width="7">
-   <rect x="-64" y="-18" width="128" height="36" rx="12"/>
-   <path stroke-width="3.8" stroke-linecap="round" d="M-51-6h.1m0 12h.1M-40 0h.1M-29-6h.1m0 12h.1M51-6h.1m0 12h.1M40 0h.1M29-6h.1m0 12h.1"/>
-  </g>
- </defs>
- <use href="#bun" paint-order="stroke" fill="#fa1229" stroke="#fff8e8" stroke-width="30" stroke-linejoin="round"/>
- <g clip-path="url(#edge)">
-  <path fill="#ab001b" d="M0 176Q83 448 250 302Q412 448 500 176V405L291 391L250 349L204 390L0 417Z"/>
-  <path fill="#1c0e0c" d="M197 383Q252 329 241 229L249 247L256 234Q248 325 302 384L287 385Q258 367 249 332Q243 364 212 385Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 636 470" width="1272" height="940">
+  <title>Bloody Bun · Double dough</title>
+  <defs>
+    <path id="body" d="M318 70 C220 -16 65 39 37 201 2 397 194 477 318 367 C442 477 634 397 599 201 571 39 416 -16 318 70Z"/>
+    <clipPath id="inside"><use href="#body"/></clipPath>
+    <filter id="ink" x="-5%" y="-6%" width="110%" height="112%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".15" numOctaves="3" seed="37" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="3" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <pattern id="flecks" width="121" height="109" patternUnits="userSpaceOnUse" fill="#190908">
+      <path d="M7 27l1-1 1.1 1-.6 1.5-1.4-.2zM77 16l1.5-1 1 1.6-1.5.8zM99 76l1.8-1.5 1.4 1.8-2 1.3z"/>
+      <circle cx="20" cy="12" r=".6"/><circle cx="24" cy="34" r=".8"/>
+      <circle cx="53" cy="72" r=".5"/><circle cx="37" cy="92" r="1.25"/>
+      <circle cx="88" cy="104" r=".7"/><circle cx="112" cy="49" r=".8"/>
+      <circle cx="32" cy="88" r=".55"/><circle cx="67" cy="31" r=".75"/>
+    </pattern>
+    <g id="eye">
+      <path d="M210 127h28v36h-28z"/>
+      <circle cx="228" cy="138" r="5" fill="#fff4df"/>
+      <path d="M172 176h48v16h-48z" fill="#ff8289"/>
+    </g>
+    <g id="strip">
+      <rect x="-63.5" y="-19.5" width="127" height="39" rx="7" stroke="#170a08" stroke-width="7" fill="#fff1dc"/>
+      <path stroke="#170a08" stroke-linecap="round" stroke-width="4" d="M-51-6h.1m0 12h.1M-40 0h.1M-30-6h.1m0 12h.1M51-6h.1m0 12h.1M40 0h.1M30-6h.1m0 12h.1"/>
+    </g>
+  </defs>
+ <use href="#body" fill="white" stroke="white" stroke-linejoin="round" stroke-width="36"/>
+ <g fill="#170a08" filter="url(#ink)">
+ <use href="#body" fill="#e50019"/>
+ <g clip-path="url(#inside)"><path fill="#790014" d="M-8 186 C36 394 231 460 318 309 C396 460 600 394 644 186 V490 H-8Z"/><use href="#body" fill="none" stroke="url(#flecks)" stroke-width="130"/>
+ <path d="M311 290 q7 -16 14 0 C328 333 342 356 394 423 H242 C294 356 308 333 311 290Z"/></g>
+ <use href="#body" stroke="#170a08" stroke-width="18" fill="none" stroke-linejoin="round"/>
+ <g><use href="#eye"/><use href="#eye" transform="translate(636) scale(-1 1)"/><path d="M285 162Q318 192 351 162" stroke="#170a08" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" fill="none"/></g>
+ <g transform="translate(470 284) rotate(41)"><use href="#strip" transform="rotate(90)"/><use href="#strip"/></g>
  </g>
- <use href="#bun" fill="none" stroke="#1c0e0c" stroke-width="15" stroke-linejoin="round"/>
- <g fill="#1c0e0c">
-  <circle cx="151" cy="111" r="10"/><circle cx="349" cy="111" r="10"/>
-  <rect x="225" y="121" width="50" height="8" rx="4"/>
- </g>
- <path d="M84 121Q103 84 133 70M71 151l2-6" stroke="#ff8082" fill="none" stroke-width="12" stroke-linecap="round"/>
- <g transform="translate(375 235)"><use href="#strip" transform="rotate(36)"/><use href="#strip" transform="rotate(-52)"/></g>
 </svg>

@@ -7,7 +7,7 @@ fn label(s: str, x: i64, y: i64, size: u64, font: str, color: str, anchor: str) 
 }
 
 fn mark(x: i64, y: i64, d: u64) -> str {
-    "<svg x='$x' y='$y' width='$d' height='$d' viewBox='0 0 1254 1254'><clipPath id='sticker'><path d='M627 250 Q734 155 856 158 C1024 158 1233 424 1228 668 C1225 944 980 1115 734 1059 Q709 1052 707 1084 Q692 1127 675 1115 Q665 1221 621 1221 Q576 1220 571 1116 Q514 1136 505 1051 C245 1126 19 918 26 656 C32 418 219 157 393 157 Q514 154 627 250Z'/></clipPath><image clip-path='url(#sticker)' href=\"mascot.png\" width='1254' height='1254'/></svg>"
+    "<image x='$x' y='$y' width='$d' height='$d' href=\"bun.svg\"/>"
 }
 
 fn median(mut samples: Vec<f64>) -> u64 {
@@ -31,12 +31,14 @@ fn frame(w: u64, h: u64, index: u64, card: bool, stats: Stats) -> str {
     let red = "#ef1c36"
     let white = "#fff5ed"
     let svg = "<svg width='$w' height='$h'><rect width='100%' height='100%' fill='#090808'/><g transform='translate(${w.to_f64()/2.0} ${h.to_f64()/2.0}) scale(${w.to_f64()/1280.0})'>"
+    if h>w { svg.push("<g transform='rotate(-43) scale(1.65)'>") }
     for j in 0..7 {
         let rot = (-0.31 + 0.045 * std.f64.sin(t + j.to_f64() * 0.18)) * 180.0 / std.f64.PI
         let r = 235 + j * 14
         let a = t * (0.5 + j.to_f64() * 0.07) + j.to_f64() * 1.76
         svg.push("<g transform='rotate($rot)'><ellipse rx='815' ry='$r' fill='none' stroke='#5f1723'/><circle cx='${815.0 * std.f64.cos(a)}' cy='${r.to_f64() * std.f64.sin(a)}' r='${j%3+2}' fill='$red'/></g>")
     }
+    if h>w { svg.push("</g>") }
     svg.push("<g transform='translate(0 ${slide * 155.0})'>")
     if scene == 0 {
         svg.push(mark(-145,-200,290))
@@ -64,13 +66,20 @@ fn frame(w: u64, h: u64, index: u64, card: bool, stats: Stats) -> str {
             svg.push(label(millis(ms),330,y,28,"Space",white,"start"))
         }
         svg.push(label("${stats.cpu}  ·  process start to exit",0,166,24,"Space",white,"middle"))
+    } else if h>w {
+        svg.push("<g transform='rotate(-3)'>")
+        svg.push(label("BLOODY BUN",-7,-564,221,"Anton",red,"middle"))
+        svg.push(label("BLOODY BUN",0,-578,221,"Anton",white,"middle"))
+        svg.push("</g>")
+        svg.push(mark(-535,-516,1070))
+        svg.push(label("Bun, rewritten in Blood.",0,590,58,"Space",white,"middle"))
     } else {
         svg.push("<g transform='rotate(-3 -220 0)'>")
         svg.push(label("BLOODY BUN",-565,-36,158,"Anton",red,"start"))
         svg.push(label("BLOODY BUN",-560,-45,158,"Anton",white,"start"))
         svg.push(label(if card { "Bun, rewritten in Blood." } else { "github.com/jbouhier/bloody-bun" },-550,107,32,"Space",white,"start"))
         svg.push("</g>")
-        svg.push(mark(165,-237,434))
+        svg.push(mark(165,-217,434))
     }
     svg.push("</g></g></svg>")
     svg
@@ -116,13 +125,14 @@ fn generate(dir: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails
     }
     let stats = Stats { cpu: data.field("cpu")?.as_str()?, runs: runs, scripts: scripts.len(), bun: median(mut samples[0]), bbun: median(mut samples[1]) }
     std.sys.write_text("$dir/logo.svg","<svg width='1024' height='1024'>${mark(0,0,1024)}</svg>")?
+    std.sys.write_text("$dir/favicon.svg","<svg width='64' height='64'>${mark(0,0,64)}</svg>")?
     std.sys.write_text("$dir/banner.svg",frame(1440,540,0,true,stats))?
-    std.sys.write_text("$dir/x.svg",frame(1600,900,0,true,stats))?
-    std.sys.write_text("$dir/linkedin.svg",frame(1200,627,0,true,stats))?
+    std.sys.write_text("$dir/vertical.svg",frame(900,1600,0,true,stats))?
+    std.sys.write_text("$dir/horizontal.svg",frame(1200,627,0,true,stats))?
     std.sys.Stdio.eprintln("Rendering cards")
     run("node",["rasterize.mjs",dir.clone()])?
     std.sys.Fs.write("$dir/pop.wav",pop()?)?
-    for file in ["logo.png","linkedin.png","x.png","pop.wav"] {
+    for file in ["logo.png","favicon.png","horizontal.png","vertical.png","pop.wav"] {
         std.sys.Fs.rename("$dir/$file","public/$file")?
     }
     for file in ["banner.png"] {
