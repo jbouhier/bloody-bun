@@ -15,6 +15,9 @@ exe = "bbun.exe" if windows else "bbun"
 archive = Path("build/release") / ("bbun-" + target + (".zip" if windows else ".tar.gz"))
 archive.parent.mkdir(parents=True, exist_ok=True)
 compiler = Path(shutil.which("blood")).resolve().parent
+# The Windows distribution puts blood.exe in bin/ below the notices.
+if windows and compiler.name.lower() == "bin":
+    compiler = compiler.parent
 
 files = {
     exe: Path("build/bin") / exe,
