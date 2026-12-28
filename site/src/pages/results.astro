@@ -2,7 +2,10 @@
 import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
 import '../styles/base.css'
-import {report,repo,groups,wins,comparisons,profiles,html,packages,data} from '../benchmarks'
+import {repo,benchmarkPlatform} from '../benchmarks'
+import Platform from '../components/Platform.astro'
+const platform=benchmarkPlatform(Astro.params.platform)
+const {report,groups,wins,comparisons,profiles,html,packages,data,path}=platform
 const phases=report['json-phases']
 const fresh=report['escape-fresh']
 const forLoop=report['escape-for']
@@ -19,25 +22,26 @@ const base=import.meta.env.BASE_URL
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width"/>
-<title>Benchmark results | Bloody Bun</title>
+<title>{platform.label} benchmark results | Bloody Bun</title>
 <link rel="icon" href={base+'favicon.png'}/>
 </head>
 <body>
 <script>
 import '../scripts/blood'
 </script>
-<header><a href={base} class="logo"><img src={base+'bun.svg'} alt=""/>BLOODY BUN</a><nav><a href={base+'docs/'}>docs</a><a href={base+'results/methodology/'}>methodology</a></nav></header>
+<header><a href={path} class="logo"><img src={base+'bun.svg'} alt=""/>BLOODY BUN</a><nav><a href={base+'docs/'}>docs</a><a href={base+'results/methodology/'}>methodology</a></nav></header>
 <main>
 <h1>Benchmark results</h1>
+<Platform {platform} section="results"/>
 {groups.map((rows,g)=><section class="compare" id={g?'package-bench':'bench'}>
 {g?<aside><h2>Package timings</h2>
 <p>bbun recorded a lower median than Bun in <mark>{wins[g]} of {rows.length}</mark> local tests.</p>
 <p>{packages.runs} runs per CLI per test on {packages.cpu}. Lower is faster. Bars scale within each row.</p>
-<a href={base+'packages.json'} download>raw data ↓</a></aside>:
+<a href={path+'packages.json'} download>raw data ↓</a></aside>:
 <aside><h2>Benchmarks</h2>
 <p>bbun recorded a lower median than Bun in <mark>{wins[g]} of {rows.length}</mark> runtime tests.</p>
 <p>{data.runs} runs per CLI per test on {data.cpu}. Lower is faster. Bars scale within each row.</p>
-<a href={base+'results.json'} download>raw data ↓</a></aside>}
+<a href={path+'results.json'} download>raw data ↓</a></aside>}
 <div class="results"><div class="head"><div class="tabs">{['MEDIAN','P95','MEAN'].map((label,i)=><button aria-pressed={i===0}>{label}</button>)}</div></div>
 
 <div class="legend"><span>Bloody Bun {(g?packages:data).versions[1]}</span><span>Bun {(g?packages:data).versions[0]}</span></div>
@@ -68,7 +72,7 @@ import '../scripts/blood'
 <table><thead><tr><th>Phase</th><th>Bun<br/>{phases.versions[0]}</th><th>bbun<br/>{phases.versions[1]}</th><th>bbun<br/>wins</th></tr></thead>
 <tbody>{phases.rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map((ms,i)=><td class:list={{fast:row.winner==='tie'||row.winner===(i?'bbun':'Bun')}}>{ms.toFixed(3)}</td>)}<td>{row.pairedWins}/{phases.runs}</td></tr>)}</tbody></table>
 <p class="note">Both CLIs load the same seeded input columns before timing. Each run creates, serializes and parses 25,000 records with 25,000 nested profiles. The loop weights each ID by position, adds each score and compares each name with the original. Timing ends after verifying 3,898,291,333,121.</p>
-<footer><a href={base+'json-phases.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/fixtures/json-phases.js'}>Workload ↗</a></footer>
+<footer><a href={path+'json-phases.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/fixtures/json-phases.js'}>Workload ↗</a></footer>
 </div></section>
 <section class="compare warm" id="html-imports">
 <aside><h2>Before and after</h2>
@@ -88,7 +92,7 @@ import '../scripts/blood'
 <table><thead><tr><th>{item.label}</th>{item.source.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
 <tbody>{item.rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map((t,i)=><td class:list={{fast:row.winner==='tie'||row.winner===(i?'bbun':'Bun')}}>{t.toFixed(item.precision)}</td>)}</tr>)}</tbody></table>
 <p class="note">{item.note}</p>
-<footer><a href={base+item.id+'s.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/src/'+(item.id==='module'?'warm':'bundles')+'.blood'}>Runner ↗</a></footer>
+<footer><a href={path+item.id+'s.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/src/'+(item.id==='module'?'warm':'bundles')+'.blood'}>Runner ↗</a></footer>
 </div></section>)}
 {freshSuites.map(({id,source,title,action,anchor,rows})=><section class="compare warm" id={id}>
 <aside><h2>{title}</h2>
@@ -100,7 +104,7 @@ import '../scripts/blood'
 <table><thead><tr><th>Input</th>{source.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
 <tbody>{rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map((ns,i)=><td class:list={{fast:row.winner==='tie'||row.winner===(i?'bbun':'Bun')}}>{ns.toFixed(1)} ns<br/><small>{row.rates[i].toFixed(1)} MiB/s</small></td>)}</tr>)}</tbody></table>
 <p class="note">The timer covers {action}, escaping and output allocation. Warmup uses a separate batch. Every output is checked after timing. Rates use UTF-8 input bytes.</p>
-<footer><a href={base+id+'.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/fixtures/'+id+'.js'}>Workload ↗</a></footer>
+<footer><a href={path+id+'.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/fixtures/'+id+'.js'}>Workload ↗</a></footer>
 </div></section>)}
 <section class="compare warm" id="escape-bench">
 <aside><h2>Warm HTML calls</h2>
@@ -114,7 +118,7 @@ import '../scripts/blood'
 <table><thead><tr><th>Input</th>{html.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
 <tbody>{p.rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map((t,i)=><td class:list={{fast:row.winner==='tie'||row.winner===(i?'bbun':'Bun')}}>{t.toFixed(1)}</td>)}</tr>)}</tbody></table>
 <p class="note">Each process checks the escaped string and warms up before timing. Startup is excluded.</p>
-<footer><a href={base+p.url} download>raw data ↓</a><a href={repo+'/blob/main/bench/src/warm.blood'}>Runner ↗</a></footer>
+<footer><a href={path+p.url} download>raw data ↓</a><a href={repo+'/blob/main/bench/src/warm.blood'}>Runner ↗</a></footer>
 </div>)}
 </div></section>
 </main>
@@ -163,7 +167,7 @@ document.querySelectorAll<HTMLElement>('.run').forEach(el=>{
 })
 </script>
 <style>
-h1{font:400 clamp(42px,5vw,84px)/1.12 Anton;margin:1em 0}
+h1{font:400 clamp(42px,5vw,84px)/1.12 Anton;margin:1em 0 .4em}
 .compare{display:grid;grid-template-columns:26% 1fr;gap:4%;padding:0 0 6em}
 
 aside p{max-width:17em;margin:1em 0 2em}.results{min-width:0}

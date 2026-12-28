@@ -44,6 +44,10 @@ jobs:
           bun install --frozen-lockfile
           bun run build --base /bloody-bun/ --outDir ../build/pages
           node tests/verify-pages.mjs
+      - name: Check platform navigation, downloads and medians
+        if: "!startsWith(github.ref, 'refs/tags/')"
+        working-directory: site
+        run: node tests/verify-measurements.mjs
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:

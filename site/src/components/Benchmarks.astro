@@ -1,6 +1,7 @@
 ---
-import {suites} from '../benchmarks'
-const base=import.meta.env.BASE_URL
+import Platform from './Platform.astro'
+const {platform}=Astro.props
+const {suites,path:base}=platform
 function comparison(winner:string,ratio:number){
   if(winner==='tie')return 'Same time'
   if(ratio<1.005)return 'Within 0.5%'
@@ -9,6 +10,7 @@ function comparison(winner:string,ratio:number){
 ---
 <section id="bench" aria-labelledby="bench-title">
   <h2 id="bench-title">Benchmarks</h2>
+  <div class="switch"><Platform {platform} section="bench"/></div>
   <div role="tablist" aria-label="Benchmark category">
     {suites.map(({label,id},i)=>
       <button role="tab" id={'tab-'+id} aria-controls={'panel-'+id}
@@ -36,6 +38,7 @@ function comparison(winner:string,ratio:number){
         )}
       </div>
       <div class="sources">
+        <a href={base+'results/#'+id}>Full results →</a>
         <a href={base+file+'.json'} download>Raw data ↓</a>
       </div>
     </div>
@@ -61,7 +64,7 @@ function reveal(tab:HTMLButtonElement){
     rows.observe(row)
   }
 }
-reveal(tabs[0])
+
 function select(tab:HTMLButtonElement){
   for(const button of tabs){
     const active=button===tab
@@ -69,8 +72,13 @@ function select(tab:HTMLButtonElement){
     button.tabIndex=active?0:-1
     document.getElementById(button.getAttribute('aria-controls')!)!.hidden=!active
   }
+  for(const a of document.querySelectorAll<HTMLAnchorElement>('#bench .platforms a')){
+    a.search=tab===tabs[0]?'':'?suite='+tab.id.slice(4)
+  }
   reveal(tab)
 }
+const initial=new URLSearchParams(location.search).get('suite')
+select(tabs.find(tab=>tab.id==='tab-'+initial)??tabs[0])
 tabs.forEach((tab,i)=>{
   tab.onclick=()=>select(tab)
   tab.onkeydown=e=>{
@@ -84,7 +92,7 @@ tabs.forEach((tab,i)=>{
 })
 </script>
 <style>
-section{display:grid;grid-template-columns:30% minmax(0,1fr);align-items:center;scroll-margin:3em;padding-bottom:4em}
+section{display:grid;grid-template-columns:30% minmax(0,1fr);align-items:start;scroll-margin:3em;padding-bottom:4em}
 [role=tablist]{display:flex;gap:1.45em;font-size:.95em}
 button{text-transform:uppercase;letter-spacing:.045em;color:var(--muted);border-bottom:1px solid #60585a;padding:.45em 0}
 button[aria-selected=true]{color:white;border-color:var(--red);box-shadow:0 2px var(--red)}
@@ -138,10 +146,19 @@ small{margin-right:auto;color:var(--muted);font-size:inherit}
  56%{transform:translateX(.78em) scale(1)}
 }
 .sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+@media(min-width:801px){
+ section{grid-template-rows:auto auto auto 1fr}
+ .switch{grid-area:2/1;z-index:1;padding-right:1em}
+ [role=tablist]{grid-area:1/2}
+ [role=tabpanel]{grid-area:2/1/5/3;grid-template-rows:subgrid}
+ aside{grid-area:2/1}
+ .sources{grid-area:3/1}
+ .chart{grid-area:1/2/4/3}
+}
 @media(max-width:800px){
  section{grid-template-columns:100%;padding-bottom:2em}
  [role=tablist]{margin:1em 0;justify-content:space-between;font-size:clamp(11px,3vw,14px);gap:0}
- [role=tabpanel]{grid-area:3/1;grid-template-rows:auto 1fr auto}
+ [role=tabpanel]{grid-area:4/1;grid-template-rows:auto auto 1fr}
  .chart{grid-area:auto}
  aside{max-width:none;padding:0}
  p{margin:.35em 0}

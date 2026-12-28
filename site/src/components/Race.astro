@@ -1,5 +1,7 @@
 ---
-import {suites,report} from '../benchmarks'
+import Platform from './Platform.astro'
+const {platform}=Astro.props
+const {suites,report}=platform
 const runtime=report.results
 const groups=suites.map(({source,unit},i)=>({
  name:['Runtime','Packages','Builds','Imports','Isolated HTML'][i],
@@ -10,6 +12,7 @@ const base=import.meta.env.BASE_URL
 <section id="race" aria-labelledby="race-title">
  <aside>
   <h2 id="race-title">Race the runtimes</h2>
+  <Platform {platform} section="race"/>
   <p>Replay the median of {runtime.runs} runs. Both lanes use the same slow motion.</p>
   <button data-sound aria-pressed="true">Sound <span>on</span></button>
  </aside>
@@ -54,7 +57,18 @@ const reset=()=>{
  verdict.innerText='Choose a benchmark to race.'
  times.forEach(el=>el.textContent=select.selectedOptions[0].dataset.unit==='ns'?'0.0 ns':'0.00 ms')
 }
-select.onchange=startRace
+const raceIndex=Number(new URLSearchParams(location.search).get('race'))
+if(Number.isInteger(raceIndex)&&raceIndex>0&&raceIndex<select.length){
+ select.selectedIndex=raceIndex
+ reset()
+}
+function raceLinks(){
+ for(const a of root.querySelectorAll<HTMLAnchorElement>('.platforms a')){
+   a.search=select.selectedIndex?'?race='+select.selectedIndex:''
+ }
+}
+raceLinks()
+select.onchange=()=>{raceLinks();startRace()}
 go.onclick=()=>go.textContent==='Stop'?reset():startRace()
 function startRace(){
  reset()
