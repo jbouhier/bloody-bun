@@ -24,6 +24,13 @@ try{
  for(const url of routes){
   await page.goto(url)
   const current=await article.boundingBox()
+  if(url===base+'docs/media/'){
+   const header=await page.locator('header').boundingBox()
+   assert.equal(current.x,header.x)
+   assert.equal(current.width,header.width)
+   assert.equal(await page.locator('aside,.sections').count(),0)
+   continue
+  }
   assert.equal(current.x,box.x,url)
   assert.equal(current.width,box.width,url)
  }

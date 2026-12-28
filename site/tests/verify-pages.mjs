@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { unzipSync } from 'fflate'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 
 const base = '/bloody-bun/'
@@ -9,6 +10,13 @@ assert.equal(read('dist/install'), read('public/install'))
 for (const file of ['../README.md', 'dist/index.html', 'dist/docs/index.html']) {
   assert.ok(read(file).replace(/<[^>]*>/g, '').includes(command), file)
 }
+const kit = unzipSync(readFileSync('dist/bloody-bun-media.zip'))
+const assets = ['trailer.mp4','trailer.vtt','preview.gif','bun.svg','logo.png','favicon.png','horizontal.png','vertical.png']
+assert.deepEqual(Object.keys(kit).sort(), assets.sort())
+for (const name of assets) {
+  assert.ok(readFileSync('dist/'+name).equals(kit[name]), name)
+}
+
 const pages = readdirSync('dist', {recursive:true}).filter(file => file.endsWith('.html'))
 for (const page of pages) {
   const html = read('dist/' + page)

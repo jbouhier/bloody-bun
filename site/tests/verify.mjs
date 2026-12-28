@@ -3,6 +3,22 @@ import assert from 'node:assert/strict'
 const base=process.env.SITE_URL||'http://127.0.0.1:4321/'
 const browser=await launch()
 try {
+const player=await browser.newPage()
+await player.goto(base+'#trailer')
+await player.locator('#trailer[open]').waitFor({timeout:5000})
+// Resize with the dialog open, including phone and tablet rotation.
+for(const [width,height] of [[3440,1440],[2560,1080],[1920,1080],[1366,768],[768,1024],[1024,768],[390,844],[844,390],[320,568],[568,320]]){
+ await player.setViewportSize({width,height})
+ const frame=await player.locator('#trailer video').boundingBox()
+ const close=await player.locator('#trailer button').boundingBox()
+ const size=width+'x'+height
+ assert.ok(Math.abs(frame.width-frame.height*16/9)<1,size)
+ assert.ok(Math.abs(frame.x*2+frame.width-width)<1,size)
+ assert.ok(frame.x>=0 && frame.y+frame.height<=height+.1,size)
+ assert.ok(close.y>=0 && close.y+close.height<=frame.y+.1 && close.height>=44,size)
+ assert.ok(frame.width<=1920 && frame.width>=.9*Math.min(1920,width,(height-44)*16/9),size)
+}
+await player.close()
 for(const width of [1300,375]){
  const page=await browser.newPage({viewport:{width,height:900}})
  await page.goto(base+'#trailer')
