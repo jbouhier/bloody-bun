@@ -377,3 +377,14 @@ test "wrapper calls resolve the method again and preserve coercion order" {
         assert result_of("$code;let calls=0;const escape=Bun.escapeHTML;Object.defineProperty(Bun,'escapeHTML',{get(){calls++;return escape}});run(['a','b','c']);calls")?=="3"
     }
 }
+
+test "argument transfer keeps defaults, rest, closures and indirect calls intact" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("function f(a,b=a,...rest){return [a,b,...rest].join('|')}f('a',undefined,'c','d')")?=="a|a|c|d"
+        assert result_of("function f(a,b){return ()=>a+b}const g=f(20,22);g()")?=="42"
+        assert result_of("function f(a){return [a,arguments[0],f.arguments[0]].join('|')}f.call(null,'ok')")?=="ok|ok|ok"
+        assert result_of("function read(a,i){return a[i]}const a=['x',,'z'];Object.setPrototypeOf(a,{1:'y'});read(a,1)")?=="y"
+        assert result_of("function read(a,i){return a[i]}const a=[1];Object.defineProperty(a,0,{get(){return 42}});read(a,0)")?=="42"
+        assert result_of("function read(a,i){return a[i]}const a=[1];a[0.5]=42;read(a,0.5)")?=="42"
+    }
+}

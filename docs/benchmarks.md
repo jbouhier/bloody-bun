@@ -409,6 +409,33 @@ executes its body through ordinary call frames. Neither the native mapping
 path nor direct indexed string stores apply. Both batches check each
 returned string. The timed inputs are distinct from the warmup inputs.
 
+Short plain strings started at 2,716.5 ns on bbun versus 230.7 ns
+on Bun. The [first pass](https://github.com/jbouhier/bloody-bun/blob/5edb818/site/public/escape-wrapper.json)
+deferred UTF-16 decoding of string parameters until needed. That helped
+wide plain strings most. The [second pass](https://github.com/jbouhier/bloody-bun/blob/e6acddf/site/public/escape-wrapper.json)
+reduced work on local reads, array writes, numeric updates and native
+argument dispatch. Direct JavaScript calls now transfer their argument
+vector into parameter binding. The runtime still checks the method on
+every call, so a getter or replacement takes effect during the loop.
+
+Median ns per string on Apple M3 Pro. The [baseline](../bench/results/escape-wrapper-before.json)
+uses `9bd229f`. Bun 1.5.0 medians and pair counts come from the
+[final run](../bench/results/escape-wrapper-after.json). All eight bbun
+medians fell. Bun retained the lead on short strings and on plain and
+dense Latin-1. The wrapper includes interpreter overhead, which dominates
+the shortest cases.
+
+| Input | bbun before | bbun after | Bun | bbun wins |
+|---|---:|---:|---:|---:|
+| short plain | 2716.5 | 1241.4 | 220.3 | 0/100 |
+| short markup | 2778.4 | 1314.8 | 254.7 | 0/100 |
+| Latin-1 plain | 28334.2 | 14060.8 | 9145.0 | 0/100 |
+| Latin-1 sparse | 37830.8 | 16574.2 | 36869.8 | 100/100 |
+| Latin-1 dense | 87993.8 | 62793.8 | 59939.6 | 24/100 |
+| UTF-16 plain | 108987.0 | 18240.5 | 22262.1 | 95/100 |
+| UTF-16 sparse | 123104.2 | 42849.0 | 52190.1 | 95/100 |
+| UTF-16 dense | 127547.9 | 75852.1 | 101477.1 | 99/100 |
+
 ### Fresh HTML for loop
 
 Run `./build-bench escape-for` for [100 pairs per case](../site/public/escape-for.json).
