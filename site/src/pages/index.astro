@@ -22,8 +22,8 @@ const targets = [
     id: 'windows',
     label: 'Windows x64',
     archive: 'bbun-windows-x86_64.zip',
-    script: 'install.ps1',
-    command: `Invoke-RestMethod ${site}install.ps1 | Invoke-Expression`,
+    script: 'install-dev.ps1',
+    command: `Invoke-RestMethod ${site}install-dev.ps1 | Invoke-Expression`,
   },
   {
     id: 'linux',

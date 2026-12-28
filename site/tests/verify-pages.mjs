@@ -18,7 +18,7 @@ for (const file of ['../docs/getting-started.md', dist + '/index.html', dist + '
     assert.ok(text.includes(target), file + ' should list ' + target)
   }
 }
-for (const path of ['install-dev', 'install.ps1'])
+for (const path of ['install-dev', 'install-dev.ps1', 'install.ps1'])
   assert.equal(read(dist + '/' + path), read('public/' + path))
 for (const name of ['bbun-windows-x86_64.zip', 'bbun-linux-x86_64.tar.gz', 'bbun-macos-arm64.tar.gz']) {
   assert.ok(read(dist + '/index.html').includes('data-archive="' + name + '"'))

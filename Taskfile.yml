@@ -151,6 +151,7 @@ tasks:
       - node tests/verify-physics.mjs
       - bash ../tools/task-log.sh pages bun run build --base /bloody-bun/ --outDir ../build/pages
       - node tests/verify-pages.mjs
+      - node tests/verify-project-links.mjs
       - task: site:smoke
 
   site:smoke:
