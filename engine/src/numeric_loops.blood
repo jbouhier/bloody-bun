@@ -420,7 +420,10 @@ fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop}
     loop {
         if !vm.numeric_steps(mut p,0,split) {break}
         if p.registers[condition]==0.0 {done=true;break}
-        if local is .Some(_) {
+        // A planned scalar input is an immutable string and the only call
+        // allowed here is the native escaper. Prepare it lazily so a
+        // zero-trip loop does no work. Indexed reads still guard each slot.
+        if local is .Some(_) && (!ran || p.string_array is .Some(_)) {
             if p.string_array is .Some(a) {
                 let i=p.registers[p.string_index]
                 if !(i>=0.0 && i<vm.heap[a].items.len().to_f64() && i.trunc()==i) {break}
@@ -428,13 +431,16 @@ fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop}
                 p.input=s.clone()
             }
             p.text=if p.escape {html_escape(p.input.clone())} else {p.input.clone()}
-            // Indexed inputs can change length on every iteration.
-            if !ran || p.string_array is .Some(_) {
-                if p.length_slot!=0 {p.registers[p.length_slot]=text_units_len(p.text).to_f64()}
-                // Cache short, immutable wide strings for random access only.
-                if p.uses_code && p.string_array is .None && p.text.len()<=1024 && !std.text.is_ascii(p.text) {
-                    p.code_units=std.utf16.utf8_to_utf16(p.text)
-                }
+            if p.length_slot!=0 {p.registers[p.length_slot]=text_units_len(p.text).to_f64()}
+            // Cache short, immutable wide strings for random access only.
+            if p.uses_code && p.string_array is .None && p.text.len()<=1024 && !std.text.is_ascii(p.text) {
+                p.code_units=std.utf16.utf8_to_utf16(p.text)
+            }
+            if p.uses_code && p.string_array is .None && first==0.0 && delta==1.0 &&
+                p.sum_units(split) is .Some(total) {
+                vm.frames[vm.scope].vars.insert(counter.clone(),.Num(p.registers[right]))
+                vm.frames[frame].vars.insert(p.target.clone(),.Num(total))
+                return .Num(total)
             }
         }
         if !vm.numeric_steps(mut p,split,end) {break}

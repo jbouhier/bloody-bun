@@ -160,3 +160,20 @@ test("indexed string loops resume at the first missing or non-string element", (
     console.log(run(xs,12),hits);
   `);
 });
+
+test("sequential and wrapping string sums preserve JS arithmetic and bounds", () => {
+  compare(String.raw`
+    function scan(x,n,start) {
+      let a=start,b=start,c=start,d=start,e=start,f=start;
+      for(let i=0;i<n;i++){const s=Bun.escapeHTML(x);a+=s.length+s.charCodeAt(i%s.length)}
+      for(let i=0;i<n;i++){const s=x;b+=s.charCodeAt(i)}
+      for(let i=0;i<n;i++){const s=x;c+=s.charCodeAt(i%s.length)+0.25}
+      for(let i=0;i<n;i++){const s=x;d+=s.charCodeAt(i%s.length)+i}
+      for(let i=0;i<n;i++){const s=x;e+=s.charCodeAt(i%2)+s.length}
+      for(let i=0;i<n;i++){const s=x;f+=s.charCodeAt(i%s.length)+f}
+      console.log(a,b,c,d,e,f);
+    }
+    for(const x of ["","a","<&>","東🙂","x".repeat(1023)+"&","🙂".repeat(513)])
+      for(const n of [0,1,2.5,17])scan(x,n,n===17?9007199254740990:0.125);
+  `);
+});

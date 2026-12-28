@@ -380,7 +380,10 @@ The script checks the escaped string against the fixture, warms one batch,
 then times one batch with Bun.nanoseconds(). Both batches must produce the
 same checksum. Nanoseconds per call include the loop, length and a sampled
 character read. Startup is excluded. The [loop planner](../engine/src/string_loops.blood)
-reuses length for stable strings while still escaping on each iteration.
+escapes a stable primitive string once per nonempty batch when the native
+method is intact. Short sequential and cyclic character sums read the
+prepared result directly. The reported cost per iteration includes reuse.
+See [before and after measurements](html-imports.md#repeated-strings).
 The [changing-input control](../bench/fixtures/escape-varied.js) rotates
 plain text, markup, Unicode and an apostrophe and checks the result against
 independently escaped strings.

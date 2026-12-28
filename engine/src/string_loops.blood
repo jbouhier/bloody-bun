@@ -89,3 +89,50 @@ fn NumericPlan.loop_code_at(p:NumericPlan,pos:f64) -> f64 {
     }
     std.f64.NAN
 }
+
+// Stream a sequential or cyclic charCodeAt sum over a stable short string.
+// The optional additive term must be invariant. Keep both additions in
+// source order so fractional accumulators and values near 2^53 round as in JS.
+fn NumericPlan.sum_units(p:NumericPlan,split:u64) -> Option<f64> {
+    if split!=1 || p.steps.len()<3 || p.text.is_empty() || p.text.len()>1024 {return .None}
+    let check=p.steps[0]
+    if !(check.op is .Lt) || check.a!=0 || check.b<2 {return .None}
+    let limit=p.registers[check.b]
+    if !(limit>0.0 && limit<=9007199254740991.0 && limit.trunc()==limit) {return .None}
+    let n=limit.to_u64()
+    let width=if p.code_units.is_empty() {p.text.len()} else {p.code_units.len()}
+    let j=1u64
+    let index=0u64
+    if p.steps[j].op is .Rem {
+        let rem=p.steps[j]
+        if rem.a!=0 || rem.b!=p.length_slot || p.length_slot==0 {return .None}
+        index=rem.out
+        j+=1
+    } else if n>width {return .None}
+    let read=p.steps[j]
+    if !(read.op is .CodeUnit) || read.b!=index {return .None}
+    let term=read.out
+    j+=1
+    let offset=0.0
+    if j+2==p.steps.len() {
+        let add=p.steps[j]
+        if !(add.op is .Add) || (add.a!=term && add.b!=term) {return .None}
+        let other=if add.a==term {add.b} else {add.a}
+        if other<2 || other==index || other==term {return .None}
+        offset=p.registers[other]
+        term=add.out
+        j+=1
+    }
+    if j+1!=p.steps.len() {return .None}
+    let last=p.steps[j]
+    if !(last.op is .Add) || last.a!=1 || last.b!=term {return .None}
+    let total=p.registers[1]
+    let pos=0u64
+    for _ in 0..n {
+        let unit=if p.code_units.is_empty() {p.text.byte(pos).to_f64()} else {p.code_units[pos].to_f64()}
+        total+=unit+offset
+        pos+=1
+        if pos==width {pos=0}
+    }
+    .Some(total)
+}
