@@ -1,9 +1,13 @@
 namespace bbun
 
+fn script_extension(ext:str) -> bool {
+    let extensions: Vec<str> = ["js","jsx","mjs","cjs","ts","tsx","mts","cts"]
+    extensions.contains(ext)
+}
+
 fn is_test_file(name: str) -> bool {
     let ext = std.path.extension(name) ?? ""
-    let extensions: Vec<str> = ["js","jsx","mjs","cjs","ts","tsx","mts","cts"]
-    if !extensions.contains(ext) { return false }
+    if !script_extension(ext) { return false }
     let stem = name[0..name.len()-ext.len()-1]
     stem.ends_with(".test") || stem.ends_with(".spec") || stem.ends_with("_test") || stem.ends_with("_spec")
 }
@@ -23,9 +27,9 @@ fn collect_tests(root: str, mut files: Vec<str>) needs { std.sys.Fs } fails { st
 
 // A fresh JS global and module cache per file prevents test registrations,
 // environment overrides and timers from leaking into the next file.
-fn run_tests(args: Vec<str>) -> u8 needs { Runtime }
+fn run_tests(args: Vec<str>,config:Bunfig) -> u8 needs { Runtime, WatchHost }
     fails { std.sys.IoError, std.Malformed, Fault } {
-    let files: Vec<str> = []
+    let watching = false
     let pattern = ""
     let allow_empty = false
     let paths_only = false
@@ -36,6 +40,7 @@ fn run_tests(args: Vec<str>) -> u8 needs { Runtime }
         i += 1
         if paths_only { roots.push(move arg); continue }
         if arg=="--" { paths_only=true; continue }
+        if arg=="--watch" { watching=true; continue }
         if arg=="--pass-with-no-tests" { allow_empty=true; continue }
         if arg=="-t" || arg=="--test-name-pattern" {
             if i==args.len() {
@@ -57,7 +62,21 @@ fn run_tests(args: Vec<str>) -> u8 needs { Runtime }
         }
         roots.push(move arg)
     }
-    if roots.is_empty() { roots.push(".") }
+    if roots.is_empty() { roots.push(config.test_root.clone()) }
+    if watching {
+        let child=config.command("test")
+        if allow_empty {child.push("--pass-with-no-tests")}
+        if !pattern.is_empty() {child.push("-t");child.push(pattern.clone())}
+        child.push("--")
+        for root in roots {child.push(root.clone())}
+        return watch_files(roots,child)?
+    }
+    test_files(roots,pattern,allow_empty,config)?
+}
+
+fn test_files(roots:Vec<str>,pattern:str,allow_empty:bool,config:Bunfig) -> u8 needs { Runtime }
+    fails { std.sys.IoError, std.Malformed, Fault } {
+    let files: Vec<str> = []
     for root in roots {
         let path = source_path(root)
         if (std.sys.Fs.stat(path)?).kind is .Dir { collect_tests(path,mut files)? }
@@ -80,11 +99,11 @@ fn run_tests(args: Vec<str>) -> u8 needs { Runtime }
         let parser = new_parser(source)?
         let root = parser.block("")?
         let vm = runtime(["bbun",file.clone()])?
+        defer Vm.close_sql(move vm)
         vm.paths.push(file.clone())
         vm.register_tree(parser)
         let _ = vm.module_frame(file)?
-        let _ = vm.eval(parser.nodes,root)?
-        let (count,failed) = vm.run_suite(parser.nodes,pattern)?
+        let (_,count,failed)=vm.run_with_io(parser.nodes,root,.Undefined,.Some(pattern.clone()),config)?
         if count>0 { matched=true }
         if failed { status=1 }
     }
@@ -326,6 +345,25 @@ fn Vm.assertion(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,args:Vec<Value>) -> Value
         }
         _ => fail Fault {message:"Unknown assertion $key"}
     }
-    if ok == (flags & 1 != 0) { fail Fault {message:"Assertion $key failed"} }
+    if ok == (flags & 1 != 0) {
+        let message="Assertion $key failed"
+        if flags & 1 == 0 && (key=="toBe" || key=="toEqual" || key=="toMatchObject") {
+            let expected=vm.assertion_text(b)
+            let actual=vm.assertion_text(a)
+            if expected!=actual && expected.len()+actual.len()<=16384 {
+                let patch=diff.format_unified("$expected\n","$actual\n","Expected","Received",2)
+                message="$message\n${patch.to_str() ?? ""}"
+            }
+        }
+        fail Fault {message:move message}
+    }
     .Undefined
+}
+
+priv fn Vm.assertion_text(vm:Vm,value:Value) -> str {
+    if value is .Big(n) {return "${n.to_str()}n"}
+    if value is .Ref(_) | .Text(_) | .Units(_) | .RowRef {..} {
+        return vm.render(value,true,0) ?? "[unserializable]"
+    }
+    vm.text(value) ?? "[unavailable]"
 }

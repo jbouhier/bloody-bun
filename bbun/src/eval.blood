@@ -137,6 +137,15 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
         if name=="Iterator.zip" || name=="Iterator.zipKeyed" {return vm.iterator_zip(tree,name=="Iterator.zipKeyed",args)?}
         if name=="Iterator.from" || name=="Iterator.concat" || name.starts_with("Iterator.prototype.") {return vm.helper_call(tree,name,receiver,args)?}
         if name.starts_with("Iterator.") {return vm.iterator_builtin(tree,name,receiver,args)?}
+        if name.starts_with("Bun.TOML.") || name.starts_with("Bun.YAML.") {return vm.data_call(tree,name,args)?}
+        if name=="SQL" || name=="RedisClient" {return vm.new_client(name,arg_at(args,0),arg_at(args,1))?}
+        if name.starts_with("SQL.prototype.") || name.starts_with("RedisClient.prototype.") {
+            return vm.client_call(tree,name,receiver,args) catch {e=>{return vm.rejection(e)}}
+        }
+        if name=="Database" || name=="Database.open" || name=="Database.deserialize" {return vm.open_sqlite(name=="Database.deserialize",args)?}
+        if name.starts_with("Database.prototype.") {return vm.sql_database(tree,name,receiver,args)?}
+        if name.starts_with("Statement.prototype.") {return vm.sql_statement(tree,name,receiver,args)?}
+        if name=="sqlite.transaction" {return vm.sql_transaction(tree,receiver,args)?}
         if name.starts_with("JSON.") {return vm.json_call(tree,name,args)?}
         if name.starts_with("Math.") || name=="isNaN" || name=="isFinite" {return vm.math_call(tree,name,args)?}
         if name=="BigInt" || name=="BigInt.asIntN" || name=="BigInt.asUintN" {

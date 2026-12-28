@@ -1,0 +1,226 @@
+namespace bbun
+
+// Only protocol data crosses the worker boundary. JS objects, callback
+// execution and promise settlement stay on the interpreter thread.
+struct DbRequest {
+    client:u64
+    lane:u64=0
+    promise:u64=0
+    url:str=""
+    method:str
+    query:str=""
+    params:Vec<pg.Param>=[]
+    command:Vec<str>=[]
+    batch:Vec<Vec<str>>=[]
+}
+
+enum DbResult {
+    Rows(pg.QueryResult)
+    Reply(redis.Value)
+    Done
+    Error(str,str)
+}
+
+struct DbCompletion {
+    client:u64
+    lane:u64=0
+    promise:u64=0
+    result:DbResult
+    connected:bool
+}
+
+linear struct DbIo {
+    requests:Vec<std.sync.Sink<DbRequest>>=Vec.new_linear<std.sync.Sink<DbRequest>>()
+    replies:std.sync.Channel<DbCompletion>=std.sync.Channel.unbounded<DbCompletion>()
+    active:u64=0
+}
+
+fn DbIo.release(move io:DbIo) {
+    let DbIo {requests,replies,..}=move io
+    Vec.drain_with(move requests) {move s=>std.sync.Sink.release(move s)}
+    std.sync.Channel.release(move replies)
+}
+
+fn db_worker(queue:std.sync.Channel<DbRequest>,output:std.sync.Sink<DbCompletion>) needs {std.sys.Fs,std.sys.Net,std.sys.Dns,std.sys.Poll,std.sys.Clock,std.sys.TlsRoots,std.sys.Random} {
+    let slots=Vec.new_linear<ClientSlot>()
+    defer {Vec.drain_with(move slots) {move slot=>ClientSlot.dispose(move slot)}}
+    loop {
+        let req=queue.recv() ?? {break}
+        while slots.len()<=req.client {slots.push_linear(ClientSlot {})}
+        let result=slots[req.client].execute_request(req) catch {e=>DbResult.Error(e.kind.clone(),e.message.clone())}
+        let connected=slots[req.client].connected()
+        let _=output.send(DbCompletion {client:req.client,lane:req.lane,promise:req.promise,result:move result,connected})
+    }
+}
+
+fn Vm.run_with_io(mut vm:Vm,tree:Vec<Node>,root:u64,record:Value,pattern:Option<str>,config:Bunfig) -> (Value,u64,bool) needs {Runtime} fails {Fault} {
+    // One FIFO per worker. Connections are created only when the first
+    // request reaches a lane and remain owned by that worker until close.
+    if vm.io.requests.len()==DB_WORKERS {return vm.run_body(tree,root,record,pattern,config)?}
+    let queue=std.sync.Channel.unbounded<DbRequest>()
+    defer std.sync.Channel.release(move queue)
+    let output=vm.io.replies.sink()
+    defer std.sync.Sink.release(move output)
+    vm.io.requests.push_linear(queue.sink())
+    scope {
+        let worker=fork {db_worker(queue,output)}
+        let outcome:Result<(Value,u64,bool),Fault>=try {Result.Ok(vm.run_with_io(tree,root,record,pattern,config)?)} catch {e=>Result.Err(e.clone())}
+        queue.close()
+        std.tasks.Task.join_ok(move worker)
+        match outcome {
+            .Ok(v)=>v.clone()
+            .Err(e)=>fail e.clone()
+        }
+    }
+}
+
+fn Vm.run_body(mut vm:Vm,tree:Vec<Node>,root:u64,record:Value,pattern:Option<str>,config:Bunfig) -> (Value,u64,bool) needs {Runtime} fails {Fault} {
+    vm.preload(config,pattern is .Some(_))?
+    let result=vm.eval(tree,root)?
+    if pattern is .Some(filter) {
+        let (count,failed)=vm.run_suite(tree,filter)?
+        return (.Undefined,count,failed)
+    }
+    if record is .Ref(r) {vm.heap[r].code=0}
+    vm.drain(tree)?
+    vm.serve_pending(tree)?
+    (move result,0,false)
+}
+
+const DB_WORKERS:u64=4
+
+struct DbLane {
+    queued:u64=0
+    connected:bool=false
+}
+
+struct ClientHandle {
+    url:str
+    lanes:Vec<DbLane>=[]
+    tx:Value=.Undefined
+    closed:bool=false
+}
+
+fn ClientSlot.connected(slot:ClientSlot) -> bool {
+    (!slot.cache.is_empty() && !slot.cache[0].is_closed()) ||
+    (!slot.postgres.is_empty() && !slot.postgres[0].is_closed())
+}
+
+fn ClientSlot.execute_request(mut slot:ClientSlot,req:DbRequest) -> DbResult needs {std.sys.Fs,std.sys.Net,std.sys.Dns,std.sys.Poll,std.sys.Clock,std.sys.TlsRoots,std.sys.Random} fails {Fault} {
+    if req.method=="close" {slot.shutdown();return .Done}
+    // Replace a broken transport on the next request. Never replay a write.
+    if !slot.connected() {slot.shutdown()}
+    if !req.command.is_empty() || !req.batch.is_empty() {
+        if slot.cache.is_empty() {
+            let conn=redis.Client.connect_url(req.url) catch {e=>fail redis_fault(e)}
+            slot.cache.push_linear(move conn)
+        }
+        if !req.batch.is_empty() {
+            let pipeline=redis.Pipeline.new()
+            for command in req.batch {pipeline.cmd_strs(command.view_of())}
+            let replies=slot.cache[0].exec_pipeline(move pipeline) catch {e=>fail redis_fault(e)}
+            // The driver drains the entire batch, including replies after an error.
+            let values:Vec<redis.Value>=[]
+            for item in replies {
+                match item {
+                    .Ok(v)=>values.push(v.clone())
+                    .Err(err)=>fail Fault {kind:"RedisError",message:err.raw.clone()}
+                }
+            }
+            return .Reply(.Array(move values))
+        }
+        let reply=slot.cache[0].cmd_strs(req.command.view_of()) catch {e=>fail redis_fault(e)}
+        if req.method=="exists" && reply is .Int(n) {return .Reply(.Bool(n>0))}
+        return .Reply(move reply)
+    }
+    let query=if req.method=="file" {
+        std.sys.Fs.read_text(req.query) ?? {fail Fault {message:"Cannot read SQL file"}}
+    } else {req.query.clone()}
+    if slot.postgres.is_empty() {
+        let cfg=pg.Config.from_url(req.url) catch {e=>fail pg_fault(e)}
+        let conn=pg.connect(cfg) catch {e=>fail pg_fault(e)}
+        slot.postgres.push_linear(move conn)
+    }
+    if req.method=="connect" {return .Done}
+    if req.method=="control" {
+        let status=slot.postgres[0].tx_status()
+        if req.query=="BEGIN" && !(status is .Idle) {fail Fault {kind:"PostgresError",message:"Transaction already active"}}
+        if req.query=="COMMIT" && !(status is .InTx) {fail Fault {kind:"PostgresError",message:"Transaction aborted"}}
+        let _=slot.postgres[0].simple_query(req.query) catch {e=>fail pg_fault(e)}
+        return .Done
+    }
+    let rows=slot.postgres[0].query(query,req.params.view_of(),0,.None) catch {e=>fail pg_fault(e)}
+    .Rows(move rows)
+}
+
+fn Vm.submit(mut vm:Vm,move req:DbRequest,done:Value) -> Value fails {Fault} {
+    if vm.io.requests.is_empty() {fail Fault {message:"Database workers unavailable"}}
+    let client=req.client
+    let pinned=req.method=="control" || done==vm.clients[client].tx && !(done is .Undefined)
+    let first=if pinned || vm.clients[client].tx is .Undefined {0u64} else {1u64}
+    if first>=vm.clients[client].lanes.len() {fail Fault {message:"Connection reserved by transaction"}}
+    let lane=first
+    if !pinned {
+        for i in first..vm.clients[client].lanes.len() {
+            if vm.clients[client].lanes[i].queued<vm.clients[client].lanes[lane].queued {lane=i}
+        }
+    }
+    let id=vm.heap.len()
+    vm.dispatch_db(move req,id,lane)?
+    vm.alloc(Object {kind:"pending",code:1,items:[done.clone()]})
+}
+
+fn Vm.dispatch_db(mut vm:Vm,move req:DbRequest,id:u64,lane:u64) fails {Fault} {
+    let client=req.client
+    req.lane=lane
+    req.promise=id
+    req.url=vm.clients[req.client].url.clone()
+    let worker=(client+lane)%DB_WORKERS
+    if vm.io.requests[worker].send(move req) is .Err(_) {fail Fault {message:"Database worker stopped"}}
+    vm.io.active+=1
+    vm.clients[client].lanes[lane].queued+=1
+}
+
+fn Vm.close_pool(mut vm:Vm,client:u64) -> Value fails {Fault} {
+    vm.clients[client].closed=true
+    let id=vm.heap.len()
+    let count=0u64
+    for i in 0..vm.clients[client].lanes.len() {
+        if vm.clients[client].lanes[i].connected || vm.clients[client].lanes[i].queued>0 {
+            vm.dispatch_db(DbRequest {client,method:"close"},id,i)?
+            count+=1
+        }
+    }
+    vm.alloc(Object {kind:if count==0 {"promise"} else {"pending"},code:count,items:[.Undefined]})
+}
+
+fn Vm.complete_io(mut vm:Vm,tree:Vec<Node>,reply:DbCompletion) needs {Runtime} {
+    vm.io.active-=1
+    let id=reply.promise
+    vm.clients[reply.client].lanes[reply.lane].queued-=1
+    vm.clients[reply.client].lanes[reply.lane].connected=reply.connected
+    vm.heap[id].code-=1
+    if vm.heap[id].code>0 {return}
+    let done=vm.heap[id].items.pop() ?? Value.Undefined
+    let value=vm.decode_reply(tree,reply.result,done) catch {e=>{
+        let reason=vm.exception_value(e)
+        vm.settle(id,true,move reason)
+        return
+    }}
+    vm.settle(id,false,move value)
+}
+
+fn Vm.decode_reply(mut vm:Vm,tree:Vec<Node>,reply:DbResult,done:Value) -> Value needs {Runtime} fails {Fault} {
+    match reply {
+        .Rows(rows)=>vm.pg_rows(tree,rows)?
+        .Reply(v)=>vm.redis_value(v,0)?
+        .Done=>done.clone()
+        .Error(kind,msg)=>fail Fault {kind:kind.clone(),message:msg.clone()}
+    }
+}
+
+fn Vm.pg_control(mut vm:Vm,tree:Vec<Node>,id:u64,sql:str) needs {Runtime} fails {Fault} {
+    if vm.clients[id].closed {fail Fault {message:"Client is closed"}}
+    let promise=vm.submit(DbRequest {client:id,method:"control",query:sql.clone()},.Undefined)?
+    let _=vm.await_value(tree,promise)?
+}

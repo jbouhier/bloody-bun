@@ -1,0 +1,21 @@
+namespace bsqlite
+
+test "sparse rowid seeks respect signed SQLite remainders at gaps and integer limits" {
+    let positive=RowStride {step:17,residue:3}
+    let zero=RowStride {step:17,residue:0}
+    let negative=RowStride {step:17,residue:-3}
+    assert next_stride_key(positive,std.i64.MIN)==.Some(3)
+    assert next_stride_key(positive,3)==.Some(20)
+    assert next_stride_key(positive,36)==.Some(37)
+    assert next_stride_key(positive,std.i64.MAX) is .None
+    assert next_stride_key(zero,-17)==.Some(0)
+    assert next_stride_key(zero,-1)==.Some(0)
+    assert next_stride_key(zero,0)==.Some(17)
+    assert next_stride_key(negative,-37)==.Some(-20)
+    assert next_stride_key(negative,-19)==.Some(-3)
+    assert next_stride_key(negative,-3) is .None
+    let huge=RowStride {step:std.i64.MAX,residue:0}
+    assert next_stride_key(huge,std.i64.MIN)==.Some(0-std.i64.MAX)
+    assert next_stride_key(huge,1)==.Some(std.i64.MAX)
+    assert next_stride_key(huge,std.i64.MAX) is .None
+}

@@ -1,0 +1,85 @@
+namespace bbun
+
+struct SqlFrame {
+    index:u64
+    partition:i64
+    position:i64
+}
+
+struct SqlWindows {
+    extra:str=""
+    offsets:Map<u64,u64>=Map.new()
+}
+
+// Rank partitions using the engine's own collations and NULL semantics.
+// The outer query can return interleaved partitions in any order.
+fn SqlDb.sql_windows(db:SqlDb,source:str) -> SqlWindows fails {Fault} {
+    let windows=SqlWindows {}
+    let sql=source.clone()
+    loop {
+        let call=db.sql_call(sql)?
+        if call.name.is_empty() {break}
+        let over=sql_space_end(sql,aggregate_end(sql,call)?)
+        if sql_keyword(sql,over,"over") {
+            if !call.projection {fail Fault {message:"Expected a standalone window column"}}
+            let open=sql_space_end(sql,over+4)
+            if open<sql.len() && sql.byte(open)!=40 {
+                let last=open
+                while last<sql.len() && sql_word(sql.byte(last)) {last+=1}
+                let name=std.text.ascii_lower_str(sql[open..last].clone())
+                let clause=sql_clause(sql,last,0,["window"])
+                if name.is_empty() || !sql_keyword(sql,clause,"window") {fail Fault {message:"Unknown named window"}}
+                let definition=sql_clause(sql,clause+6,0,[name.clone()])
+                if !sql_keyword(sql,definition,name) {fail Fault {message:"Unknown named window"}}
+                let keyword=sql_space_end(sql,definition+name.len())
+                if !sql_keyword(sql,keyword,"as") {fail Fault {message:"Invalid window definition"}}
+                open=sql_space_end(sql,keyword+2)
+            }
+            let end=sql_parenthesized_end(sql,open)?
+            let spec=sql[open+1..end-1].clone()
+            let keys=sql_space_end(spec,0)
+            windows.offsets.insert(call.column,windows.offsets.len()*2)
+            if sql_keyword(spec,keys,"partition") {
+                let by=sql_space_end(spec,keys+9)
+                if !sql_keyword(spec,by,"by") {fail Fault {message:"Expected PARTITION BY"}}
+                let stop=sql_clause(spec,by+2,0,["order","rows","range","groups"])
+                windows.extra.push(",dense_rank() OVER (ORDER BY ")
+                windows.extra.push(spec[by+2..stop])
+                windows.extra.push(")")
+            } else {windows.extra.push(",1")}
+            windows.extra.push(",row_number() OVER ($spec) ")
+        }
+        sql=sql_replace(sql,call,"NULL")
+    }
+    windows
+}
+
+fn SqlWindows.with_keys(windows:SqlWindows,sql:str) -> str {
+    if windows.extra.is_empty() {return sql.clone()}
+    let at=sql_clause(sql,0,0,["from","where","order","limit","window"])
+    let out=sql[0..at].clone()
+    out.push(windows.extra)
+    out.push(sql[at..sql.len()])
+    out
+}
+
+fn SqlWindows.frames(windows:SqlWindows,rows:Vec<Vec<bsqlite.OwnedVal>>,column:u64) -> Vec<SqlFrame> fails {Fault} {
+    let frames:Vec<SqlFrame>=[]
+    frames.reserve(rows.len())
+    for i in 0..rows.len() {
+        let frame=SqlFrame {index:i,partition:0,position:i.to_i64()}
+        if windows.offsets.get_cloned(column) is .Some(offset) {
+            let width=windows.offsets.len()*2
+            if rows[i].len()<width {fail Fault {message:"Missing window keys"}}
+            let at=rows[i].len()-width+offset
+            frame.partition=rows[i][at].as_i64() ?? {fail Fault {message:"Invalid window partition"}}
+            frame.position=rows[i][at+1].as_i64() ?? {fail Fault {message:"Invalid window position"}}
+        }
+        frames.push(move frame)
+    }
+    if windows.offsets.contains(column) {
+        frames.sort_by(|a,b| if a.partition<b.partition || a.partition==b.partition && a.position<b.position {.Less}
+            else if a.partition==b.partition && a.position==b.position {.Equal} else {.Greater})
+    }
+    frames
+}

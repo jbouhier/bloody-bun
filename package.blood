@@ -3,18 +3,39 @@ Package {
     version: "0.7.0-dev"
     src: "bbun/src"
     entry: "bbun.main"
+    ffi: Ffi { symbols: [] }
     deps: [
+        Dep { name: "brotli", source: .Blood },
+        Dep { name: "bsqlite", source: .Path { path: "sqlite" }, caps: [.Clock, .Fs, .Stdio] },
+        Dep {
+            name: "diff",
+            source: .Blood,
+            allow_ffi: true,
+            allow_callbacks: [
+                "blood_diff_abi_version",
+                "blood_diff_lines",
+                "blood_diff_patch",
+                "blood_diff_unified",
+                "blood_differ_free",
+                "blood_differ_lines",
+                "blood_differ_new",
+                "blood_differ_unified",
+                "blood_edit_find",
+                "blood_edit_replace"
+            ]
+        },
         Dep {
             name: "http",
             source: .Blood,
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
         },
+        Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] },
+        Dep { name: "redis", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] },
         Dep { name: "regex", source: .Blood },
-        Dep { name: "semver", source: .Blood }
-    ]
-    grants: [
-        Grant { via: ["http", "schedule"], caps: [.Clock] },
-        Grant { via: ["http", "tls"], caps: [.Fs] },
-        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        Dep { name: "semver", source: .Blood },
+        Dep { name: "tar", source: .Blood },
+        Dep { name: "toml", source: .Blood },
+        Dep { name: "watch", source: .Blood, caps: [.Clock, .Env, .Fs], allow_ffi: true },
+        Dep { name: "yaml", source: .Blood }
     ]
 }

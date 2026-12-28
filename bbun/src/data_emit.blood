@@ -1,0 +1,166 @@
+namespace bbun
+
+fn Vm.data_call(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let input=arg_at(args,0)
+    let is_toml=name.starts_with("Bun.TOML.")
+    if name.ends_with(".parse") {
+        let kind=if is_toml {"toml"} else {"yaml"}
+        return vm.parse_data(kind,vm.text(input)?,name)?
+    }
+    if !is_toml && !(arg_at(args,1) is .Undefined | .Null) {
+        fail Fault {message:"YAML.stringify does not support the replacer argument"}
+    }
+    if vm.omitted(input) {return if is_toml {Value.Text("")} else {Value.Undefined}}
+    let stack:Vec<u64>=[]
+    let doc=vm.data_tree(tree,input,is_toml,mut stack)?
+    if is_toml {
+        let sections:Vec<str>=[]
+        toml_table(doc,"",false,mut sections)?
+        return .Text(std.text.join(sections,"\n"))
+    }
+    let width=std.num.min(10u64,index_arg(arg_at(args,2),0))
+    .Text(yaml_write(doc,std.text.repeat(" ",width),""))
+}
+
+// Snapshot enumerable properties once. Keep dates and non-finite numbers
+// distinct from strings, including inside arrays and nested tables.
+priv enum DataValue {
+    Literal {text:str}
+    Str {text:str}
+    List {items:Vec<DataValue>}
+    Object {keys:Vec<str>,values:Vec<DataValue>}
+}
+
+priv fn Vm.data_tree(mut vm:Vm,tree:Vec<Node>,value:Value,toml_mode:bool,mut stack:Vec<u64>) -> DataValue
+    needs {Runtime} fails {Fault} {
+    if value is .Big(_) {fail Fault {message:"Cannot serialize BigInt"}}
+    if value is .Null && toml_mode {fail Fault {message:"TOML cannot represent null"}}
+    if value is .Text(_) | .Units(_) {return .Str(vm.text(value)?)}
+    if value is .Num(n) && !n.is_finite() {
+        let sign=if n<0.0 {"-"} else {""}
+        let dot=if toml_mode {""} else {"."}
+        return .Literal(if n.is_nan() {"${dot}nan"} else {"$sign${dot}inf"})
+    }
+    let .Ref(i)=value else {return .Literal(vm.render(value,true,0)?)}
+    if stack.contains(i) || stack.len()>=128 {fail Fault {kind:"TypeError",message:"Circular or deeply nested data"}}
+    if toml_mode {
+        let date=match vm.heap[i].kind {
+            "instant"=>vm.instant_call(tree,"Instant.prototype.toJSON",value,[])?
+            "plainDateTime"=>vm.datetime_call(tree,"PlainDateTime.prototype.toJSON",value,[])?
+            "plainDate"=>vm.plain_date_call(tree,"PlainDate.prototype.toJSON",value,[])?
+            "plainTime"=>vm.plain_time_call(tree,"PlainTime.prototype.toJSON",value,[])?
+            "date"=>vm.date_method(tree,value,"toISOString",[])?
+            _=>Value.Undefined
+        }
+        if date is .Text(s) {return .Literal(s.replace(".000Z","Z"))}
+    }
+    let array=vm.json_array(value)?
+    let names=vm.json_keys(tree,value,array)?
+    let keys:Vec<str>=[]
+    let values:Vec<DataValue>=[]
+    stack.push(i)
+    for key in names {
+        if vm.symbol_keys.contains(key) {continue}
+        let item=vm.read_property(tree,value,key)?
+        if vm.omitted(item) {
+            if array && toml_mode {fail Fault {message:"TOML cannot represent undefined in an array"}}
+            continue
+        }
+        if !array {keys.push(vm.text(public_key(key))?)}
+        values.push(vm.data_tree(tree,item,toml_mode,mut stack)?)
+    }
+    let _=stack.pop() ?? 0u64
+    if array {return .List(move values)}
+    .Object {keys:move keys,values:move values}
+}
+
+priv fn toml_key(key:str) -> str {
+    if key.is_empty() {return "\"\""}
+    for i in 0..key.len() {
+        let c=key.byte(i)
+        if !(c>=65 && c<=90 || c>=97 && c<=122 || c>=48 && c<=57 || c==95 || c==45) {return std.json.encode(key)}
+    }
+    key.clone()
+}
+
+priv fn toml_inline(v:DataValue) -> str fails {Fault} {
+    let parts:Vec<str>=[]
+    match v {
+        .Str(s)=>std.json.encode(s)
+        .List(items)=>{
+            for i in 0..items.len() {parts.push(toml_inline(items[i])?)}
+            "[${std.text.join(parts,", ")}]"
+        }
+        .Object {keys,values}=>{
+            for i in 0..keys.len() {parts.push("${toml_key(keys[i])} = ${toml_inline(values[i])?}")}
+            "{ ${std.text.join(parts,", ")} }"
+        }
+        .Literal(s)=>s.clone()
+    }
+}
+
+priv fn toml_table(v:DataValue,path:str,array:bool,mut sections:Vec<str>) fails {Fault} {
+    let .Object {keys,values}=v else {fail Fault {message:"TOML.stringify expects an object at the top level"}}
+    let fields=""
+    let nested:Vec<u64>=[]
+    for i in 0..keys.len() {
+        let item=values[i]
+        let tables=false
+        if item is .List(items) && items.len()>0 {
+            tables=for j in 0..items.len() {if !(items[j] is .Object {..}) {break false}} else {true}
+        }
+        if tables || item is .Object {..} {nested.push(i)}
+        else {fields.push("${toml_key(keys[i])} = ${toml_inline(item)?}\n")}
+    }
+    if array {sections.push("[[$path]]\n$fields")}
+    else if !path.is_empty() && (!fields.is_empty() || keys.len()==0) {sections.push("[$path]\n$fields")}
+    else if !fields.is_empty() {sections.push(move fields)}
+    for i in nested {
+        let key=toml_key(keys[i])
+        let name=if path.is_empty() {key.clone()} else {"$path.$key"}
+        if values[i] is .List(items) {
+            for j in 0..items.len() {toml_table(items[j],name,true,mut sections)?}
+        } else {toml_table(values[i],name,false,mut sections)?}
+    }
+}
+
+priv fn yaml_string(s:str) -> str {
+    let reserved:Vec<str>=["-","<<","true","false","null","~","yes","no","on","off","y","n",".nan",".inf","-.inf","+.inf","---","..."]
+    if s.is_empty() || s.trim()!=s || reserved.contains(std.text.ascii_lower_str(s)) ||
+        s.contains(": ") || s.ends_with(":") || s.contains(" #") || s.starts_with("- ") || s.starts_with("0x") || s.starts_with("0o") ||
+        (try std.num.parse_f64(s)) is .Ok(_) {return std.json.encode(s)}
+    for i in 0..s.len() {
+        let c=s.byte(i)
+        if c<32 || c==127 || c==44 || c==91 || c==93 || c==123 || c==125 ||
+            i==0 && c<128 && "!&*#|>'\"%@`?:".contains(s[0..1]) {return std.json.encode(s)}
+    }
+    s.clone()
+}
+
+priv fn yaml_write(v:DataValue,indent:str,pad:str) -> str {
+    let flow=indent.is_empty()
+    let deeper="$pad$indent"
+    let parts:Vec<str>=[]
+    match v {
+        .Str(s)=>yaml_string(s)
+        .List(items)=>{
+            if items.len()==0 {return "[]"}
+            for i in 0..items.len() {
+                let text=yaml_write(items[i],indent,deeper)
+                parts.push(if flow {text.clone()} else {"- $text"})
+            }
+            if flow {"[${std.text.join(parts,",")}]"} else {std.text.join(parts,"\n$pad")}
+        }
+        .Object {keys,values}=>{
+            if keys.len()==0 {return "{}"}
+            for i in 0..keys.len() {
+                let text=yaml_write(values[i],indent,deeper)
+                let nested=values[i] is .List(a) && a.len()>0 || values[i] is .Object {keys:k,..} && k.len()>0
+                let sep=if nested && !flow {"\n$deeper"} else {" "}
+                parts.push("${yaml_string(keys[i])}:$sep$text")
+            }
+            if flow {"{${std.text.join(parts,",")}}"} else {std.text.join(parts,"\n$pad")}
+        }
+        .Literal(s)=>s.clone()
+    }
+}

@@ -92,7 +92,7 @@ fn resolve_local(base: str) -> Option<ModuleSource> needs { std.sys.Fs } {
 }
 
 fn read_module(base: str) -> Option<ModuleSource> needs { std.sys.Fs } {
-    for suffix in ["", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx", ".json", "/index.ts", "/index.js", "/index.tsx", "/index.jsx", "/index.json"] {
+    for suffix in ["", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx", ".json", ".toml", ".yaml", ".yml", "/index.ts", "/index.js", "/index.tsx", "/index.jsx", "/index.json", "/index.toml", "/index.yaml", "/index.yml"] {
         let path = "$base$suffix"
         if std.sys.Fs.exists(path) ?? false {
             let source = std.sys.Fs.read_text(path) catch {
@@ -286,6 +286,7 @@ fn Vm.load(mut vm: Vm, request: str, importing: bool) -> Value needs { Runtime }
 }
 
 priv fn Vm.cached_exports(mut vm:Vm,record:Value,importing:bool) -> Value fails {Fault} {
+    if importing && record is .Ref(data) && vm.heap[data].kind=="data-module" {return vm.get(record,"namespace")?}
     if record is .Ref(r) && vm.heap[r].code==2 {fail Fault {message:"Module evaluation failed",thrown:.Some(vm.details(r).home.clone())}}
     if importing && record is .Ref(root) && vm.heap[root].code==1 {vm.link_cycle(root)?}
     vm.get(record,"exports")?
@@ -294,6 +295,17 @@ priv fn Vm.cached_exports(mut vm:Vm,record:Value,importing:bool) -> Value fails 
 fn Vm.load_file(mut vm:Vm,file:ModuleSource,importing:bool) -> Value needs {Runtime} fails {Fault} {
     if vm.modules.get_cloned(file.path) is .Some(record) {
         return vm.cached_exports(record,importing)?
+    }
+    let format=data_format(file.path)
+    if !format.is_empty() {
+        let value=vm.parse_data(format,file.source,file.path)?
+        let ns=vm.data_namespace(value)?
+        let record=vm.alloc(Object {kind:"data-module"})
+        vm.put(record,"exports",value)?
+        vm.put(record,"namespace",ns)?
+        vm.modules.insert(file.path.clone(),move record)
+        if importing {return ns}
+        return value
     }
     if file.path.ends_with(".json") {
         let json=std.json.Value.parse(file.source) ?? {fail Fault {message:"Invalid JSON module"}}
@@ -625,7 +637,7 @@ fn Vm.import_phase(mut vm:Vm,tree:Vec<Node>,phase:str,request:str,kind:Value) ->
 // Resolve all edges before evaluating async dependencies. Cycles share a
 // single visit, and synchronous bodies stay unevaluated until namespace use.
 fn Vm.resolve_deferred(vm:Vm,file:ModuleSource,mut seen:Map<str,bool>,mut eager:Vec<ModuleSource>,depth:u64) needs {Runtime} fails {Fault} {
-    if seen.contains(file.path) || file.path.ends_with(".json") {return}
+    if seen.contains(file.path) || file.path.ends_with(".json") || !data_format(file.path).is_empty() {return}
     if depth>128 {fail Fault {kind:"RangeError",message:"Module graph too deep"}}
     seen.insert(file.path.clone(),true)
     if vm.modules.get_cloned(file.path) is .Some(.Ref(record)) && vm.heap[record].code==1 {return}
@@ -647,7 +659,9 @@ fn Vm.resolve_deferred(vm:Vm,file:ModuleSource,mut seen:Map<str,bool>,mut eager:
 // Synthetic modules expose one default export. A file loaded as text and as
 // bytes has distinct module records even when its pathname is identical.
 fn Vm.synthetic_module(mut vm:Vm,tree:Vec<Node>,request:str,kind:str) -> Value needs {Runtime} fails {Fault} {
-    if !local_request(request) || (kind!="text" && kind!="bytes" && kind!="json") {
+    let data=kind=="toml" || kind=="yaml"
+    if data && data_format(request)==kind {return vm.load(request,true)?}
+    if !local_request(request) || (!data && kind!="text" && kind!="bytes" && kind!="json") {
         fail Fault {resolution:true,kind:"TypeError",message:"Unsupported module type"}
     }
     let dir=std.path.parent(vm.paths[vm.program]) ?? "."
@@ -662,7 +676,8 @@ fn Vm.synthetic_module(mut vm:Vm,tree:Vec<Node>,request:str,kind:str) -> Value n
         vm.typed_array(tree,"Uint8Array",[move buffer])?
     } else {
         let text=std.sys.Fs.read_text(path) ?? {fail Fault {resolution:true,kind:"TypeError",message:"Cannot read $request"}}
-        if kind=="json" {
+        if data {vm.parse_data(kind,text,path)?}
+        else if kind=="json" {
             let parsed=std.json.Value.parse(text) ?? {fail Fault {resolution:true,kind:"SyntaxError",message:"Invalid JSON module"}}
             vm.json_value(parsed)?
         } else {Value.Text(move text)}

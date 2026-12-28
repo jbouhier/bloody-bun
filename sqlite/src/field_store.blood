@@ -1,0 +1,154 @@
+namespace bsqlite
+
+// Slot zero ends a chain. Each live row belongs to one value chain and
+// one rowid chain. Finding by rowid avoids walking a long list of equal
+// values on every delete. Vacant slots are reused before growing.
+priv const FIELD_SLOTS:u64=2097152
+priv const FIELD_COUNT:u64=8
+// Reserve room for at least two large lookups. Above this size retain
+// a complete prefix and evaluate the remaining rowids sequentially.
+priv const FIELD_PREFIX:u64=FIELD_SLOTS/2
+
+@derive(Copy)
+priv struct FieldEntry {
+    id:i64
+    key:i64
+    next:u32=0
+    prev:u32=0
+    by_id:u32=0
+}
+
+priv struct FieldIndex {
+    active:bool=false
+    root:u32=0
+    key:FieldKey=FieldKey {column:0,divisor:0}
+    entries:Vec<FieldEntry>=[]
+    values:Vec<u32>=[]
+    rows:Vec<u32>=[]
+    free:u32=0
+    count:u64=0
+    highest:i64=std.i64.MIN
+    ceiling:i64=std.i64.MAX
+}
+
+priv fn field_slot(value:i64,size:u64) -> u64 {
+    let bits=value.to_u64().wrapping_mul(0x9e37_79b9_7f4a_7c15)
+    (bits ^ (bits >> 32)) & (size-1)
+}
+
+priv fn field_link(mut index:FieldIndex,slot:u32) {
+    let i=slot-1
+    let v=field_slot(index.entries[i].key,index.values.len())
+    let r=field_slot(index.entries[i].id,index.rows.len())
+    let head=index.values[v]
+    index.entries[i].prev=0
+    index.entries[i].next=head
+    if head!=0 {index.entries[head-1].prev=slot}
+    index.entries[i].by_id=index.rows[r]
+    index.values[v]=slot
+    index.rows[r]=slot
+}
+
+priv fn field_add(mut index:FieldIndex,id:i64,key:i64) {
+    if id>index.ceiling {return}
+    if index.count==FIELD_PREFIX {
+        // Initial builds visit ascending keys. An insert into a gap in a
+        // full prefix needs a rebuild before it can be used again.
+        if id>index.highest {index.ceiling=index.highest}
+        else {index.active=false}
+        return
+    }
+    index.highest=std.num.max(index.highest,id)
+    let entry=FieldEntry {id:id,key:key}
+    let slot=index.free
+    if slot!=0 {
+        index.free=index.entries[slot-1].next
+        index.entries[slot-1]=entry
+    } else {
+        if index.count==index.values.len() {
+            let size=std.num.max(64u64,index.count*2)
+            index.values=Vec.filled(size,0u32)
+            index.rows=Vec.filled(size,0u32)
+            // No vacant slots remain at a resize.
+            for i in 0..index.count {field_link(mut index,i.to_u32()+1)}
+        }
+        index.entries.push(entry)
+        slot=index.entries.len().to_u32()
+    }
+    field_link(mut index,slot)
+    index.count+=1
+}
+
+priv fn field_remove(mut index:FieldIndex,id:i64,key:i64) {
+    if id>index.ceiling {return}
+    if index.count==0 {index.active=false;return}
+    let r=field_slot(id,index.rows.len())
+    let prior=0u32
+    let slot=index.rows[r]
+    while slot!=0 && index.entries[slot-1].id!=id {
+        prior=slot
+        slot=index.entries[slot-1].by_id
+    }
+    if slot==0 {index.active=false;return}
+    let entry=index.entries[slot-1]
+    if entry.key!=key {index.active=false;return}
+    if prior==0 {index.rows[r]=entry.by_id} else {index.entries[prior-1].by_id=entry.by_id}
+    if entry.prev==0 {
+        let v=field_slot(key,index.values.len())
+        index.values[v]=entry.next
+    } else {index.entries[entry.prev-1].next=entry.next}
+    if entry.next!=0 {index.entries[entry.next-1].prev=entry.prev}
+    index.entries[slot-1].next=index.free
+    index.free=slot
+    index.count-=1
+}
+
+priv fn field_ids(index:FieldIndex,key:i64,mut ids:Vec<i64>) {
+    if index.count==0 {return}
+    let slot=index.values[field_slot(key,index.values.len())]
+    while slot!=0 {
+        let entry=index.entries[slot-1]
+        if entry.key==key {ids.push(entry.id)}
+        slot=entry.next
+    }
+}
+
+// All retained indexes describe the same logical database version.
+// The most recently queried index is last. Only complete indexes enter
+// the cache for their covered range. Count allocated slots even after deletes.
+priv struct FieldCache {
+    schema:u64=0
+    revision:u64=0
+    items:Vec<FieldIndex>=[]
+}
+
+priv fn field_trim(mut cache:FieldCache) {
+    let slots=0u64
+    let i=cache.items.len()
+    while i>0 {
+        i-=1
+        if !cache.items[i].active {
+            let _=cache.items.remove(i) ?? {return}
+        } else {slots+=cache.items[i].values.len()}
+    }
+    while slots>FIELD_SLOTS || cache.items.len()>FIELD_COUNT {
+        slots-=cache.items[0].values.len()
+        let _=cache.items.remove(0) ?? {return}
+    }
+}
+
+priv fn field_use(mut p:Pager,primary:TreeSpec,probe:FieldProbe) -> bool {
+    if p.lookup.schema!=p.schema_epoch.raw || p.lookup.revision!=p.mutation.raw {
+        p.lookup=FieldCache {schema:p.schema_epoch.raw,revision:p.mutation.raw}
+        return false
+    }
+    for i in 0..p.lookup.items.len() {
+        if p.lookup.items[i].root!=primary.root.raw || p.lookup.items[i].key!=probe.key {continue}
+        if i+1<p.lookup.items.len() {
+            let item=p.lookup.items.remove(i) ?? {return false}
+            p.lookup.items.push(move item)
+        }
+        return true
+    }
+    false
+}

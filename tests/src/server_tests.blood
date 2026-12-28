@@ -1,6 +1,6 @@
 namespace integration
 
-struct Resource { path:str, body:Vec<u8> }
+struct Resource { path:str, body:Vec<u8>, encoding:str="" }
 
 fn loopback(port:u16) -> std.sys.SocketAddr {
     .V4 {ip:std.sys.Ipv4Addr {addr:2130706433},port}
@@ -12,9 +12,11 @@ fn stop(port:u16) needs { std.sys.Net } {
     std.sys.Net.close_quiet(move peer)
 }
 
-fn respond(peer:std.os.Fd, status:str, body:Vec<u8>) needs { std.sys.Net } {
+fn respond(peer:std.os.Fd, status:str, body:Vec<u8>, encoding:str="") needs { std.sys.Net } {
     let wire=std.bytes.Bytes.new()
-    wire.push_str("HTTP/1.1 $status\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n")
+    wire.push_str("HTTP/1.1 $status\r\n")
+    if !encoding.is_empty() {wire.push_str("Content-Encoding: $encoding\r\n")}
+    wire.push_str("Content-Length: ${body.len()}\r\nConnection: close\r\n\r\n")
     wire.push_bytes(body)
     std.sys.Net.send(peer,wire) ?? ()
 }
@@ -59,6 +61,10 @@ fn serve(listener:std.os.Fd, files:Vec<Resource>, allow_slow:bool=true) -> u64 n
             }
             return count
         }
+        if path=="/encoding" {
+            respond(peer,"200 OK",std.bytes.of_str(header(request,"accept-encoding")))
+            continue
+        }
         if path=="/echo" {
             let echo=Echo {
                 method:request.split(" ")[0].clone(),
@@ -70,7 +76,7 @@ fn serve(listener:std.os.Fd, files:Vec<Resource>, allow_slow:bool=true) -> u64 n
         }
         let found=for file in files {
             if file.path!=path {continue}
-            respond(peer,"200 OK",file.body)
+            respond(peer,"200 OK",file.body,file.encoding)
             break true
         } else {false}
         if !found {respond(peer,"404 Not Found",std.bytes.of_str("missing"))}

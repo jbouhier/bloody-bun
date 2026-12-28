@@ -1,0 +1,296 @@
+namespace bbun
+
+struct SqlFunction {
+    callback:Value
+    safe:bool
+    aggregate:bool=false
+    start:Value=Value.Null
+    result:Value=Value.Undefined
+    inverse:Value=Value.Undefined
+}
+
+struct SqlPlan {
+    sql:str=""
+    titles:Map<str,str>=Map.new()
+}
+
+struct SqlCall {
+    name:str=""
+    start:u64=0
+    args:u64=0
+    end:u64=0
+    count:u64=0
+    depth:u64=0
+    projection:bool=false
+    direct:bool=false
+    column:u64=0
+    from:u64=0
+    limit:u64=0
+}
+
+fn Vm.sql_register(mut vm:Vm,slot:u64,args:Vec<Value>,aggregate:bool) fails {Fault} {
+    let .Text(name)=arg_at(args,0) else {fail Fault {kind:"TypeError",message:"Expected a SQL function name"}}
+    if name.is_empty() || name.len()>255 || name.contains("\0") {fail Fault {kind:"TypeError",message:"Invalid SQL function name"}}
+    let second=arg_at(args,1)
+    if aggregate && (!(second is .Ref(_)) || vm.callable(second)) {fail Fault {kind:"TypeError",message:"Expected aggregate options"}}
+    let opts=if vm.callable(second) {Value.Undefined} else {second.clone()}
+    let f=if aggregate {vm.option(opts,"step")} else if vm.callable(second) {second.clone()} else {arg_at(args,2)}
+    if !vm.callable(f) {fail Fault {kind:"TypeError",message:"Expected a SQL function callback"}}
+    if !(opts is .Undefined | .Null | .Ref(_)) {fail Fault {kind:"TypeError",message:"Expected function options"}}
+    for key in ["varargs","safeIntegers","deterministic","directOnly","innocuous"] {
+        if !(vm.option(opts,key) is .Undefined | .Bool(_)) {fail Fault {kind:"TypeError",message:"Expected boolean option $key"}}
+    }
+    let safe=if vm.option(opts,"safeIntegers") is .Bool(b) {b} else {vm.databases[slot].safe}
+    let def=SqlFunction {callback:f.clone(),safe:safe,aggregate:aggregate}
+    let length=number(vm.get(f,"length")?)
+    if aggregate {
+        def.start=vm.option(opts,"start")
+        if def.start is .Undefined {def.start=.Null}
+        def.result=vm.option(opts,"result")
+        def.inverse=vm.option(opts,"inverse")
+        for value in [def.result.clone(),def.inverse.clone()] {
+            if !(value is .Undefined | .Null) && !vm.callable(value) {fail Fault {kind:"TypeError",message:"Expected an aggregate callback"}}
+        }
+        if vm.callable(def.inverse) {length=std.num.max(length,number(vm.get(def.inverse,"length")?))}
+        length=std.num.max(1.0,length)-1.0
+    }
+    let arity=if truth(vm.option(opts,"varargs")) {"*"} else {vm.text(.Num(length))?}
+    let lower=std.text.ascii_lower_str(name)
+    vm.databases[slot].functions.insert(lower.clone(),def.clone())
+    vm.databases[slot].functions.insert("$lower/$arity",move def)
+}
+
+fn sql_word(c:u8) -> bool {
+    c>=65 && c<=90 || c>=97 && c<=122 || c>=48 && c<=57 || c==95 || c>=128
+}
+
+// Find the innermost call first. Quoted strings, identifiers and comments
+// are opaque. Only tokens at depth zero can introduce a source table.
+fn SqlDb.sql_call(db:SqlDb,sql:str) -> SqlCall fails {Fault} {
+    let call=SqlCall {limit:sql.len()}
+    let i=0u64
+    let depth=0u64
+    let column=0u64
+    let item=0u64
+    let wildcard=false
+    let source=0u64
+    let stop=sql.len()
+    let sort=0u64
+    let separator=false
+    while i<sql.len() {
+        let end=sql_skip(sql,i)
+        if end>i {i=end;continue}
+        let c=sql.byte(i)
+        if sql_word(c) {
+            let start=i
+            while i<sql.len() && sql_word(sql.byte(i)) {i+=1}
+            let word=std.text.ascii_lower_str(sql[start..i].clone())
+            if depth==0 {
+                if word=="order" && source!=0 {sort=i}
+                if word=="select" && item==0 {item=i}
+                if word=="from" && source==0 {source=start}
+                if source!=0 && stop==sql.len() && (word=="where" || word=="order" || word=="group" || word=="limit" || word=="having" || word=="union") {stop=start}
+            }
+            if call.end==0 && db.functions.contains(word) {
+                while i<sql.len() && sql.byte(i)<=32 {i+=1}
+                if i<sql.len() && sql.byte(i)==40 {
+                    if separator {fail Fault {message:"Use one SQL statement per custom function query"}}
+                    let direct=depth==0 && item!=0 && start>=item && !wildcard && source==0 && sql[item..start].trim().is_empty()
+                    call=SqlCall {name:word,start:start,args:i+1,depth:depth,projection:direct,direct:direct,column:column}
+                }
+            }
+            continue
+        }
+        if depth==0 && c==42 {wildcard=true}
+        if depth==0 && c==44 {column+=1;item=i+1}
+        if c==40 {depth+=1}
+        if c==41 && depth>0 {
+            depth-=1
+            if call.args!=0 && call.end==0 && depth==call.depth {
+                let args=sql[call.args..i].trim().clone()
+                if !args.is_empty() && args!="*" {call.count+=1}
+                call.end=i+1
+            }
+        }
+        if c==44 && call.args!=0 && call.end==0 && depth==call.depth+1 {call.count+=1}
+        if c==59 && depth==0 {
+            separator=true
+            if !call.name.is_empty() && !sql[i+1..sql.len()].trim().is_empty() {fail Fault {message:"Use one SQL statement per custom function query"}}
+            if stop==sql.len() {stop=i}
+        }
+        i+=1
+    }
+    if !call.name.is_empty() && call.end==0 {fail Fault {message:"Unterminated SQL function call"}}
+    if call.direct && source>call.end {
+        // A direct result column may have an alias, but no trailing operators.
+        let tail=sql[call.end..source].trim().clone()
+        let alias=std.text.ascii_lower_str(tail)
+        call.direct=tail.is_empty() || tail.starts_with(",") || alias.starts_with("as ")
+        // Sorting on the result itself must happen after the callback.
+        if sort!=0 {
+            let order=std.text.ascii_lower_str(sql[sort..sql.len()].clone())
+            if alias.starts_with("as ") {
+                let end=3u64
+                while end<alias.len() && sql_word(alias.byte(end)) {end+=1}
+                if end==3 || order.contains(alias[3..end]) {call.direct=false}
+            }
+            for b in std.bytes.of_str(order) {if b>=48 && b<=57 {call.direct=false;break}}
+        }
+    } else {call.direct=false}
+    call.from=source
+    call.limit=stop
+    call
+}
+
+fn SqlDb.sql_function(db:SqlDb,call:SqlCall) -> SqlFunction fails {Fault} {
+    let key=call.name.clone()
+    db.functions.get_cloned("$key/${call.count}") ?? db.functions.get_cloned("$key/*") ?? {
+        fail Fault {kind:"SQLiteError",message:"Wrong number of arguments to $key"}
+    }
+}
+
+fn sql_replace(sql:str,call:SqlCall,replacement:str) -> str {
+    let out=sql[0..call.start].clone()
+    out.push(replacement)
+    out.push(sql[call.end..sql.len()])
+    out
+}
+
+fn sql_title(sql:str,call:SqlCall,names:Vec<str>,plan:SqlPlan) -> str {
+    let count=names.len()
+    let title=""
+    let start=call.start
+    let i=start
+    while i<call.end {
+        let end=sql_skip(sql,i)
+        if end>i {i=end;continue}
+        if sql.byte(i)!=63 {i+=1;continue}
+        title.push(sql[start..i])
+        let at=i
+        i+=1
+        while i<call.end && sql.byte(i)>=48 && sql.byte(i)<=57 {i+=1}
+        let pos=std.num.parse_u64(sql[at+1..i]) ?? 0
+        if pos>0 && pos<=count {
+            title.push(if names[pos-1].is_empty() {"?"} else {names[pos-1].clone()})
+        } else {title.push(plan.titles.get_cloned(sql[at..i].clone()) ?? "?")}
+        start=i
+    }
+    title.push(sql[start..call.end])
+    title
+}
+
+// Prepare the result shape without running JS. Each execution resolves the
+// current callback (including replacements) and binds its typed result.
+fn SqlDb.sql_plan(db:SqlDb,source:str,names:Vec<str>) -> SqlPlan fails {Fault} {
+    let count=names.len()
+    let plan=SqlPlan {}
+    let sql=source.clone()
+    let next=count
+    loop {
+        let call=db.sql_call(sql)?
+        if call.name.is_empty() {break}
+        if db.sql_function(call)?.aggregate {
+            if next!=count {fail Fault {message:"Separate scalar and aggregate queries"}}
+            return db.aggregate_plan(source,names)?
+        }
+        next+=1
+        if next>32766 {fail Fault {message:"Too many SQL function calls"}}
+        let key="?$next"
+        let title=sql_title(sql,call,names,plan)
+        plan.titles.insert(key.clone(),move title)
+        sql=sql_replace(sql,call,key)
+    }
+    if next>count {plan.sql=move sql}
+    plan
+}
+
+fn sql_evaluate(db:u64,sql:str,params:Vec<bsqlite.OwnedVal>,method:str)
+    -> Vec<Vec<bsqlite.OwnedVal>> needs {std.sys.Fs,std.sys.Clock} fails {Fault} {
+    let st=sql_prepare(db,sql)?
+    defer {let _=bsqlite.c_bs_finalize(st)}
+    let count=0u32
+    sql_check(st,bsqlite.c_bs_bind_parameter_count(st,mut count))?
+    sql_rows(st,params.slice(0,std.num.min(params.len(),count.to_u64())),method)?
+}
+
+priv fn Vm.sql_apply(mut vm:Vm,tree:Vec<Node>,slot:u64,f:SqlFunction,row:Vec<bsqlite.OwnedVal>,start:u64,count:u64)
+    -> bsqlite.OwnedVal needs {Runtime} fails {Fault} {
+    if row.len()<start+count {fail Fault {message:"Invalid SQL function arguments"}}
+    let values:Vec<Value>=[]
+    for j in 0..count {values.push(vm.sql_cell(row[start+j],f.safe))}
+    let result=vm.invoke(tree,f.callback,values)?
+    if vm.databases[slot].handle==0 {fail Fault {message:"Database is closed"}}
+    vm.sql_value(result)?
+}
+
+// For plain SELECT projections, let bsqlite filter, order and limit the
+// argument rows before dispatch. This also works for tables without rowids.
+priv fn Vm.sql_project(mut vm:Vm,tree:Vec<Node>,slot:u64,source:str,params:Vec<bsqlite.OwnedVal>,method:str)
+    -> Option<Vec<Vec<bsqlite.OwnedVal>>> needs {Runtime} fails {Fault} {
+    let sql=source.clone()
+    let calls:Vec<SqlCall>=[]
+    loop {
+        let call=vm.databases[slot].sql_call(sql)?
+        if call.name.is_empty() {break}
+        if !call.direct {return .None}
+        let args=if call.count==0 {"NULL"} else {sql[call.args..call.end-1].clone()}
+        sql=sql_replace(sql,call,args)
+        calls.push(move call)
+    }
+    if calls.is_empty() {return .None}
+    let rows=sql_evaluate(vm.databases[slot].handle,sql,params,if method=="get" {"get"} else {"all"})?
+    let projected:Vec<Vec<bsqlite.OwnedVal>>=[]
+    for row in rows {
+        let output:Vec<bsqlite.OwnedVal>=[]
+        let j=0u64
+        for call in calls {
+            if call.column<j || call.column>=row.len() {fail Fault {message:"Invalid SQL function column"}}
+            while j<call.column {output.push(row[j].clone());j+=1}
+            let f=vm.databases[slot].sql_function(call)?
+            output.push(vm.sql_apply(tree,slot,f,row,j,call.count)?)
+            j+=std.num.max(1u64,call.count)
+        }
+        while j<row.len() {output.push(row[j].clone());j+=1}
+        projected.push(move output)
+    }
+    .Some(move projected)
+}
+
+fn Vm.sql_custom(mut vm:Vm,tree:Vec<Node>,slot:u64,source:str,move params:Vec<bsqlite.OwnedVal>,method:str)
+    -> Vec<Vec<bsqlite.OwnedVal>> needs {Runtime} fails {Fault} {
+    let db=vm.databases[slot].handle
+    let sql=source.clone()
+    loop {
+        let call=vm.databases[slot].sql_call(sql)?
+        if call.name.is_empty() {break}
+        if vm.databases[slot].sql_function(call)?.aggregate {
+            return vm.sql_aggregate(tree,slot,sql,params,method)?
+        }
+        if call.direct && vm.sql_project(tree,slot,sql,params,method)? is .Some(rows) {return rows}
+        let f=vm.databases[slot].sql_function(call)?
+        let args=if call.count==0 {"NULL"} else {sql[call.args..call.end-1].clone()}
+        // For predicates and embedded expressions, map each integer rowid
+        // to a bound result. Never interpolate a JavaScript return value.
+        let per_row=call.from!=0
+        let query=if per_row {"SELECT rowid, $args "} else {"SELECT $args"}
+        if per_row {query.push(sql[call.from..call.limit])}
+        let rows=sql_evaluate(db,query,params,"all")?
+        let replacement=if per_row && !rows.is_empty() {"(CASE rowid"} else {"NULL"}
+        for row in rows {
+            let start=if per_row {1u64} else {0u64}
+            params.push(vm.sql_apply(tree,slot,f,row,start,call.count)?)
+            if params.len()>32766 {fail Fault {message:"Too many SQL function results"}}
+            if per_row {
+                let .Int(id)=row[0] else {fail Fault {message:"SQL function requires an integer rowid"}}
+                replacement.push(" WHEN $id THEN ?${params.len()}")
+            } else {replacement="?${params.len()}"}
+        }
+        if per_row && !rows.is_empty() {replacement.push(" END)")}
+        sql=sql_replace(sql,call,replacement)
+    }
+    sql_evaluate(db,sql,params,method)?
+}
+
+fn SqlDb.has_sql_call(db:SqlDb,sql:str) -> bool fails {Fault} {
+    !db.sql_call(sql)?.name.is_empty()
+}

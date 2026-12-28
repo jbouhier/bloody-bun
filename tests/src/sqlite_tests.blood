@@ -1,0 +1,927 @@
+namespace integration
+
+test "sqlite: native statements, typed results and transactions match Bun" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB, {Database,Statement} from "bun:sqlite";
+            const db=new Database();
+            console.log(DB===Database, db instanceof Database,db.filename,db.inTransaction);
+            db.exec("create table messages (id integer primary key, title text unique, active integer, data blob)");
+            const add=db.prepare("insert into messages(title,active,data) values(?,?,?)");
+            console.log(add instanceof Statement,add.paramsCount,JSON.stringify(add.run("hello",true,new Uint8Array([0,255,17]))));
+            console.log(JSON.stringify(add.run(["world",false,null])));
+            const q=db.query("select id, title, active from messages where id >= $id order by id");
+            console.log(q===db.query("select id, title, active from messages where id >= $id order by id"),JSON.stringify(q.columnNames),q.paramsCount);
+            console.log(JSON.stringify(q.all({$id:1})),JSON.stringify(q.values({id:2})),q.get(3));
+            console.log(db.query("select data from messages where id=1").get().data.join(","));
+            const tx=db.transaction((name,bad)=>{console.log("tx",db.inTransaction);add.run(name,1,null);if(bad)throw Error("cancel");return name});
+            console.log(tx("third",false));
+            try{tx("fourth",true)}catch(e){console.log("rollback",e.message)}
+            console.log(db.query("select count(*) as n from messages").get().n,db.inTransaction);
+            console.log(db.query("select ?1 as val").safeIntegers(true).get(9007199254740993n).val.toString());
+            q.finalize();try{q.all()}catch(e){console.log("finalized")}
+            db.close();db.close();
+        "#)?
+    }
+}
+
+test "sqlite: bind data, quoted parameters, cache lifecycle and nested rollback" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const {Database}=require("bun:sqlite");
+            const db=Database.open(":memory:",{strict:true});
+            db.run("CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT UNIQUE)");
+            const insert=db.prepare("INSERT INTO users(name) VALUES (:name) RETURNING id");
+            const user="x'); DROP TABLE users;--";
+            console.log(insert.get({name:user}).id);
+            try {insert.get({name:user})} catch(e) {console.log(e.name)}
+            console.log(insert.get({name:"two"}).id);
+            const q=db.query("SELECT $id AS a, $id AS b, '?' AS c /* :ignored */");
+            console.log(q.paramsCount,JSON.stringify(q.get({id:5})));
+            try {q.get({misspelled:5})} catch(e) {console.log("missing")}
+            const inner=db.transaction(()=>{insert.run({name:"rolled back"});throw Error("abort")});
+            db.transaction(()=>{
+                try{inner()}catch(e){console.log(e.message)}
+                insert.run({name:"three"});
+            }).immediate();
+            const rows=db.query("SELECT name FROM users ORDER BY id");
+            console.log(JSON.stringify([...rows.iterate()]));
+            db.clearQueryCache();
+            console.log(rows.isFinalized,q.isFinalized,insert.isFinalized);
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: persistent databases interoperate with Bun and read-only handles reject writes" {
+    provide {std.sys.Host} {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let created=launch(bbun()?,["-e",r#"
+            const {Database}=require("bun:sqlite");
+            const db=new Database("local.db",{create:true});
+            db.exec("CREATE TABLE items(id INTEGER PRIMARY KEY, label TEXT); INSERT INTO items(label) VALUES ('first');");
+            db.run("INSERT INTO items(label) VALUES (?)", "second");
+            db.exec("BEGIN; INSERT INTO items(label) VALUES ('uncommitted')");
+            await Bun.write("snapshot.db",db.serialize());
+        "#],5000,dir)?
+        assert created.stderr==""
+        assert code(created)?==0
+        let peer=launch("bun",["-e",r#"
+            const {Database}=require("bun:sqlite");
+            const snapshot=Database.deserialize(await Bun.file("snapshot.db").arrayBuffer());
+            console.log(snapshot.query("SELECT count(*) AS n FROM items").get().n);
+            snapshot.close();
+            const db=new Database("local.db");
+            console.log(db.query("PRAGMA integrity_check").get().integrity_check);
+            db.run("INSERT INTO items(label) VALUES (?)", "third");
+            await Bun.write("bun-image.db",db.serialize());
+            db.close();
+        "#],5000,dir)?
+        assert peer.stderr==""
+        assert lines(peer.stdout)=="3\nok\n"
+        let imported=launch(bbun()?,["-e",r#"
+            const {Database}=require("bun:sqlite");
+            const db=Database.deserialize(await Bun.file("bun-image.db").arrayBuffer());
+            console.log(db.query("SELECT label FROM items WHERE id=3").get().label);
+            db.close();
+        "#],5000,dir)?
+        assert imported.stderr==""
+        assert lines(imported.stdout)=="third\n"
+        save("$dir/read.ts",r#"
+            import DB from "bun:sqlite";
+            const db=new DB("local.db",{readonly:true});
+            try {db.exec("DELETE FROM items")}catch(e){console.log("readonly")}
+            console.log(JSON.stringify(db.query("SELECT label FROM items ORDER BY id").values()));
+            db.close();
+        "#)?
+        let built=launch(bbun()?,["build","read.ts","--outfile","bundle.js"],5000,dir)?
+        assert built.stderr==""
+        assert code(built)?==0
+        for file in ["read.ts","bundle.js"] {
+            let read=launch(bbun()?,[file.clone()],5000,dir)?
+            assert read.stderr==""
+            assert lines(read.stdout)==r#"readonly
+[["first"],["second"],["third"]]
+"#
+        }
+    }
+}
+
+test "sqlite: SQLite images round-trip snapshots, subarrays and read-only copies" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import {Database} from "bun:sqlite";
+            const d=new Database();
+            const now=d.query("SELECT unixepoch('now') AS seconds").get().seconds;
+            console.log(Math.abs(now-Date.now()/1000)<60);
+            const blank=Database.deserialize(d.serialize());
+            console.log(blank.query("SELECT 1 AS n").get().n);
+            blank.close();
+            d.exec("CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes(body) VALUES ('before'); BEGIN; INSERT INTO notes(body) VALUES ('during')");
+            const bytes=d.serialize("main");
+            console.log(bytes instanceof Uint8Array,bytes[0],bytes[15]);
+            d.exec("ROLLBACK");
+            const buf=new Uint8Array(bytes.length+8);
+            buf.set(bytes,4);
+            const db=Database.deserialize(buf.subarray(4,4+bytes.length),{safeIntegers:true});
+            const ro=Database.deserialize(bytes.buffer,true);
+            const ctor=new Database(bytes);
+            bytes[0]=0;
+            db.run("INSERT INTO notes(body) VALUES ('after')");
+            console.log(typeof db.query("SELECT id FROM notes").get().id);
+            try {ro.exec("DELETE FROM notes")}catch(e){console.log("readonly")}
+            for(const conn of [d,db,ro,ctor]) {
+                console.log(JSON.stringify(conn.query("SELECT body FROM notes ORDER BY id").values()));
+                conn.close();
+            }
+            try {Database.deserialize("not bytes")}catch(e){console.log("bad input")}
+        "#)?
+    }
+}
+
+test "sqlite: scalar functions bind arguments, return typed values and propagate errors" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            console.log(db.function("twice",{deterministic:true}, x=>x*2)===db);
+            db.function("plus",(x,y)=>x+y);
+            db.function("hello",()=>"hi");
+            db.function("sumall",{varargs:true},(...args)=>args.reduce((x,y)=>x+y,0));
+            const q=db.prepare("SELECT twice(?) AS n, plus(?,?) AS m, hello() AS h, sumall(1,2,3) AS s");
+            console.log(q.paramsCount, JSON.stringify(q.get(5,2,3)),JSON.stringify(q.values(6,3,4)));
+            console.log(JSON.stringify(db.query("SELECT twice(plus(?,?)) AS n").get(1,2)));
+            db.exec("create table t(id integer primary key, n int);insert into t(n) values(1),(2),(3)");
+            db.run("insert into t(n) values(twice(?))",2);
+            console.log(JSON.stringify(db.query("select n, TWICE(n) as t from t where twice(n)>? order by n").all(3)));
+            db.function("identity",x=>x);
+            const r=db.query("select identity(?) AS data,identity(NULL) AS empty").get(new Uint8Array([1,2,255]));
+            console.log(r.data[2],r.empty);
+            db.function("type",{safeIntegers:true},x=>typeof x);
+            console.log(db.query("select type(123) as k").get().k);
+            db.function("boom",()=>{throw new Error("bad")});
+            try {db.query("select boom()").get()}catch(e){console.log("caught")}
+            console.log(JSON.stringify(db.query("select twice(5)").get()));
+            db.close()
+        "#)?
+    }
+}
+
+test "sqlite: callbacks run on selected rows and cached statements use replacements" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec("create table t(x);insert into t values(1),(2),(3)");
+            let count=0;
+            db.function("inc",x=>{count++;return x+1});
+            db.function("mul",(x,y)=>x*y);
+            console.log(JSON.stringify(db.query("select inc(x) as n from t where x>1").get()),count);
+            console.log(JSON.stringify(db.query("select x,mul(x,?) as m,inc(x) as i from t where x>1 order by x").values(10)),count);
+            db.function("inc",x=>x+3);
+            console.log(JSON.stringify(db.query("select inc(x) as n from t where x>1").get()));
+            console.log(JSON.stringify(db.query("select inc(inc(?))").get(1)));
+            db.function("neg",x=>-x);
+            console.log(JSON.stringify(db.query("select neg(x) AS n from t order by n").values()));
+            try{db.query("select inc(1,2)").get()}catch(e){console.log("arity")}
+            console.log(db.query("select 'inc(1)' AS n /* inc(2) */").get().n);
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: grouped aggregates, start factories, empty groups and inverse windows" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec("create table t(g text,n int);insert into t values('a',1),('b',4),('a',2),('b',NULL)");
+            console.log(db.aggregate("totaljs",{start:0,step:(acc,x)=>acc+(x??0)})===db);
+            db.aggregate("listjs",{start:()=>[], step:(list,x)=>{list.push(x)},result:list=>JSON.stringify(list)});
+            db.aggregate("sumprod",{start:0,step:(s,a,b)=>s+a*b});
+            db.aggregate("tally",{start:0,step:s=>s+1});
+            console.log(db.query("select tally(*) as n from t").get().n);
+            db.aggregate("moving",{start:0,step:(s,a)=>s+a,inverse:(s,a)=>s-a});
+            db.aggregate("safejs",{safeIntegers:true,start:0n,step:(s,x)=>s+x,result:x=>String(x)});
+            db.aggregate("anyjs",{varargs:true,start:0,step:(s,...a)=>s+a.length});
+            for (const q of ["select g,totaljs(n) as s,listjs(n) as l,count(*) as c from t group by g order by g","select totaljs(n) as s,listjs(n) as l from t where n>10","select sumprod(n,2) as x from t where n>1","select totaljs(2)","select safejs(9007199254740993) as n","select anyjs(g,n) as a from t","select totaljs(n) filter(where n>1) as n from t","select moving(n) over(order by rowid rows 1 preceding) as total from t where n is not null"]) {
+             try{console.log(JSON.stringify(db.query(q).all()))}catch(e){console.log("error",e.message)}
+            }
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: aggregate options, typed values, DISTINCT and callback errors" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.aggregate("pack",{start:()=>[],step:(s,x)=>{s.push(x===null?"null":String(x))},result:s=>s.join("|")});
+            db.aggregate("collect",{start:()=>[],step:(s,x)=>{s.push(x[0])},result:s=>new Uint8Array(s)});
+            db.exec("create table t(x);insert into t values ('one,two:three'),(null),(2.5),('é'),('é')");
+            console.log(db.query("select pack(distinct x) as a from t").get().a);
+            console.log(db.prepare("select pack(?) as v").get("a,b:c").v);
+            console.log(db.query("select collect(x'ff00') as v").get().v[0]);
+            db.aggregate("boom",{step:(s,x)=>{throw Error("boom")}});
+            try{db.query("select boom(x) from t").get()}catch(e){console.log("threw")}
+            for(const opts of [{},{step:1},{step:x=>x,result:1}])try{db.aggregate("oops",opts)}catch(e){console.log("invalid")}
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: change hooks cover scripts, bound writes, RETURNING and rollback" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            const log=[];
+            console.log(db.onInsert,db.onDelete,db.onUpdate);
+            const hook=function(conn,t,id,s){log.push([this===db,conn===db,t,id,s])};
+            db.onInsert=hook;
+            console.log(db.onInsert===hook);
+            db.exec("create table test(id integer primary key,name text); insert into test(name) values ('a;b'),('b');");
+            const update=db.prepare("update test set name=? where id>=? returning id,name");
+            db.onUpdate=hook;
+            console.log(JSON.stringify(update.all("test",1)));
+            db.onDelete=hook;
+            db.run("DELETE FROM test WHERE id=?",1);
+            try {db.transaction(()=>{db.run("insert into test(name) values(?)","rolled");throw Error("fail")})()}catch{}
+            db.onInsert=null;
+            db.exec("insert into test(name) values('after')");
+            console.log(JSON.stringify(log));
+            console.log(db.onInsert===null);
+            try{db.onDelete=12}catch(e){console.log("invalid")}
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: change hooks respect safe integers and skip WITHOUT ROWID tables" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB(":memory:",{safeIntegers:true});
+            db.exec("create table \"my items\"(id integer primary key, v text unique); create table noid(k text primary key) without rowid");
+            const insert=db.prepare('insert into "my items"(v) values(?) returning id');
+            const hooks=[];
+            for(const key of ["onInsert","onUpdate","onDelete"])db[key]=function(owner,t,r,s){hooks.push([key,t,typeof r,String(r)])};
+            console.log(String(insert.get("alpha").id));
+            db.run('insert or ignore into "my items"(v) values (?)',"alpha");
+            db.exec('update "my items" set v=v where id=1; delete from "my items" where id=1');
+            try{db.run("insert into noid values(?)","a");console.log("noid ok")}catch(e){console.log(e.message)}
+            db.onInsert=undefined;
+            insert.run("delta");
+            console.log(JSON.stringify(hooks));
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: upserts report the actual operation and canonical table name" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec("create table Users(id integer primary key, name text unique)");
+            db.onInsert=(d,t,id)=>console.log("insert",t,id);
+            db.onUpdate=(d,t,id)=>console.log("update",t,id);
+            const upsert=db.prepare("insert into users(name) values (?) on conflict(name) do update set name=excluded.name");
+            upsert.run("A");
+            upsert.run("A");
+            upsert.run("B");
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: multi-row triggers and foreign-key cascades notify change hooks" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec(`
+                PRAGMA foreign_keys=ON;
+                CREATE TABLE p(id INTEGER PRIMARY KEY, v);
+                CREATE TABLE c(id INTEGER PRIMARY KEY, pid REFERENCES p(id) ON DELETE CASCADE ON UPDATE CASCADE);
+                CREATE TABLE audit(id INTEGER PRIMARY KEY,pid);
+                CREATE TRIGGER tr AFTER INSERT ON p BEGIN INSERT INTO audit(pid) VALUES(new.id); END;
+            `);
+            for(const k of ["onInsert","onUpdate","onDelete"]) db[k]=(d,t,r)=>console.log(k,t,r);
+            db.exec("INSERT INTO p VALUES(3,'a'),(4,'b'); INSERT INTO c VALUES(1,3),(2,3)");
+            db.run("UPDATE p SET id=? WHERE id=?",5,3);
+            db.query("DELETE FROM p WHERE id=?").run(5);
+            console.log(JSON.stringify(db.query("SELECT * FROM audit").values()),JSON.stringify(db.query("SELECT * FROM c").values()));
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: indirect updates and deletes run with independent hook subscriptions" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec(`
+                PRAGMA foreign_keys=ON;
+                CREATE TABLE p(id INTEGER PRIMARY KEY);
+                CREATE TABLE child(id INTEGER PRIMARY KEY, ref INTEGER REFERENCES p(id) ON DELETE SET NULL);
+                CREATE TABLE log(id INTEGER PRIMARY KEY,v TEXT);
+                CREATE TRIGGER addlog AFTER INSERT ON p BEGIN INSERT INTO log VALUES(new.id,'start'); END;
+                CREATE TRIGGER editlog AFTER UPDATE ON p BEGIN UPDATE log SET v='edit' WHERE id=old.id; END;
+                CREATE TRIGGER dellog AFTER DELETE ON p BEGIN DELETE FROM log WHERE id=old.id; END;
+            `);
+            const hook=(d,t,id,s)=>console.log(t,id,s);
+            db.onInsert=hook;
+            db.run("INSERT INTO p VALUES(?)",2);
+            db.onInsert=null;
+            db.exec("INSERT INTO child VALUES(1,2)");
+            db.onUpdate=hook;
+            db.run("UPDATE p SET id=id WHERE id=?",2);
+            try {
+                db.transaction(()=>{
+                    db.query("DELETE FROM p WHERE id=?").run(2);
+                    throw Error("rollback");
+                })();
+            } catch(e) {console.log(e.message)}
+            db.onDelete=hook;
+            db.query("DELETE FROM p WHERE id=?").run(2);
+            console.log(JSON.stringify(db.query("SELECT * FROM child").values()));
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: partitioned windows use separate accumulators in window order" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec("CREATE TABLE t(id INTEGER PRIMARY KEY,g,x); INSERT INTO t VALUES(1,'a',1),(2,'b',4),(3,'a',2),(4,'b',7),(5,'a',5),(6,'b',8)");
+            let starts=0;
+            db.aggregate("slide",{start:()=>{starts++;return 0},step:(s,x)=>s+x,inverse:(s,x)=>s-x});
+            for(const sql of [
+                "SELECT id,slide(x) OVER(PARTITION BY g ORDER BY id ROWS 1 PRECEDING) AS n FROM t ORDER BY id",
+                "SELECT id,slide(x) OVER(PARTITION BY g ORDER BY id ROWS UNBOUNDED PRECEDING) AS n FROM t ORDER BY id DESC",
+                "SELECT id,slide(x) OVER(PARTITION BY g) AS n FROM t ORDER BY id",
+                "SELECT id,slide(x) OVER w AS n FROM t WINDOW w AS (PARTITION BY g ORDER BY id) ORDER BY id",
+                "SELECT id,slide(x) FILTER(WHERE x>3) OVER(PARTITION BY g ORDER BY id ROWS 1 PRECEDING) AS n FROM t ORDER BY id"
+            ]) {
+                starts=0;
+                console.log(JSON.stringify(db.query(sql).values()),starts);
+            }
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: aggregate results in HAVING, ORDER BY and derived tables" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec("CREATE TABLE sales(team TEXT,n INTEGER); INSERT INTO sales VALUES('a',2),('b',3),('a',3),('b',9),('c',1)");
+            db.aggregate("totaljs",{start:0,step:(s,x)=>s+x});
+            for(const sql of [
+                "SELECT team,totaljs(n) AS score FROM sales GROUP BY team HAVING score>? ORDER BY score DESC",
+                "SELECT team,totaljs(n) AS score FROM sales GROUP BY team HAVING (totaljs(n)>?) ORDER BY team",
+                "SELECT team FROM sales GROUP BY team HAVING totaljs(n)>? ORDER BY team",
+                "SELECT team,totaljs(n) AS score FROM sales GROUP BY team HAVING sum(n)>? AND totaljs(n)<10 ORDER BY team",
+                "SELECT totaljs(n) AS score FROM sales HAVING totaljs(n)>?",
+                "SELECT team,totaljs(n) FILTER(WHERE n>1) AS score FROM sales GROUP BY team HAVING score>? ORDER BY team",
+                "SELECT team,totaljs(n) AS score FROM sales GROUP BY team ORDER BY score DESC LIMIT ?",
+                "SELECT * FROM (SELECT team,totaljs(n) AS score FROM sales GROUP BY team) WHERE score>? ORDER BY team"
+            ]) console.log(JSON.stringify(db.query(sql).values(3)));
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: BEFORE and AFTER changes surround the direct insert" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec(`
+                CREATE TABLE t(id INTEGER PRIMARY KEY,v);
+                CREATE TABLE a(id INTEGER PRIMARY KEY,v);
+                CREATE TABLE b(id INTEGER PRIMARY KEY,v);
+                CREATE TRIGGER before_insert BEFORE INSERT ON t BEGIN INSERT INTO a(v) VALUES(new.v); END;
+                CREATE TRIGGER after_insert AFTER INSERT ON t BEGIN INSERT INTO b(v) VALUES(new.v); END;
+            `);
+            db.onInsert=(db,t,id)=>console.log(t,id);
+            db.run("INSERT INTO t(v) VALUES(?)",42);
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: a cascading integer primary key update emits one update per table" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec(`
+                PRAGMA foreign_keys=ON;
+                CREATE TABLE p(id INTEGER PRIMARY KEY);
+                CREATE TABLE c(id INTEGER PRIMARY KEY REFERENCES p(id) ON UPDATE CASCADE ON DELETE CASCADE);
+                INSERT INTO p VALUES(1);
+                INSERT INTO c VALUES(1);
+            `);
+            for(const e of ["onUpdate","onInsert","onDelete"]) db[e]=(d,t,r)=>console.log(e,t,r);
+            db.run("UPDATE p SET id=5 WHERE id=1");
+            db.run("DELETE FROM p");
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: trigger hooks distinguish automatic rowids from gap inserts and mixed writes" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            for (const body of [
+                'INSERT INTO audit(item) VALUES(new.id)',
+                'INSERT INTO audit(k,item) VALUES(new.id,new.id)',
+                'INSERT INTO audit(rowid,item) VALUES(new.id,new.id)',
+                'UPDATE audit SET item=new.id WHERE k=100; INSERT INTO audit(item) VALUES(new.id)'
+            ]) {
+                const db=new DB();
+                db.exec("CREATE TABLE source(id INTEGER PRIMARY KEY); CREATE TABLE audit(k INTEGER PRIMARY KEY,item INTEGER); INSERT INTO audit VALUES(100,0)");
+                db.exec("CREATE TRIGGER tr AFTER INSERT ON source BEGIN "+body+"; END");
+                const log=[];
+                db.onInsert=(d,t,id)=>log.push(["I",t,id]);
+                db.onUpdate=(d,t,id)=>log.push(["U",t,id]);
+                const write=db.prepare("INSERT INTO source VALUES(?)");
+                write.run(1);
+                write.run(2);
+                console.log(JSON.stringify(log));
+                db.close();
+            }
+        "#)?
+    }
+}
+
+test "sqlite: targeted hook reads cover key gaps, offsets, reordered binds and rollback" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            for (const body of [
+                "INSERT INTO audit VALUES(new.id,new.amount)",
+                "INSERT INTO audit(rowid,item) VALUES(new.rowid,new.amount)",
+                "INSERT INTO audit(k,item) VALUES(new.id+1,new.amount)",
+                "UPDATE audit SET item=new.amount WHERE k=100; INSERT INTO audit(k,item) VALUES(new.id,new.amount)",
+                "DELETE FROM audit WHERE k=100; INSERT INTO audit(item) VALUES(new.id)",
+                "UPDATE audit SET item=new.amount WHERE k=100 OR k=110; INSERT INTO audit(item) VALUES(new.id)"
+            ]) {
+                const db=new DB();
+                db.exec("CREATE TABLE src(id INTEGER PRIMARY KEY,amount INTEGER); CREATE TABLE audit(k INTEGER PRIMARY KEY,item INTEGER); INSERT INTO audit VALUES(100,0),(110,0)");
+                db.exec("CREATE TRIGGER addrow AFTER INSERT ON src BEGIN "+body+"; END");
+                const log=[];
+                for (const key of ["onInsert","onUpdate","onDelete"]) {
+                    db[key]=(d,t,id)=>{if(t==="audit")log.push([key,id])};
+                }
+                const q=db.prepare("INSERT INTO src(amount,id) VALUES($x,$i)");
+                q.run({x:1,i:-3});
+                db.run("INSERT INTO src VALUES(10,2)");
+                db.exec("BEGIN; INSERT INTO src VALUES (15,3); ROLLBACK");
+                db.run("INSERT INTO src(amount) VALUES(?)",4);
+                console.log(JSON.stringify(log));
+                db.close();
+            }
+        "#)?
+    }
+}
+
+test "sqlite: deleting the highest key before an automatic insert lowers the rowid bound" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec(`
+                CREATE TABLE s(id INTEGER PRIMARY KEY);
+                CREATE TABLE t(k INTEGER PRIMARY KEY,v);
+                INSERT INTO t VALUES(2,2),(100,100);
+                CREATE TRIGGER a AFTER INSERT ON s BEGIN
+                    DELETE FROM t WHERE k=100;
+                    INSERT INTO t(v) VALUES(new.id);
+                END;
+            `);
+            db.onInsert=(d,t,i)=>console.log('insert',t,i);
+            db.onDelete=(d,t,i)=>console.log('delete',t,i);
+            db.run("INSERT INTO s VALUES(3)");
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: BEFORE triggers see the unallocated source rowid" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec(`
+                CREATE TABLE src(id INTEGER PRIMARY KEY,v);
+                CREATE TABLE audit(k INTEGER PRIMARY KEY,v);
+                CREATE TRIGGER log BEFORE INSERT ON src BEGIN
+                    INSERT INTO audit(k,v) VALUES(new.id,new.v);
+                END;
+            `);
+            db.onInsert=(d,t,id)=>console.log(t,id);
+            db.run("INSERT INTO src(v) VALUES(?)",5);
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: compound hook predicates cover overlaps, residual filters and unbounded branches" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            for (const predicate of [
+                "(k IN (2,4,8) OR k BETWEEN 3 AND 5) AND note='seed'",
+                "k=2 OR (k=5 AND v=0) OR k=7",
+                "k BETWEEN -3 AND 0 OR k IN (-2,1)",
+                "k=2 OR v%3=1",
+                "k BETWEEN 1 AND 80",
+                "k=9 AND v=99"
+            ]) {
+                const db=new DB();
+                db.exec("CREATE TABLE src(x); CREATE TABLE audit(k INTEGER PRIMARY KEY,v,note)");
+                const seed=db.prepare("INSERT INTO audit VALUES(?,?,?)");
+                for(let i=-3;i<12;i++) seed.run(i,i,i===4?"skip":"seed");
+                db.exec("CREATE TRIGGER tr AFTER INSERT ON src BEGIN UPDATE audit SET v=new.x,note='changed' WHERE "+predicate+"; END");
+                const ids=[];
+                db.onUpdate=(d,t,id)=>ids.push(id);
+                db.run("INSERT INTO src VALUES(?)",25);
+                console.log(ids.join(","));
+                db.close();
+            }
+        "#)?
+    }
+}
+
+test "sqlite: computed hook IDs survive leaf splits, deletes and rollback" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec(`
+                CREATE TABLE s(n);
+                CREATE TABLE a(id INTEGER PRIMARY KEY,v BLOB);
+                CREATE TRIGGER log AFTER INSERT ON s BEGIN INSERT INTO a VALUES(new.n*3,zeroblob(500)); END;
+            `);
+            const ids=[];
+            db.onInsert=(d,t,id)=>{if(t==="a")ids.push(id)};
+            const add=db.prepare("INSERT INTO s VALUES(?)");
+            db.transaction(()=>{for(let i=0;i<125;i++)add.run(i)})();
+            console.log(ids.length,ids[0],ids[124],new Set(ids).size);
+            db.exec("DROP TRIGGER log; CREATE TRIGGER log2 AFTER INSERT ON s BEGIN DELETE FROM a WHERE id%7=0; END");
+            const deleted=[];
+            db.onDelete=(d,t,id)=>deleted.push(id);
+            db.exec("BEGIN; INSERT INTO s VALUES(9); ROLLBACK; INSERT INTO s VALUES(8)");
+            console.log(deleted.length,deleted.join(","));
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: indirect update detects a changed blob tail on overflow pages" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec(`
+                CREATE TABLE source(payload BLOB);
+                CREATE TABLE target(id INTEGER PRIMARY KEY,payload BLOB);
+                INSERT INTO target VALUES(5,zeroblob(16000));
+                CREATE TRIGGER copy AFTER INSERT ON source BEGIN
+                    UPDATE target SET payload=new.payload WHERE id+0=5;
+                END;
+            `);
+            const payload=new Uint8Array(16000);
+            payload[15999]=37;
+            db.onUpdate=(d,t,id)=>console.log(t,id);
+            db.run("INSERT INTO source VALUES(?)",payload);
+            console.log(db.query("SELECT payload FROM target").get().payload[15999]);
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: large trigger targets stream signed keys across deletes, inserts and rollback" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec(`
+                CREATE TABLE s(n);
+                CREATE TABLE a(k INTEGER PRIMARY KEY,payload BLOB);
+                INSERT INTO a VALUES(-20,zeroblob(8500000)),(0,NULL),(9,NULL),(14,NULL);
+                CREATE TRIGGER ins AFTER INSERT ON s BEGIN
+                    INSERT INTO a VALUES(new.n*2,NULL);
+                END;
+            `);
+            const events=[];
+            db.onInsert=(d,t,id)=>{if(t==="a")events.push("+"+id)};
+            db.onDelete=(d,t,id)=>events.push("-"+id);
+            db.exec("BEGIN; INSERT INTO s VALUES(-3); ROLLBACK; INSERT INTO s VALUES(-3),(10)");
+            db.exec(`
+                DROP TRIGGER ins;
+                CREATE TRIGGER del AFTER INSERT ON s BEGIN
+                    DELETE FROM a WHERE k%2=0 AND k>-20;
+                END;
+                INSERT INTO s VALUES(2);
+                INSERT INTO s VALUES(3);
+            `);
+            console.log(events.join(","),db.query("SELECT k FROM a ORDER BY k").values().join(","));
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: large databases compare every assigned field and preserve storage types" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec(`
+                CREATE TABLE pad(v);
+                INSERT INTO pad VALUES(zeroblob(8500000));
+                CREATE TABLE s(n);
+                CREATE TABLE a(k INTEGER PRIMARY KEY,x,y,z);
+                INSERT INTO a VALUES(-4,1,NULL,'x'),(1,0,0,0),(6,2,'a',NULL);
+                CREATE TRIGGER edit AFTER INSERT ON s BEGIN
+                    UPDATE a SET x=1,y=new.n WHERE k+0=-4;
+                    UPDATE a SET z=zeroblob(9000) WHERE k+0=6;
+                END;
+            `);
+            db.onUpdate=(d,t,id)=>console.log(t,id);
+            db.exec("INSERT INTO s VALUES('1')");
+            db.exec(`
+                DROP TRIGGER edit;
+                CREATE TRIGGER edit2 AFTER INSERT ON s BEGIN
+                    UPDATE a SET y=new.n WHERE k+0=-4;
+                END;
+                INSERT INTO s VALUES(1);
+            `);
+            console.log(db.query("SELECT typeof(y) AS kind FROM a WHERE k=-4").get().kind);
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: computed trigger keys follow AUTOINCREMENT gaps, signed binds and rollback" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec(`
+                CREATE TABLE s(id INTEGER PRIMARY KEY AUTOINCREMENT,n INTEGER);
+                CREATE TABLE a(k INTEGER PRIMARY KEY,v);
+                INSERT INTO s VALUES(8,1);
+                DELETE FROM s;
+                INSERT INTO a VALUES(-8,0),(2,0),(3,0),(4,1),(18,0),(100,zeroblob(8500000));
+                CREATE TRIGGER t AFTER INSERT ON s BEGIN
+                    INSERT INTO a VALUES(new.id*3+20000,1);
+                    UPDATE a SET v=1 WHERE (k BETWEEN new.n AND new.n+2 OR k IN (new.id*2,10)) AND v=0;
+                    DELETE FROM a WHERE k=1-new.id;
+                END;
+            `);
+            const events=[];
+            db.onInsert=(d,t,id)=>{if(t==="a")events.push("i"+id)};
+            db.onUpdate=(d,t,id)=>events.push("u"+id);
+            db.onDelete=(d,t,id)=>events.push("d"+id);
+            const add=db.prepare("INSERT INTO s(n) VALUES(?)");
+            db.exec("BEGIN");
+            add.run(2);
+            db.exec("ROLLBACK");
+            add.run(2);
+            db.run("INSERT INTO s(id,n) VALUES(?,?)",-7,-4);
+            console.log(events.sort().join(","));
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: random trigger IDs match stored rows and each unbounded write fires" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec(`
+                CREATE TABLE src(id INTEGER PRIMARY KEY);
+                CREATE TABLE a(k INTEGER PRIMARY KEY,n INTEGER,payload);
+                INSERT INTO a VALUES(-1,0,zeroblob(8500000));
+                CREATE TRIGGER log AFTER INSERT ON src BEGIN
+                    INSERT INTO a VALUES(new.id*1000+abs(random()%1000),new.id,NULL);
+                    UPDATE a SET n=n+10 WHERE n%10=new.id;
+                    UPDATE a SET n=n-10 WHERE n%10=new.id;
+                    UPDATE a SET n=n WHERE n%10=new.id;
+                END;
+            `);
+            const seen=[];
+            for(const kind of ["onInsert","onUpdate","onDelete"])
+                db[kind]=(d,t,id)=>{if(t==="a")seen.push(kind+id)};
+            const stmt=db.prepare("INSERT INTO src VALUES(?),(?) RETURNING id");
+            console.log(stmt.get(1,2).id);
+            const rows=db.query("SELECT k FROM a WHERE n>0 ORDER BY n").all();
+            const expected=[];
+            for(const row of rows) {
+                expected.push("onInsert"+row.k);
+                for(let i=0;i<3;i++)expected.push("onUpdate"+row.k);
+            }
+            console.log(rows.length,seen.length,seen.join(",")===expected.join(","));
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: failed trigger writes discard events before statement reuse and nested hooks" {
+    provide {std.sys.Host} {
+        assert lines(evaluate(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec(`
+                CREATE TABLE src(id INTEGER PRIMARY KEY);
+                CREATE TABLE a(k INTEGER PRIMARY KEY);
+                CREATE TABLE b(k INTEGER PRIMARY KEY);
+                CREATE TRIGGER log AFTER INSERT ON src BEGIN
+                    INSERT INTO a VALUES(new.id);
+                    INSERT INTO a VALUES(new.id*2);
+                END;
+            `);
+            const events=[];
+            const add=db.prepare("INSERT INTO src VALUES(?)");
+            db.onInsert=(d,t,id)=>{
+                events.push(t+id);
+                if(t==="a")d.run("INSERT INTO b VALUES(?)",id);
+            };
+            try{add.run(0)}catch{console.log("failed")}
+            console.log(events.length);
+            add.run(3);
+            console.log(events.join(","),db.query("SELECT k FROM b ORDER BY k").values().join(","));
+            db.close();
+        "#)?)=="failed\n0\nsrc3,a3,b3,a6,b6 3,6\n"
+    }
+}
+
+test "sqlite: modulo writes handle signed rowids, sparse seeks, residuals and OR" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec(`
+                CREATE TABLE src(r INTEGER);
+                CREATE TABLE t(k INTEGER PRIMARY KEY, v INTEGER, flag INTEGER);
+                INSERT INTO t VALUES
+                  (-9223372036854775808,0,1),(-65,0,1),(-49,0,0),(-33,0,1),(-16,0,1),
+                  (-1,0,1),(0,0,1),(1,0,1),(5,0,0),(17,0,0),(33,0,1),(64,0,1),
+                  (1000001,0,1),(9223372036854775807,0,1);
+                CREATE TRIGGER log AFTER INSERT ON src BEGIN
+                    UPDATE t SET v=v+1 WHERE k%16=new.r AND flag=1;
+                END;
+            `);
+            const events=[];
+            db.onUpdate=(d,t,id)=>events.push(id);
+            db.onDelete=(d,t,id)=>events.push(id);
+            const fire=db.prepare("INSERT INTO src VALUES(?)");
+            for (const r of [-1,0,1,15,16,-16]) fire.run(r);
+            db.exec("DELETE FROM t WHERE 1=k%16 AND k<100; UPDATE t SET v=2 WHERE k%16=0 OR k=5");
+            console.log(events.join(","));
+            console.log(JSON.stringify(db.query("SELECT CAST(k AS TEXT),v FROM t ORDER BY k").values()));
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: mutation predicates read inline columns, overflow, old defaults and shadowed rowid" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec(`
+                CREATE TABLE t(k INTEGER PRIMARY KEY,rowid INTEGER,tag TEXT,payload BLOB,n REAL);
+                INSERT INTO t VALUES
+                  (1,33,'one',zeroblob(18000),1.5),(2,17,'two',zeroblob(12000),2),
+                  (3,4,NULL,zeroblob(24000),NULL),(4,9,'four',x'0102',3.25);
+                ALTER TABLE t ADD COLUMN flag INTEGER DEFAULT 7;
+                CREATE TABLE src(r INTEGER);
+                CREATE TRIGGER log AFTER INSERT ON src BEGIN
+                    UPDATE t SET flag=8 WHERE rowid%16=new.r AND tag IS NOT NULL;
+                    DELETE FROM t WHERE flag=7 AND (n IS NULL OR n>3);
+                END;
+            `);
+            const events=[];
+            db.onUpdate=(d,t,id)=>events.push("u"+id);
+            db.onDelete=(d,t,id)=>events.push("d"+id);
+            db.run("INSERT INTO src VALUES(?)",1);
+            db.exec("UPDATE t SET n=n+1 WHERE length(payload)=18000 AND flag=8");
+            console.log(events.join(","),JSON.stringify(db.query("SELECT k,n,flag FROM t ORDER BY k").values()));
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: repeated unindexed writes track duplicates, moved keys and savepoint rollback" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec(`
+                CREATE TABLE t(k INTEGER PRIMARY KEY,v INTEGER,n INTEGER);
+                INSERT INTO t VALUES(-3,7,0),(2,7,0),(5,7,0),(9,3,0),(17,2,0);
+            `);
+            const events=[];
+            db.onUpdate=(d,t,id)=>events.push(id);
+            db.onDelete=(d,t,id)=>events.push("d"+id);
+            const upd=db.prepare("UPDATE t SET n=n+1 WHERE v=?");
+            upd.run(7);
+            db.exec("UPDATE t SET k=-21,v=7 WHERE k=9; DELETE FROM t WHERE k=2; INSERT INTO t VALUES(4,7,0)");
+            upd.run(7);
+            db.exec("BEGIN; SAVEPOINT a; UPDATE t SET v=3 WHERE v=7");
+            upd.run(3);
+            db.exec("ROLLBACK TO a; RELEASE a");
+            upd.run(7);
+            db.exec("COMMIT; UPDATE t SET v=7 WHERE k=17; DELETE FROM t WHERE v=7 AND n>0");
+            console.log(events.join(","),JSON.stringify(db.query("SELECT * FROM t ORDER BY k").values()));
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: unindexed modulo, mixed storage, text collation and failed writes" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec(`
+                CREATE TABLE t(id INTEGER PRIMARY KEY, v INTEGER, tag TEXT, n INTEGER);
+                INSERT INTO t VALUES(-1,-17,'Cat',0),(1,NULL,'cat',0),(2,17,'cat',0),
+                    (3,33,'Cat',0),(4,'17x','dog',0),(5,17.5,'dog',0);
+                CREATE TABLE src(r INTEGER);
+                CREATE TRIGGER edit AFTER INSERT ON src BEGIN
+                    UPDATE t SET v=-v,n=n+1 WHERE v%16=new.r AND tag!='Cat';
+                END;
+            `);
+            const fire=db.prepare("INSERT INTO src VALUES(?)");
+            fire.run(1);
+            fire.run(-1);
+            db.exec("BEGIN");
+            fire.run(1);
+            db.exec("ROLLBACK");
+            fire.run(1);
+            const rename=db.prepare("UPDATE t SET tag=? WHERE tag=?");
+            rename.run("fox","cat");
+            rename.run("cat","dog");
+            try {db.exec("UPDATE t SET id=11 WHERE tag='fox'")}catch{console.log("failed")}
+            db.exec("DELETE FROM t WHERE tag='fox'; UPDATE t SET n=9 WHERE tag='CAT' COLLATE NOCASE");
+            console.log(JSON.stringify(db.query("SELECT * FROM t ORDER BY id").values()));
+            console.log(db.query("SELECT count(*) AS n FROM sqlite_schema WHERE type='index'").get().n);
+            db.close();
+        "#)?
+    }
+}
+
+test "sqlite: simultaneous field lookups follow trigger writes across tables and rowid moves" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import DB from "bun:sqlite";
+            const db=new DB();
+            db.exec(`
+                CREATE TABLE a(k INTEGER PRIMARY KEY,v INTEGER,tag TEXT);
+                CREATE TABLE b(k INTEGER PRIMARY KEY,v INTEGER,tag TEXT);
+                INSERT INTO a VALUES(-8,1,'a'),(2,1,'b'),(5,2,'a'),(9,NULL,'b');
+                INSERT INTO b SELECT * FROM a;
+                CREATE TRIGGER log AFTER UPDATE ON a BEGIN
+                    UPDATE b SET v=new.v,tag=new.tag WHERE k=old.k;
+                END;
+            `);
+            const events=[];
+            db.onUpdate=(d,t,id)=>events.push(t+id);
+            db.onDelete=(d,t,id)=>events.push("-"+t+id);
+            for(const t of ["a","b"]) {
+                db.exec("DELETE FROM "+t+" WHERE tag='no'; DELETE FROM "+t+" WHERE v=42");
+            }
+            db.exec(`
+                BEGIN;
+                UPDATE a SET k=k+100,v=3,tag='c' WHERE v=1;
+                SAVEPOINT x;
+                DELETE FROM b WHERE tag='c';
+                DELETE FROM a WHERE v=3;
+                ROLLBACK TO x;
+                RELEASE x;
+                DELETE FROM a WHERE tag='c';
+                UPDATE b SET tag='z' WHERE v=3;
+                DELETE FROM b WHERE tag='z';
+                COMMIT;
+            `);
+            console.log(events.join(","));
+            for(const t of ["a","b"])console.log(JSON.stringify(db.query("SELECT * FROM "+t+" ORDER BY k").values()));
+            db.close();
+        "#)?
+    }
+}

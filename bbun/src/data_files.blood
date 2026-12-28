@@ -1,0 +1,130 @@
+namespace bbun
+
+fn data_format(path:str) -> str {
+    if path.ends_with(".toml") {return "toml"}
+    if path.ends_with(".yaml") || path.ends_with(".yml") {return "yaml"}
+    ""
+}
+
+fn parse_toml(source:str,label:str) -> toml.Value fails {Fault} {
+    toml.parse(source) catch {e=>{fail Fault {kind:"SyntaxError",message:"$label:${e.line}:${e.col}: ${e.msg}"}}}
+}
+
+priv fn Vm.toml_value(mut vm:Vm,v:toml.Value) -> Value needs {Runtime} fails {Fault} {
+    match v {
+        .Str(s)=>.Text(s.clone())
+        .Int(n)=>.Num(n.to_f64())
+        .Float(n)=>.Num(n)
+        .Bool(b)=>.Bool(b)
+        .DateTime {raw,kind}=>{
+            let args:Vec<Value>=[Value.Text(raw.clone())]
+            match kind {
+                .OffsetDateTime=>vm.instant_call([],"Instant.from",.Undefined,args)?
+                .LocalDateTime=>vm.datetime_call([],"PlainDateTime.from",.Undefined,args)?
+                .LocalDate=>vm.plain_date_call([],"PlainDate.from",.Undefined,args)?
+                .LocalTime=>vm.plain_time_call([],"PlainTime.from",.Undefined,args)?
+            }
+        }
+        .Array(items)=>{
+            let values:Vec<Value>=[]
+            for item in items {values.push(vm.toml_value(item)?)}
+            vm.alloc(Object {kind:"array",items:move values})
+        }
+        .Table(entries)=>{
+            let obj=vm.alloc(Object {kind:"object"})
+            for entry in entries {
+                let value=vm.toml_value(entry.value)?
+                vm.put(obj,vm.property_key(.Text(entry.key.clone()))?,value)?
+            }
+            obj
+        }
+    }
+}
+
+fn Vm.parse_data(mut vm:Vm,kind:str,source:str,label:str) -> Value needs {Runtime} fails {Fault} {
+    if kind=="toml" {return vm.toml_value(parse_toml(source,label)?)?}
+    vm.parse_yaml(source,label)?
+}
+
+struct YamlState {
+    memo:Map<u32,Value>=Map.new()
+    budget:u64=1000000
+}
+
+fn Vm.parse_yaml(mut vm:Vm,source:str,label:str) -> Value fails {Fault} {
+    let doc=yaml.parse_all(source) catch {e=>{fail Fault {kind:"SyntaxError",message:"$label:${e.line}:${e.col}: ${e.msg}"}}}
+    let state=YamlState {}
+    let docs:Vec<Value>=[]
+    for i in 0..doc.doc_count() {
+        if doc.doc_root(i) is .Some(root) {docs.push(vm.yaml_node(doc,root,0,mut state)?)}
+        else {docs.push(.Null)}
+    }
+    if docs.len()<2 {return docs.pop() ?? .Null}
+    vm.alloc(Object {kind:"array",items:move docs})
+}
+
+priv fn Vm.yaml_node(mut vm:Vm,doc:yaml.Doc,node:yaml.NodeId,depth:u64,mut state:YamlState) -> Value fails {Fault} {
+    if depth>128 || state.budget==0 {fail Fault {kind:"RangeError",message:"YAML expansion limit exceeded"}}
+    state.budget-=1
+    let id=doc.resolve_with_budget(node,mut state.budget) ?? {fail Fault {kind:"SyntaxError",message:"Unresolved YAML alias"}}
+    if state.memo.get_cloned(id.idx) is .Some(cached) {return cached.clone()}
+    let kind=doc.kind(id)
+    if kind is .Scalar {
+        if doc.is_null(id) {return .Null}
+        if doc.as_bool(id) is .Some(b) {return .Bool(b)}
+        if doc.as_i64(id) is .Some(n) {return .Num(n.to_f64())}
+        if doc.as_f64(id) is .Some(f) {return .Num(f)}
+        return .Text(doc.as_str(id) ?? "")
+    }
+    let items:Vec<Value>=[]
+    let keys:Vec<str>=[]
+    let merges:Vec<Value>=[]
+    let child=doc.first_child(id)
+    while child is .Some(item) {
+        let value=item
+        let merge=false
+        if kind is .Map {
+            let key=doc.resolve_with_budget(item,mut state.budget) ?? {fail Fault {kind:"SyntaxError",message:"Invalid YAML key"}}
+            if !(doc.kind(key) is .Scalar) {fail Fault {kind:"SyntaxError",message:"Expected scalar YAML key"}}
+            let text=doc.as_str(key) ?? ""
+            merge=text=="<<" && doc.scalar_style(key) is .Plain
+            if !merge {keys.push(vm.property_key(.Text(move text))?)}
+            value=doc.next_child(id,item) ?? {fail Fault {kind:"SyntaxError",message:"Missing YAML value"}}
+        }
+        let entry=vm.yaml_node(doc,value,depth+1,mut state)?
+        if merge {
+            if entry is .Ref(i) && vm.heap[i].kind=="array" {
+                for src in vm.heap[i].items {merges.push(src.clone())}
+            } else {merges.push(move entry)}
+        } else {items.push(move entry)}
+        child=doc.next_child(id,value)
+    }
+    let result=if kind is .Seq {vm.alloc(Object {kind:"array",items:move items})} else {
+        let obj=vm.alloc(Object {kind:"object"})
+        for src in merges {
+            let .Ref(i)=src else {fail Fault {kind:"SyntaxError",message:"Invalid YAML merge"}}
+            if vm.heap[i].kind!="object" {fail Fault {kind:"SyntaxError",message:"Expected mapping in YAML merge"}}
+            for key in vm.field_keys(i) {
+                if state.budget==0 {fail Fault {kind:"RangeError",message:"YAML merge limit exceeded"}}
+                state.budget-=1
+                if !vm.own(obj,key) {vm.put(obj,key,vm.field_value(i,key) ?? .Undefined)?}
+            }
+        }
+        for j in 0..keys.len() {vm.put(obj,keys[j],items[j])?}
+        obj
+    }
+    state.memo.insert(id.idx,result.clone())
+    result
+}
+
+fn Vm.data_namespace(mut vm:Vm,value:Value) -> Value fails {Fault} {
+    let ns=vm.alloc(Object {kind:"object"})
+    if value is .Ref(i) && vm.heap[i].kind=="object" {
+        for key in vm.field_keys(i) {
+            if key!="default" {vm.put(ns,key,vm.field_value(i,key) ?? .Undefined)?}
+        }
+    }
+    vm.put(ns,"default",value)?
+    vm.finish_namespace(ns)?
+    ns
+}

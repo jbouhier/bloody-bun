@@ -1,0 +1,33 @@
+namespace bsqlite
+
+// Keep only row identities. The VM delivers these after the statement
+// succeeds and the connection lease is released.
+pub struct RowEvent {
+    pub table: str
+    pub kind: str
+    pub id: i64
+}
+
+pub struct RowLog {
+    pub enabled: bool = false
+    pub events: Vec<RowEvent> = []
+}
+
+priv fn observe_row(mut log: RowLog, table: Table, change: RowChange) {
+    if table.without_rowid || table.name.starts_with("sqlite_") {return}
+    let (kind,id) = match change {
+        .Insert(row) => ("onInsert",row.id)
+        .Update(_,row) => ("onUpdate",row.id)
+        .Delete(row) => ("onDelete",row.id)
+    }
+    log.events.push(RowEvent {table:table.name.clone(),kind:kind,id:id})
+}
+
+// Swap the previous observer back before invoking JS. Nested statements
+// from a scalar function or hook get their own event queue.
+pub fn swap_row_log(db: u64, mut log: RowLog) -> i32 {
+    let c = match claim_db(db) { .Err(rc) => return rc, .Ok(held) => move held }
+    defer put_db(move c)
+    std.mem.swap(mut c.data[0].db.session.rules.observer, mut log)
+    ABI_OK
+}

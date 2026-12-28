@@ -1,0 +1,118 @@
+namespace integration
+
+test "data: TOML and YAML parsers and emitters match Bun for structured documents" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const table=Bun.TOML.parse('title="demo"\nday=2026-01-02\n[server]\nport=3000\n[[jobs]]\nname="build"');
+            console.log(JSON.stringify(table),table.day.constructor.name);
+            console.log(JSON.stringify(Bun.TOML.stringify(table)));
+            const config=Bun.YAML.parse('base: &base {port: 42}\ncopy: *base\napp: {<<: *base, name: demo}');
+            console.log(config.copy===config.base,config.app.port,config.app.name);
+            const docs=Bun.YAML.parse('---\na: [true, null, "123"]\n---\nb: hi');
+            console.log(JSON.stringify(docs));
+            const obj={name:"demo",enabled:true,ports:[80,443],nested:{title:"true"}};
+            for(const width of [0,2]){
+                const text=Bun.YAML.stringify(obj,null,width);
+                console.log(JSON.stringify(text),JSON.stringify(Bun.YAML.parse(text)));
+            }
+            for(const api of [Bun.YAML,Bun.TOML]){
+                try{api.parse("a: [")}catch(e){console.log(e.name)}
+            }
+        "#)?
+    }
+}
+
+test "data: import, require and portable bundles share data modules" {
+    provide {std.sys.Host} {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        save("$dir/app.ts",r#"
+            import settings, {db} from "./settings.toml";
+            import data, {active} from "./data.yaml";
+            import list from "./list.yml";
+            console.log(settings.name,db.port,active,list[1],data.a===data.b,
+                data===require("./data.yaml"),require("./settings.toml")===settings);
+        "#)?
+        save("$dir/settings.toml","name='demo'\n[db]\nport=42")?
+        save("$dir/data.yaml","active: true\na: &item {key: 2}\nb: *item")?
+        save("$dir/list.yml","- one\n- two\n")?
+        let expected="demo 42 true two true true true\n"
+        let direct=launch(bbun()?,["app.ts"],5000,dir)?
+        assert direct.stderr==""
+        assert lines(direct.stdout)==expected
+        let dynamic=launch(bbun()?,["-e",r#"
+            const ns=await import("./data.yaml");
+            const toml=await import("./settings.toml",{with:{type:"toml"}});
+            console.log(ns.active,ns.default===require("./data.yaml"),toml.default.name);
+        "#],5000,dir)?
+        assert dynamic.stderr==""
+        assert lines(dynamic.stdout)=="true true demo\n"
+        let build=launch(bbun()?,["build","app.ts","--outfile","out.js"],5000,dir)?
+        assert build.stderr==""
+        assert code(build)?==0
+        for file in ["data.yaml","list.yml","settings.toml"] {save("$dir/$file","invalid: [")?}
+        for bin in [bbun()?,"node"] {
+            let bundled=launch(bin,["out.js"],5000,dir)?
+            assert bundled.stderr==""
+            assert lines(bundled.stdout)==expected
+        }
+        let invalid=launch(bbun()?,["app.ts"],5000,dir)?
+        assert code(invalid)?!=0
+        assert invalid.stderr.contains("settings.toml:")
+    }
+}
+
+test "data: bunfig selects runtime and test preloads, discovery, and an alternate config" {
+    provide {std.sys.Host} {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all("$dir/suite")?
+        save("$dir/bunfig.toml","preload=['./init.ts']\n[test]\nroot='suite'\npreload='./setup.js'")?
+        save("$dir/init.ts","globalThis.flag='runtime'")?
+        save("$dir/setup.js","globalThis.flag='tests'")?
+        save("$dir/ignored.test.js","throw Error('outside suite')")?
+        save("$dir/suite/check.test.js","import {test,expect} from 'bun:test';test('setup',()=>expect(flag).toBe('tests'))")?
+        let runtime=launch(bbun()?,["-p","flag"],5000,dir)?
+        assert lines(runtime.stdout)=="runtime\n"
+        let suite=launch(bbun()?,["test"],5000,dir)?
+        assert suite.stderr==""
+        assert code(suite)?==0
+        assert suite.stdout.contains("pass setup")
+        save("$dir/alternate.toml","preload='./setup.js'")?
+        let alternate=launch(bbun()?,["--config","alternate.toml","-p","flag"],5000,dir)?
+        assert lines(alternate.stdout)=="tests\n"
+        save("$dir/bunfig.toml","[install]\nregistry='http://example.invalid'")?
+        let install=launch(bbun()?,["install"],5000,dir)?
+        assert code(install)?==2
+        assert install.stderr.contains("HTTPS registry")
+        save("$dir/bunfig.toml","preload = [")?
+        let bad=launch(bbun()?,["-p","42"],5000,dir)?
+        assert code(bad)?==2
+        assert bad.stderr.contains("bunfig.toml:")
+    }
+}
+
+test "data: install uses bunfig registry with environment overrides" {
+    provide {std.sys.Host,std.tasks.PoolTasks} {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let listener=std.sys.Net.listen(loopback(0),std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port=std.sys.Net.local_port(listener)?
+        let url="http://127.0.0.1:$port"
+        let files:Vec<Resource>=[]
+        publish(mut files,url,"leaf",["1.0.0"])?
+        save("$dir/package.json",r#"{"dependencies":{"leaf":"1.0.0"}}"#)?
+        save("$dir/bunfig.toml","[install]\nregistry='$url/'")?
+        let denied=launch(bbun()?,["install"],5000,dir,["BBUN_REGISTRY=http://example.invalid"])?
+        assert code(denied)?==2
+        let (p,count)=served(listener,port,files,bbun()?,["install"],dir,["HOME=$dir","LOCALAPPDATA=$dir"])?
+        assert p.stderr==""
+        assert code(p)?==0
+        assert count==2
+        assert std.sys.Fs.exists("$dir/node_modules/leaf/index.js")?
+    }
+}

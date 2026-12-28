@@ -1,0 +1,148 @@
+namespace bbun
+
+// Keep GROUP BY, DISTINCT and FILTER in the SQL engine. Each aggregate
+// column carries a sequence of typed argument tuples. Hex encoding protects
+// arbitrary text and blobs from the tuple and row delimiters.
+fn aggregate_tuple(sql:str,call:SqlCall) -> str fails {Fault} {
+    let packed="group_concat("
+    let start=call.args
+    if call.count==0 {return "group_concat('n')"}
+    let i=start
+    let depth=0u64
+    while i<call.end {
+        let end=sql_skip(sql,i)
+        if end>i {i=end;continue}
+        let c=sql.byte(i)
+        if c==40 {depth+=1}
+        if depth==0 && (c==44 || c==41) {
+            let arg=sql[start..i].trim().clone()
+            if start!=call.args {packed.push("||':'||")}
+            if std.text.ascii_lower_str(arg).starts_with("distinct ") {
+                if call.count!=1 {fail Fault {message:"DISTINCT requires one aggregate argument"}}
+                packed.push("DISTINCT ")
+                arg=arg[9..arg.len()].trim().clone()
+            }
+            if arg.is_empty() || arg=="*" {fail Fault {message:"Expected an aggregate expression"}}
+            packed.push("CASE typeof($arg) WHEN 'null' THEN 'n' WHEN 'integer' THEN 'i'||($arg) WHEN 'real' THEN 'r'||printf('%!.17g',($arg)) WHEN 'blob' THEN 'b'||hex($arg) ELSE 't'||hex($arg) END")
+            start=i+1
+        }
+        if c==41 && depth>0 {depth-=1}
+        i+=1
+    }
+    packed.push(")")
+    packed
+}
+
+fn SqlDb.aggregate_plan(db:SqlDb,source:str,names:Vec<str>) -> SqlPlan fails {Fault} {
+    let plan=SqlPlan {}
+    let remaining=source.clone()
+    let start=0u64
+    loop {
+        let call=db.sql_call(remaining)?
+        if call.name.is_empty() {break}
+        if !db.sql_function(call)?.aggregate {
+            fail Fault {message:"Separate scalar and aggregate queries"}
+        }
+        let packed=aggregate_tuple(remaining,call)?
+        let title=sql_title(remaining,call,names,plan)
+        plan.titles.insert(packed.clone(),move title)
+        plan.sql.push(remaining[start..call.start])
+        plan.sql.push(packed)
+        remaining=sql_replace(remaining,call,"NULL")
+        start=call.start+4
+    }
+    plan.sql.push(remaining[start..remaining.len()])
+    plan
+}
+
+priv fn aggregate_digit(c:u8) -> u8 fails {Fault} {
+    if c>=48 && c<=57 {return c-48}
+    if c>=65 && c<=70 {return c-55}
+    fail Fault {message:"Invalid SQLite aggregate bytes"}
+}
+
+priv fn aggregate_arg(text:str) -> bsqlite.OwnedVal fails {Fault} {
+    if text.is_empty() {fail Fault {message:"Invalid SQLite aggregate value"}}
+    let kind=text.byte(0)
+    if kind==110 {return .Null}
+    if kind==105 {return .Int(std.num.parse_i64(text[1..text.len()]) ?? {fail Fault {message:"Invalid aggregate integer"}})}
+    if kind==114 {return .Real(std.num.parse_f64(text[1..text.len()]) ?? {fail Fault {message:"Invalid aggregate number"}})}
+    if (kind!=98 && kind!=116) || text.len()%2==0 {fail Fault {message:"Invalid aggregate data"}}
+    let bytes:Vec<u8>=[]
+    bytes.reserve(text.len()/2)
+    let i=1u64
+    while i<text.len() {
+        bytes.push(aggregate_digit(text.byte(i))?*16+aggregate_digit(text.byte(i+1))?)
+        i+=2
+    }
+    if kind==98 {bsqlite.OwnedVal.Blob(move bytes)} else {bsqlite.OwnedVal.Text(move bytes)}
+}
+
+fn Vm.aggregate_step(mut vm:Vm,tree:Vec<Node>,f:SqlFunction,callback:Value,state:Value,tuple:str,count:u64)
+    -> Value needs {Runtime} fails {Fault} {
+    let args:Vec<Value>=[state.clone()]
+    if count!=0 {
+        for field in tuple.split(":") {args.push(vm.sql_cell(aggregate_arg(field)?,f.safe))}
+    }
+    if args.len()!=count+1 {fail Fault {message:"Wrong aggregate argument count"}}
+    let result=vm.invoke(tree,callback,args)?
+    if result is .Undefined {state.clone()} else {move result}
+}
+
+fn Vm.sql_aggregate(mut vm:Vm,tree:Vec<Node>,slot:u64,source:str,params:Vec<bsqlite.OwnedVal>,method:str)
+    -> Vec<Vec<bsqlite.OwnedVal>> needs {Runtime} fails {Fault} {
+    let first=vm.databases[slot].sql_call(source)?
+    let windows=vm.databases[slot].sql_windows(source)?
+    let clause=sql_clause(source,0,0,["having","order"])
+    if windows.extra.is_empty() && (first.depth!=0 || !first.projection || sql_keyword(source,clause,"having") || sql_keyword(source,clause,"order")) {
+        return vm.sql_groups(tree,slot,source,params,method)?
+    }
+    let plan=vm.databases[slot].aggregate_plan(source,[])?
+    let rows=sql_evaluate(vm.databases[slot].handle,windows.with_keys(plan.sql),params,if method=="get" {"get"} else {"all"})?
+    let sql=source.clone()
+    loop {
+        let call=vm.databases[slot].sql_call(sql)?
+        if call.name.is_empty() {break}
+        let f=vm.databases[slot].sql_function(call)?
+        let window=windows.offsets.contains(call.column)
+        if window && !vm.callable(f.inverse) {fail Fault {message:"Window aggregates require inverse"}}
+        let previous:Vec<str>=[]
+        let state=Value.Null
+        let partition=0i64
+        for frame in windows.frames(rows,call.column)? {
+            let i=frame.index
+            if call.column>=rows[i].len() {fail Fault {message:"Invalid aggregate column"}}
+            let tuples:Vec<str>=[]
+            if rows[i][call.column] is .Text(bytes) {
+                let text=std.text.from_utf8_lossy(bytes)
+                for tuple in text.split(",") {tuples.push(tuple.clone())}
+            } else if !(rows[i][call.column] is .Null) {fail Fault {message:"Expected a standalone aggregate column"}}
+            let shared=0u64
+            if !window || partition!=frame.partition {
+                partition=frame.partition
+                state=if vm.callable(f.start) {vm.invoke(tree,f.start,[])?} else {f.start.clone()}
+            } else {
+                // Slide the previous frame onto the current one.
+                shared=std.num.min(previous.len(),tuples.len())
+                while shared>0 {
+                    let j=0u64
+                    while j<shared && previous[previous.len()-shared+j]==tuples[j] {j+=1}
+                    if j==shared {break}
+                    shared-=1
+                }
+                for j in 0..previous.len()-shared {state=vm.aggregate_step(tree,f,f.inverse,state,previous[j],call.count)?}
+            }
+            for j in shared..tuples.len() {state=vm.aggregate_step(tree,f,f.callback,state,tuples[j],call.count)?}
+            let result=if vm.callable(f.result) {vm.invoke(tree,f.result,[state.clone()])?} else {state.clone()}
+            rows[i][call.column]=vm.sql_value(result)?
+            if window {previous=move tuples}
+        }
+        sql=sql_replace(sql,call,"NULL")
+    }
+    if !windows.extra.is_empty() {
+        for i in 0..rows.len() {
+            for _ in 0..windows.offsets.len()*2 {let _=rows[i].pop() ?? bsqlite.OwnedVal.Null}
+        }
+    }
+    rows
+}

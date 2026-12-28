@@ -1,0 +1,141 @@
+namespace bbun
+
+// Locate SQL clauses at the requested nesting level. Ignore literal text,
+// quoted identifiers and comments, including in window specifications.
+fn sql_clause(sql:str,start:u64,level:u64,words:Vec<str>) -> u64 {
+    let depth=0u64
+    let i=0u64
+    while i<sql.len() {
+        let end=sql_skip(sql,i)
+        if end>i {i=end;continue}
+        let c=sql.byte(i)
+        if sql_word(c) {
+            let at=i
+            while i<sql.len() && sql_word(sql.byte(i)) {i+=1}
+            if depth==level && at>=start && words.contains(std.text.ascii_lower_str(sql[at..i].clone())) {return at}
+            continue
+        }
+        if depth==level && i>=start && (c==41 || c==59) {return i}
+        if c==40 {depth+=1}
+        if c==41 && depth>0 {depth-=1}
+        i+=1
+    }
+    sql.len()
+}
+
+fn sql_space_end(sql:str,at:u64) -> u64 {
+    let i=at
+    while i<sql.len() {
+        let c=sql.byte(i)
+        if c<=32 {i+=1;continue}
+        let end=sql_skip(sql,i)
+        if end>i && (c==45 || c==47) {i=end;continue}
+        break
+    }
+    i
+}
+
+fn sql_parenthesized_end(sql:str,start:u64) -> u64 fails {Fault} {
+    let i=sql_space_end(sql,start)
+    if i>=sql.len() || sql.byte(i)!=40 {fail Fault {message:"Expected SQL parentheses"}}
+    let depth=0u64
+    while i<sql.len() {
+        let end=sql_skip(sql,i)
+        if end>i {i=end;continue}
+        let c=sql.byte(i)
+        i+=1
+        if c==40 {depth+=1}
+        if c==41 {depth-=1;if depth==0 {return i}}
+    }
+    fail Fault {message:"Unclosed SQL parentheses"}
+}
+
+fn sql_keyword(sql:str,at:u64,word:str) -> bool {
+    let end=at+word.len()
+    end<=sql.len() && (end==sql.len() || !sql_word(sql.byte(end))) && std.text.ascii_lower_str(sql[at..end].clone())==word
+}
+
+fn aggregate_end(sql:str,call:SqlCall) -> u64 fails {Fault} {
+    let pos=sql_space_end(sql,call.end)
+    if sql_keyword(sql,pos,"filter") {return sql_parenthesized_end(sql,pos+6)?}
+    call.end
+}
+
+// Evaluate each aggregate before HAVING, ORDER BY and LIMIT. Map the same
+// packed groups back to typed bindings so SQLite evaluates the original
+// predicates, including aliases and references outside a derived table.
+fn Vm.sql_groups(mut vm:Vm,tree:Vec<Node>,slot:u64,source:str,params:Vec<bsqlite.OwnedVal>,method:str)
+    -> Vec<Vec<bsqlite.OwnedVal>> needs {Runtime} fails {Fault} {
+    let db=vm.databases[slot].handle
+    let bindings=params.clone()
+    let replacements:Map<str,str>=Map.new()
+    let remaining=source.clone()
+    let sql=""
+    let start=0u64
+    loop {
+        let call=vm.databases[slot].sql_call(remaining)?
+        if call.name.is_empty() {break}
+        let f=vm.databases[slot].sql_function(call)?
+        let end=aggregate_end(remaining,call)?
+        let packed=aggregate_tuple(remaining,call)?
+        packed.push(remaining[call.end..end])
+        let probe="SELECT $packed "
+        probe.push(sql_group_input(remaining,call.start))
+        let key="${call.name} $probe"
+        let expr=replacements.get_cloned(key) ?? ""
+        if expr.is_empty() {
+            let groups=sql_evaluate(db,probe,params,"all")?
+            expr="(CASE coalesce($packed,'')"
+            for row in groups {
+                if bindings.len()>32764 {fail Fault {message:"Too many SQLite aggregate bindings"}}
+                let tuples=row[0].as_str() ?? ""
+                let state=if vm.callable(f.start) {vm.invoke(tree,f.start,[])?} else {f.start.clone()}
+                if !tuples.is_empty() {
+                    for tuple in tuples.split(",") {state=vm.aggregate_step(tree,f,f.callback,state,tuple,call.count)?}
+                }
+                let result=if vm.callable(f.result) {vm.invoke(tree,f.result,[state.clone()])?} else {state.clone()}
+                bindings.push(bsqlite.OwnedVal.text(tuples))
+                let pos=bindings.len()
+                bindings.push(vm.sql_value(result)?)
+                expr.push(" WHEN ?$pos THEN ?${bindings.len()}")
+            }
+            if groups.is_empty() {expr.push(" WHEN NULL THEN NULL")}
+            expr.push(" END)")
+            replacements.insert(key,expr.clone())
+        }
+        sql.push(remaining[start..call.start])
+        sql.push(expr)
+        let consumed=call.clone()
+        consumed.end=end
+        remaining=sql_replace(remaining,consumed,"NULL")
+        start=call.start+4
+    }
+    sql.push(remaining[start..remaining.len()])
+    sql_evaluate(db,sql,bindings,method)?
+}
+
+// An expression may be wrapped in parentheses inside a HAVING predicate.
+// Find its enclosing SELECT, ignoring completed sibling subqueries.
+priv fn sql_group_input(sql:str,at:u64) -> str {
+    let depth=0u64
+    let selects:Vec<u64>=[0]
+    let i=0u64
+    while i<at {
+        let end=sql_skip(sql,i)
+        if end>i {i=end;continue}
+        let c=sql.byte(i)
+        if sql_word(c) {
+            let start=i
+            while i<at && sql_word(sql.byte(i)) {i+=1}
+            if sql_keyword(sql,start,"select") {selects[depth]=i}
+            continue
+        }
+        if c==40 {depth+=1;selects.push(0)}
+        if c==41 && depth>0 {depth-=1;let _=selects.pop() ?? 0}
+        i+=1
+    }
+    while depth>0 && selects[depth]==0 {depth-=1}
+    let from=sql_clause(sql,selects[depth],depth,["from"])
+    let stop=sql_clause(sql,from,depth,["having","order","limit","union","except","intersect"])
+    sql[from..stop].clone()
+}

@@ -1,0 +1,167 @@
+namespace bsqlite
+
+// A bound integer equality such as rowid % 1000 = 7 selects an ordered
+// arithmetic progression. Only take a leading conjunct, so skipping a row
+// cannot suppress evaluation of an earlier expression.
+priv struct RowStride {
+    step:i64
+    residue:i64
+}
+
+priv fn key_operand(q:Query,t:TableRef,e:ExprId) -> bool {
+    match q.exprs[e.raw].kind {
+        .Rowid=>true
+        .Col(ci)=>is_rowid_col(t,ci)
+        _=>false
+    }
+}
+
+// Trigger operands have already been bound. Fold only integer arithmetic,
+// using the engine's own overflow and division semantics.
+priv fn key_constant(q:Query,e:ExprId,depth:u32) -> Option<i64> {
+    if depth>16 {return .None}
+    let kind=q.exprs[e.raw].kind
+    if kind is .Lit(.Int(n)) {return .Some(n)}
+    let .Bin(op)=kind else {return .None}
+    if op.op<OP_ADD || op.op>OP_MOD {return .None}
+    let a=key_constant(q,op.lhs,depth+1) ?? {return .None}
+    let b=key_constant(q,op.rhs,depth+1) ?? {return .None}
+    let value=arith(op.op,.Int(a),.Int(b),Buf {row:b"",lits:b"",agg:b""})
+    if value is .Int(n) {return .Some(n)}
+    .None
+}
+
+priv fn row_stride(q:Query,t:TableRef,filter:ExprId,mut range:RowRange) -> Option<RowStride> {
+    let root=filter
+    while q.exprs[root.raw].kind is .And(left,_) {root=left}
+    let .Bin(eq)=q.exprs[root.raw].kind else {return .None}
+    if eq.op!=CMP_EQ {return .None}
+    let (expr,r)=if key_constant(q,eq.rhs,0) is .Some(n) { (eq.lhs,n) }
+        else { (eq.rhs,key_constant(q,eq.lhs,0) ?? {return .None}) }
+    if key_operand(q,t,expr) {
+        restrict_rows(mut range,CMP_EQ,r)
+        return .None
+    }
+    let .Bin(op)=q.exprs[expr.raw].kind else {return .None}
+    if op.op!=OP_MOD {return .None}
+    let .Lit(.Int(d))=q.exprs[op.rhs.raw].kind else {return .None}
+    // A sequential walk is cheaper for closely spaced candidates.
+    if d<16 || r<=0-d || r>=d {return .None}
+    if !key_operand(q,t,op.lhs) {return .None}
+    .Some(RowStride {step:d,residue:r})
+}
+
+// SQLite's remainder has the dividend's sign. Compute the next key after
+// the actual cursor landing, even if a seek crossed a large gap.
+priv fn next_stride_key(s:RowStride,id:i64) -> Option<i64> {
+    if s.residue<0 && id>=s.residue {return .None}
+    if s.residue>0 && id<s.residue {return .Some(s.residue)}
+    let rem=rem_i(id,s.step) ?? {return .None}
+    let delta=s.residue-rem
+    if delta<=0 {delta+=s.step}
+    add_i(id,delta)
+}
+
+// Number of storage slots needed by bound column references. Counting
+// SET expressions too is conservative when they share the filter's arena.
+priv fn filter_slots(q:Query,t:TableRef) -> u64 {
+    if q.filter is .None {return 0}
+    let need=0u64
+    for node in q.exprs {
+        let ci=match node.kind {
+            .Col(i)=>i
+            .CmpCol(c)=>c.col
+            .Name(_) | .Star=>return t.cols.len
+            _=>continue
+        }
+        if is_rowid_col(t,ci) {continue}
+        if ci.to_u64()>=t.cols.len || t.cols[ci].slot<0 {return t.cols.len}
+        need=std.num.max(need,t.cols[ci].slot.to_u64()+1)
+    }
+    need
+}
+
+// Borrow the current leaf until the predicate finishes. If the header or
+// a referenced field crosses into overflow, or an old record needs ADD
+// COLUMN defaults, use the ordinary decoder before testing the predicate.
+priv fn mutation_candidate(mut p:Pager,primary:TreeSpec,t:Table,q:Query,defaults:[OwnedVal],
+    c:Cursor,pos:Place,hi:i64,need:u64,mut building:FieldIndex,mut e:ExecScratch) -> (i64,bool) needs {std.sys.Fs} fails {Error} {
+    tr_here(p,primary,c,pos)?
+    let ticket=fetch(mut p,pos.page,c.at,.Seek)?
+    let page=page_view(p,ticket)?
+    let head=tr_head(page,pos.page,p.pool.geometry,primary)?
+    if !(head.kind is .TableLeaf) {fail Error.Corrupt}
+    let (cell,data)=tr_cell_at(page,pos.page,p.pool.geometry,head,pos.slot.raw)?
+    let .Some(id)=cell.rowid else {fail Error.Corrupt}
+    if id>hi {return (id,false)}
+    let .Some(filter)=q.filter else {return (id,true)}
+    e.result.clear()
+    if need==0 {
+        let row=RowView {table:writable_ref(t),payload:b"",types:[],offsets:[],rowid:id,values:[],aggs:[],sql:live_sql(p)}
+        return (id,predicate(q,row,filter,mut e.result)? is .True)
+    }
+    let .Some(d)=data else {fail Error.Corrupt}
+    let off=d.off.to_u64()
+    let bytes=page[off..off+d.local.to_u64()]
+    if (try record_prefix(bytes,d.total,primary.slots.len(),mut e.decode.left.types,mut e.decode.left.offs)) is .Ok(_) &&
+        e.decode.left.types.len()>=need && e.decode.left.offs[need-1]+serial_len(e.decode.left.types[need-1])?<=bytes.len {
+        let row=RowView {table:writable_ref(t),payload:bytes,types:e.decode.left.types.view_of(),
+            offsets:e.decode.left.offs.view_of(),rowid:id,values:[],aggs:[],sql:live_sql(p)}
+        if building.active && id<=building.ceiling {
+            let value=read_col(q,row,building.key.column,mut e.result)?
+            let key=if !building.key.text && value is .Int(n) {field_bucket(building.key,n)}
+                else if building.key.text && value is .Text {field_text(val_bytes(value,row.buf(q,e.result)))}
+                else {FIELD_OTHER}
+            field_add(mut building,id,key)
+        }
+        return (id,predicate(q,row,filter,mut e.result)? is .True)
+    }
+    load_payload(mut p,.Current,d,mut e.decode.bytes)?
+    let row=mu_decode(primary,t,defaults,id,mut e.decode)?
+    if building.active && id<=building.ceiling {field_record(mut building,row,true)}
+    (id,mu_matches(q,t,row,mut e.result,live_sql(p))?)
+}
+
+// Freeze the same ascending rowid list as mu_primary. Actual writes still
+// reload rows through the normal mutation, trigger and constraint paths.
+priv fn scan_mutation_keys(mut p:Pager,primary:TreeSpec,t:Table,q:Query,defaults:[OwnedVal],
+    bounds:RowRange,mut e:ExecScratch,mut work:StatementWork) needs {std.sys.Fs} fails {Error} {
+    let range=bounds
+    let need=filter_slots(q,writable_ref(t))
+    let stride:Option<RowStride>=if q.filter is .Some(f) {row_stride(q,writable_ref(t),f,mut range)} else {.None}
+    if range.lo>range.hi {return}
+    let building=FieldIndex {}
+    if range.lo==std.i64.MIN && range.hi==std.i64.MAX && stride is .None &&
+        field_probe(q,writable_ref(t)) is .Some(probe) {
+        if field_use(mut p,primary,probe) {
+            if field_candidates(mut p,primary,t,q,defaults,probe,mut e,mut work)? {
+                let ceiling=p.lookup.items[p.lookup.items.len()-1].ceiling
+                if ceiling==std.i64.MAX {return}
+                // Append matches from the uncached tail to the same spool.
+                range.lo=ceiling+1
+            }
+        } else {
+            building=FieldIndex {active:true,key:probe.key,root:primary.root.raw}
+        }
+    }
+    let c=open_cursor(p,primary,.Current,.Asc)
+    let at=if range.lo==std.i64.MIN {first(mut p,primary,mut c)?}
+        else {seek(mut p,primary,mut c,.Rowid(range.lo),.Lower,mut e.decode)?}
+    while at is .Some(pos) {
+        let (id,hit)=mutation_candidate(mut p,primary,t,q,defaults,c,pos,range.hi,need,mut building,mut e)?
+        if hit {
+            mu_locator(primary,WriteRow {id:id,vals:[]},mut e.row)?
+            spool_row(mut p.work,mut work.targets,e.row.view_of())?
+        }
+        if id>=range.hi {break}
+        if stride is .Some(s) {
+            let next=next_stride_key(s,id) ?? {break}
+            if next>range.hi {break}
+            at=seek(mut p,primary,mut c,.Rowid(next),.Lower,mut e.decode)?
+        } else {at=advance(mut p,primary,mut c,mut e.decode)?}
+    }
+    if building.active {
+        p.lookup.items.push(move building)
+        field_trim(mut p.lookup)
+    }
+}

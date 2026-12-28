@@ -1,0 +1,263 @@
+namespace bbun
+
+// JS handles keep a stable slot. A slot owns at most one live transport.
+linear struct ClientSlot {
+    postgres:Vec<pg.Conn>=Vec.new_linear<pg.Conn>()
+    cache:Vec<redis.Client>=Vec.new_linear<redis.Client>()
+}
+
+fn ClientSlot.dispose(move slot:ClientSlot) needs {std.sys.Net,std.sys.Poll} {
+    let ClientSlot {postgres,cache,..}=move slot
+    Vec.drain_with(move postgres) {move conn=>pg.Conn.close(move conn)}
+    Vec.drain_with(move cache) {move conn=>redis.Client.close(move conn)}
+}
+
+fn ClientSlot.shutdown(mut slot:ClientSlot) needs {std.sys.Net,std.sys.Poll} {
+    if !slot.postgres.is_empty() {
+        let conn=slot.postgres.pop_linear() ?? {return}
+        pg.Conn.close(move conn)
+    }
+    if !slot.cache.is_empty() {
+        let conn=slot.cache.pop_linear() ?? {return}
+        redis.Client.close(move conn)
+    }
+}
+
+fn Vm.install_clients(mut vm:Vm,bun:Value) needs {Runtime} fails {Fault} {
+    vm.install_prototype("SQL",["connect","unsafe","file","begin","close","end"])?
+    let proto=vm.core.get_cloned("SQL.prototype") ?? Value.Null
+    if proto is .Ref(i) {vm.heap[i].prototype=vm.core.get_cloned("Function.prototype") ?? Value.Null}
+    vm.install_prototype("RedisClient",["connect","close","send","pipeline","ping","get","set","del","exists","incr","decr","incrby","decrby","mget","mset","expire","ttl","persist","hget","hset","hdel","hgetall","lpush","rpush","lpop","rpop","lrange","sadd","srem","smembers","publish",
+        "setex","psetex","setnx","getdel","getex","append","strlen","type","unlink","rename","pttl","pexpire",
+        "hexists","hlen","hkeys","hvals","hmget","hincrby","llen","lindex","ltrim","scard","sismember",
+        "zadd","zrem","zrange","zcard","zscore","zincrby"])?
+    let rp=vm.core.get_cloned("RedisClient.prototype") ?? Value.Null
+    vm.accessor(rp,"connected","get",.Native("RedisClient.prototype.connected"),false)?
+    for name in ["SQL","RedisClient"] {
+        vm.put(bun,name,.Native(name.clone()))?
+        let client=vm.new_client(name,.Undefined,.Undefined)?
+        vm.put(bun,if name=="SQL" {"sql"} else {"redis"},client)?
+    }
+    vm.core.insert("bun",bun.clone())
+}
+
+fn Vm.new_client(mut vm:Vm,name:str,input:Value,options:Value) -> Value needs {Runtime} fails {Fault} {
+    let sql=name=="SQL"
+    let config=if input is .Ref(_) {input.clone()} else {options.clone()}
+    let source=if input is .Ref(_) {vm.option(input,"url")} else {input.clone()}
+    let size=vm.option(config,"max")
+    let limit=if size is .Undefined {if sql {DB_WORKERS} else {1u64}} else {
+        let n=number(size)
+        if !(size is .Num(_)) || !n.is_finite() || n<1.0 || n>DB_WORKERS.to_f64() || n.trunc()!=n {
+            fail Fault {kind:"RangeError",message:"max must be an integer from 1 to $DB_WORKERS"}
+        }
+        n.to_u64()
+    }
+    let lanes:Vec<DbLane>=[]
+    for _ in 0..limit {lanes.push(DbLane {})}
+    let url=match source {
+        .Text(s)=>s.clone()
+        .Undefined=>if sql {std.sys.Env.var("DATABASE_URL") ?? std.sys.Env.var("POSTGRES_URL") ?? "postgres://postgres@127.0.0.1:5432/postgres"}
+            else {std.sys.Env.var("REDIS_URL") ?? "redis://127.0.0.1:6379"}
+        _=>{fail Fault {kind:"TypeError",message:"Expected a connection URL"}}
+    }
+    let slot=vm.clients.len()
+    vm.clients.push(ClientHandle {url:move url,lanes:move lanes})
+    let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
+    let obj=vm.alloc(Object {kind:if sql {"bound"} else {"redis"},typed:name.clone(),prototype:move proto,code:slot})
+    if sql && obj is .Ref(i) {vm.heap[i].items=[.Native("SQL.prototype.tag"),obj.clone()]}
+    move obj
+}
+
+fn Vm.client_call(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let sql=name.starts_with("SQL.")
+    let prefix=if sql {"SQL"} else {"RedisClient"}
+    let .Ref(i)=receiver else {fail Fault {kind:"TypeError",message:"Invalid client"}}
+    if vm.heap[i].typed!=prefix || vm.heap[i].code>=vm.clients.len() {fail Fault {kind:"TypeError",message:"Invalid client"}}
+    let id=vm.heap[i].code
+    let method=name[prefix.len()+11..name.len()]
+    if method=="connected" {
+        for lane in vm.clients[id].lanes {if lane.connected && !vm.clients[id].closed {return .Bool(true)}}
+        return .Bool(false)
+    }
+    if method=="close" || method=="end" {
+        if !vm.clients[id].closed {
+            let pending=vm.close_pool(id)?
+            if sql {return pending}
+        }
+        if !sql {return .Undefined}
+        return vm.alloc(Object {kind:"promise",items:[.Undefined]})
+    }
+    if vm.clients[id].closed {fail Fault {message:"Client is closed"}}
+    if sql {return vm.pg_call(tree,id,method,args,receiver)?}
+    vm.redis_call(id,method,args)?
+}
+
+priv fn pg_fault(e:pg.Error) -> Fault {
+    let message=match e {
+        .Server(err)=>err.message.clone()
+        .Config(s) | .Io(s) | .Protocol(s) | .Auth(s) | .Tls(s) | .Codec(s)=>s.clone()
+        _=>"PostgreSQL connection closed"
+    }
+    Fault {kind:"PostgresError",message:move message}
+}
+
+fn Vm.pg_call(mut vm:Vm,tree:Vec<Node>,id:u64,method:str,args:Vec<Value>,receiver:Value) -> Value needs {Runtime} fails {Fault} {
+    let query=""
+    let params:Vec<pg.Param>=[]
+    let input=arg_at(args,0)
+    let values:Vec<Value>=[]
+    if method=="tag" {
+        let .Ref(t)=input else {fail Fault {kind:"TypeError",message:"Use a tagged template or sql.unsafe()"}}
+        if vm.heap[t].kind!="array" || vm.heap[t].items.len()!=args.len() {fail Fault {kind:"TypeError",message:"Invalid SQL template"}}
+        for j in 0..args.len() {
+            if j>0 {query.push("$$$j");values.push(args[j].clone())}
+            let .Text(chunk)=vm.heap[t].items[j] else {fail Fault {kind:"TypeError",message:"Invalid SQL template"}}
+            query.push(chunk)
+        }
+    } else if method=="unsafe" || method=="file" {
+        let .Text(s)=input else {fail Fault {kind:"TypeError",message:"Expected SQL text"}}
+        query=s.clone()
+        if args.len()>1 {
+            if args[1] is .Ref(p) && vm.heap[p].kind=="array" {values=vm.heap[p].items.clone()}
+            else {fail Fault {kind:"TypeError",message:"Expected SQL parameters"}}
+        }
+    }
+    for v in values {
+        if v is .Null {params.push(pg.Param.null())}
+        else if v is .Ref(i) && vm.details(i).store!=0 {
+            let data=vm.bytes_of(v)?
+            params.push(pg.Param.text(pg.encode_bytea_hex(data.view_of())))
+        }
+        else if v is .Text(_) | .Units(_) | .Num(_) | .Bool(_) | .Big(_) {params.push(pg.Param.text(vm.text(v)?))}
+        else {fail Fault {kind:"TypeError",message:"Expected a scalar or binary SQL parameter"}}
+    }
+    if method=="begin" {
+        let result=vm.pg_begin(tree,id,input)?
+        return vm.alloc(Object {kind:"promise",items:[move result]})
+    }
+    vm.submit(DbRequest {client:id,method:method.clone(),query:move query,params:move params},receiver)?
+}
+
+fn Vm.pg_rows(mut vm:Vm,tree:Vec<Node>,res:pg.QueryResult) -> Value needs {Runtime} fails {Fault} {
+    let items:Vec<Value>=[]
+    for row in res.rows {
+        let obj=vm.alloc(Object {kind:"object"})
+        for j in 0..res.fields.len() {
+            let value=Value.Null
+            if row[j] is .Some(bytes) {
+                let s=std.text.from_utf8_lossy(bytes)
+                let oid=res.fields[j].type_oid
+                if oid==pg.BYTEA {
+                    let data=pg.decode_bytea_text(s) catch {e=>fail pg_fault(e)}
+                    value=vm.bytes(data.view_of())
+                }
+                else if oid==pg.BOOL {value=.Bool(s=="t")}
+                else if oid==pg.INT2 || oid==pg.INT4 || oid==pg.FLOAT4 || oid==pg.FLOAT8 {value=.Num(std.num.parse_f64(s) ?? std.f64.NAN)}
+                else if oid==pg.JSON || oid==pg.JSONB {value=vm.json_call(tree,"JSON.parse",[.Text(s.clone())])?}
+                else {value=.Text(move s)}
+            }
+            vm.put(obj,res.fields[j].name,value)?
+        }
+        items.push(move obj)
+    }
+    let result=vm.alloc(Object {kind:"array",items:move items})
+    let parts=res.command_tag.split(" ")
+    vm.hidden(result,"command",.Text(parts[0].clone()))?
+    vm.hidden(result,"count",.Num(res.rows_affected.to_f64()))?
+    move result
+}
+
+// Callbacks can close the handle or allocate more clients. Reacquire the slot
+// after each call into JS and preserve the original error on rollback.
+fn Vm.pg_begin(mut vm:Vm,tree:Vec<Node>,id:u64,callback:Value) -> Value needs {Runtime} fails {Fault} {
+    if !vm.callable(callback) {fail Fault {kind:"TypeError",message:"Expected a transaction callback"}}
+    if !(vm.clients[id].tx is .Undefined) {fail Fault {message:"Transaction already active"}}
+    let proto=vm.core.get_cloned("SQL.prototype") ?? Value.Null
+    let client=vm.alloc(Object {kind:"bound",typed:"SQL",code:id,prototype:move proto})
+    let .Ref(i)=client else {fail Fault {message:"Missing transaction handle"}}
+    vm.heap[i].items=[.Native("SQL.prototype.tag"),client.clone()]
+    vm.clients[id].tx=client.clone()
+    defer {
+        vm.heap[i].typed="expired"
+        vm.clients[id].tx=.Undefined
+    }
+    vm.pg_control(tree,id,"BEGIN")?
+    errdefer vm.pg_control(tree,id,"ROLLBACK") ?? ()
+    let pending=vm.invoke(tree,callback,[client.clone()])?
+    let result=vm.await_value(tree,pending)?
+    vm.pg_control(tree,id,"COMMIT")?
+    move result
+}
+
+priv fn redis_fault(e:redis.Error) -> Fault {
+    let message=match e {
+        .Server(err)=>err.raw.clone()
+        .Config(s) | .Io(s) | .Timeout(s) | .Auth(s)=>s.clone()
+        _=>"Redis connection error"
+    }
+    Fault {kind:"RedisError",message:move message}
+}
+
+fn Vm.redis_call(mut vm:Vm,id:u64,method:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    if method=="pipeline" {
+        let .Ref(p)=arg_at(args,0) else {fail Fault {kind:"TypeError",message:"Expected an array of commands"}}
+        if vm.heap[p].kind!="array" {fail Fault {kind:"TypeError",message:"Expected an array of commands"}}
+        let batch:Vec<Vec<str>>=[]
+        for entry in vm.heap[p].items {
+            if entry is .Ref(j) && vm.heap[j].kind=="array" && !vm.heap[j].items.is_empty() {
+                let words:Vec<str>=[]
+                for item in vm.heap[j].items {words.push(vm.text(item)?)}
+                batch.push(move words)
+            } else {fail Fault {kind:"TypeError",message:"Expected a nonempty command array"}}
+        }
+        if batch.is_empty() {
+            let empty=vm.alloc(Object {kind:"array"})
+            return vm.alloc(Object {kind:"promise",items:[move empty]})
+        }
+        return vm.submit(DbRequest {client:id,method:"pipeline",batch:move batch},.Undefined)?
+    }
+    let cmd:Vec<str>=[]
+    if method=="send" {
+        if args.len()!=2 || !(args[0] is .Text(_)) {fail Fault {kind:"TypeError",message:"Expected a command and arguments"}}
+        cmd.push(vm.text(args[0])?)
+        if args[1] is .Ref(p) && vm.heap[p].kind=="array" {
+            for item in vm.heap[p].items {cmd.push(vm.text(item)?)}
+        } else {fail Fault {kind:"TypeError",message:"Expected a Redis argument array"}}
+    } else {
+        cmd.push(method.clone())
+        for v in args {cmd.push(vm.text(v)?)}
+    }
+    if method=="connect" {cmd=["HELLO"]}
+    vm.submit(DbRequest {client:id,method:method.clone(),command:move cmd},.Undefined)?
+}
+
+fn Vm.redis_value(mut vm:Vm,v:redis.Value,depth:u64) -> Value fails {Fault} {
+    if depth>128 {fail Fault {kind:"RangeError",message:"Redis reply too deep"}}
+    match v {
+        .Null=>.Null
+        .SimpleString(s) | .BigNumber(s)=>.Text(s.clone())
+        .Int(n)=>.Num(n.to_f64())
+        .Bool(b)=>.Bool(b)
+        .Double(n)=>.Num(n)
+        .Bulk(bytes)=>.Text(std.text.from_utf8_lossy(bytes))
+        .Verbatim(s)=>.Text(std.text.from_utf8_lossy(s.data()))
+        .Attributed(attrs)=>vm.redis_value(attrs[0].value,depth+1)?
+        .Array(entries) | .Set(entries) | .Push(entries)=>{
+            let items:Vec<Value>=[]
+            for entry in entries {items.push(vm.redis_value(entry,depth+1)?)}
+            vm.alloc(Object {kind:"array",items:move items})
+        }
+        .Map(entries)=>{
+            let obj=vm.alloc(Object {kind:"bare"})
+            for entry in entries {
+                let key=vm.redis_value(entry.key,depth+1)?
+                let s=vm.text(key)?
+                let value=vm.redis_value(entry.value,depth+1)?
+                vm.put(obj,s,value)?
+            }
+            move obj
+        }
+        .SimpleError(err) | .BulkError(err)=>fail Fault {kind:"RedisError",message:err.raw.clone()}
+    }
+}

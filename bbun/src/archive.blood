@@ -21,32 +21,6 @@ test "archive entries stay under one package root" {
     }
 }
 
-priv fn tar_text(field:[u8]) -> str {
-    let n=0u64
-    while n<field.len() && field[n]!=0 {n+=1}
-    std.text.from_utf8_slice(field[0..n]) ?? ""
-}
-
-priv fn tar_num(field:[u8]) -> u64 {
-    std.num.parse_u64_radix(tar_text(field).trim(),8) ?? std.u64.MAX
-}
-
-priv fn pax_path(data:[u8]) -> str {
-    let at=0u64
-    let result=""
-    while at<data.len() {
-        let space=at
-        while space<data.len() && data[space]!=32 {space+=1}
-        let n=std.num.parse_u64(tar_text(data[at..space])) ?? {return "/"}
-        if n<=space-at+2 || n>data.len()-at || data[at+n-1]!=10 {return "/"}
-        let field=tar_text(data[space+1..at+n-1])
-        if field.starts_with("path=") { result=field[5..field.len()].clone() }
-        if field.starts_with("linkpath=") || field.starts_with("size=") { return "/" }
-        at+=n
-    }
-    result
-}
-
 priv fn write_entry(path:str,bytes:[u8],mode:u64) needs {std.sys.Fs} fails {std.sys.IoError} {
     std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
     let permissions:u32=if mode & 73 != 0 {493} else {420}
@@ -59,32 +33,89 @@ priv fn write_entry(path:str,bytes:[u8],mode:u64) needs {std.sys.Fs} fails {std.
 // No symlinks, hard links or device entries are materialized.
 fn unpack(data:[u8],dest:str) -> bool needs {std.sys.Fs} {
     let bytes=std.compress.gzip.decompress(data,256*1024*1024) ?? {return false}
+    extract_package(bytes,".bbun-stage/node_modules/$dest")
+}
+
+priv fn extract_package(bytes:[u8],directory:str) -> bool needs {std.sys.Fs} {
+    let reader=tar.Reader.with_options(tar.Options.extract())
     let root=""
-    let offset=0u64
-    let override_name=""
-    for _ in 0..50001 {
-        if offset+512>bytes.len() {return false}
-        let h=bytes[offset..offset+512]
-        let sum=0u64
-        for i in 0..512 { sum+=if i>=148 && i<156 {32u64} else {h[i].to_u64()} }
-        if h[0]==0 {return sum==256 && !root.is_empty() && override_name.is_empty()}
-        if tar_num(h[148..156])!=sum {return false}
-        let size=tar_num(h[124..136])
-        let mode=tar_num(h[100..108])
-        let start=offset+512
-        if size>bytes.len()-start || mode==std.u64.MAX {return false}
-        offset=start+((size+511)/512)*512
-        if h[156]==120 {override_name=pax_path(bytes[start..start+size]);continue}
-        if h[156]==76 {override_name=tar_text(bytes[start..start+size]);continue}
-        let name=tar_text(h[0..100])
-        let prefix=tar_text(h[345..500])
-        if !prefix.is_empty() && h[262]==0 { name="$prefix/$name" }
-        if !override_name.is_empty() { name=override_name.clone();override_name="" }
-        if h[156]==53 {continue}
-        if h[156]!=48 && h[156]!=0 {return false}
-        let relative=archive_path(name,mut root)
-        if relative.is_empty() {return false}
-        write_entry(".bbun-stage/node_modules/$dest/$relative",bytes[start..start+size],mode) ?? {return false}
+    let relative=""
+    let mode=0u64
+    let start=0u64
+    let size=0u64
+    let entries=0u64
+    let fed=0u64
+    loop {
+        match reader.next() ?? {return false} {
+            .NeedMore => {
+                if fed==bytes.len() {return false}
+                let end=if bytes.len()-fed>65536 {fed+65536} else {bytes.len()}
+                reader.push(bytes[fed..end])
+                fed=end
+            }
+            .Entry(h) => {
+                entries+=1
+                if entries>50000 {return false}
+                relative=""
+                if h.kind is .Directory {continue}
+                if !(h.kind is .Regular) {return false}
+                relative=archive_path(h.path,mut root)
+                if relative.is_empty() {return false}
+                mode=h.mode.to_u64()
+                start=reader.offset()
+                size=h.size
+                if start>bytes.len() || size>bytes.len()-start {return false}
+            }
+            // The decompressed buffer already holds the contiguous payload.
+            .Data {..} => {}
+            .EntryEnd => {
+                if !relative.is_empty() {
+                    write_entry("$directory/$relative",bytes[start..start+size],mode) ?? {return false}
+                }
+            }
+            .End => {
+                if root.is_empty() {return false}
+                for byte in bytes[fed..bytes.len()] {if byte!=0 {return false}}
+                reader.expect_end() ?? {return false}
+                return true
+            }
+        }
     }
-    false
+}
+
+test "archive reader preserves empty files and payloads spanning input chunks" {
+    provide {std.sys.Host} {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let data=Vec.filled<u8>(70000,97)
+        let archive:Vec<u8>=[]
+        let writer=tar.Writer.new()
+        writer.write_entry(tar.Header.file("package/large",data.len()),data,mut archive)?
+        writer.write_entry(tar.Header.file("package/empty",0),b"",mut archive)?
+        writer.finish(mut archive)?
+        assert extract_package(archive,dir)
+        assert std.sys.Fs.read("$dir/large")? == data
+        assert std.sys.Fs.read("$dir/empty")?.is_empty()
+        assert !extract_package(archive,dir)
+    }
+}
+
+test "archive reader rejects links, invalid checksums and missing end markers" {
+    provide {std.sys.Host} {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let archive:Vec<u8>=[]
+        let writer=tar.Writer.new()
+        writer.write_entry(tar.Header.symlink("package/link","file"),b"",mut archive)?
+        writer.write_entry(tar.Header.file("package/file",0),b"",mut archive)?
+        writer.finish(mut archive)?
+        assert !extract_package(archive,dir)
+        assert !std.sys.Fs.exists("$dir/file")?
+        assert !extract_package(archive[512..archive.len()-512],dir)
+        archive[512]=0
+        assert !extract_package(archive[512..archive.len()],"$dir/corrupt")
+        assert !std.sys.Fs.exists("$dir/corrupt/file")?
+    }
 }

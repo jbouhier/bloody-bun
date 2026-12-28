@@ -1,0 +1,123 @@
+namespace bsqlite
+
+// A zero divisor means plain equality. Otherwise keys are SQLite remainders.
+@derive(Copy, Eq)
+priv struct FieldKey {
+    column:u32
+    divisor:i64
+    text:bool=false
+}
+
+@derive(Copy)
+priv struct FieldProbe {
+    key:FieldKey
+    value:i64
+}
+
+// Hashes only narrow the search. The original SQL predicate checks each
+// candidate, including collisions, NULLs and unexpected storage classes.
+priv const FIELD_OTHER:i64=std.i64.MIN
+
+priv fn field_text(bytes:[u8]) -> i64 {
+    let hash=std.hash.FNV_BASIS
+    for b in bytes {hash=(hash ^ b.to_u64()).wrapping_mul(std.hash.FNV_PRIME)}
+    hash.to_i64()
+}
+
+priv fn field_text_probe(q:Query,t:TableRef,ci:u32,value:Val,coll:Collation) -> Option<FieldProbe> {
+    if ci.to_u64()>=t.cols.len || !(coll is .Binary) || !(t.cols[ci].affinity is .Text) {return .None}
+    let .LitText {off,len}=value else {return .None}
+    let bytes=q.lits.view_of()[off.to_u64()..off.to_u64()+len.to_u64()]
+    .Some(FieldProbe {key:FieldKey {column:ci,divisor:0,text:true},value:field_text(bytes)})
+}
+
+// Only index the first equality tested by SQLite. Later terms, including
+// volatile functions, run in the original rowid order on the candidates.
+priv fn field_probe(q:Query,t:TableRef) -> Option<FieldProbe> {
+    let root=q.filter ?? {return .None}
+    while q.exprs[root.raw].kind is .And(left,_) {root=left}
+    let kind=q.exprs[root.raw].kind
+    let divisor=0i64
+    let (column,value)=if kind is .CmpCol(cmp) {
+        if cmp.op!=CMP_EQ {return .None}
+        let .Int(n)=cmp.lit else {return field_text_probe(q,t,cmp.col,cmp.lit,cmp.coll)}
+        (cmp.col,n)
+    } else {
+        let .Bin(eq)=kind else {return .None}
+        if eq.op!=CMP_EQ {return .None}
+        let (lhs,rhs)=if q.exprs[eq.lhs.raw].kind is .Col {(eq.lhs,eq.rhs)} else {(eq.rhs,eq.lhs)}
+        if q.exprs[lhs.raw].kind is .Col(ci) && q.exprs[rhs.raw].kind is .Lit(v) &&
+            v is .LitText && !numeric_affinity(q.facts[rhs.raw].aff) {
+            return field_text_probe(q,t,ci,v,comparison_coll(q,eq.lhs,eq.rhs))
+        }
+        let (expr,n)=if key_constant(q,eq.rhs,0) is .Some(v) {(eq.lhs,v)}
+            else {(eq.rhs,key_constant(q,eq.lhs,0) ?? {return .None})}
+        let term=q.exprs[expr.raw].kind
+        let col=if term is .Bin(op) {
+            if op.op!=OP_MOD {return .None}
+            let .Lit(.Int(d))=q.exprs[op.rhs.raw].kind else {return .None}
+            if d<=1 {return .None}
+            divisor=d
+            q.exprs[op.lhs.raw].kind
+        } else {term}
+        let .Col(ci)=col else {return .None}
+        (ci,n)
+    }
+    if column.to_u64()>=t.cols.len || is_rowid_col(t,column) || !(t.cols[column].affinity is .Integer | .Numeric | .Blob | .None) {return .None}
+    .Some(FieldProbe {key:FieldKey {column:column,divisor:divisor},value:value})
+}
+
+priv fn field_bucket(key:FieldKey,n:i64) -> i64 {
+    if key.divisor==0 {n} else {rem_i(n,key.divisor) ?? 0}
+}
+
+priv fn field_record(mut index:FieldIndex,row:WriteRow,adding:bool) {
+    let col=index.key.column
+    if col.to_u64()>=row.vals.len() {index.active=false;return}
+    let key=if !index.key.text && row.vals[col] is .Int(n) {field_bucket(index.key,n)}
+        else if index.key.text && row.vals[col] is .Text(bytes) {field_text(bytes.view_of())}
+        else {FIELD_OTHER}
+    if adding {field_add(mut index,row.id,key)} else {field_remove(mut index,row.id,key)}
+}
+
+// Carry a complete index only across changes accounted for here. Rollback,
+// external changes and other write paths leave a mismatched pager stamp.
+priv fn field_write(mut cache:FieldCache,root:u32,prior:Epoch,current:Epoch,old:Option<view WriteRow>,next:Option<view WriteRow>) {
+    if cache.items.is_empty() || cache.revision!=prior.raw {return}
+    let trim=false
+    for index in mut cache.items {
+        if root!=index.root {continue}
+        let capacity=index.values.len()
+        if old is .Some(row) {field_record(mut index,row,false)}
+        if index.active && next is .Some(row) {field_record(mut index,row,true)}
+        if !index.active || capacity!=index.values.len() {trim=true}
+    }
+    if trim {field_trim(mut cache)}
+    cache.revision=current.raw
+}
+
+priv fn field_restamp(mut p:Pager,schema:Epoch,prior:Epoch) {
+    if p.lookup.schema==schema.raw && p.lookup.revision==prior.raw {
+        p.lookup.schema=p.schema_epoch.raw
+        p.lookup.revision=p.mutation.raw
+    }
+}
+
+priv fn field_candidates(mut p:Pager,primary:TreeSpec,t:Table,q:Query,defaults:[OwnedVal],probe:FieldProbe,
+    mut e:ExecScratch,mut work:StatementWork) -> bool needs {std.sys.Fs} fails {Error} {
+    let index=p.lookup.items[p.lookup.items.len()-1]
+    let ids:Vec<i64>=[]
+    field_ids(index,probe.value,mut ids)
+    if probe.value!=FIELD_OTHER {field_ids(index,FIELD_OTHER,mut ids)}
+    // Walk dense matches sequentially instead of seeking for every row.
+    if ids.len()>32 && ids.len()*4>index.count {return false}
+    ids.sort()
+    for id in ids {
+        let row=mu_load(mut p,primary,t,.Rowid(id),mut e.decode)?
+        if mu_matches(q,t,row,mut e.result,live_sql(p))? {
+            mu_locator(primary,row,mut e.row)?
+            spool_row(mut p.work,mut work.targets,e.row.view_of())?
+        }
+    }
+    true
+}

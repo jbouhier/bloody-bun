@@ -756,3 +756,119 @@ test "cli: queued imports keep separate promises and resolve relative to their c
         assert p1.stdout == "42 42\ntrue true left right true\n"
     }
 }
+
+test "cli: equality failures show expected and received values" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        save("$dir/diff.test.js",r#"
+            import {test,expect} from "bun:test";
+            test("object",()=>expect({n:1}).toEqual({n:2}));
+            test("negated",()=>expect(1).not.toBe(1));
+            test("cycle",()=>{const a={};a.self=a;expect(a).toEqual({})});
+        "#)?
+        let result=launch(bbun()?,["test",dir.clone()])?
+        assert code(result)? == 1
+        let errors=lines(result.stderr)
+        assert errors.contains("--- Expected\n+++ Received")
+        assert errors.contains("-{\"n\":2}\n+{\"n\":1}")
+        assert errors.contains("fail negated: Assertion toBe failed")
+        assert errors.contains("fail cycle: Assertion toEqual failed")
+    }
+}
+
+test "cli: watch reruns filtered tests after a failed run" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        save("$dir/watch.test.js",r#"
+            import {test,expect} from "bun:test";
+            test("chosen",()=>expect(require("./value.js")).toBe(2));
+            test("other",()=>console.log("unexpected"));
+        "#)?
+        save("$dir/value.js","module.exports=1")?
+        // Wait for the first failure before editing the imported file.
+        let driver=r#"
+            const {spawn}=require("node:child_process");
+            const child=spawn(process.argv[1],["test","--watch","-t","chosen","."]);
+            const timeout=setTimeout(()=>child.kill(),6000);
+            let errors="", output="", edited=false;
+            child.stderr.on("data",chunk=>{
+                errors+=chunk;
+                if (!edited && errors.includes("fail chosen")) {
+                    edited=true;
+                    require("node:fs").writeFileSync("value.js","module.exports=2");
+                }
+            });
+            child.stdout.on("data",chunk=>{
+                output+=chunk;
+                if (output.includes("pass chosen")) child.kill();
+            });
+            child.on("close",()=>{
+                clearTimeout(timeout);
+                if (!edited || !output.includes("pass chosen") || output.includes("unexpected")) {
+                    console.error(errors,output);
+                    process.exitCode=1;
+                }
+            });
+        "#
+        let result=launch("node",["-e",driver,bbun()?],10000,dir)?
+        assert result.stderr==""
+        assert code(result)? == 0
+    }
+}
+
+test "cli: watch replaces a live server on the same port and releases it on exit" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        // Start on an ephemeral port, then pin it across entry and dependency edits.
+        let driver=r#"
+            const {spawn}=require("node:child_process");
+            const {writeFileSync:write}=require("node:fs");
+            const {once}=require("node:events");
+            const {createInterface}=require("node:readline");
+            const assert=require("node:assert/strict");
+            const source=port=>`
+                const value=require("./value.yaml").name;
+                const server=Bun.serve({port:${port},fetch(){return new Response(value+process.argv[2])}});
+                console.log(server.url);
+            `;
+            write("app.js",source(0));
+            write("value.yaml","name: first");
+            const child=spawn(process.argv[1],["--watch","app.js","!"]);
+            const closed=once(child,"close");
+            const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+            let errors="";
+            child.stderr.on("data",chunk=>{errors+=chunk});
+            const deadline=setTimeout(()=>child.kill(),8000);
+            async function check() {
+                let url;
+                try {
+                    url=(await lines.next()).value;
+                    assert.ok(url,errors);
+                    const read=async()=>await (await fetch(url,{signal:AbortSignal.timeout(1500)})).text();
+                    assert.equal(await read(),"first!");
+                    write("app.js",source(new URL(url).port));
+                    assert.equal((await lines.next()).value,url,errors);
+                    assert.equal(await read(),"first!");
+                    write("value.yaml","name: second");
+                    assert.equal((await lines.next()).value,url,errors);
+                    assert.equal(await read(),"second!");
+                } finally {
+                    child.kill();
+                    await closed;
+                    clearTimeout(deadline);
+                }
+                await assert.rejects(fetch(url,{signal:AbortSignal.timeout(1500)}),error=>error.cause?.code==="ECONNREFUSED");
+            }
+            check().catch(e=>{console.error(errors,e);process.exitCode=1});
+        "#
+        let result=launch("node",["-e",driver,bbun()?],12000,dir)?
+        assert result.stderr==""
+        assert code(result)? == 0
+    }
+}

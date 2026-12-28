@@ -1,0 +1,89 @@
+namespace bsqlite
+
+priv fn lookup_count(db:u64,bucket:i64) -> Option<u64> {
+    let .Ok(c)=claim_db(db) else {return .None}
+    defer put_db(move c)
+    let p=c.data[0].db.session.pager
+    if p.lookup.items.is_empty() || p.lookup.schema!=p.schema_epoch.raw || p.lookup.revision!=p.mutation.raw {
+        return .None
+    }
+    let ids:Vec<i64>=[]
+    field_ids(p.lookup.items[0],bucket,mut ids)
+    .Some(ids.len())
+}
+
+test "mutation lookup follows trigger edits and expires on rollback" {
+    provide {std.sys.Host} {
+        let db=0u64
+        assert c_bs_open_image([],ABI_WRITER,mut db)==ABI_OK
+        defer {let _=c_bs_close(db)}
+        let setup=r#"
+            CREATE TABLE s(n INTEGER);
+            CREATE TABLE a(k INTEGER PRIMARY KEY,v INTEGER);
+            INSERT INTO a VALUES(-5,1),(10,17),(11,18);
+            CREATE TRIGGER log AFTER INSERT ON s BEGIN
+                UPDATE a SET v=2 WHERE v%16=new.n;
+            END;
+            BEGIN;
+            INSERT INTO s VALUES(1);
+        "#
+        assert c_bs_exec(db,std.bytes.of_str(setup))==ABI_OK
+        assert lookup_count(db,1)==.Some(0)
+        assert lookup_count(db,2)==.Some(3)
+        assert c_bs_exec(db,b"COMMIT; BEGIN; SAVEPOINT x; DELETE FROM a WHERE v%16=2")==ABI_OK
+        assert lookup_count(db,2)==.Some(0)
+        assert c_bs_exec(db,b"ROLLBACK TO x")==ABI_OK
+        assert lookup_count(db,2) is .None
+        assert c_bs_exec(db,b"DELETE FROM a WHERE v%16=0; COMMIT")==ABI_OK
+        assert lookup_count(db,2)==.Some(3)
+    }
+}
+
+priv fn lookup_divisors(db:u64) -> Vec<i64> {
+    let .Ok(c)=claim_db(db) else {return []}
+    defer put_db(move c)
+    let p=c.data[0].db.session.pager
+    if p.lookup.schema!=p.schema_epoch.raw || p.lookup.revision!=p.mutation.raw {return []}
+    let result:Vec<i64>=[]
+    for item in p.lookup.items {result.push(item.key.divisor)}
+    result
+}
+
+test "temporary indexes retain recent probes and invalidate together on rollback" {
+    provide {std.sys.Host} {
+        let db=0u64
+        assert c_bs_open_image([],ABI_WRITER,mut db)==ABI_OK
+        defer {let _=c_bs_close(db)}
+        assert c_bs_exec(db,b"CREATE TABLE a(v INTEGER); INSERT INTO a VALUES(12),(19); BEGIN")==ABI_OK
+        for d in 2..10 {
+            let sql="UPDATE a SET v=v WHERE v%$d=0"
+            assert c_bs_exec(db,std.bytes.of_str(sql))==ABI_OK
+        }
+        assert lookup_divisors(db)==[2i64,3,4,5,6,7,8,9]
+        assert c_bs_exec(db,b"DELETE FROM a WHERE v%2=0; UPDATE a SET v=29 WHERE v%10=9")==ABI_OK
+        assert lookup_divisors(db)==[4i64,5,6,7,8,9,2,10]
+        assert c_bs_exec(db,b"ROLLBACK")==ABI_OK
+        assert lookup_divisors(db).is_empty()
+    }
+}
+
+test "packed field index grows past 131072 and reuses deleted slots" {
+    let index=FieldIndex {active:true}
+    for i in 0..140000 {field_add(mut index,i.to_i64(),i.to_i64()%23)}
+    assert index.active && index.count==140000
+    for i in 0..70000 {
+        let id=i.to_i64()*2
+        field_remove(mut index,id,id%23)
+        field_add(mut index,0-id-1,99)
+    }
+    assert index.active && index.entries.len()==140000
+    let ids:Vec<i64>=[]
+    field_ids(index,99,mut ids)
+    assert ids.len()==70000
+    for id in ids {assert id<0}
+    for key in 0..23 {
+        ids.clear()
+        field_ids(index,key.to_i64(),mut ids)
+        for id in ids {assert id%2==1 && id%23==key.to_i64()}
+    }
+}

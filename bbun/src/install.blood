@@ -155,9 +155,9 @@ fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Ma
     0
 }
 
-fn manage(args: Vec<str>) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio }
+fn manage(args: Vec<str>,configured:str) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let registry = std.sys.Env.var("BBUN_REGISTRY") ?? "https://registry.npmjs.org"
+    let registry = std.sys.Env.var("BBUN_REGISTRY") ?? configured.clone()
     if !(registry.starts_with("https://") || registry.starts_with("http://127.0.0.1:")) ||
         registry.contains("@") || registry.contains("\0") {
         std.sys.Stdio.eprintln("Use an HTTPS registry or a local test server")

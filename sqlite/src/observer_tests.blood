@@ -1,0 +1,35 @@
+namespace bsqlite
+
+test "row observation tracks nested writes in execution order and stops on detach" {
+    provide {std.sys.Host} {
+        let db=0u64
+        assert c_bs_open_image([],ABI_WRITER,mut db)==ABI_OK
+        defer {let _=c_bs_close(db)}
+        let setup=r#"
+            CREATE TABLE src(id INTEGER PRIMARY KEY);
+            CREATE TABLE t(id INTEGER PRIMARY KEY, n INTEGER);
+            CREATE TRIGGER log AFTER INSERT ON src BEGIN
+                INSERT INTO t VALUES(new.id,1);
+                UPDATE t SET n=n WHERE n%2=1;
+                DELETE FROM t WHERE n>0;
+            END;
+        "#
+        assert c_bs_exec(db,std.bytes.of_str(setup))==ABI_OK
+        let log=RowLog {enabled:true}
+        assert swap_row_log(db,mut log)==ABI_OK
+        assert !log.enabled
+        assert c_bs_exec(db,b"INSERT INTO src VALUES(-7)")==ABI_OK
+        assert swap_row_log(db,mut log)==ABI_OK
+        assert log.events.len()==4
+        let kinds=["onInsert","onInsert","onUpdate","onDelete"]
+        for i in 0..4 {
+            assert log.events[i].kind==kinds[i]
+            assert log.events[i].id==-7
+            assert log.events[i].table==if i==0 {"src"} else {"t"}
+        }
+        assert c_bs_exec(db,b"INSERT INTO src VALUES(9)")==ABI_OK
+        let idle=RowLog {}
+        assert swap_row_log(db,mut idle)==ABI_OK
+        assert !idle.enabled && idle.events.is_empty()
+    }
+}

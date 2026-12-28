@@ -1,0 +1,63 @@
+namespace bbun
+
+struct Bunfig {
+    path:str="bunfig.toml"
+    explicit:bool=false
+    preload:Vec<str>=[]
+    test_preload:Vec<str>=[]
+    test_root:str="."
+    registry:str="https://registry.npmjs.org"
+}
+
+priv fn preload_paths(table:toml.Value,label:str) -> Vec<str> fails {Fault} {
+    let paths:Vec<str>=[]
+    let .Some(raw)=table.get("preload") else {return paths}
+    if raw is .Str(s) {paths.push(s.clone())}
+    else if raw is .Array(items) {
+        for item in items {
+            let .Str(path)=item else {fail Fault {message:"$label must contain only strings"}}
+            paths.push(path.clone())
+        }
+    } else {fail Fault {message:"$label must be a path or array of paths"}}
+    for path in paths {if path.is_empty() {fail Fault {message:"Empty path in $label"}}}
+    paths
+}
+
+fn read_bunfig(path:str,explicit:bool) -> Bunfig needs {std.sys.Fs} fails {Fault} {
+    let config=Bunfig {path:path.clone(),explicit}
+    if !explicit && !(std.sys.Fs.exists(path) ?? false) {return config}
+    let text=std.sys.Fs.read_text(path) ?? {fail Fault {message:"Cannot read $path"}}
+    let doc=parse_toml(text,path)?
+    config.preload=preload_paths(doc,"preload")?
+    if doc.get("test") is .Some(section) {
+        if !(section is .Table(_)) {fail Fault {message:"Expected [test] table in $path"}}
+        config.test_preload=preload_paths(section,"test.preload")?
+        if section.get("root") is .Some(root) {
+            let .Str(dir)=root else {fail Fault {message:"test.root must be a path"}}
+            config.test_root=std.path.join(std.path.parent(path) ?? ".",dir)
+        }
+    }
+    if doc.get("install") is .Some(section) {
+        if section.get("registry") is .Some(registry) {
+            let url=if registry is .Str(s) {s.clone()} else {registry.get_str("url") ?? ""}
+            if url.is_empty() {fail Fault {message:"Expected install.registry URL in $path"}}
+            config.registry=if url.ends_with("/") {url[0..url.len()-1].clone()} else {url.clone()}
+        }
+    }
+    config
+}
+
+fn Vm.preload(mut vm:Vm,config:Bunfig,testing:bool) needs {Runtime} fails {Fault} {
+    let paths=if testing {config.test_preload.clone()} else {config.preload.clone()}
+    for path in paths {
+        let file=resolve_local(local_path(path,config.path)) ?? {resolve_source(path,config.path,true)?}
+        let _=vm.load_file(file,true)?
+    }
+}
+
+fn Bunfig.command(config:Bunfig,cmd:str) -> Vec<str> {
+    let args:Vec<str>=[]
+    if config.explicit {args.push("--config=${config.path}")}
+    args.push(cmd.clone())
+    args
+}

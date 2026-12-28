@@ -34,9 +34,9 @@ fn Vm.headers(mut vm:Vm,source:Value) -> Value fails {Fault} {
     result
 }
 
-fn Vm.response(mut vm:Vm,status:u64,body:str,headers:Value) -> Value fails {Fault} {
+fn Vm.response(mut vm:Vm,status:u64,body:Value,headers:Value) -> Value fails {Fault} {
     if status<200 || status>599 {fail web_error("Invalid response status")}
-    let r=vm.alloc(Object {kind:"response",items:[.Text(body.clone())]})
+    let r=vm.alloc(Object {kind:"response",items:[body.clone()]})
     vm.put(r,"status",.Num(status.to_f64()))?
     vm.put(r,"ok",.Bool(status<300))?
     vm.put(r,"headers",headers)?
@@ -67,6 +67,10 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
     let raw=vm.option(b,"headers")
     let headers=vm.headers(raw)?
     if name=="fetch" {
+        if vm.option(headers,"accept-encoding") is .Undefined {
+            let encoding=if vm.option(headers,"range") is .Undefined {"br"} else {"identity"}
+            vm.put(headers,"accept-encoding",.Text(move encoding))?
+        }
         let url=vm.text(a)?
         if !(url.starts_with("http://") || url.starts_with("https://")) {fail web_error("Unsupported URL")}
         let method=vm.option(b,"method")
@@ -83,8 +87,13 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
     let status=index_arg(vm.option(b,"status"),200)
     let body=if name=="Response.json" {
         vm.put(headers,"content-type",.Text("application/json"))?
-        vm.render(a,true,0)?
-    } else if a is .Undefined | .Null { "" } else {vm.text(a)?}
+        Value.Text(vm.render(a,true,0)?)
+    } else if a is .Ref(i) && vm.details(i).store!=0 {
+        // Snapshot binary response bodies before a handler can mutate its view.
+        let bytes=vm.bytes_of(a)?
+        let size=bytes.len()
+        vm.make_buffer(move bytes,size,false)
+    } else if a is .Undefined | .Null { Value.Text("") } else {Value.Text(vm.text(a)?)}
     vm.response(status,body,headers)?
 }
 
@@ -106,20 +115,43 @@ fn Vm.web_method(mut vm:Vm,obj:Value,kind:str,key:str,args:Vec<Value>) -> Value 
         return if v is .Undefined {.Null} else {v.clone()}
     }
     if truth(vm.option(obj,"bodyUsed")) {fail web_error("Body already consumed")}
-    let text=vm.text(vm.heap[i].items[0])?
+    let body=vm.heap[i].items[0].clone()
     if key=="clone" {
         let raw=vm.get(obj,"headers")?
         let headers=vm.headers(raw)?
         let status=index_arg(vm.get(obj,"status")?,200)
-        return vm.response(status,text,headers)?
+        return vm.response(status,body,headers)?
     }
     vm.put(obj,"bodyUsed",.Bool(true))?
+    let text=if body is .Ref(_) && kind=="response" {std.text.from_utf8_lossy(vm.bytes_of(body)?)} else {vm.text(body)?}
     if key=="text" {return .Text(move text)}
     if key=="json" {
         let json=std.json.Value.parse(text) ?? {fail web_error("Invalid JSON")}
         return vm.json_value(json)?
     }
     fail web_error("Invalid body method")
+}
+
+priv fn fetch_limit() -> u64 {16*1024*1024}
+
+// Decode once, before text conversion. Keep wire metadata on the Response.
+priv fn fetch_text(bytes:[u8],encoding:str,status:u64,head:bool) -> str fails {Fault} {
+    if head || status==204 || status==205 || status==304 {return ""}
+    let coding=std.text.ascii_lower_str(encoding.trim())
+    if coding=="br" {
+        if bytes.len()>fetch_limit() {fail web_error("Brotli response exceeds fetch limit")}
+        let decoded=brotli.decompress(bytes,fetch_limit()) catch {
+            brotli.Error.OutputTooLarge=>fail web_error("Brotli response exceeds fetch limit")
+            _=>fail web_error("Invalid Brotli response")
+        }
+        return std.text.from_utf8_lossy(decoded)
+    }
+    if coding.contains(",") {
+        for part in coding.split(",") {
+            if part.trim()=="br" {fail web_error("Unsupported stacked Brotli encoding")}
+        }
+    }
+    std.text.from_utf8_slice(bytes) ?? {fail web_error("Invalid UTF-8 response")}
 }
 
 fn Vm.request(vm:Vm,obj:Value) -> http.ClientRequest fails {Fault} {
@@ -129,7 +161,7 @@ fn Vm.request(vm:Vm,obj:Value) -> http.ClientRequest fails {Fault} {
         _=>fail web_error("Unsupported method")
     }
     let url=vm.text(vm.get(obj,"url")?)?
-    let req=http.ClientRequest.new(method,url).with_max_response_bytes(16*1024*1024)
+    let req=http.ClientRequest.new(method,url).with_max_response_bytes(fetch_limit())
     let body=vm.text(vm.heap[i].items[0])?
     if !body.is_empty() {req=req.with_text_body(body)}
     let headers=vm.get(obj,"headers")?
@@ -156,8 +188,11 @@ fn Vm.fetch_batch(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
                 let value=std.text.from_utf8_slice(field.value) ?? ""
                 vm.put(headers,std.text.ascii_lower_str(field.name),.Text(value.clone()))?
             }
-            let body=response.text() ?? {continue}
-            let r=vm.response(response.status.to_u64(),body,headers)?
+            let encoding=std.text.join(response.headers.get_all("content-encoding"),",")
+            let body=fetch_text(response.body,encoding,response.status.to_u64(),requests[j].method is .Head) catch {
+                e=>{vm.heap[id].typed=e.message.clone();continue}
+            }
+            let r=vm.response(response.status.to_u64(),.Text(move body),headers)?
             vm.heap[id].items.push(move r)
         }
     }
@@ -171,10 +206,12 @@ fn Vm.dispatch(mut vm:Vm,tree:Vec<Node>,req:Value) -> Value needs {Runtime} fail
     let r=vm.await_value(tree,pending)?
     let .Ref(i)=r else {fail web_error("Expected Response")}
     if vm.heap[i].kind!="response" {fail web_error("Expected Response")}
-    let body=vm.text(vm.heap[i].items[0])?
+    let size=if vm.heap[i].items[0] is .Ref(buf) {vm.view_length(buf)} else {vm.text(vm.heap[i].items[0])?.len()}
     let headers=vm.get(r,"headers")?
-    vm.put(headers,"content-length",.Text("${body.len()}"))?
-    if vm.option(req,"method")==Value.Text("HEAD") {vm.heap[i].items[0]=.Text("")}
+    vm.put(headers,"content-length",.Text("$size"))?
+    if vm.option(req,"method")==Value.Text("HEAD") {
+        return vm.response(index_arg(vm.get(r,"status")?,500),.Text(""),headers)?
+    }
     r
 }
 
@@ -183,9 +220,27 @@ fn Vm.fetch_result(mut vm:Vm,tree:Vec<Node>,i:u64) -> Value needs {Runtime} fail
     if vm.heap[i].code==0 {
         let req=vm.heap[i].items[0].clone()
         let r=vm.dispatch(tree,req)?
+        let .Ref(j)=r else {fail web_error("Invalid response")}
+        let headers=vm.get(r,"headers")?
+        let encoding=vm.option(headers,"content-encoding")
+        if encoding is .Text(_) || vm.heap[j].items[0] is .Ref(_) {
+            let status=index_arg(vm.get(r,"status")?,500)
+            let bytes=vm.bytes_of(vm.heap[j].items[0])?
+            let head=vm.option(req,"method")==Value.Text("HEAD")
+            let coding=if encoding is .Text(s) {s.clone()} else {""}
+            let text=fetch_text(bytes,coding,status,head) catch {
+                e=>{
+                    vm.heap[i].code=1
+                    vm.heap[i].typed=e.message.clone()
+                    fail e
+                }
+            }
+            r=vm.response(status,.Text(move text),headers)?
+        }
         vm.heap[i].items.push(move r)
         vm.heap[i].code=1
     }
+    if !vm.heap[i].typed.is_empty() {fail web_error(vm.heap[i].typed)}
     vm.heap[i].items.get_cloned(1) ?? {fail web_error("Fetch failed")}
 }
 
@@ -237,8 +292,15 @@ fn Vm.serve_pending(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
                             wire.push("$key: $value\r\n")
                         }
                     }
-                    wire.push("\r\n${vm.text(vm.heap[i].items[0])?}")
-                    std.sys.Net.send(peer,wire) ?? ()
+                    wire.push("\r\n")
+                    if vm.heap[i].items[0] is .Ref(_) {
+                        let bytes=vm.bytes_of(vm.heap[i].items[0])?
+                        std.sys.Net.send(peer,wire) ?? {break}
+                        std.sys.Net.send(peer,bytes) ?? ()
+                    } else {
+                        wire.push(vm.text(vm.heap[i].items[0])?)
+                        std.sys.Net.send(peer,wire) ?? ()
+                    }
                     break
                 }
             }

@@ -1,6 +1,6 @@
 namespace bbun
 
-bundle Runtime = { std.sys.Random, std.sys.Net, http.Client, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs }
+bundle Runtime = { std.tasks.Tasks, std.sys.Dns, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Net, http.Client, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs }
 
 fn Vm.builtin(mut vm: Vm, name: str, args: Vec<Value>) -> Value
     needs { Runtime } fails { Fault } {
@@ -57,6 +57,8 @@ fn Vm.builtin(mut vm: Vm, name: str, args: Vec<Value>) -> Value
         "Math.ceil" => .Num(number(arg).ceil())
         "Math.abs" => .Num(number(arg).abs())
         "Math.sqrt" => .Num(number(arg).sqrt())
+        "crypto.randomUUID"=>.Text((std.Uuid.v4() ?? {fail Fault {message:"Random source unavailable"}}).text())
+        "Bun.randomUUIDv7"=>vm.uuid_v7(args)?
         "Bun.nanoseconds" => .Num((std.sys.Clock.now()-vm.started).to_f64())
         "Bun.sleepSync" => {
             let ms = number(arg)
@@ -88,6 +90,7 @@ fn Vm.namespace_object(mut vm: Vm, name: str, methods: Vec<str>) -> Value fails 
 
 fn runtime(argv: Vec<str>) -> Vm needs { Runtime } fails { Fault } {
     let vm = Vm { started: std.sys.Clock.now() }
+    errdefer Vm.close_sql(move vm)
     vm.frames.push(Frame {})
     vm.install_global(argv)?
     move vm
@@ -126,6 +129,11 @@ fn Vm.install_global(mut vm:Vm,argv:Vec<str>) needs {Runtime} fails {Fault} {
         }
     }
     let bun = vm.namespace_object("Bun",["escapeHTML","nanoseconds","sleepSync"])?
+    for format in ["TOML","YAML"] {
+        let api=vm.alloc(Object {kind:"object"})
+        for method in ["parse","stringify"] {vm.put(api,method,.Native("Bun.$format.$method"))?}
+        vm.put(bun,format,api)?
+    }
     let proc = vm.namespace_object("process",[])?
     vm.install_host(bun,proc)?
     if global is .Ref(i) {
@@ -156,20 +164,17 @@ fn Vm.install_global(mut vm:Vm,argv:Vec<str>) needs {Runtime} fails {Fault} {
     vm.put(bun,"argv",args)?
 }
 
-fn evaluate(source: str, argv: Vec<str>) -> (str,u8)
-    needs { Runtime } fails { Fault } {
+fn evaluate(source:str,argv:Vec<str>,config:Bunfig=Bunfig {}) -> (str,u8) needs {Runtime} fails {Fault} {
     let parser = new_parser(source)?
     if (argv.get_cloned(1) ?? "").ends_with(".mjs") {parser.module=true;parser.strict=true}
     let root = parser.block("")?
     let vm = runtime(argv)?
+    defer Vm.close_sql(move vm)
     let path = source_path(argv.get_cloned(1) ?? "[eval]")
     vm.paths.push(path.clone())
     vm.register_tree(parser)
     let record = vm.module_frame(path)?
-    let result = vm.eval(parser.nodes,root)?
-    if record is .Ref(r) {vm.heap[r].code=0}
-    vm.drain(parser.nodes)?
-    vm.serve_pending(parser.nodes)?
+    let (result,_,_)=vm.run_with_io(parser.nodes,root,record,.None,config)?
     if !vm.flow.is_empty() { fail Fault { message: "Illegal control flow outside function or loop" } }
     let proc = vm.frames[0].vars.get_cloned("process") ?? Value.Undefined
     let code = number(vm.get(proc,"exitCode")?)
@@ -177,11 +182,25 @@ fn evaluate(source: str, argv: Vec<str>) -> (str,u8)
     (vm.text(result)?,status)
 }
 
-pub fn run(args: Vec<str>) -> u8 needs { Runtime } {
-    let cmd = args.get_cloned(0) ?? "--help"
-    if cmd=="--test262" { return conformance(args) }
+pub fn run(args: Vec<str>) -> u8 needs { Runtime, WatchHost } {
+    let first_arg=args.get_cloned(0) ?? "--help"
+    let explicit=first_arg=="--config" || first_arg.starts_with("--config=")
+    let path=if first_arg=="--config" {args.get_cloned(1) ?? ""}
+        else if explicit {first_arg[9..first_arg.len()].clone()} else {"bunfig.toml"}
+    let offset=if first_arg=="--config" {2u64} else if explicit {1u64} else {0u64}
+    let cmd=args.get_cloned(offset) ?? "--help"
+    if cmd=="--test262" {return conformance(args)}
+    let config=read_bunfig(path,explicit) catch {e=>{std.sys.Stdio.eprintln(e.message);return 2}}
+    if !explicit {return configured_run(args,config)}
+    let rest:Vec<str>=[]
+    for i in offset..args.len() {rest.push(args[i].clone())}
+    configured_run(rest,config)
+}
+
+fn configured_run(args:Vec<str>,config:Bunfig) -> u8 needs {Runtime,WatchHost} {
+    let cmd=args.get_cloned(0) ?? "--help"
     if cmd=="install" || cmd=="add" || cmd=="update" || cmd=="remove" {
-        return manage(args) ?? { std.sys.Stdio.eprintln("Cannot install dependencies"); return 1 }
+        return manage(args,config.registry) ?? { std.sys.Stdio.eprintln("Cannot install dependencies"); return 1 }
     }
     if cmd == "build" {
         return build_bundle(args) catch {
@@ -190,18 +209,33 @@ pub fn run(args: Vec<str>) -> u8 needs { Runtime } {
         }
     }
     if cmd == "test" {
-        return run_tests(args) catch {
+        return run_tests(args,config) catch {
             Fault {message,..} => { std.sys.Stdio.eprintln(message); 1 }
             _ => { std.sys.Stdio.eprintln("Cannot read test file"); 1 }
         }
     }
     if cmd == "--help" || cmd == "-h" {
-        print_line("bbun [run] file.js|file.ts [args...] | -e code | -p expression")
-        print_line("bbun build entry [--outfile file | --outdir dir] | test [paths...] [-t pattern]")
+        print_line("bbun [--config path] [run] [--watch] file.js|file.ts [args...] | -e code | -p expression")
+        print_line("bbun build entry [--outfile file | --outdir dir] | test [--watch] [paths...] [-t pattern]")
         print_line("bbun install | add [-D] packages... | update [packages...] | remove packages...")
         return 0
     }
     if cmd == "-v" || cmd == "--version" { print_line("0.7.0-dev"); return 0 }
+    let first=if cmd=="run" {1u64} else {0u64}
+    if args.get_cloned(first)==.Some("--watch") {
+        if first+1>=args.len() {std.sys.Stdio.eprintln("Missing script"); return 2}
+        let script=config.command("run")
+        for j in first+1..args.len() { script.push(args[j].clone()) }
+        return watch_files([args[first+1].clone()],script) ?? {
+            std.sys.Stdio.eprintln("Cannot start or monitor watched script")
+            return 1
+        }
+    }
+    run_script(args,config)
+}
+
+fn run_script(args:Vec<str>,config:Bunfig) -> u8 needs { Runtime } {
+    let cmd=args[0]
     let print = cmd == "-p" || cmd == "--print"
     let inline_code = print || cmd == "-e" || cmd == "--eval"
     let i: u64 = if inline_code || cmd == "run" { 1 } else { 0 }
@@ -212,7 +246,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Runtime } {
     }
     let argv: Vec<str> = ["bbun",name.clone()]
     for j in i+1..args.len() { argv.push(args[j].clone()) }
-    let (output,status) = evaluate(source,argv) catch {
+    let (output,status) = evaluate(source,argv,config) catch {
         Fault { message } => { std.sys.Stdio.eprintln("$name: $message"); return 1 }
     }
     if print { print_line(output) }
@@ -220,7 +254,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Runtime } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, http.DnsLookup, std.tasks.PoolTasks, http.Client.Reactor(http.ClientReactorConfig {allow_http:true,allow_private_ips:true}) } { run(std.os.args()) }
+    provide { std.os.Libc, std.sys.Host, http.DnsLookup, std.tasks.PoolTasks, http.Client.Reactor(http.ClientReactorConfig {allow_http:true,allow_private_ips:true}) } { run(std.os.args()) }
 }
 
 fn print_line(s: str) needs { std.sys.Stdio } {

@@ -5,23 +5,26 @@ struct Graph {
     paths:Vec<str>
     sources:Vec<str>
     cursor:u64=0
+    data_imports:bool=false
     imports:Map<str,str> = Map.new()
 }
 
-fn Graph.edge(mut g:Graph,name:str,esm:bool) -> str needs {std.sys.Fs} fails {Fault} {
-    if name.starts_with("node:") || name=="path" || name=="fs" {
+fn Graph.edge(mut g:Graph,name:str,esm:bool) -> str needs {std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
+    if name=="bun" || name=="bun:sqlite" || name.starts_with("node:") || name=="path" || name=="fs" {
         return "require(${std.json.encode(name)})"
     }
     let found=resolve_source(name,g.paths[g.cursor],esm)?
-    for i in 0..g.paths.len() { if g.paths[i]==found.path { return "__load($i)" } }
+    let loader=if esm && !data_format(found.path).is_empty() {"__data"} else {"__load"}
+    if loader=="__data" {g.data_imports=true}
+    for i in 0..g.paths.len() { if g.paths[i]==found.path { return "$loader($i)" } }
     let i=g.paths.len()
     if i>=10000 { fail Fault {message:"Too many bundled modules"} }
     g.paths.push(found.path.clone())
     g.sources.push(found.source.clone())
-    "__load($i)"
+    "$loader($i)"
 }
 
-fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Fs} fails {Fault} {
+fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
     if depth>256 { fail Fault {message:"Bundle expression too deep"} }
     let op=t[id].op.clone()
     let s=t[id].text.clone()
@@ -34,7 +37,7 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Fs
         for k in kids {
             let key=t[k].op.clone()
             let alias=t[k].text.clone()
-            let expr=if key=="*" || key=="default" && edge.starts_with("require(") { "__dep$id" }
+            let expr=if key=="*" || key=="default" && s!="bun:sqlite" && edge.starts_with("require(") { "__dep$id" }
                 else { "$binding.$key" }
             if op=="import" { g.imports.insert(move alias,move expr) }
             else if key=="*" {
@@ -256,14 +259,20 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Fs
     }
 }
 
-fn bundle_graph(path:str,output:str) -> str needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,std.Malformed,Fault} {
+fn bundle_graph(path:str,output:str) -> str needs {std.sys.Net,std.sys.Poll,std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,std.Malformed,Fault} {
     let graph=Graph {paths:[path.clone()],sources:[std.sys.Fs.read_text(path)?]}
     let factories:Vec<str>=[]
     while graph.cursor<graph.paths.len() {
         let i=graph.cursor
         let source=graph.sources[i].clone()
         graph.imports=Map.new()
-        let body=if graph.paths[i].ends_with(".json") {
+        let format=data_format(graph.paths[i])
+        let body=if !format.is_empty() {
+            if format=="yaml" {bundle_yaml(source,graph.paths[i])?} else {
+                let doc=parse_toml(source,graph.paths[i])?
+                "{module.exports=${bundle_toml(doc)};}"
+            }
+        } else if graph.paths[i].ends_with(".json") {
             let json=std.json.Value.parse(source) ?? {fail Fault {message:"Invalid JSON module"}}
             "{module.exports=${json.encode()};}"
         } else {
@@ -274,6 +283,14 @@ fn bundle_graph(path:str,output:str) -> str needs {std.sys.Fs,std.sys.Stdio} fai
         factories.push("(module,exports)=>$body")
         graph.cursor+=1
     }
+    let helper=if graph.data_imports {"""
+      function __data(id){
+        const value=__load(id);
+        const record=__cache[id];
+        if(!record.namespace)record.namespace=Object.assign(Object.create(null),typeof value==="object"&&!Array.isArray(value)?value:{},{default:value});
+        return record.namespace;
+      }
+    """} else {""}
     let result="""
     (()=>{
       const __factories=[${std.text.join(factories,",\n")}];
@@ -285,6 +302,7 @@ fn bundle_graph(path:str,output:str) -> str needs {std.sys.Fs,std.sys.Stdio} fai
         __factories[id](record,record.exports);
         return record.exports;
       }
+      $helper
       return __load(0);
     })();
     """
@@ -308,7 +326,7 @@ fn bundle_graph(path:str,output:str) -> str needs {std.sys.Fs,std.sys.Stdio} fai
     result
 }
 
-fn build_bundle(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
+fn build_bundle(args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, Fault } {
     let input = ""
     let output = ""
@@ -346,10 +364,72 @@ fn build_bundle(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
     0
 }
 
-fn Graph.function_tail(mut g: Graph, t: Vec<Node>, id: u64, depth: u64) -> str needs {std.sys.Fs} fails {Fault} {
+fn Graph.function_tail(mut g: Graph, t: Vec<Node>, id: u64, depth: u64) -> str needs {std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
     let last=t[id].kids.len()-1
     let params:Vec<str>=[]
     for i in 0..last {params.push(g.emit(t,t[id].kids[i],depth)?)}
     let body=g.emit(t,t[id].kids[last],depth)?
     "(${std.text.join(params,",")})$body"
+}
+
+// YAML containers are allocated in postorder. Emit each once so aliases retain
+// identity and a small graph cannot expand exponentially in the output.
+priv fn data_literal(v:Value) -> str {
+    match v {
+        .Ref(i)=>"d[$i]"
+        .Text(s)=>std.json.encode(s)
+        .Num(n)=>if n.is_finite() {finite_decimal(n)} else if n.is_nan() {"NaN"} else if n<0.0 {"-Infinity"} else {"Infinity"}
+        .Bool(b)=>if b {"true"} else {"false"}
+        _=>"null"
+    }
+}
+
+priv fn bundle_yaml(source:str,path:str) -> str needs {std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
+    let vm=Vm {started:0}
+    defer Vm.close_sql(move vm)
+    let root=vm.parse_yaml(source,path)?
+    let out="{const d=[];"
+    for i in 0..vm.heap.len() {
+        let entries:Vec<str>=[]
+        if vm.heap[i].kind=="array" {
+            for item in vm.heap[i].items {entries.push(data_literal(item))}
+            out.push("d[$i]=[${std.text.join(entries,",")}];")
+        } else {
+            for key in vm.field_keys(i) {
+                let name=data_literal(public_key(key))
+                let value=data_literal(vm.field_value(i,key) ?? .Null)
+                entries.push("[$name,$value]")
+            }
+            out.push("d[$i]=Object.fromEntries([${std.text.join(entries,",")}]);")
+        }
+    }
+    out.push("module.exports=${data_literal(root)};}")
+    out
+}
+
+priv fn bundle_toml(v:toml.Value) -> str {
+    match v {
+        .Str(s)=>std.json.encode(s)
+        .Bool(b)=>if b {"true"} else {"false"}
+        .Int(n)=>"$n"
+        .Float(n)=>data_literal(.Num(n))
+        .DateTime {raw,kind}=>{
+            let name=match kind {
+                .OffsetDateTime=>"Instant", .LocalDateTime=>"PlainDateTime",
+                .LocalDate=>"PlainDate", .LocalTime=>"PlainTime"
+            }
+            let text=std.json.encode(raw)
+            "(typeof Temporal==='undefined'?$text:Temporal.$name.from($text))"
+        }
+        .Array(items)=>{
+            let parts:Vec<str>=[]
+            for item in items {parts.push(bundle_toml(item))}
+            "[${std.text.join(parts,",")}]"
+        }
+        .Table(entries)=>{
+            let parts:Vec<str>=[]
+            for item in entries {parts.push("[${std.json.encode(item.key)},${bundle_toml(item.value)}]")}
+            "Object.fromEntries([${std.text.join(parts,",")}])"
+        }
+    }
 }

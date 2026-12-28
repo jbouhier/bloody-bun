@@ -1,0 +1,511 @@
+namespace bbun
+
+// A JS handle stores a stable index. Only its owning VM can close the native
+// resource, including when evaluation exits through an exception.
+linear struct SqlDb {
+    handle:u64=0
+    statements:Vec<SqlStatement>=Vec.new_linear<SqlStatement>()
+    cache:Map<str,Value>=Map.new()
+    hooks:Map<str,Value>=Map.new()
+    functions:Map<str,SqlFunction>=Map.new()
+    strict:bool=false
+    safe:bool=false
+}
+
+linear struct SqlStatement {
+    handle:u64=0
+    names:Vec<str>=[]
+    columns:Vec<str>=[]
+    custom:str=""
+    params:Vec<bsqlite.OwnedVal>=[]
+    safe:bool=false
+}
+
+fn Vm.close_sql(move vm:Vm) needs {std.sys.Fs,std.sys.Net,std.sys.Poll} {
+    let Vm {databases,io,..}=move vm
+    DbIo.release(move io)
+    Vec.drain_with(move databases) {move db=>SqlDb.close(move db)}
+}
+
+fn SqlDb.close(move db:SqlDb) needs {std.sys.Fs} {
+    db.shutdown() ?? ()
+    let SqlDb {statements,..}=move db
+    Vec.drain_with(move statements) {move stmt=>{let SqlStatement {..}=move stmt}}
+}
+
+fn sql_check(handle:u64,rc:i32) fails {Fault} {
+    if rc==bsqlite.ABI_OK {return}
+    let buf:[u8;512]=[0;512]
+    let size=0u64
+    let _=bsqlite.c_bs_errmsg(handle,mut buf,mut size)
+    let message=if size==0 {"SQLite error $rc"} else {std.text.from_utf8_lossy(buf[0..std.num.min(size,512u64)])}
+    fail Fault {kind:"SQLiteError",message:move message}
+}
+
+fn Vm.install_sqlite(mut vm:Vm) fails {Fault} {
+    vm.install_prototype("Database",["run","exec","prepare","query","transaction","function","aggregate","serialize","clearQueryCache","close"])?
+    vm.install_prototype("Statement",["run","all","get","values","iterate","finalize","safeIntegers"])?
+    let db=vm.core.get_cloned("Database.prototype") ?? Value.Null
+    let stmt=vm.core.get_cloned("Statement.prototype") ?? Value.Null
+    vm.hidden(db,"\0Symbol.dispose",.Native("Database.prototype.close"))?
+    vm.hidden(stmt,"\0Symbol.dispose",.Native("Statement.prototype.finalize"))?
+    for key in ["onInsert","onUpdate","onDelete"] {
+        vm.accessor(db,key,"get",.Native("Database.prototype.$key"),false)?
+        vm.accessor(db,key,"set",.Native("Database.prototype.$key"),false)?
+    }
+    vm.accessor(db,"inTransaction","get",.Native("Database.prototype.inTransaction"),false)?
+    vm.accessor(stmt,"isFinalized","get",.Native("Statement.prototype.isFinalized"),false)?
+    let ctor=vm.storage(.Native("Database"))?
+    vm.hidden(ctor,"deserialize",.Native("Database.deserialize"))?
+    vm.hidden(ctor,"open",.Native("Database.open"))?
+    vm.hidden(ctor,"MAX_QUERY_CACHE_SIZE",.Num(20.0))?
+    let module=vm.alloc(Object {kind:"object"})
+    vm.put(module,"default",.Native("Database"))?
+    vm.put(module,"Database",.Native("Database"))?
+    vm.put(module,"Statement",.Native("Statement"))?
+    vm.core.insert("bun:sqlite",move module)
+}
+
+fn Vm.open_sqlite(mut vm:Vm,deserialize:bool,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let path=arg_at(args,0)
+    let image=path is .Ref(id) && vm.details(id).store!=0
+    if deserialize && !image {fail Fault {kind:"TypeError",message:"Expected a typed array or ArrayBuffer"}}
+    let name=if image || path is .Undefined {":memory:"} else {vm.text(path)?}
+    let options=arg_at(args,1)
+    let readonly=image && options==Value.Bool(true) || truth(vm.option(options,"readonly"))
+    let memory=name==":memory:" || name.is_empty()
+    if name.contains("\0") || readonly && memory && !image {fail Fault {message:"Invalid SQLite filename or mode"}}
+    if !memory && (readonly || vm.option(options,"create")==Value.Bool(false)) && !(std.sys.Fs.exists(name) ?? false) {
+        fail Fault {kind:"SQLiteError",message:"Database file does not exist"}
+    }
+    let slot=vm.databases.len()
+    let obj=vm.alloc(Object {kind:"sqlite",code:slot,prototype:vm.core.get_cloned("Database.prototype") ?? Value.Null})
+    vm.put(obj,"filename",.Text(name.clone()))?
+    let handle=0u64
+    let flags=if readonly {bsqlite.ABI_READER} else {bsqlite.ABI_WRITER}
+    let rc=if image {
+        let bytes=vm.bytes_of(path)?
+        if bytes.is_empty() {fail Fault {message:"Empty SQLite image"}}
+        bsqlite.c_bs_open_image(bytes,flags,mut handle)
+    } else {bsqlite.c_bs_open(std.bytes.of_str(name),flags,mut handle)}
+    if rc!=bsqlite.ABI_OK {fail Fault {kind:"SQLiteError",message:"Cannot open SQLite database ($rc)"}}
+    errdefer {let _=bsqlite.c_bs_close(handle)}
+    sql_check(handle,bsqlite.c_bs_set_real_clock(handle,1))?
+    let connection=SqlDb {handle:handle,strict:truth(vm.option(options,"strict")),safe:truth(vm.option(options,"safeIntegers"))}
+    vm.databases.push_linear(move connection)
+    obj
+}
+
+fn SqlDb.finalize(mut db:SqlDb,index:u64) needs {std.sys.Fs} fails {Fault} {
+    let st=db.statements[index].handle
+    if st==0 {return}
+    db.statements[index].handle=0
+    sql_check(db.handle,bsqlite.c_bs_finalize(st))?
+}
+
+fn SqlDb.shutdown(mut db:SqlDb) needs {std.sys.Fs} fails {Fault} {
+    if db.handle==0 {return}
+    for i in 0..db.statements.len() {db.finalize(i) ?? ()}
+    sql_check(db.handle,bsqlite.c_bs_close(db.handle))?
+    db.hooks=Map.new()
+    db.functions=Map.new()
+    db.handle=0
+}
+
+priv fn SqlDb.in_transaction(db:SqlDb) -> bool fails {Fault} {
+    let auto=0u32
+    sql_check(db.handle,bsqlite.c_bs_get_autocommit(db.handle,mut auto))?
+    auto==0
+}
+
+priv fn sql_image(handle:u64) -> Vec<u8> needs {std.sys.Fs,std.sys.Clock} fails {Fault} {
+    let data:Vec<u8>=[]
+    let size=0u64
+    sql_check(handle,bsqlite.c_bs_export_db(handle,mut data,mut size))?
+    if size==0 {
+        // Materialize the first page on a scratch connection. Serializing a
+        // fresh database must leave the source (including read-only files) alone.
+        let tmp=0u64
+        sql_check(0,bsqlite.c_bs_open_image([],bsqlite.ABI_WRITER,mut tmp))?
+        defer {let _=bsqlite.c_bs_close(tmp)}
+        sql_check(tmp,bsqlite.c_bs_exec(tmp,b"PRAGMA user_version=1; PRAGMA user_version=0"))?
+        sql_check(tmp,bsqlite.c_bs_export_db(tmp,mut data,mut size))?
+        data.resize_u8(size,0)
+        sql_check(tmp,bsqlite.c_bs_export_db(tmp,mut data,mut size))?
+        return data
+    }
+    data.resize_u8(size,0)
+    sql_check(handle,bsqlite.c_bs_export_db(handle,mut data,mut size))?
+    if size!=data.len() {fail Fault {message:"SQLite database changed during serialization"}}
+    data
+}
+
+fn sql_skip(sql:str,start:u64) -> u64 {
+    let i=start+1
+    let c=sql.byte(start)
+    if c==39 || c==34 || c==96 || c==91 {
+        let end=if c==91 {93u8} else {c}
+        while i<sql.len() {
+            i+=1
+            if sql.byte(i-1)!=end {continue}
+            if c!=91 && i<sql.len() && sql.byte(i)==end {i+=1;continue}
+            break
+        }
+        return i
+    }
+    if c==45 && i<sql.len() && sql.byte(i)==45 {
+        while i<sql.len() && sql.byte(i)!=10 {i+=1}
+        return i
+    }
+    if c==47 && i<sql.len() && sql.byte(i)==42 {
+        i+=1
+        while i<sql.len() {
+            i+=1
+            if sql.byte(i-1)==47 && sql.byte(i-2)==42 {break}
+        }
+        return i
+    }
+    start
+}
+
+// Rewrite only parameter tokens. SQL values always go through typed bind slots.
+fn sql_parameters(sql:str,mut names:Vec<str>,numbered:bool) -> str fails {Fault} {
+    let out=""
+    let start=0u64
+    let i=0u64
+    let slots:Map<str,u64>=Map.new()
+    while i<sql.len() {
+        let c=sql.byte(i)
+        i+=1
+        let end=sql_skip(sql,i-1)
+        if end>i-1 {i=end;continue}
+        if c!=63 && c!=36 && c!=58 && c!=64 {continue}
+        let at=i-1
+        let slot=names.len()+1
+        if c==63 {
+            while i<sql.len() && sql.byte(i)>=48 && sql.byte(i)<=57 {i+=1}
+            if i>at+1 {slot=std.num.parse_u64(sql[at+1..i]) ?? 0}
+            else if numbered {out.push(sql[start..at]);out.push("?$slot");start=i}
+        } else {
+            while i<sql.len() {
+                let b=sql.byte(i)
+                if !(b>=48 && b<=57 || b>=65 && b<=90 || b>=97 && b<=122 || b==95 || b>=128) {break}
+                i+=1
+            }
+            if i==at+1 {continue}
+            let key=sql[at..i].clone()
+            slot=slots.get_cloned(key) ?? slot
+            slots.insert(key.clone(),slot)
+            out.push(sql[start..at])
+            out.push("?$slot")
+            start=i
+        }
+        if slot==0 || slot>32766 {fail Fault {message:"Invalid SQLite parameter index"}}
+        if names.len()<slot {names.reserve(slot-names.len())}
+        while names.len()<slot {names.push("")}
+        if c!=63 || i>at+1 {names[slot-1]=sql[at..i].clone()}
+    }
+    out.push(sql[start..sql.len()])
+    out
+}
+
+fn Vm.sql_bindings(vm:Vm,args:Vec<Value>,names:Vec<str>,strict:bool) -> Vec<bsqlite.OwnedVal> needs {Runtime} fails {Fault} {
+    let first=arg_at(args,0)
+    let values=args.clone()
+    if first is .Ref(i) && vm.heap[i].kind=="array" && vm.details(i).store==0 {
+        values=vm.heap[i].items.clone()
+    } else if first is .Ref(i) && vm.heap[i].kind=="object" {
+        values=[]
+        for name in names {
+            let key=if name.len()>1 && !vm.own(first,name) {name[1..name.len()].clone()} else {name.clone()}
+            if strict && !vm.own(first,key) {fail Fault {message:"Missing SQLite parameter $name"}}
+            values.push(if vm.own(first,key) {vm.get(first,key)?} else {Value.Null})
+        }
+    }
+    if !values.is_empty() && values.len()!=names.len() {fail Fault {message:"SQLite query expected ${names.len()} values, received ${values.len()}"}}
+    let result:Vec<bsqlite.OwnedVal>=[]
+    for v in values {
+        let item=vm.sql_value(v)?
+        result.push(move item)
+    }
+    result
+}
+
+fn Vm.sql_value(vm:Vm,v:Value) -> bsqlite.OwnedVal needs {Runtime} fails {Fault} {
+    match v {
+        .Null | .Undefined=>.Null
+        .Bool(b)=>bsqlite.OwnedVal.bool(b)
+        .Num(n)=>if n.is_finite() && n.trunc()==n && n.abs()<=9007199254740991.0 {bsqlite.OwnedVal.Int(n.to_i64())} else {bsqlite.OwnedVal.Real(n)}
+        .Big(n)=>.Int(std.num.parse_i64(n.to_str()) ?? {fail Fault {kind:"RangeError",message:"SQLite integer out of range"}})
+        .Text(_) | .Units(_)=>bsqlite.OwnedVal.text(vm.text(v)?)
+        .Ref(k) if vm.details(k).store!=0=>.Blob(vm.bytes_of(v)?)
+        _=>fail Fault {kind:"TypeError",message:"Unsupported SQLite binding"}
+    }
+}
+
+fn sql_int(n:i64,safe:bool) -> Value {
+    if safe {Value.Big(std.bigint.BigInt.from_i64(n))} else {Value.Num(n.to_f64())}
+}
+
+fn Vm.sql_result(mut vm:Vm,slot:u64,safe:bool) -> Value fails {Fault} {
+    let db=vm.databases[slot].handle
+    let changes=0i64
+    let total=0i64
+    let rowid=0i64
+    let state=0u32
+    sql_check(db,bsqlite.c_bs_db_state(db,mut changes,mut total,mut rowid,mut state))?
+    let obj=vm.alloc(Object {kind:"object"})
+    vm.put(obj,"changes",.Num(changes.to_f64()))?
+    vm.put(obj,"lastInsertRowid",sql_int(rowid,safe))?
+    obj
+}
+
+priv fn sql_bind(st:u64,params:Vec<bsqlite.OwnedVal>) fails {Fault} {
+    for j in 0..params.len() {
+        let k=(j+1).to_u32()
+        let rc=match params[j] {
+            .Null=>bsqlite.c_bs_bind_null(st,k)
+            .Int(n)=>bsqlite.c_bs_bind_int64(st,k,n)
+            .Real(n)=>bsqlite.c_bs_bind_double(st,k,n)
+            .Text(b)=>bsqlite.c_bs_bind_text(st,k,b)
+            .Blob(b)=>bsqlite.c_bs_bind_blob(st,k,b)
+        }
+        sql_check(st,rc)?
+    }
+}
+
+priv fn sql_bytes(st:u64,k:u32,kind:u32) -> Vec<u8> fails {Fault} {
+    let data:Vec<u8>=[]
+    let size=0u64
+    for pass in 0..2 {
+        let rc=if kind==bsqlite.ABI_TEXT {bsqlite.c_bs_column_text(st,k,mut data,mut size)}
+            else if kind==bsqlite.ABI_BLOB {bsqlite.c_bs_column_blob(st,k,mut data,mut size)}
+            else {bsqlite.c_bs_column_name(st,k,mut data,mut size)}
+        sql_check(st,rc)?
+        if pass==0 {data.resize_u8(size,0)}
+    }
+    data
+}
+
+priv fn sql_column(st:u64,k:u32) -> bsqlite.OwnedVal fails {Fault} {
+    let kind=0u32
+    sql_check(st,bsqlite.c_bs_column_type(st,k,mut kind))?
+    if kind==bsqlite.ABI_INTEGER {let n=0i64;sql_check(st,bsqlite.c_bs_column_int64(st,k,mut n))?;return .Int(n)}
+    if kind==bsqlite.ABI_FLOAT {let n=0.0;sql_check(st,bsqlite.c_bs_column_double(st,k,mut n))?;return .Real(n)}
+    if kind==bsqlite.ABI_TEXT {return .Text(sql_bytes(st,k,kind)?)}
+    if kind==bsqlite.ABI_BLOB {return .Blob(sql_bytes(st,k,kind)?)}
+    .Null
+}
+
+fn sql_prepare(db:u64,sql:str) -> u64 needs {std.sys.Fs} fails {Fault} {
+    let st=0u64
+    sql_check(db,bsqlite.c_bs_prepare(db,std.bytes.of_str(sql),mut st))?
+    st
+}
+
+priv fn SqlDb.prepare(mut db:SqlDb,sql:str,move names:Vec<str>,params:Vec<bsqlite.OwnedVal>) -> u64 needs {std.sys.Fs} fails {Fault} {
+    let st=sql_prepare(db.handle,sql)?
+    errdefer {let _=bsqlite.c_bs_finalize(st)}
+    let columns:Vec<str>=[]
+    let count=0u32
+    sql_check(st,bsqlite.c_bs_column_count(st,mut count))?
+    for j in 0..count.to_u64() {
+        let title=std.text.from_utf8_lossy(sql_bytes(st,j.to_u32(),0)?)
+        if title.starts_with("?") && title.len()>1 {
+            let pos=std.num.parse_u64(title[1..title.len()]) ?? 0
+            if pos>0 && pos<=names.len() && !names[pos-1].is_empty() {title=names[pos-1].clone()}
+        }
+        columns.push(move title)
+    }
+    sql_bind(st,params)?
+    let index=db.statements.len()
+    db.statements.push_linear(SqlStatement {params:params.clone(),handle:st,columns:move columns,names:move names,safe:db.safe})
+    index
+}
+
+fn sql_rows(st:u64,params:Vec<bsqlite.OwnedVal>,method:str)
+    -> Vec<Vec<bsqlite.OwnedVal>> needs {std.sys.Fs,std.sys.Clock} fails {Fault} {
+    let rows:Vec<Vec<bsqlite.OwnedVal>>=[]
+    errdefer {let _=bsqlite.c_bs_reset(st)}
+    sql_bind(st,params)?
+    let count=0u32
+    sql_check(st,bsqlite.c_bs_column_count(st,mut count))?
+    loop {
+        let rc=bsqlite.c_bs_step(st)
+        if rc==bsqlite.ABI_DONE {break}
+        if rc!=bsqlite.ABI_ROW {sql_check(st,rc)?;break}
+        if method=="run" {continue}
+        let row:Vec<bsqlite.OwnedVal>=[]
+        for k in 0..count.to_u64() {row.push(sql_column(st,k.to_u32())?)}
+        rows.push(move row)
+        if method=="get" {break}
+    }
+    sql_check(st,bsqlite.c_bs_reset(st))?
+    rows
+}
+
+fn Vm.sql_cell(mut vm:Vm,cell:bsqlite.OwnedVal,safe:bool) -> Value {
+    match cell {
+        .Null=>.Null
+        .Int(n)=>sql_int(n,safe)
+        .Real(n)=>.Num(n)
+        .Text(bytes)=>.Text(std.text.from_utf8_lossy(bytes))
+        .Blob(bytes)=>vm.bytes(bytes)
+    }
+}
+
+fn Vm.sql_statement(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=receiver else {fail Fault {message:"Expected Statement"}}
+    if vm.heap[i].kind!="sqlite-stmt" {fail Fault {message:"Expected Statement"}}
+    let .Ref(owner)=vm.heap[i].items[0] else {fail Fault {message:"Expected Database"}}
+    let slot=vm.heap[owner].code
+    let index=vm.heap[i].code
+    let method=name[20..name.len()].clone()
+    if method=="isFinalized" {return .Bool(vm.databases[slot].statements[index].handle==0)}
+    if method=="finalize" {vm.databases[slot].finalize(index)?;return .Undefined}
+    if vm.databases[slot].statements[index].handle==0 {fail Fault {message:"Statement is finalized"}}
+    if method=="safeIntegers" {
+        vm.databases[slot].statements[index].safe=args.is_empty() || truth(args[0])
+        return receiver.clone()
+    }
+    let safe=vm.databases[slot].statements[index].safe
+    let bindings=vm.sql_bindings(args,vm.databases[slot].statements[index].names,vm.databases[slot].strict)?
+    let custom=vm.databases[slot].statements[index].custom.clone()
+    if !bindings.is_empty() {vm.databases[slot].statements[index].params=move bindings}
+    let params=vm.databases[slot].statements[index].params.clone()
+    let st=vm.databases[slot].statements[index].handle
+    let rows=vm.sql_execute(tree,slot,.Ref(owner),st,custom,move params,method)?
+    if method=="run" {return vm.sql_result(slot,safe)?}
+    let keys=vm.databases[slot].statements[index].columns.clone()
+    let items:Vec<Value>=[]
+    for row in rows {
+        let array=method=="values"
+        let obj=vm.alloc(Object {kind:if array {"array"} else {"object"}})
+        for j in 0..row.len() {
+            let value=vm.sql_cell(row[j],safe)
+            let key=if array {"$j"} else {vm.property_key(.Text(keys[j].clone()))?}
+            vm.put(obj,key,value)?
+        }
+        if method=="get" {return obj}
+        items.push(move obj)
+    }
+    if method=="get" {return .Null}
+    let list=vm.alloc(Object {kind:"array",items:move items})
+    if method=="iterate" {return vm.alloc(Object {kind:"iterator",items:[move list],typed:"Iterator.values"})}
+    list
+}
+
+fn Vm.sql_database(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=receiver else {fail Fault {message:"Expected Database"}}
+    if vm.heap[i].kind!="sqlite" {fail Fault {message:"Expected Database"}}
+    let slot=vm.heap[i].code
+    if name.starts_with("Database.prototype.on") {
+        let key=name[19..name.len()].clone()
+        if args.is_empty() {return vm.databases[slot].hooks.get_cloned(key) ?? Value.Null}
+        if vm.databases[slot].handle==0 {fail Fault {message:"Database is closed"}}
+        if args[0] is .Null | .Undefined {let _=vm.databases[slot].hooks.remove(key)}
+        else if vm.callable(args[0]) {vm.databases[slot].hooks.insert(key.clone(),args[0].clone())}
+        else {fail Fault {kind:"TypeError",message:"Expected a function or null"}}
+        return .Undefined
+    }
+    if name=="Database.prototype.close" {vm.databases[slot].shutdown()?;return .Undefined}
+    if vm.databases[slot].handle==0 {fail Fault {message:"Database is closed"}}
+    if name=="Database.prototype.function" || name=="Database.prototype.aggregate" {
+        vm.sql_register(slot,args,name=="Database.prototype.aggregate")?
+        return receiver.clone()
+    }
+    if name=="Database.prototype.serialize" {
+        let schema=arg_at(args,0)
+        if truth(schema) && schema!=Value.Text("main") {fail Fault {message:"Unknown SQLite schema"}}
+        return vm.bytes(sql_image(vm.databases[slot].handle)?)
+    }
+    if name=="Database.prototype.inTransaction" {return .Bool(vm.databases[slot].in_transaction()?)}
+    if name=="Database.prototype.clearQueryCache" {
+        let cached=std.mem.take(mut vm.databases[slot].cache)
+        for key in cached.keys() {
+            if cached.get_cloned(key) is .Some(.Ref(id)) {vm.databases[slot].finalize(vm.heap[id].code)?}
+        }
+        return .Undefined
+    }
+    if name=="Database.prototype.transaction" {
+        let callback=arg_at(args,0)
+        if !vm.callable(callback) {fail Fault {kind:"TypeError",message:"Expected transaction callback"}}
+        let tx=vm.alloc(Object {kind:"bound",items:[.Native("sqlite.transaction"),receiver.clone(),callback.clone(),.Text("BEGIN") ]})
+        vm.put(tx,"default",tx)?
+        for mode in ["deferred","immediate","exclusive"] {
+            let f=vm.alloc(Object {kind:"bound",items:[.Native("sqlite.transaction"),receiver.clone(),callback.clone(),.Text("BEGIN $mode")]})
+            vm.put(tx,mode,f)?
+        }
+        return tx
+    }
+    let .Text(source)=arg_at(args,0) else {fail Fault {kind:"TypeError",message:"Expected SQL string"}}
+    let cached=name=="Database.prototype.query"
+    if cached && vm.databases[slot].cache.get_cloned(source) is .Some(.Ref(id)) {
+        if vm.databases[slot].statements[vm.heap[id].code].handle!=0 {return .Ref(id)}
+    }
+    let safe=vm.databases[slot].safe
+    let execute=name=="Database.prototype.run" || name=="Database.prototype.exec"
+    let numbered=!vm.databases[slot].functions.is_empty() && vm.databases[slot].has_sql_call(source)?
+    if execute && args.len()==1 && !numbered {
+        if vm.databases[slot].hooks.is_empty() {vm.databases[slot].exec(source)?}
+        else {vm.sql_script(tree,slot,receiver,source)?}
+        return vm.sql_result(slot,safe)?
+    }
+    let names:Vec<str>=[]
+    let sql=sql_parameters(source,mut names,numbered)?
+    let plan=if numbered {vm.databases[slot].sql_plan(sql,names)?} else {SqlPlan {}}
+
+    let params=vm.sql_bindings(args.slice(1,args.len()),names,vm.databases[slot].strict)?
+    if execute {
+        if !plan.sql.is_empty() {
+            let _=vm.sql_execute(tree,slot,receiver,0,sql,move params,"run")?
+        } else {
+            let st=sql_prepare(vm.databases[slot].handle,sql)?
+            defer {let _=bsqlite.c_bs_finalize(st)}
+            let _=vm.sql_execute(tree,slot,receiver,st,"",move params,"run")?
+        }
+        return vm.sql_result(slot,safe)?
+    }
+    let count=names.len()
+    let index=if plan.sql.is_empty() {vm.databases[slot].prepare(sql,move names,params)?} else {
+        let id=vm.databases[slot].prepare(plan.sql,move names,[])?
+        vm.databases[slot].statements[id].custom=move sql
+        vm.databases[slot].statements[id].params=if params.is_empty() {Vec.filled<bsqlite.OwnedVal>(count,.Null)} else {move params}
+        for j in 0..vm.databases[slot].statements[id].columns.len() {
+            let key=vm.databases[slot].statements[id].columns[j].clone()
+            if plan.titles.get_cloned(key) is .Some(title) {vm.databases[slot].statements[id].columns[j]=move title}
+        }
+        id
+    }
+    let stmt=vm.alloc(Object {kind:"sqlite-stmt",code:index,items:[receiver.clone()],prototype:vm.core.get_cloned("Statement.prototype") ?? Value.Null})
+    let columns:Vec<Value>=[]
+    for key in vm.databases[slot].statements[index].columns {columns.push(.Text(key.clone()))}
+    let array=vm.alloc(Object {kind:"array",items:move columns})
+    vm.put(stmt,"reader",.Bool(!vm.databases[slot].statements[index].columns.is_empty()))?
+    vm.put(stmt,"columnNames",array)?
+    vm.put(stmt,"paramsCount",.Num(count.to_f64()))?
+    if cached && (vm.databases[slot].cache.len()<20 || vm.databases[slot].cache.contains(source)) {vm.databases[slot].cache.insert(source.clone(),stmt.clone())}
+    stmt
+}
+
+priv fn SqlDb.exec(mut db:SqlDb,sql:str) needs {std.sys.Fs,std.sys.Clock} fails {Fault} {
+    if db.handle==0 {fail Fault {message:"Database is closed"}}
+    sql_check(db.handle,bsqlite.c_bs_exec(db.handle,std.bytes.of_str(sql)))?
+}
+
+fn Vm.sql_transaction(mut vm:Vm,tree:Vec<Node>,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let .Ref(i)=receiver else {fail Fault {message:"Expected Database"}}
+    let slot=vm.heap[i].code
+    if vm.databases[slot].handle==0 {fail Fault {message:"Database is closed"}}
+    let nested=vm.databases[slot].in_transaction()?
+    let begin=if nested {"SAVEPOINT bbun_tx"} else {vm.text(args[1])?}
+    let end=if nested {"RELEASE bbun_tx"} else {"COMMIT"}
+    let rollback=if nested {"ROLLBACK TO bbun_tx; RELEASE bbun_tx"} else {"ROLLBACK"}
+    vm.databases[slot].exec(begin)?
+    let result=vm.invoke(tree,args[0],args.slice(2,args.len())) catch {e=>{
+        vm.databases[slot].exec(rollback) ?? ()
+        fail e
+    }}
+    vm.databases[slot].exec(end) catch {e=>{vm.databases[slot].exec(rollback) ?? ();fail e}}
+    result
+}

@@ -1,0 +1,55 @@
+namespace bbun
+
+bundle WatchHost = { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.os.Libc }
+
+fn watch_files(paths:Vec<str>,args:Vec<str>) -> u8 needs { WatchHost } fails {std.sys.IoError} {
+    let cmd=std.sys.command(std.sys.Process.self_path()?)
+    cmd.args=args.clone()
+    let signals=std.sys.Signals.open([.Int,.Term,.Hup])?
+    defer {std.sys.Signals.close(move signals) ?? ()}
+    let cfg=watch.Config {ignore:["node_modules",".git",".blood",".bbun-stage"],coalesce_ms:75,gitignore:false}
+    let watcher=watch.Watch.open(move cfg)?
+    defer watch.Watch.close(move watcher)
+    let roots:Vec<str>=[]
+    for path in paths {
+        let full=std.sys.Fs.resolve(path)?
+        let root=if (std.sys.Fs.stat(full)?).kind is .Dir {full.clone()} else {std.path.parent(full) ?? "."}
+        if roots.contains(root) {continue}
+        if watcher.attach(root) is .None {
+            std.sys.Stdio.eprintln("Cannot watch $root")
+            return 1
+        }
+        roots.push(root.clone())
+    }
+    std.sys.Stdio.eprintln("Watching for changes...")
+    loop {
+        // The watcher stays live while the child blocks in accept, user JS or a timer.
+        // Abort reaps the old process before the replacement binds the same port.
+        let child=std.sys.spawn_io(cmd,std.sys.SpawnOptions {
+            stdin:.Inherit,stdout:.Inherit,stderr:.Inherit,own_group:true,reset_sigpipe:true
+        })?
+        defer std.sys.IoChild.abort(move child)
+        let events:Vec<watch.Event>=[]
+        let overflow:Vec<watch.Overflow>=[]
+        let finished=false
+        loop {
+            if std.sys.Signals.try_recv(signals)? is .Some(signal) {
+                return match signal { .Int=>130, .Hup=>129, _=>143 }
+            }
+            if !finished {finished=std.sys.IoChild.try_wait(mut child)? is .Some(_)}
+            events.clear()
+            overflow.clear()
+            let _=watcher.next_batch(mut events,100)?
+            if watcher.take_overflow(mut overflow)>0 {
+                let _=watcher.rescan()
+                if watcher.count()==0 {std.sys.Stdio.eprintln("Watch root removed");return 1}
+                break
+            }
+            let changed=for event in events {
+                let ext=std.path.extension(event.path) ?? ""
+                if ext=="json" || script_extension(ext) || !data_format(event.path).is_empty() {break true}
+            } else {false}
+            if changed {break}
+        }
+    }
+}

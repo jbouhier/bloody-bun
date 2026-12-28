@@ -1,0 +1,51 @@
+namespace bbun
+
+// The observer belongs to this execution, including all its trigger and
+// foreign-key programs. Restore the enclosing log on every exit.
+fn Vm.sql_execute(mut vm:Vm,tree:Vec<Node>,slot:u64,owner:Value,st:u64,custom:str,
+    move params:Vec<bsqlite.OwnedVal>,method:str) -> Vec<Vec<bsqlite.OwnedVal>> needs {Runtime} fails {Fault} {
+    let db=vm.databases[slot].handle
+    let observe=!vm.databases[slot].hooks.is_empty()
+    if observe && custom.is_empty() {
+        let readonly=0u32
+        let busy=0u32
+        let cols=0u32
+        let binds=0u32
+        sql_check(st,bsqlite.c_bs_stmt_info(st,mut readonly,mut busy,mut cols,mut binds))?
+        observe=readonly==0
+    }
+    let log=bsqlite.RowLog {enabled:true}
+    if observe {sql_check(db,bsqlite.swap_row_log(db,mut log))?}
+    errdefer {if observe {let _=bsqlite.swap_row_log(db,mut log)}}
+    let rows=if custom.is_empty() {sql_rows(st,params,method)?}
+        else {vm.sql_custom(tree,slot,custom,move params,method)?}
+    if observe {
+        observe=false
+        sql_check(db,bsqlite.swap_row_log(db,mut log))?
+        for event in log.events {
+            if vm.databases[slot].hooks.get_cloned(event.kind) is .Some(hook) {
+                let args:Vec<Value>=[owner.clone(),.Text(event.table.clone()),sql_int(event.id,vm.databases[slot].safe),.Text("main")]
+                let _=vm.invoke_with(tree,hook,args,owner)?
+            }
+        }
+    }
+    rows
+}
+
+// Let bsqlite find statement boundaries, including trigger bodies.
+fn Vm.sql_script(mut vm:Vm,tree:Vec<Node>,slot:u64,owner:Value,source:str) needs {Runtime} fails {Fault} {
+    let db=vm.databases[slot].handle
+    let at=0u64
+    while at<source.len() {
+        if vm.databases[slot].handle==0 {fail Fault {message:"Database is closed"}}
+        let st=0u64
+        let size=0u64
+        let empty=0u32
+        sql_check(db,bsqlite.c_bs_prepare_next(db,std.bytes.of_str(source[at..source.len()]),mut st,mut size,mut empty))?
+        if empty!=0 {break}
+        defer {let _=bsqlite.c_bs_finalize(st)}
+        if size==0 || size>source.len()-at {fail Fault {message:"Invalid SQLite statement boundary"}}
+        at+=size
+        let _=vm.sql_execute(tree,slot,owner,st,"",[],"run")?
+    }
+}

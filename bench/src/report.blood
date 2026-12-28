@@ -99,7 +99,7 @@ fn summary(check:bool) needs { Host } fails { Error } {
     if startup.name!="Startup" {fail Error {message:"Missing startup comparison"}}
     let base=millis(suites[0].rows[0].times[0])
     let port=millis(suites[0].rows[0].times[1])
-    let text="**$port ms to start** with bbun ${runtime.versions[1]} vs $base ms with Bun ${runtime.versions[0]}. Median of [${runtime.runs} runs on ${runtime.cpu}](https://jbouhier.github.io/bloody-bun/results/methodology/)."
+    let text="**$port ms to start** with bbun ${runtime.versions[1]} vs $base ms with Bun ${runtime.versions[0]}. Median of [${runtime.runs} runs on ${runtime.cpu}](https://notacatco.github.io/bloody-bun/results/methodology/)."
     suites.push(summarize("json-phases",validate_phases(runtime)?))
     let path="site/src/benchmark-data.json"
     let json=std.json.format_pretty(std.json.encode(suites)) ?? {fail Error {message:"Invalid site data"}}

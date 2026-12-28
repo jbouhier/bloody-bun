@@ -21,6 +21,7 @@ fn conformance(args: Vec<str>) -> u8 needs { Runtime } {
     }
     if args[4]=="parse" {return 0}
     let vm=runtime(["bbun",path.clone()]) ?? {return 2}
+    defer Vm.close_sql(move vm)
     vm.can_block=args[4]!="nonblocking"
     let _=vm.install_conformance() ?? {return 2}
     vm.paths.push(source_path(path))
