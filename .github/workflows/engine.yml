@@ -71,6 +71,8 @@ jobs:
 
       - name: Package and smoke-test the extracted CLI
         run: python tools/package-release.py ${{ matrix.target }}
+      - name: Verify installer and reject bad checksums
+        run: python tools/test-installer.py ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
         with:
           name: native-${{ matrix.target }}

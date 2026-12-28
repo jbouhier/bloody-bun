@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# A piped download must reach the final call before installation can begin.
+install_bbun_dev() (
+  set -euo pipefail
+  local host target archive dest tmp file
+  host="$(uname -s)-$(uname -m)"
+  case "$host" in
+    Linux-x86_64) target=linux-x86_64 ;;
+    Darwin-arm64) target=macos-arm64 ;;
+    *) echo "No native bbun build for $host." >&2; exit 1 ;;
+  esac
+  [[ "${1:-}" == "$target" ]] || { echo "Select the $target command for this machine." >&2; exit 1; }
+  archive="bbun-$target.tar.gz"
+  dest="${BBUN_BIN_DIR:-$HOME/.local/bin}"
+  [[ "$dest" = /* ]] || { echo "Use an absolute BBUN_BIN_DIR." >&2; exit 1; }
+  mkdir -p "$dest"
+  tmp=$(mktemp -d "$dest/.bbun-install.XXXXXXXX")
+  trap 'rm -rf "$tmp"' EXIT
+  cd "$tmp"
+  for file in "$archive" SHA256SUMS.txt; do
+    curl -q -fsSL --proto '=https' --retry 2 "https://jbouhier.github.io/bloody-bun/downloads/$file" -o "$file"
+  done
+  awk -v name="$archive" 'length($1)==64 && $1 ~ /^[a-f0-9]+$/ && $2==name {print $1 "  " name; n++} END {exit n!=1}' SHA256SUMS.txt > sum
+  if [[ "$target" == linux-x86_64 ]]; then
+    sha256sum -c sum
+  else
+    shasum -a 256 -c sum
+  fi
+  tar -xOzf "$archive" bbun > bbun
+  chmod 755 bbun
+  ./bbun --version
+  [[ ! -d "$dest/bbun" ]] || exit 1
+  mv -f bbun "$dest/bbun"
+  echo "Installed $dest/bbun"
+  case ":$PATH:" in
+    *":$dest:"*) ;;
+    *) printf 'Add this line to your shell profile\nexport PATH=%q:$PATH\n' "$dest" ;;
+  esac
+)
+install_bbun_dev "$@"
