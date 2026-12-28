@@ -43,6 +43,8 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     vm.install_web(bun)?
     vm.intrinsics()?
     vm.install_sqlite()?
+    vm.install_prototype("WebSocket",[])?
+    vm.global("WebSocket",.Native("WebSocket"))
     vm.install_prototype("ReadableStream",[])?
     vm.global("ReadableStream",.Native("ReadableStream"))
     vm.install_clients(bun)?

@@ -1,0 +1,91 @@
+namespace bbun
+
+fn Vm.new_websocket(mut vm:Vm,url:str) -> Value needs {Runtime} fails {Fault} {
+    if url.contains("#") || url.contains(" ") || url.contains("\r") || url.contains("\n") {fail web_error("Invalid WebSocket URL")}
+    let parsed=std.url.parse_view(url) ?? {fail web_error("Invalid WebSocket URL")}
+    if parsed.scheme!="ws" || parsed.host.is_empty() || !parsed.userinfo.is_empty() {fail web_error("Expected a ws:// URL")}
+    let port=parsed.port ?? 80u16
+    let host="${parsed.host}"
+    let path=if parsed.path.is_empty() {"/"} else {"${parsed.path}"}
+    if parsed.query is .Some(q) {path.push("?$q")}
+    let expected=std.sys.Random.bytes(16) ?? {fail web_error("Random source unavailable")}
+    let encoded:[u8;24]=[0;24]
+    let _=std.enc.base64_encode_into(expected.view_of(),.Standard,mut encoded)
+    let key=std.text.from_utf8_lossy(encoded)
+    let request="GET $path HTTP/1.1\r\nHost: $host:$port\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    let id=vm.web.sockets.len()
+    let proto=vm.core.get_cloned("WebSocket.prototype") ?? Value.Null
+    let socket=vm.alloc(Object {kind:"ws",code:id,prototype:move proto})
+    vm.put(socket,"url",.Text(url.clone()))?
+    vm.put(socket,"readyState",.Num(0.0))?
+    let ip=std.sys.IpAddr.parse(host) ?? {
+        let names=std.sys.Dns.resolve(host) ?? {fail web_error("WebSocket DNS failed")}
+        if names.is_empty() {fail web_error("WebSocket DNS failed")}
+        std.sys.IpAddr.parse(names[0]) ?? {fail web_error("Invalid WebSocket address")}
+    }
+    let fd=std.sys.Net.connect(std.sys.SocketAddr.from_ip(ip,port),.Some(std.os.Timespec {sec:5,nsec:0})) ?? {fail web_error("WebSocket connection failed")}
+    std.sys.Net.send(fd,request) ?? {std.sys.Net.close_quiet(move fd);fail web_error("Cannot start WebSocket handshake")}
+    vm.web.sockets.push(WsPeer {fd:std.os.into_raw(move fd),socket:socket.clone(),client:true,accept:http.websocket_accept_key(key),deadline:std.sys.Clock.now()+5000000000})
+    vm.web.clients+=1
+    move socket
+}
+
+priv fn valid_upgrade(head:str,expected:str) -> bool {
+    let upgrade=false
+    let connection=false
+    let accept=false
+    if !head.starts_with("HTTP/1.1 101 ") {return false}
+    for line in head.split("\r\n") {
+        let colon=line.find(":") ?? {continue}
+        let name=line[0..colon].lower()
+        let value=line[colon+1..line.len()].trim()
+        if name=="sec-websocket-accept" {
+            if accept || value!=expected {return false}
+            accept=true
+        }
+        if name=="upgrade" {upgrade=value.lower()=="websocket"}
+        if name=="connection" {
+            for word in value.lower().split(",") {if word.trim()=="upgrade" {connection=true}}
+        }
+        if name=="sec-websocket-extensions" || name=="sec-websocket-protocol" {return false}
+    }
+    upgrade && connection && accept
+}
+
+fn Vm.client_handshake(mut vm:Vm,tree:Vec<Node>,id:u64) -> bool needs {Runtime} fails {Fault} {
+    let data=vm.web.sockets[id].rx.view_of()
+    let end=0u64
+    let i=3u64
+    while i<data.len && i<16384 {
+        if data[i]==10 && data[i-1]==13 && data[i-2]==10 && data[i-3]==13 {end=i+1;break}
+        i+=1
+    }
+    if end==0 && data.len<16384 {return false}
+    let head=std.text.from_utf8_lossy(data[0..end])
+    if !valid_upgrade(head,vm.web.sockets[id].accept) {
+        vm.web.sockets[id].closing=true
+        vm.ws_callback(tree,id,"error",[])?
+        return false
+    }
+    vm.web.sockets[id].accept=""
+    vm.web.sockets[id].rx=vm.web.sockets[id].rx.slice(end,vm.web.sockets[id].rx.len())
+    let socket=vm.web.sockets[id].socket.clone()
+    vm.put(socket,"readyState",.Num(1.0))?
+    vm.ws_callback(tree,id,"open",[])?
+    true
+}
+
+fn Vm.client_event(mut vm:Vm,tree:Vec<Node>,socket:Value,name:str,args:Vec<Value>) needs {Runtime} fails {Fault} {
+    let handler=vm.option(socket,"on$name")
+    if !vm.callable(handler) {return}
+    let event=vm.alloc(Object {kind:"object"})
+    vm.put(event,"type",.Text(name.clone()))?
+    vm.put(event,"target",socket)?
+    if name=="message" {vm.put(event,"data",arg_at(args,0))?}
+    if name=="close" {
+        vm.put(event,"code",arg_at(args,0))?
+        vm.put(event,"reason",arg_at(args,1))?
+    }
+    let task=vm.invoke_with(tree,handler,[move event],socket)?
+    let _=vm.await_value(tree,task)?
+}

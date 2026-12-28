@@ -96,6 +96,10 @@ fn Vm.pump(mut vm: Vm, tree: Vec<Node>, deadline: u64, pending: u64) needs { Run
             if vm.timers[i].referenced { live = true }
             if vm.timers[i].due < due { next=i; due=vm.timers[i].due }
         }
+        if vm.web.clients>0 && !vm.web.polling && deadline==std.u64.MAX && due>std.sys.Clock.now() {
+            vm.web_step(tree)?
+            continue
+        }
         if vm.io.active>0 {
             if vm.io.replies.try_recv() is .Ok(reply) {vm.complete_io(tree,reply);continue}
             let now=std.sys.Clock.now()

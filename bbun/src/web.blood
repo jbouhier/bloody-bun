@@ -1,6 +1,8 @@
 namespace bbun
 
 struct Web {
+    clients:u64=0
+    polling:bool=false
     callbacks:Value=.Undefined
     current:Value=.Undefined
     data:Value=.Undefined
@@ -269,83 +271,87 @@ fn Vm.fetch_result(mut vm:Vm,tree:Vec<Node>,i:u64) -> Value needs {Runtime} fail
 
 fn Vm.serve_pending(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
     defer vm.close_peers()
-    while vm.web.listener>=0 {
-        if !vm.web_ready(tree)? {continue}
-        let listener=std.os.from_raw(vm.web.listener)
-        let peer=std.sys.Net.accept(listener) ?? {
-            std.sys.Net.close_quiet(move listener)
-            vm.web.listener= -1
-            fail web_error("Accept failed")
-        }
-        vm.web.listener=std.os.into_raw(move listener)
-        let upgraded=std.u64.MAX
-        defer {
-            if upgraded==std.u64.MAX {std.sys.Net.close_quiet(move peer)}
-            else {vm.web.sockets[upgraded].fd=std.os.into_raw(move peer)}
-        }
-        let data=std.bytes.Bytes.new()
-        let scanned=0u64
-        while data.len()<1114112 {
-            let n=std.sys.Net.recv_upto(peer,mut data,8192) ?? 0
-            if n==0 {break}
-            let input=data.view_of()
-            match http.next_request(input,mut scanned,1048576) {
-                .More => continue
-                .Refused { .. } => break
-                .Whole {req} => {
-                    let path=http.target(input,req.head)
-                    if !path.starts_with("/") {break}
-                    let url="${vm.web.url}${path[1..path.len()]}"
-                    let start=req.body.off.to_u64()
-                    let body=std.text.from_utf8_slice(input[start..start+req.body.len.to_u64()]) ?? {break}
-                    let request=vm.alloc(Object {kind:"request",items:[.Text(body.clone())]})
-                    vm.put(request,"url",.Text(move url))?
-                    vm.put(request,"method",.Text(http.method_name(req.head.method).clone()))?
-                    let headers=vm.alloc(Object {kind:"headers"})
-                    let head=std.text.from_utf8_slice(input[0..start]) ?? {break}
-                    for line in head.split("\r\n") {
-                        let colon=line.find(":") ?? {continue}
-                        vm.put(headers,std.text.ascii_lower_str(line[0..colon].clone()),.Text(line[colon+1..line.len()].clone().trim().clone()))?
-                    }
-                    vm.put(request,"headers",headers)?
-                    vm.web.accept=""
-                    if req.head.method is .Get && head.contains(" HTTP/1.1\r\n") {vm.web.current=request.clone()}
-                    let r=vm.dispatch(tree,request)?
-                    vm.web.current=.Undefined
-                    if !vm.web.accept.is_empty() {
-                        let response="HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${vm.web.accept}\r\n\r\n"
-                        std.sys.Net.send(peer,response) ?? {break}
-                        upgraded=vm.ws_open(tree,input[start+req.body.len.to_u64()..input.len])?
-                        break
-                    }
-                    let .Ref(i)=r else {break}
-                    let status=index_arg(vm.get(r,"status")?,500)
-                    let wire="HTTP/1.1 $status ${http.reason(status.to_u16())}\r\nConnection: close\r\n"
-                    let streamed=vm.heap[i].items[0] is .Ref(s) && vm.heap[s].kind=="stream"
-                    if streamed {wire.push("Transfer-Encoding: chunked\r\n")}
-                    let fields=vm.get(r,"headers")?
-                    if fields is .Ref(j) {
-                        for key in vm.field_keys(j) {
-                            if key=="connection" || key=="transfer-encoding" || streamed && key=="content-length" {continue}
-                            let value=vm.text(vm.get(fields,key)?)?
-                            if key.contains("\r") || key.contains("\n") || value.contains("\r") || value.contains("\n") {break}
-                            wire.push("$key: $value\r\n")
-                        }
-                    }
-                    wire.push("\r\n")
-                    if vm.heap[i].items[0] is .Ref(s) && streamed {
-                        std.sys.Net.send(peer,wire) ?? {vm.cancel_stream(tree,s,.Text("Disconnected")) ?? ();break}
-                        vm.send_stream(tree,s,peer) ?? ()
-                    } else if vm.heap[i].items[0] is .Ref(_) {
-                        let bytes=vm.bytes_of(vm.heap[i].items[0])?
-                        std.sys.Net.send(peer,wire) ?? {break}
-                        std.sys.Net.send(peer,bytes) ?? ()
-                    } else {
-                        wire.push(vm.text(vm.heap[i].items[0])?)
-                        std.sys.Net.send(peer,wire) ?? ()
-                    }
+    while vm.web.listener>=0 || vm.web.clients>0 {vm.web_step(tree)?}
+}
+
+fn Vm.web_step(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
+    vm.web.polling=true
+    defer {vm.web.polling=false}
+    if !vm.web_ready(tree)? {return}
+    let listener=std.os.from_raw(vm.web.listener)
+    let peer=std.sys.Net.accept(listener) ?? {
+        std.sys.Net.close_quiet(move listener)
+        vm.web.listener= -1
+        fail web_error("Accept failed")
+    }
+    vm.web.listener=std.os.into_raw(move listener)
+    let upgraded=std.u64.MAX
+    defer {
+        if upgraded==std.u64.MAX {std.sys.Net.close_quiet(move peer)}
+        else {vm.web.sockets[upgraded].fd=std.os.into_raw(move peer)}
+    }
+    let data=std.bytes.Bytes.new()
+    let scanned=0u64
+    while data.len()<1114112 {
+        let n=std.sys.Net.recv_upto(peer,mut data,8192) ?? 0
+        if n==0 {break}
+        let input=data.view_of()
+        match http.next_request(input,mut scanned,1048576) {
+            .More => continue
+            .Refused { .. } => break
+            .Whole {req} => {
+                let path=http.target(input,req.head)
+                if !path.starts_with("/") {break}
+                let url="${vm.web.url}${path[1..path.len()]}"
+                let start=req.body.off.to_u64()
+                let body=std.text.from_utf8_slice(input[start..start+req.body.len.to_u64()]) ?? {break}
+                let request=vm.alloc(Object {kind:"request",items:[.Text(body.clone())]})
+                vm.put(request,"url",.Text(move url))?
+                vm.put(request,"method",.Text(http.method_name(req.head.method).clone()))?
+                let headers=vm.alloc(Object {kind:"headers"})
+                let head=std.text.from_utf8_slice(input[0..start]) ?? {break}
+                for line in head.split("\r\n") {
+                    let colon=line.find(":") ?? {continue}
+                    vm.put(headers,std.text.ascii_lower_str(line[0..colon].clone()),.Text(line[colon+1..line.len()].clone().trim().clone()))?
+                }
+                vm.put(request,"headers",headers)?
+                vm.web.accept=""
+                if req.head.method is .Get && head.contains(" HTTP/1.1\r\n") {vm.web.current=request.clone()}
+                let r=vm.dispatch(tree,request)?
+                vm.web.current=.Undefined
+                if !vm.web.accept.is_empty() {
+                    let response="HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${vm.web.accept}\r\n\r\n"
+                    std.sys.Net.send(peer,response) ?? {break}
+                    upgraded=vm.ws_open(tree,input[start+req.body.len.to_u64()..input.len])?
                     break
                 }
+                let .Ref(i)=r else {break}
+                let status=index_arg(vm.get(r,"status")?,500)
+                let wire="HTTP/1.1 $status ${http.reason(status.to_u16())}\r\nConnection: close\r\n"
+                let streamed=vm.heap[i].items[0] is .Ref(s) && vm.heap[s].kind=="stream"
+                if streamed {wire.push("Transfer-Encoding: chunked\r\n")}
+                let fields=vm.get(r,"headers")?
+                if fields is .Ref(j) {
+                    for key in vm.field_keys(j) {
+                        if key=="connection" || key=="transfer-encoding" || streamed && key=="content-length" {continue}
+                        let value=vm.text(vm.get(fields,key)?)?
+                        if key.contains("\r") || key.contains("\n") || value.contains("\r") || value.contains("\n") {break}
+                        wire.push("$key: $value\r\n")
+                    }
+                }
+                wire.push("\r\n")
+                if vm.heap[i].items[0] is .Ref(s) && streamed {
+                    std.sys.Net.send(peer,wire) ?? {vm.cancel_stream(tree,s,.Text("Disconnected")) ?? ();break}
+                    vm.send_stream(tree,s,peer) ?? ()
+                } else if vm.heap[i].items[0] is .Ref(_) {
+                    let bytes=vm.bytes_of(vm.heap[i].items[0])?
+                    std.sys.Net.send(peer,wire) ?? {break}
+                    std.sys.Net.send(peer,bytes) ?? ()
+                } else {
+                    wire.push(vm.text(vm.heap[i].items[0])?)
+                    std.sys.Net.send(peer,wire) ?? ()
+                }
+                break
             }
         }
     }

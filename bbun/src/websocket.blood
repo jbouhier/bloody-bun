@@ -2,6 +2,9 @@ namespace bbun
 
 // Slots remain stable for JS references. Only the server loop owns the fd.
 struct WsPeer {
+    client:bool=false
+    accept:str=""
+    deadline:u64=0
     fd:i32= -1
     socket:Value
     rx:Vec<u8>=[]
@@ -30,6 +33,11 @@ fn Vm.upgrade_socket(mut vm:Vm,args:Vec<Value>) -> Value fails {Fault} {
 }
 
 fn Vm.ws_callback(mut vm:Vm,tree:Vec<Node>,id:u64,name:str,args:Vec<Value>) needs {Runtime} fails {Fault} {
+    if vm.web.sockets[id].client {
+        let socket=vm.web.sockets[id].socket.clone()
+        vm.client_event(tree,socket,name,args)?
+        return
+    }
     let handler=vm.option(vm.web.callbacks,name)
     if !vm.callable(handler) {return}
     let values:Vec<Value>=[vm.web.sockets[id].socket.clone()]
@@ -38,13 +46,17 @@ fn Vm.ws_callback(mut vm:Vm,tree:Vec<Node>,id:u64,name:str,args:Vec<Value>) need
     let _=vm.await_value(tree,result)?
 }
 
-fn WsPeer.write(mut ws:WsPeer,op:u8,data:[u8]) fails {Fault} {
+fn WsPeer.write(mut ws:WsPeer,op:u8,data:[u8]) needs {std.sys.Random} fails {Fault} {
     if ws.output.len()+data.len()>16777216 {fail web_error("WebSocket send queue full")}
-    let frame=http.ws_encode_frame(true,op,data,.None)
+    let mask:Option<[u8;4]>=if ws.client {
+        let r=std.sys.Random.bytes(4) ?? {fail web_error("Random source unavailable")}
+        .Some([r[0],r[1],r[2],r[3]])
+    } else {.None}
+    let frame=http.ws_encode_frame(true,op,data,mask)
     ws.output.push_bytes(frame.view_of())
 }
 
-fn WsPeer.finish(mut ws:WsPeer,code:u64,reason:str) fails {Fault} {
+fn WsPeer.finish(mut ws:WsPeer,code:u64,reason:str) needs {std.sys.Random} fails {Fault} {
     if ws.closing {return}
     if reason.len()>123 || !(code>=1000 && code<=1003 || code>=1007 && code<=1014 || code>=3000 && code<=4999) {
         fail web_error("Invalid WebSocket close")
@@ -60,6 +72,10 @@ fn WsPeer.finish(mut ws:WsPeer,code:u64,reason:str) fails {Fault} {
 fn Vm.ws_method(mut vm:Vm,i:u64,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
     let id=vm.heap[i].code
     if vm.web.sockets[id].closing {return .Num(0.0)}
+    if !vm.web.sockets[id].accept.is_empty() {
+        if key=="close" {vm.web.sockets[id].closing=true;return .Undefined}
+        fail web_error("WebSocket is connecting")
+    }
     let data=arg_at(args,0)
     if key=="close" {
         let reason=if args.len()>1 {vm.text(args[1])?} else {""}
@@ -92,7 +108,7 @@ fn Vm.ws_frames(mut vm:Vm,tree:Vec<Node>,id:u64) needs {Runtime} fails {Fault} {
             .TooLarge {..}=>{vm.web.sockets[id].finish(1009,"")?;break}
             .Frame {frame,consumed}=>{offset+=consumed;frame.clone()}
         }
-        if !frame.masked {vm.web.sockets[id].finish(1002,"")?;break}
+        if frame.masked==vm.web.sockets[id].client {vm.web.sockets[id].finish(1002,"")?;break}
         if frame.opcode==8 {
             vm.web.sockets[id].write(8,frame.payload.view_of())?
             vm.web.sockets[id].closing=true
@@ -144,6 +160,7 @@ fn Vm.ws_read(mut vm:Vm,tree:Vec<Node>,id:u64) needs {Runtime} fails {Fault} {
     vm.web.sockets[id].fd=std.os.into_raw(move fd)
     if size==0 {vm.web.sockets[id].closing=true;return}
     vm.web.sockets[id].rx.push_bytes(data.view_of())
+    if !vm.web.sockets[id].accept.is_empty() && !vm.client_handshake(tree,id)? {return}
     vm.ws_frames(tree,id)?
 }
 
@@ -158,6 +175,7 @@ fn Vm.ws_flush(mut vm:Vm,tree:Vec<Node>,id:u64) needs {Runtime} fails {Fault} {
     if vm.web.sockets[id].closing {
         std.sys.Net.close_quiet(std.os.from_raw(vm.web.sockets[id].fd))
         vm.web.sockets[id].fd= -1
+        if vm.web.sockets[id].client {vm.web.clients-=1}
         vm.web.sockets[id].rx=[]
         vm.web.sockets[id].fragments=[]
         let socket=vm.web.sockets[id].socket.clone()
@@ -171,17 +189,24 @@ fn Vm.ws_flush(mut vm:Vm,tree:Vec<Node>,id:u64) needs {Runtime} fails {Fault} {
 // so a closed descriptor cannot be mistaken for a newly accepted connection.
 fn Vm.web_ready(mut vm:Vm,tree:Vec<Node>) -> bool needs {Runtime} fails {Fault} {
     vm.run_until(tree,std.sys.Clock.now())?
-    for id in 0..vm.web.sockets.len() {vm.ws_flush(tree,id)?}
-    if vm.web.listener<0 {return false}
+    let handshaking=false
+    for id in 0..vm.web.sockets.len() {
+        if vm.web.sockets[id].fd>=0 && !vm.web.sockets[id].accept.is_empty() {
+            handshaking=true
+            if std.sys.Clock.now()>=vm.web.sockets[id].deadline {vm.web.sockets[id].closing=true}
+        }
+        vm.ws_flush(tree,id)?
+    }
+    if vm.web.listener<0 && vm.web.clients==0 {return false}
     let poll=std.sys.Poll.open() ?? {fail web_error("Cannot poll listener")}
     defer {std.sys.Poll.close(mut poll) ?? ()}
-    std.sys.Poll.register(mut poll,vm.web.listener,std.sys.Token {raw:0},std.sys.Interest.of(.Readable)) ?? {fail web_error("Cannot watch listener")}
+    if vm.web.listener>=0 {std.sys.Poll.register(mut poll,vm.web.listener,std.sys.Token {raw:0},std.sys.Interest.of(.Readable)) ?? {fail web_error("Cannot watch listener")}}
     for id in 0..vm.web.sockets.len() {
         let raw=vm.web.sockets[id].fd
         if raw>=0 {std.sys.Poll.register(mut poll,raw,std.sys.Token {raw:id+1},std.sys.Interest.of(.Readable)) ?? {fail web_error("Cannot watch socket")}}
     }
     let events:Vec<std.sys.PollEvent>=[]
-    let timeout:Option<u64>=if vm.first_timer<vm.timers.len() || vm.io.active>0 {.Some(5000000)} else {.None}
+    let timeout:Option<u64>=if handshaking || vm.first_timer<vm.timers.len() || vm.io.active>0 {.Some(5000000)} else {.None}
     let _=std.sys.Poll.wait(mut poll,mut events,timeout) ?? {fail web_error("Socket wait failed")}
     let accept=false
     for event in events {

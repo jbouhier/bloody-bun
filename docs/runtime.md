@@ -252,6 +252,51 @@ Run `bbun bench/fixtures/server.ts` and request the printed URL from another pro
 
 The [HTTP implementation](../bbun/src/web.blood) serves IPv4 loopback connections serially. A fetch to the same interpreter’s listener can dispatch directly to its handler. External fetches use Blood’s HTTP client. Use this server for local development.
 
+### Streaming responses
+
+Pass a `ReadableStream` to `Response` for HTTP/1.1 chunked transfer. The server writes each chunk before pulling another. This example produces three chunks.
+
+```js
+Bun.serve({
+  port: 3000,
+  fetch() {
+    let n = 0;
+    return new Response(new ReadableStream({
+      async pull(controller) {
+        await Bun.sleep(100);
+        controller.enqueue("tick " + ++n + "\n");
+        if (n === 3) controller.close();
+      }
+    }), { headers: { "content-type": "text/plain" } });
+  }
+});
+```
+
+Streams accept strings and byte views. Readers support `read()`, `releaseLock()` and cancellation. A response created with a stream exposes it as `body`. Text and JSON consumption collects up to 16 MiB. External fetch responses and incoming request bodies still buffer before delivery. A slow stream or blocking socket write can delay other HTTP requests.
+
+### WebSockets
+
+```js
+const server = Bun.serve({
+  port: 0,
+  fetch(req, server) {
+    if (server.upgrade(req, { data: "echo: " })) return;
+    return new Response("Expected a WebSocket", { status: 400 });
+  },
+  websocket: {
+    message(ws, message) { ws.send(ws.data + message); }
+  }
+});
+const client = new WebSocket("ws://127.0.0.1:" + server.port + "/");
+client.onopen = () => client.send("hello");
+client.onmessage = event => { console.log(event.data); client.close(); };
+client.onclose = () => server.stop();
+```
+
+The server polls the listener and upgraded sockets together. It supports text, binary, fragmented messages, ping, pong and close frames. Messages are capped at 16 MiB. Validate the origin and authorize the request before calling `upgrade()`. The client supports plain `ws://` URLs and callback properties. DNS and TCP connection setup are synchronous. TLS, extension negotiation and subprotocol selection are unsupported.
+
+Run `python3 tools/test-web.py` from the project root after building to check chunk delivery and frame handling on loopback.
+
 ### Brotli responses
 
 `fetch()` advertises `Accept-Encoding: br` by default. It preserves an explicit `Accept-Encoding` header and requests `identity` for range requests by default. A response with `Content-Encoding: br` is decoded before `text()` or `json()` reads it. The headers retain the original encoding and compressed length.
@@ -266,7 +311,7 @@ Intl uses generated locale tables. Locale, collation and calendar coverage varie
 
 The Test262 host runs agents cooperatively. Code that depends on parallel execution, weak-reference collection timing or particular job scheduling can behave differently on other engines.
 
-The interpreter retains objects until process exit and limits call depth. Timers can wait behind synchronous work. Streaming, WebSockets and TLS listeners are unsupported.
+The interpreter retains objects until process exit and limits call depth. Timers can wait behind synchronous work. TLS listeners are unsupported.
 
 TypeScript annotations are erased without type checking. Use explicit type-only imports. JSX requires a React binding. Source maps, tsconfig path mappings and full TypeScript syntax remain open.
 
