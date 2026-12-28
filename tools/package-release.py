@@ -1,6 +1,7 @@
 """Package a native bbun build, then run the extracted executable."""
 import hashlib
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -50,8 +51,11 @@ with tempfile.TemporaryDirectory() as tmp:
     version = run("--version")
     if not version or f'version: "{version}"' not in Path("package.blood").read_text():
         sys.exit(f"Unexpected bbun version {version!r}")
-    if os.getenv("GITHUB_REF_TYPE") == "tag" and "v" + version != os.environ["GITHUB_REF_NAME"]:
-        sys.exit("Release tag does not match bbun version")
+    if os.getenv("GITHUB_REF_TYPE") == "tag":
+        if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version):
+            sys.exit("Only stable versions can be published")
+        if "v" + version != os.environ["GITHUB_REF_NAME"]:
+            sys.exit("Release tag does not match bbun version")
     if run("-p", "6 * 7") != "42":
         sys.exit("Packaged CLI failed arithmetic smoke test")
     Path(tmp, "smoke.ts").write_text("const n: number = 21; console.log(n * 2)")

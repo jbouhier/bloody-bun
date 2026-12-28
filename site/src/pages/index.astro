@@ -17,8 +17,8 @@ import Benchmarks from '../components/Benchmarks.astro'
 const site='https://jbouhier.github.io/bloody-bun/'
 const targets=[
   {id:'windows',label:'Windows x64',archive:'bbun-windows-x86_64.zip',script:'install.ps1',command:`Invoke-RestMethod ${site}install.ps1 | Invoke-Expression`},
-  {id:'linux',label:'Linux x64',archive:'bbun-linux-x86_64.tar.gz',script:'install-dev',command:`curl -fsSL ${site}install-dev | bash -s -- linux-x86_64`},
-  {id:'macos',label:'macOS ARM64',archive:'bbun-macos-arm64.tar.gz',script:'install-dev',command:`curl -fsSL ${site}install-dev | bash -s -- macos-arm64`}
+  {id:'linux',label:'Linux x64',archive:'bbun-linux-x86_64.tar.gz',script:'install',command:`curl -fsSL ${site}install | bash -s -- linux-x86_64`},
+  {id:'macos',label:'macOS ARM64',archive:'bbun-macos-arm64.tar.gz',script:'install',command:`curl -fsSL ${site}install | bash -s -- macos-arm64`}
 ]
 const workflows=[
  ['INSTALL','bbun install','Restore dependencies from package.json and bbun.lock.'],
@@ -105,9 +105,9 @@ import '../scripts/blood'
 <a href={repo+'/blob/main/skills/bbun/SKILL.md'}>Read the agent skill ↗</a>
 </div>
 </div>
-<div class="binaries"><a id="binary" download></a><a href={site+'downloads/SHA256SUMS.txt'}>SHA-256</a></div>
+<div class="binaries"><a id="binary" download></a><a href={repo+'/releases/latest/download/SHA256SUMS.txt'}>SHA-256</a></div>
 </div>
-<p>Development builds from <a href={repo+'/tree/main'}>main</a>. <a href={base+'docs/#install-bbun'}>Setup and source builds</a> · <a href={repo+'/releases/latest'}>Tagged release</a></p>
+<p><a href={repo+'/releases/latest'}>Latest stable release</a> · <a href={base+'docs/#install-bbun'}>Installation guide</a></p>
 <p>The Blood source build passed all 103,970 Test262 scenarios on macOS ARM64. <a href={base+'docs/compatibility/#ecmascript'}>ECMAScript coverage and limits</a></p>
 </div>
 </section>

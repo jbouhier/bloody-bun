@@ -37,14 +37,7 @@ jobs:
       - name: Assemble desktop benchmarks
         if: "!startsWith(github.ref, 'refs/tags/')"
         run: python3 tools/assemble-benchmarks.py
-      - uses: actions/download-artifact@v4
-        with:
-          name: desktop-release
-          path: site/public/downloads
-      - name: Check development downloads
-        working-directory: site/public/downloads
-        run: sha256sum --strict -c SHA256SUMS.txt
-      - run: bash -n site/public/install && bash -n site/public/install-dev
+      - run: bash -n site/public/install
       - name: Build and check GitHub Pages site
         working-directory: site
         run: |
@@ -75,9 +68,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum --strict -c SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "bloody-bun $GITHUB_REF_NAME" \
-            --notes "Download the archive for Windows x64, Linux x64, or macOS ARM64. Verify it against SHA256SUMS.txt and extract it. Run bbun --version to check the CLI." \
+            --notes "Run JavaScript and TypeScript, install packages, bundle code and run tests on Windows x64, Linux x64 and macOS ARM64. Use the [installer](https://jbouhier.github.io/bloody-bun/#install) or download the matching archive, verify SHA256SUMS.txt and extract it. Run bbun --version to confirm the installation." \
             bbun-linux-x86_64.tar.gz bbun-macos-arm64.tar.gz bbun-windows-x86_64.zip SHA256SUMS.txt
 
   pages:

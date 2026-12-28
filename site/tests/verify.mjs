@@ -50,7 +50,7 @@ for(const width of [1300,375]){
    assert.ok(await page.locator('.install-panels>[inert]').isHidden())
    assert.deepEqual(await installLayout(),before,`Install layout shifted at ${width}px`)
  }
- assert.match(await page.locator("#installer").innerText(),/^curl -fsSL .+\/install-dev \| bash -s -- macos-arm64$/)
+ assert.match(await page.locator("#installer").innerText(),/^curl -fsSL .+\/install \| bash -s -- macos-arm64$/)
  assert.equal(await page.locator('#sound').getAttribute('aria-pressed'),'true')
  await page.locator('#sound').click()
  assert.equal(await page.locator('#sound').getAttribute('aria-pressed'),'false')

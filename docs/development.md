@@ -123,13 +123,7 @@ task site:build
 
 ## Releases
 
-Pull requests and pushes to main run [CI and releases](https://github.com/jbouhier/bloody-bun/actions/workflows/ci.yml). This workflow and manual runs of [Blood engine](https://github.com/jbouhier/bloody-bun/actions/workflows/engine.yml) build the three desktop archives. Each runner tests its extracted CLI with `--version`, an expression, and a TypeScript file. The final job verifies all three SHA-256 hashes and uploads a single `desktop-release` artifact.
-
-To download a test build, replace `RUN_ID` with the workflow run ID from the URL.
-
-```sh
-gh run download RUN_ID --name desktop-release --dir build/download
-```
+Pull requests and pushes to main run [CI and releases](https://github.com/jbouhier/bloody-bun/actions/workflows/ci.yml). This workflow and manual runs of [Blood engine](https://github.com/jbouhier/bloody-bun/actions/workflows/engine.yml) build the three desktop archives. Each runner tests its extracted CLI with `--version`, an expression, and a TypeScript file. The installer tests check that a bad checksum stops installation. Only version tags upload binary archives. Pages links directly to the latest stable GitHub release.
 
 To publish, align the version in `package.blood` and the CLI, then push a matching tag such as `v0.7.0`. The release workflow rebuilds the tagged commit and publishes the three archives and `SHA256SUMS.txt` after the platform tests and Pages build pass.
 
