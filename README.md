@@ -4,13 +4,35 @@
   [Docs](https://jbouhier.github.io/bloody-bun/docs/) · [Playground](https://jbouhier.github.io/bloody-bun/play/) · [Benchmarks](https://jbouhier.github.io/bloody-bun/results/) · [Releases](https://github.com/jbouhier/bloody-bun/releases/latest) · [Trailer](https://jbouhier.github.io/bloody-bun/#trailer)
 </div>
 
-Bloody Bun (`bbun`) is an experimental [Bun](https://github.com/oven-sh/bun) port written in [Blood](https://blood-lang.org/). It includes a JavaScript runtime, package manager, test runner and bundler.
+Bloody Bun (`bbun`) is an experimental [Bun](https://github.com/oven-sh/bun) port written in [Blood](https://blood-lang.org/) for **Windows, Linux, and macOS**. Run JavaScript and TypeScript, install npm packages, run tests, and bundle code.
 
-<!-- startup -->
-**2.30 ms to start** with bbun 0.7.0-dev vs 7.40 ms with Bun 1.5.0. Median of [100 runs on Apple M3 Pro](https://jbouhier.github.io/bloody-bun/results/methodology/).
-<!-- /startup -->
+## Build from source
 
-## Install on macOS 15+ (Apple Silicon)
+Build from a checkout with [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and a native linker. Run these commands from the repository root.
+
+### Windows x64
+
+```powershell
+blood pkg fetch
+New-Item -ItemType Directory -Force build/bin | Out-Null
+blood build -o build/bin/bbun.exe
+$env:Path = "$PWD\build\bin;$env:Path"
+bbun -p '6 * 7'
+# 42
+```
+
+### Linux x64 and macOS ARM64
+
+```sh
+blood pkg fetch
+mkdir -p build/bin
+blood build -o build/bin/bbun
+export PATH="$PWD/build/bin:$PATH"
+bbun -p '6 * 7'
+# 42
+```
+
+### Prebuilt installer for macOS 15+ on Apple Silicon
 
 ```sh
 curl -fsSL https://jbouhier.github.io/bloody-bun/install | bash
@@ -21,17 +43,10 @@ bbun -p '6 * 7'
 
 Run trusted scripts only. TypeScript support is partial and skips type checking. See [compatibility](https://jbouhier.github.io/bloody-bun/docs/compatibility/).
 
-## Build from source
+## Startup benchmark
 
-macOS ARM64, Linux x64 and Windows x64 require Blood 0.0.22 and a native linker.
-
-```sh
-blood pkg fetch
-mkdir -p build/bin
-blood build -o build/bin/bbun
-./build/bin/bbun -p '6 * 7'
-```
-
-On Windows, use `blood build -o build/bin/bbun.exe` and `.\build\bin\bbun.exe`.
+<!-- startup -->
+**2.30 ms to start** with bbun 0.7.0-dev vs 7.40 ms with Bun 1.5.0. Median of [100 runs on Apple M3 Pro](https://jbouhier.github.io/bloody-bun/results/methodology/).
+<!-- /startup -->
 
 [Development](docs/development.md) · [Test262 results](docs/runtime.md#ecmascript) · [Agent skill](skills/bbun/SKILL.md)

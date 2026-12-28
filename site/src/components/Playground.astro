@@ -31,7 +31,7 @@ const base=import.meta.env.BASE_URL
 {embedded&&<p class="engine"><b id="engine">QuickJS · browser</b> <span id="scope">Single-file JS and TS with a Bun.escapeHTML shim.</span></p>}
 <details><summary>Which engine runs my code?</summary>
 <p>The browser runs QuickJS in a temporary worker. Sucrase strips TypeScript types. Use console.log for output. Imports, network requests and filesystem APIs are unavailable in browser mode.</p>
-<p>For native bbun on Apple Silicon, build the repository and run <code>python3 site/play/serve.py</code>. Open the localhost URL it prints. Native mode runs the local binary under a macOS sandbox. Use trusted code only.</p>
+<p><a href={base+'docs/#install-bbun'}>Build the bbun CLI</a> on Windows, Linux, or macOS. For the sandboxed local playground on macOS with Apple Silicon, build the CLI and site, then run <code>python3 site/play/serve.py</code>. Open the localhost URL it prints. Native mode runs the local binary under a macOS sandbox. Use trusted code only.</p>
 <p>Share puts the source in the URL fragment. Anyone with the link can read it. Shared snippets only run when you press Run.</p></details>
 </section>
 <script>

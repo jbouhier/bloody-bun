@@ -89,7 +89,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "bloody-bun $GITHUB_REF_NAME" --notes "bbun is an experimental JavaScript and TypeScript CLI for macOS on Apple Silicon. See the compatibility table in docs/runtime.md." bbun-macos-arm64.tar.gz SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "bloody-bun $GITHUB_REF_NAME" --notes "bbun is an experimental JavaScript and TypeScript CLI for Windows, Linux, and macOS. This archive is for macOS 15+ on Apple Silicon. See README.md for Windows and Linux build instructions. See the compatibility table in docs/runtime.md." bbun-macos-arm64.tar.gz SHA256SUMS.txt
 
   pages:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

@@ -5,9 +5,9 @@ description: Install or update the bbun CLI from jbouhier/bloody-bun, run JavaSc
 
 # bbun
 
-The project is bloody-bun. The executable is `bbun`. Source builds support Windows x64, Linux x64 and macOS ARM64. From a checkout with Blood 0.0.22 and a native linker, run `blood pkg fetch`, `mkdir -p build/bin` and `blood build -o build/bin/bbun`. On Windows use `blood build -o build/bin/bbun.exe`. Check the local binary with `./build/bin/bbun --version` or `.\build\bin\bbun.exe --version`.
+The project is bloody-bun. The executable is `bbun`. Source builds support Windows x64, Linux x64 and macOS ARM64. Check the OS and CPU first. Follow `docs/getting-started.md` for platform-specific setup. From a checkout with Blood 0.0.22 and a native linker, run `blood pkg fetch`. In PowerShell use `New-Item -ItemType Directory -Force build/bin` and `blood build -o build/bin/bbun.exe`. On Linux and macOS use `mkdir -p build/bin` and `blood build -o build/bin/bbun`. Check the local binary with `./build/bin/bbun --version` or `.\build\bin\bbun.exe --version`.
 
-## Set up the CLI
+## Optional macOS installer
 
 The published installer targets macOS 15+ on Apple Silicon. Inspect the installer before running it. In a checkout use `site/public/install`. Otherwise fetch the same file from GitHub Pages.
 

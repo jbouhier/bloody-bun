@@ -78,7 +78,7 @@ The [root package](../package.blood) builds one executable from [engine.main](..
 
 ## Build and test
 
-Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and a native linker. The Blood suite uses Bun 1.5.0 as the reference runtime and Node.js 24 for bundle portability checks. Use `bbun.exe` as the output filename on Windows.
+For Windows x64, Linux x64, and macOS ARM64, follow the [platform setup guide](getting-started.md#install-bbun). Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and a native linker. The Blood suite uses Bun 1.5.0 as the reference runtime and Node.js 24 for bundle portability checks. On Windows, use the PowerShell build commands in the guide and run `blood test` from the `tests` directory for integration tests. The shell commands below target Linux and macOS.
 
 ```sh
 blood pkg fetch
@@ -113,4 +113,4 @@ With the preview running at http://127.0.0.1:4321, run `node tests/verify.mjs` i
 
 ## Releases
 
-GitHub Actions checks pull requests and pushes to main. To cut a release, align the package and CLI versions, commit and push, then push a matching tag such as `v0.3.0`. The workflow tests the tagged source on macOS, packages the arm64 executable and publishes a [GitHub release](https://github.com/jbouhier/bloody-bun/releases/latest). Verify the downloaded archive with `shasum -a 256 -c SHA256SUMS.txt`.
+GitHub Actions tests the engine on Windows x64, Linux x64, and macOS ARM64 for pull requests and pushes to main. To cut a release, align the package and CLI versions, commit and push, then push a matching tag such as `v0.3.0`. The workflow tests the tagged source on macOS, packages the arm64 executable and publishes a [GitHub release](https://github.com/jbouhier/bloody-bun/releases/latest). Verify the downloaded archive with `shasum -a 256 -c SHA256SUMS.txt`.

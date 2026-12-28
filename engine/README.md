@@ -4,7 +4,7 @@ The default source build runs each entry in a fresh interpreter without JavaScri
 
 ## Build from source
 
-Targets include Windows x64, macOS ARM64 and Linux x64. From the repository root with Blood 0.0.22 and a native linker, run
+The engine targets Windows x64, Linux x64, and macOS ARM64. Follow the [platform setup guide](../docs/getting-started.md#install-bbun) for PowerShell and shell commands. On Linux and macOS, run the following from the repository root with Blood 0.0.22 and a native linker.
 
 ```sh
 blood pkg fetch
@@ -17,7 +17,7 @@ blood build -o build/bin/bbun
 
 ## Commands
 
-On Windows use `blood build -o build/bin/bbun.exe`. Run `(cd tests && blood test)` from the repository root to exercise the built executable.
+Run `blood test` from the `tests` directory to exercise the built executable on any supported platform.
 
 | Command | Behavior |
 | --- | --- |

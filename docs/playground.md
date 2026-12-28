@@ -18,7 +18,7 @@ and queued promise jobs. There is no module loader, DOM, network, file
 access or package installation in this mode. The VM has a 24 MiB heap
 limit. The page terminates the worker after each run.
 
-For the actual Blood runtime, use macOS on Apple Silicon. From a configured
+Run the [bbun CLI](getting-started.md#install-bbun) on Windows, Linux, or macOS. The optional local playground server uses the macOS sandbox on Apple Silicon. From a configured
 [development checkout](development.md), run
 
 ```sh
