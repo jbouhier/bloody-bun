@@ -13,9 +13,9 @@
   },
   {
     "name": "JSON round trip",
-    "code": "const rows = Array.from({length:25000}, (_,i) => ({id:(i*7919+1237)%25000,name:\"user-\"+i}));\nconst json = JSON.stringify(rows);\nconst parsed = JSON.parse(json);\nlet checksum = 0;\nfor (let i = 0; i < parsed.length; i++) {\n  checksum += parsed[i].id * (i+1) + (parsed[i].name === \"user-\"+i ? 1 : 0);\n}\nif (checksum !== 3906204637500) throw Error(\"Bad checksum\");\nconsole.log(checksum);",
-    "expected": "3906204637500\n",
-    "file": ""
+    "code": "",
+    "expected": "3898291333121\n",
+    "file": "bench/fixtures/json-nested.js"
   },
   {
     "name": "Numeric sort",

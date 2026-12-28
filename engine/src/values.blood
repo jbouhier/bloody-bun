@@ -249,6 +249,15 @@ fn Vm.render(vm: Vm, v: Value, json: bool, depth: u64) -> str fails { Fault } {
         .RowRef {group:g,index:j} => {
             if !json {return "[object Object]"}
             let rows=vm.series[g]
+            if !rows.parents.is_empty() {
+                let parent=rows.parents[j]
+                let child=rows.objects[parent.child]
+                let outer=std.json.encode(rows.keys[0])
+                let nested=std.json.encode(rows.keys[1])
+                let name=std.json.encode(rows.inner[0])
+                let score=std.json.encode(rows.inner[1])
+                return "{$outer:${parent.number.to_u64()},$nested:{$name:${std.json.encode(child.text)},$score:${child.number.to_u64()}}}"
+            }
             let row=rows.objects[j]
             let members:Vec<str>=[]
             for k in 0..2 {
@@ -434,10 +443,9 @@ fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
     }
     if v is .Text(s) {
         if key!="length" && (key.is_empty() || !digit(key.byte(0))) {return .Undefined}
-        let units = std.sys.utf8_to_utf16_nul(s)
-        if key == "length" { return .Num((units.len()-1).to_f64()) }
-        let n = std.num.parse_u64(key) ?? units.len()
-        if n < units.len()-1 { return unit_value(units[n]) }
+        if key=="length" {return .Num(text_units_len(s).to_f64())}
+        let n=std.num.parse_u64(key) ?? {return .Undefined}
+        if text_code_unit(s,n) is .Some(unit) {return unit_value(unit)}
     }
     .Undefined
 }

@@ -1,4 +1,6 @@
 ---
+import GitHubLink from '../components/GitHubLink.astro'
+import SoundToggle from '../components/SoundToggle.astro'
 import Playground from '../components/Playground.astro'
 import Race from '../components/Race.astro'
 import '@fontsource/anton/latin-400.css'
@@ -34,14 +36,13 @@ const base=import.meta.env.BASE_URL
 import '../scripts/blood'
 </script>
 <div class="poster">
-<header><a href={base} class="logo"><img src={base+'buns/6.svg'} alt=""/>BLOODY BUN</a><nav><a href="#playground">playground</a><a href="#install">install</a><a href="#bench">benchmarks</a><a href={base+'docs/'}>docs</a><a href={repo+'/releases/latest'}>releases ↗</a><button id="sound" aria-pressed="false" aria-label="Sound effects"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 7h4l5-4v14l-5-4H2Z"/><path id="waves" d="m14 8 4 4m0-4-4 4"/></svg><span>off</span></button></nav></header>
+<header><a href={base} class="logo"><img src={base+'buns/6.svg'} alt=""/>BLOODY BUN</a><nav><a href="#playground">playground</a><a href="#install">install</a><a href="#bench">benchmarks</a><a href={base+'docs/'}>docs</a><a href={repo+'/releases/latest'}>releases ↗</a><GitHubLink href={repo}/><SoundToggle/></nav></header>
 <section class="hero">
 <Ink/>
 <div class="intro">
 <h1>BLOODY BUN</h1>
-<p><strong>Bun, rewritten in <a href="https://blood-lang.org/">Blood</a>.</strong>Run JavaScript and TypeScript, install npm packages and test your code. Experimental. The release targets Apple Silicon.</p>
-<div class="links"><a class="primary" href="#playground">▷ Playground</a><a href="#install">Install bbun ↓</a><a href={repo}>GitHub ↗</a></div>
-<button id="watch" aria-haspopup="dialog"><span aria-hidden="true">▶</span> Watch The Factory · 60s</button>
+<p><strong>Bun, rewritten in <a href="https://blood-lang.org/">Blood</a>.</strong>Run JavaScript and TypeScript. Install npm packages. Run tests.</p>
+<button id="watch" aria-haspopup="dialog"><span aria-hidden="true">▶</span> Watch trailer</button>
 </div>
 <div class="orbit">
 <div class="target"></div>
@@ -73,7 +74,7 @@ import '../scripts/blood'
 <dialog id="trailer" aria-label="The Factory trailer"><form method="dialog"><button aria-label="Close">Close ×</button></form><video src={base+'trailer.mp4'} controls playsinline preload="none"><track kind="captions" srclang="en" label="English" src={base+'trailer.vtt'}/></video></dialog>
 <Playground embedded/>
 <section id="install" class="guide">
-<aside><h2>Install bbun</h2><p>macOS 15+ · Apple Silicon</p></aside>
+<aside><h2>Install bbun</h2><p>Experimental release. Requires macOS 15+ on Apple Silicon.</p></aside>
 <div>
 <div class="choices"><button aria-pressed="true" data-mode="agent">AGENT</button><button aria-pressed="false" data-mode="terminal">TERMINAL</button></div>
 <div class="install-panels">
@@ -153,8 +154,6 @@ dialog.onclose=()=>{
 
 </script>
 <style>
-#sound{display:flex;align-items:center;gap:7px;border:0;transform:none;padding:0}
-#sound[aria-pressed=true]{color:var(--red)}
 .snippet{margin:1em 0;background:#1b1617;padding:1em;gap:.7em;justify-content:space-between}
 code{font:inherit;overflow-wrap:anywhere}.snippet button{color:var(--muted)}
 dialog{border:none;background:none;width:min(920px,96vw);padding:0;text-align:right}dialog::backdrop{background:#000d}video{aspect-ratio:16/9;width:100%;display:block;margin-top:10px}

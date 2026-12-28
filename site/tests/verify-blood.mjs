@@ -14,7 +14,7 @@ try{
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
    await page.screenshot({path:'/tmp/check-'+route+width+'.png'})
    if(route===''){
-    await page.locator('.links a[href="#playground"]').click()
+    await page.locator('header nav a[href="#playground"]').click()
     await page.locator('#editor .cm-content').waitFor()
     await page.locator('#run').click()
     await page.waitForFunction(()=>document.querySelector('pre').textContent.includes('Hello'))

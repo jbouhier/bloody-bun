@@ -66,7 +66,7 @@ fn Vm.builtin(mut vm: Vm, name: str, args: Vec<Value>) -> Value
         }
         "Bun.escapeHTML" => {
             let text = vm.text(arg)?
-            .Text(text.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("'","&#x27;").replace("\"","&quot;"))
+            .Text(html_escape(move text))
         }
         _ => vm.host_call(name,args)?
     }

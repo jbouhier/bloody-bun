@@ -1,0 +1,58 @@
+namespace engine
+
+// Reuse encoded labels for consecutive children with the same key order.
+struct JsonLabels {keys:Vec<str>=[],labels:Vec<str>=[]}
+
+// Only emit values that cannot run JS. A failed attempt discards the builder.
+fn Vm.write_field(vm:Vm,value:Value,op:u64,mut shape:JsonLabels,mut out:std.text.Builder) -> bool {
+    let .Ref(i)=value else {return write_scalar(value,mut out)}
+    if vm.heap[i].kind!="object" || vm.heap[i].realm!=vm.realm || vm.heap[i].prototype!=.Ref(op) ||
+        !vm.details(i).attrs.is_empty() || !vm.details(i).getters.is_empty() || !vm.details(i).setters.is_empty() ||
+        !vm.details(i).order.is_empty() || vm.details(i).raw_json {return false}
+    let group=vm.heap[i].record
+    if group==0 && vm.details(i).fields.len()!=vm.details(i).keys.len() {return false}
+    if group==0 && vm.details(i).keys!=shape.keys || group!=0 && vm.records[group-1].keys!=shape.keys {
+        shape.keys=vm.field_keys(i)
+        shape.labels.clear()
+        for key in shape.keys {
+            if key=="toJSON" || key.starts_with("\0") || vm.symbol_keys.contains(key) {return false}
+            shape.labels.push("${std.json.encode(key)}:")
+        }
+    }
+    out.push_byte(123)
+    for k in 0..shape.keys.len() {
+        if k>0 {out.push_byte(44)}
+        out.push_str(shape.labels[k])
+        if group!=0 {
+            if !write_scalar(vm.records[group-1].values[vm.heap[i].offset+k],mut out) {return false}
+        } else {
+            let .Some(field)=vm.details(i).fields.get_view(shape.keys[k]) else {return false}
+            if !write_scalar(field,mut out) {return false}
+        }
+    }
+    out.push_byte(125)
+    true
+}
+
+fn write_quoted(s:str,mut out:std.text.Builder) {
+    if json_plain_end(s,0)==s.len() {
+        out.push_byte(34)
+        out.push_str(s)
+        out.push_byte(34)
+    } else {out.push_str(std.json.encode(s))}
+}
+
+fn write_scalar(value:Value,mut out:std.text.Builder) -> bool {
+    match value {
+        .Text(s)=>write_quoted(s,mut out)
+        .Num(n)=>{
+            if n>=0.0 && n<=9007199254740991.0 && n.trunc()==n {out.push_u64(n.to_u64())}
+            else if n.is_finite() {out.push_str(finite_decimal(n))}
+            else {out.push_str("null")}
+        }
+        .Bool(b)=>out.push_str(if b {"true"} else {"false"})
+        .Null=>out.push_str("null")
+        _=>return false
+    }
+    true
+}

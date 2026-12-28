@@ -68,9 +68,13 @@ priv fn Vm.plain_index_reads(vm:Vm,source:Value,length:u64) -> bool {
 }
 
 fn Vm.index_array(mut vm:Vm,tree:Vec<Node>,source:Value,mapper:Value,length:u64,a:u64) -> Option<Vec<Value>> {
-    let .Some((_,index,expr))=vm.simple_callback(tree,mapper) else {return .None}
+    let .Some((element,index,expr))=vm.simple_callback(tree,mapper) else {return .None}
     if !vm.plain_index_reads(source,length) {return .None}
     if tree[expr].op=="object" {
+        if length>=128 && tree[expr].kids.len()==4 && tree[tree[expr].kids[3]].op=="object" &&
+            mapper is .Ref(fn_id) && vm.details(fn_id).scope==vm.scope {
+            return vm.index_nested(tree,expr,tree[index].text,tree[element].text,length,a)
+        }
         if vm.index_pairs(tree,expr,tree[index].text,length,a) is .Some(items) {return .Some(move items)}
         return vm.index_records(tree,expr,tree[index].text,length,a)
     }

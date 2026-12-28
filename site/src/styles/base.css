@@ -3,7 +3,7 @@
 body{margin:0;background:radial-gradient(ellipse at 1% 14%,#460d171c,transparent 30%),radial-gradient(#ffffff08 .65px,transparent .8px) 0 0/4px 4px}
 a,button{color:var(--red);text-decoration:none;cursor:pointer;font:inherit}
 button{border:0;background:none;padding:0}button:hover,a:hover{color:white}
-header,nav,h1,.links,.commands,.tabs,.snippet,.legend,footer{display:flex;align-items:center;gap:1.6em}
+header,nav,h1,.commands,.tabs,.snippet,.legend,footer{display:flex;align-items:center;gap:1.6em}
 header{justify-content:flex-end;padding:1.25em 2.4vw;font-size:.9em}
 nav>*{color:var(--muted)}
 main{margin:auto;width:92%;max-width:1560px}

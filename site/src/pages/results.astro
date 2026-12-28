@@ -58,18 +58,26 @@ import '../scripts/blood'
 <p>bbun finished first in {row.samples[1].filter((ms,i)=>ms<row.samples[0][i]).length} of {row.samples[1].length} pairs.</p>
 <pre><code>{row.code}</code></pre><p>{g?'':'Both printed '}{row.expected.trim()}</p>
 </details>)}
-{g?<p class="note">Both CLIs use the same two packages, fresh project directories and a local HTTP registry. Setup runs outside the timer. Each run checks package versions or removal. Public npm uses HTTPS. Its network and TLS costs are excluded.</p>:<p class="note">Each run starts a new process. bbun uses the Blood interpreter. See <a href="#json-phases">JSON without startup</a> and profiles for <a href={base+'results/methodology/#numeric-sort-profile'}>numeric sort (50,000 numbers)</a>, <a href={base+'results/methodology/#regex-profile'}>regex (100,000 matches)</a> and <a href={base+'results/methodology/#map-profile'}>Map (100,000 entries)</a>. ESM and TypeScript load files. Six scripts use <code>-e</code>. Times include startup, execution and exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every time. Expand any row to inspect all 100 pairs and the source.</p>}
+{g?<p class="note">Both CLIs use the same two packages, fresh project directories and a local HTTP registry. Setup runs outside the timer. Each run checks package versions or removal. Public npm uses HTTPS. Its network and TLS costs are excluded.</p>:<p class="note">Each run starts a new process. bbun uses the Blood interpreter. See <a href="#json-phases">JSON without startup</a> and profiles for <a href={base+'results/methodology/#numeric-sort-profile'}>numeric sort (50,000 numbers)</a>, <a href={base+'results/methodology/#regex-profile'}>regex (100,000 matches)</a> and <a href={base+'results/methodology/#map-profile'}>Map (100,000 entries)</a>. JSON, ESM and TypeScript load files. Five scripts use <code>-e</code>. Times include startup, execution and exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every time. Expand any row to inspect all 100 pairs and the source.</p>}
 <footer><a href={repo+'/blob/main/bench/src/'+(g?'packages':'main')+'.blood'}>Runner ↗</a><time>{(g?packages:data).date.slice(0,10)}</time></footer></div>
 </section>)}
 <section class="compare warm" id="json-phases">
 <aside><h2>JSON without startup</h2>
-<p>25,000 unique names, shuffled IDs, 50,000 field reads. Median milliseconds across {phases.runs} pairs.</p>
+<p>25,000 random names, shuffled IDs and nested profiles. Median milliseconds across {phases.runs} pairs.</p>
 <a href={base+'results/methodology/#json-profile'}>JSON profile</a></aside>
 <div class="results">
 <table><thead><tr><th>Phase</th><th>Bun<br/>{phases.versions[0]}</th><th>bbun<br/>{phases.versions[1]}</th><th>bbun<br/>wins</th></tr></thead>
 <tbody>{phaseRows.map(row=><tr><th scope="row">{row.name}</th>{row.ms.map(ms=><td class:list={{fast:ms===Math.min(...row.ms)}}>{ms.toFixed(3)}</td>)}<td>{row.wins}/{phases.runs}</td></tr>)}</tbody></table>
-<p class="note">Each run creates and serializes 25,000 objects. bbun stores both fields in each parsed object before <code>JSON.parse</code> returns. The loop weights each ID by position and compares every name with <code>"user-"+i</code>. The timer stops after checking 3,906,204,637,500. Total is the median elapsed time per run.</p>
+<p class="note">Both CLIs load the same seeded input columns before timing. Each run creates, serializes and parses 25,000 records with 25,000 nested profiles. The loop weights each ID by position, adds each score and compares each name with the original. Timing ends after verifying 3,898,291,333,121.</p>
 <footer><a href={base+'json-phases.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/fixtures/json-phases.js'}>Workload ↗</a></footer>
+</div></section>
+<section class="compare warm" id="html-imports">
+<aside><h2>Before and after</h2>
+<p>HTML escaping and cached imports on an Apple M3 Pro.</p>
+<a href={base+'results/html-imports/'}>All 27 comparisons →</a></aside>
+<div class="results">
+<p>bbun improved on all 27 cases and beat Bun on <mark>14 of 27</mark>. Short plain HTML fell from 2,488 to 22.6 ns per call. With four changing inputs, bbun took 56.2 ns and Bun took 36.0 ns.</p>
+<p class="note">This comparison rotated Bun and two bbun builds. It used 30 trials per build for fixed inputs and imports, and 100 for changing inputs. The tables below use separate 100-pair runs.</p>
 </div></section>
 {comparisons.map(item=><section class="compare warm" id={item.id+'-bench'}>
 <aside><h2>{item.title}</h2>

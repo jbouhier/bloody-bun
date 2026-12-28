@@ -289,7 +289,10 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
         }
         if name=="Bun.escapeHTML" || name.ends_with(".dirname") {
             let input=vm.string_arg(tree,arg_at(args,0),name.ends_with(".dirname"))?
-            if name=="Bun.escapeHTML" && input is .Units(data) {return escape_units(data)}
+            if name=="Bun.escapeHTML" {
+                if input is .Units(data) {return escape_units(data)}
+                if input is .Text(s) {return .Text(html_escape(s.clone()))}
+            }
             let text=vm.text(input)?
             return vm.builtin(name,[.Text(move text)])?
         }
@@ -860,6 +863,7 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
             vm.alloc(Object { kind: "array", items: move items })
         }
         "object" => {
+            if !node.kids.is_empty() && vm.data_literal(tree,node.kids)? is .Some(obj) {return move obj}
             let obj = vm.alloc(Object { kind: "object" })
             let i = 0u64
             while i < node.kids.len() {
@@ -910,13 +914,29 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
             }
             let obj = vm.eval(tree,node.kids[0])?
             if obj is .ShortCircuit || op=="optional" && obj is .Null | .Undefined { return .ShortCircuit }
-            if tree[node.kids[0]].op=="id" && tree[node.kids[0]].text=="super" {let _=vm.this_value()?}
+            let super_read=tree[node.kids[0]].op=="id" && tree[node.kids[0]].text=="super"
+            let property=tree[node.kids[1]]
+            if !super_read && property.op=="str" && !property.encoded_source && !property.text.starts_with("\0") &&
+                !(obj is .Null | .Undefined) {
+                return vm.read_property(tree,obj,property.text)?
+            }
+            if super_read {let _=vm.this_value()?}
             let key = vm.eval(tree,node.kids[1])?
-            if tree[node.kids[0]].op=="id" && tree[node.kids[0]].text=="super" {obj=vm.super_base(obj)?}
+            if super_read {obj=vm.super_base(obj)?}
             if obj is .Null | .Undefined {fail Fault {kind:"TypeError",message:"Cannot read property"}}
+            // A dense own element needs neither string conversion nor a
+            // prototype walk. Keep holes, accessors and exotic receivers on Get.
+            if key is .Num(n) && obj is .Ref(a) && vm.heap[a].kind=="array" &&
+                vm.heap[a].realm==vm.realm && vm.heap[a].code==0 && vm.details(a).getters.is_empty() &&
+                n>=0.0 && n<vm.heap[a].items.len().to_f64() && n.trunc()==n &&
+                tree[node.kids[1]].op!="private" && !super_read {
+                let j=n.to_u64()
+                if vm.heap[a].series!=0 {vm.load_row(a,j)}
+                if !(vm.heap[a].items[j] is .Hole) {return vm.heap[a].items[j].clone()}
+            }
             let prop=vm.to_key(tree,key)?
             if tree[node.kids[1]].op=="private" {return vm.read_private(tree,obj,prop)?}
-            if tree[node.kids[0]].op=="id" && tree[node.kids[0]].text=="super" {
+            if super_read {
                 return vm.reflect_call(tree,"Reflect.get",[obj.clone(),vm.proxy_key(prop),vm.this_value()?])?
             }
             vm.read_property(tree,obj,prop)?
@@ -1238,6 +1258,11 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
 fn Vm.read_property(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str) -> Value needs {Runtime} fails {Fault} {
     if obj is .Ref(i) && vm.heap[i].kind=="Symbol" && vm.heap[i].realm!=vm.realm {return vm.read_property(tree,vm.boxed(obj)?,key)?}
     if obj is .Ref(i) && vm.heap[i].realm!=vm.realm && vm.heap[i].kind!="proxy" {return vm.realm_read(tree,i,key)?}
+    // Own data properties take precedence over every prototype hook.
+    if obj is .Ref(i) && vm.heap[i].kind=="object" && vm.details(i).getters.is_empty() &&
+        vm.field_value(i,key) is .Some(field) && !(field is .Link {..} | .Uninitialized) {
+        return move field
+    }
     if key=="prototype" && obj is .Native(name) && !vm.native_objects.contains(name) && vm.core.contains("$name.prototype") {return vm.get(obj,key)?}
     let target=if obj is .Native(name) {vm.native_objects.get_cloned(name) ?? (vm.core.get_cloned("Function.prototype") ?? Value.Undefined)}
     else if obj is .Bool(_) {vm.core.get_cloned("Boolean.prototype") ?? Value.Undefined}
@@ -1297,4 +1322,27 @@ priv fn Vm.bind_parameters(mut vm:Vm,tree:Vec<Node>,code:u64,params:u64,args:Vec
         vm.bind_pattern(tree,param,value,vm.scope,false)?
     }
     vm.frames[scope].split_body=split
+}
+
+// For a literal with only static data keys, allocate the field table once.
+// Check the whole shape before evaluating any initializer so fallback never
+// repeats user code. Duplicate names keep their first position.
+priv fn Vm.data_literal(mut vm:Vm,tree:Vec<Node>,kids:Vec<u64>) -> Option<Value> needs {Runtime} fails {Fault} {
+    let count=kids.len()/2
+    for k in 0..count {
+        let key=tree[kids[2*k]]
+        let rhs=tree[kids[2*k+1]]
+        if key.op!="str" || key.encoded_source || key.text.starts_with("\0") || key.text=="__proto__" ||
+            rhs.op=="accessor" || rhs.method {return .None}
+    }
+    let fields=ObjectTable.with_capacity<str,Value>(count)
+    let keys=Vec.with_capacity<str>(count)
+    for k in 0..count {
+        let name=tree[kids[2*k]].text
+        let value=vm.named_eval(tree,kids[2*k+1],name)?
+        let size=fields.len()
+        fields.insert(name.clone(),move value)
+        if fields.len()!=size {insert_property_key(mut keys,name)}
+    }
+    .Some(vm.alloc(Object {kind:"object",details:[ObjectDetails {keys:move keys,fields:move fields}]}))
 }

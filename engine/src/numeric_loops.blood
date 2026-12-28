@@ -8,13 +8,14 @@ struct SlowLoop {}
 
 @derive(Copy)
 enum NumericOp {
-    Add, Sub, Mul, Div, Rem, Lt, Le, Gt, Ge, Size, Lookup, Field, SelectText
+    Add, Sub, Mul, Div, Rem, Lt, Le, Gt, Ge, Size, Lookup, Field, SelectText, CodeUnit
 }
 
 struct NumericStep { op:NumericOp, a:u64, b:u64, out:u64 }
 
 struct RecordRead {
     indexed:bool=false
+    compare_array:Option<u64>=.None
     column:u64
     text:str=""
     yes:f64=0.0
@@ -22,6 +23,15 @@ struct RecordRead {
 }
 
 struct NumericPlan {
+    string_name:str=""
+    string_array:Option<u64>=.None
+    string_index:u64=0
+    input:str=""
+    escape:bool=false
+    text:str=""
+    length_slot:u64=0
+    code_units:Vec<u16>=[]
+    uses_code:bool=false
     array:Option<u64>=.None
     reads:Vec<RecordRead>=[]
     counter:str
@@ -82,10 +92,23 @@ priv fn Vm.loop_field(vm:Vm,tree:Vec<Node>,id:u64,mut p:NumericPlan,select:bool)
     let item=tree[id].kids[0]
     let key=tree[id].kids[1]
     if tree[item].op!="get" || tree[key].op!="str" || tree[key].encoded_source {fail SlowLoop {}}
-    let index=tree[item].kids[1]
+    let nested=tree[tree[item].kids[0]].op=="get"
+    let parent=if nested {tree[item].kids[0]} else {item}
+    let index=tree[parent].kids[1]
     if tree[index].op!="id" || tree[index].text!=p.counter {fail SlowLoop {}}
-    let a=vm.loop_series(tree,tree[item].kids[0],mut p)?
+    let a=vm.loop_series(tree,tree[parent].kids[0],mut p)?
     let rows=vm.series[vm.heap[a].series-1]
+    if !rows.parents.is_empty() {
+        if !nested && !select && tree[key].text==rows.keys[0] {return 0}
+        if nested {
+            let prop=tree[tree[item].kids[1]]
+            if prop.op!="str" || prop.encoded_source || prop.text!=rows.keys[1] {fail SlowLoop {}}
+            if select && tree[key].text==rows.inner[0] {return 1}
+            if !select && tree[key].text==rows.inner[1] {return 2}
+        }
+        fail SlowLoop {}
+    }
+    if nested {fail SlowLoop {}}
     for k in 0..rows.keys.len() {
         if rows.keys[k]!=tree[key].text {continue}
         if !rows.objects.is_empty() {
@@ -119,6 +142,21 @@ fn Vm.loop_number(vm:Vm,tree:Vec<Node>,id:u64,mut p:NumericPlan,depth:u64) -> u6
         return p.emit(operation,left,right)
     }
     if p.index_only && op!="num" && !(op=="id" && text==p.counter) {fail SlowLoop {}}
+    if !p.string_name.is_empty() {
+        if p.string_member(tree,id,"length") {
+            if p.length_slot==0 {
+                p.length_slot=p.registers.len()
+                p.registers.push(0.0)
+            }
+            return p.length_slot
+        }
+        if op=="call" && tree[id].kids.len()==2 && p.string_member(tree,tree[id].kids[0],"charCodeAt") && vm.original_char_code() {
+            let pos=vm.loop_number(tree,tree[id].kids[1],mut p,depth+1)?
+            p.uses_code=true
+            return p.emit(.CodeUnit,0,pos)
+        }
+        if op!="num" && (op!="id" || text==p.string_name) {fail SlowLoop {}}
+    }
     if op=="call" && tree[id].kids.len()==2 {
         let map=vm.loop_map(tree,tree[id].kids[0],"get")?
         let key=vm.loop_number(tree,tree[id].kids[1],mut p,depth+1)?
@@ -145,13 +183,20 @@ fn Vm.loop_number(vm:Vm,tree:Vec<Node>,id:u64,mut p:NumericPlan,depth:u64) -> u6
         let literal=tree[tree[cond].kids[1]]
         if literal.encoded_source {fail SlowLoop {}}
         let indexed=literal.op=="binary"
-        let text=if indexed {index_prefix(tree,tree[cond].kids[1],p.counter) ?? {fail SlowLoop {}}}
+        let compare_array:Option<u64>=.None
+        let text=if literal.op=="get" {
+            let .Some(a)=p.array else {fail SlowLoop {}}
+            if vm.series[vm.heap[a].series-1].parents.is_empty() {fail SlowLoop {}}
+            let source=vm.dense_input(tree,tree[cond].kids[1],p.counter,vm.heap[a].items.len(),p.target) ?? {fail SlowLoop {}}
+            compare_array=.Some(source)
+            ""
+        } else if indexed {index_prefix(tree,tree[cond].kids[1],p.counter) ?? {fail SlowLoop {}}}
             else if literal.op=="str" {literal.text.clone()}
             else if literal.op=="quoted" && (quoted(literal.text) ?? Value.Undefined) is .Text(s) {s.clone()}
             else {fail SlowLoop {}}
         let yes=literal_number(tree[tree[id].kids[1]])?
         let no=literal_number(tree[tree[id].kids[2]])?
-        p.reads.push(RecordRead {column,indexed,text:move text,yes,no})
+        p.reads.push(RecordRead {column,indexed,compare_array,text:move text,yes,no})
         return p.emit(.SelectText,p.reads.len()-1,0)
     }
     let value=if op=="num" {std.num.parse_f64(text) ?? {fail SlowLoop {}}}
@@ -166,7 +211,7 @@ fn Vm.loop_number(vm:Vm,tree:Vec<Node>,id:u64,mut p:NumericPlan,depth:u64) -> u6
     p.registers.len()-1
 }
 
-priv fn RecordRead.score(read:RecordRead,s:str,index:u64) -> f64 {
+fn RecordRead.score(read:RecordRead,s:str,index:u64) -> f64 {
     let equal=if read.indexed {matches_index(s,read.text,index)} else {s==read.text}
     if equal {read.yes} else {read.no}
 }
@@ -177,6 +222,7 @@ fn Vm.numeric_steps(vm:Vm,mut p:NumericPlan,start:u64,end:u64) -> bool {
         let a=step.a
         let b=p.registers[step.b]
         let value=match step.op {
+            .CodeUnit=>p.loop_code_at(b)
             .Add=>p.registers[a]+b
             .Sub=>p.registers[a]-b
             .Mul=>p.registers[a]*b
@@ -201,8 +247,22 @@ fn Vm.numeric_steps(vm:Vm,mut p:NumericPlan,start:u64,end:u64) -> bool {
                 let read=p.reads[a]
                 let item=vm.heap[array].items[b.to_u64()]
                 if item is .RowRef {group,index} {
-                    let row=vm.series[group].objects[index]
-                    if step.op is .Field {row.number} else {read.score(row.text,b.to_u64())}
+                    let rows=vm.series[group]
+                    if rows.parents.is_empty() {
+                        let row=rows.objects[index]
+                        if step.op is .Field {row.number} else {read.score(row.text,b.to_u64())}
+                    } else {
+                        let parent=rows.parents[index]
+                        if read.column==0 {parent.number}
+                        else {
+                            let row=rows.objects[parent.child]
+                            if read.column==2 {row.number}
+                            else if read.compare_array is .Some(source) {
+                                let .Text(expected)=vm.heap[source].items[b.to_u64()] else {return false}
+                                if row.text==expected {read.yes} else {read.no}
+                            } else {read.score(row.text,b.to_u64())}
+                        }
+                    }
                 } else {
                     let .Ref(row)=item else {return false}
                     let field=vm.records[vm.heap[row].record-1].values[vm.heap[row].offset+read.column]
@@ -282,7 +342,13 @@ fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop}
     let check_id=node.kids[1]
     let update=node.kids[2]
     let body=node.kids[3]
-    if tree[body].op=="block" && tree[body].kids.len()==1 {body=tree[body].kids[0]}
+    let local:Option<u64>=.None
+    if tree[body].op=="block" {
+        if tree[body].kids.len()==2 {
+            local=.Some(tree[body].kids[0])
+            body=tree[body].kids[1]
+        } else if tree[body].kids.len()==1 {body=tree[body].kids[0]}
+    }
     if vm.has_with || vm.depth>90 || vm.frames[vm.scope].captured || !vm.frames[vm.scope].operands.is_empty() ||
         tree[init].op!="let" || tree[tree[init].kids[1]].op!="id" || tree[check_id].op!="binary" ||
         (tree[update].op!="update" && tree[update].op!="prefix") {fail SlowLoop {}}
@@ -312,6 +378,7 @@ fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop}
     let left=vm.loop_number(tree,tree[check_id].kids[0],mut p,0)?
     let right=vm.loop_number(tree,tree[check_id].kids[1],mut p,0)?
     let condition=p.emit(compare,left,right)
+    if local is .Some(decl) && (store || !vm.plan_string(tree,tree[decl],mut p)) {fail SlowLoop {}}
     let split=p.steps.len()
     let map=if store {vm.loop_map(tree,tree[body].kids[0],"set")?} else {0u64}
     let key=if store {vm.loop_number(tree,tree[body].kids[1],mut p,0)?} else {0u64}
@@ -330,6 +397,11 @@ fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop}
             tree[bound].op!="get" || tree[tree[bound].kids[0]].op!="id" ||
             tree[tree[bound].kids[1]].text!="length" {fail SlowLoop {}}
         let packed=!vm.series[vm.heap[array].series-1].objects.is_empty()
+        if packed && !store && vm.nested_sum(array,p,split) is .Some(sum) {
+            vm.frames[vm.scope].vars.insert(counter.clone(),.Num(vm.heap[array].items.len().to_f64()))
+            vm.frames[frame].vars.insert(p.target.clone(),.Num(sum))
+            return .Num(sum)
+        }
         if !packed && !store && p.additive(split,end) {
             let sum=if p.reads.len()==2 && p.reads[0].column!=p.reads[1].column && vm.expand_pairs(array) {
                 vm.sum_pairs(array,p.reads,p.registers[1])
@@ -348,6 +420,23 @@ fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop}
     loop {
         if !vm.numeric_steps(mut p,0,split) {break}
         if p.registers[condition]==0.0 {done=true;break}
+        if local is .Some(_) {
+            if p.string_array is .Some(a) {
+                let i=p.registers[p.string_index]
+                if !(i>=0.0 && i<vm.heap[a].items.len().to_f64() && i.trunc()==i) {break}
+                let .Text(s)=vm.heap[a].items[i.to_u64()] else {break}
+                p.input=s.clone()
+            }
+            p.text=if p.escape {html_escape(p.input.clone())} else {p.input.clone()}
+            // Indexed inputs can change length on every iteration.
+            if !ran || p.string_array is .Some(_) {
+                if p.length_slot!=0 {p.registers[p.length_slot]=text_units_len(p.text).to_f64()}
+                // Cache short, immutable wide strings for random access only.
+                if p.uses_code && p.string_array is .None && p.text.len()<=1024 && !std.text.is_ascii(p.text) {
+                    p.code_units=std.utf16.utf8_to_utf16(p.text)
+                }
+            }
+        }
         if !vm.numeric_steps(mut p,split,end) {break}
         if store {vm.heap[map].put_number(p.registers[key],.Num(p.registers[result]))}
         else {p.registers[1]=p.registers[result]}

@@ -67,8 +67,8 @@ fn json_phases() needs {Host} fails {Error} {
     let data=report("ns")?
     let code=read("bench/fixtures/json-phases.js")?
     for name in phase_names() {
-        data.results.push(Row {name:name.clone(),file:"bench/fixtures/json-phases.js",expected:"3906204637500",code:code.clone(),iterations:1})
+        data.results.push(Row {name:name.clone(),file:"bench/fixtures/json-phases.js",expected:"3898291333121",code:code.clone(),iterations:1})
     }
-    measure(mut data,code,0,"bench/fixtures/json-phases.js",3906204637500)?
+    measure(mut data,code,0,"bench/fixtures/json-phases.js",3898291333121)?
     publish("json-phases",data)?
 }

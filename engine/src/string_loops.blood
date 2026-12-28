@@ -1,0 +1,91 @@
+namespace engine
+
+// A loop-local string is private to one iteration. Resolve only ordinary
+// data bindings. A getter, coercion or custom method needs the interpreter.
+priv fn Vm.escape_method(vm:Vm,tree:Vec<Node>,callee:u64,local:str) -> bool {
+    if tree[callee].op!="get" {return false}
+    let base=tree[tree[callee].kids[0]]
+    let key=tree[tree[callee].kids[1]]
+    if base.op!="id" || base.text==local || base.text=="super" || key.op!="str" ||
+        key.encoded_source || key.text!="escapeHTML" {return false}
+    let frame=vm.find(base.text) ?? {return false}
+    if frame==0 {
+        let .Some(.Ref(g))=vm.frames[0].vars.get_cloned("globalThis") else {return false}
+        if vm.heap[g].kind!="global" || vm.details(g).getters.contains(base.text) {return false}
+    }
+    let .Some(.Ref(i))=vm.frames[frame].vars.get_cloned(base.text) else {return false}
+    vm.heap[i].kind=="object" && vm.heap[i].realm==vm.realm &&
+        !vm.details(i).getters.contains(key.text) &&
+        vm.details(i).fields.get_cloned(key.text)==.Some(.Native("Bun.escapeHTML"))
+}
+
+fn Vm.plan_string(vm:Vm,tree:Vec<Node>,decl:Node,mut p:NumericPlan) -> bool {
+    if decl.op!="const" || tree[decl.kids[1]].op!="id" ||
+        decl.text==p.counter || decl.text==p.target || p.array is .Some(_) {return false}
+    let expr=tree[decl.kids[0]]
+    let source=decl.kids[0]
+    if expr.op=="call" {
+        if expr.kids.len()!=2 || !vm.escape_method(tree,expr.kids[0],decl.text) {return false}
+        source=expr.kids[1]
+        p.escape=true
+    }
+    let input=tree[source]
+    if input.op=="get" {
+        let base=tree[input.kids[0]]
+        if base.op!="id" || base.text==decl.text || base.text=="super" || base.text=="arguments" || base.text=="this" {return false}
+        let frame=vm.loop_local(base.text) ?? {return false}
+        let .Some(.Ref(a))=vm.frames[frame].vars.get_cloned(base.text) else {return false}
+        if vm.heap[a].kind!="array" || vm.heap[a].code!=0 || vm.heap[a].realm!=vm.realm ||
+            vm.heap[a].series!=0 || !vm.details(a).getters.is_empty() || !vm.details(a).setters.is_empty() ||
+            !vm.details(a).attrs.is_empty() {return false}
+        p.index_only=true
+        let slot=vm.loop_number(tree,input.kids[1],mut p,0) ?? {return false}
+        p.index_only=false
+        p.string_array=.Some(a)
+        p.string_index=slot
+        p.string_name=decl.text.clone()
+        return true
+    }
+    if input.op!="id" || input.text==decl.text || input.text=="super" {return false}
+    let frame=vm.loop_local(input.text) ?? {return false}
+    let .Some(.Text(s))=vm.frames[frame].vars.get_cloned(input.text) else {return false}
+    p.string_name=decl.text.clone()
+    p.input=move s
+    true
+}
+
+fn NumericPlan.string_member(p:NumericPlan,tree:Vec<Node>,id:u64,key:str) -> bool {
+    if tree[id].op!="get" {return false}
+    let base=tree[tree[id].kids[0]]
+    let prop=tree[tree[id].kids[1]]
+    base.op=="id" && base.text==p.string_name && prop.op=="str" && !prop.encoded_source && prop.text==key
+}
+
+fn Vm.original_char_code(vm:Vm) -> bool {
+    let .Some(.Ref(proto))=vm.core.get_cloned("String.prototype") else {return false}
+    !vm.details(proto).getters.contains("charCodeAt") &&
+        vm.details(proto).fields.get_cloned("charCodeAt")==.Some(.Native("String.prototype.charCodeAt"))
+}
+
+fn code_at(text:str,pos:f64) -> f64 {
+    let n=if pos.is_nan() {0.0} else {pos.trunc()}
+    if n>=0.0 && n<text.len().to_f64() {
+        let i=n.to_u64()
+        let bytes:[u8]=text
+        if std.bytes.is_ascii(bytes[0..i+1]) {return bytes[i].to_f64()}
+        if text_code_unit(text,i) is .Some(unit) {return unit.to_f64()}
+    }
+    std.f64.NAN
+}
+
+@inline(always)
+fn NumericPlan.loop_code_at(p:NumericPlan,pos:f64) -> f64 {
+    if p.string_array is .Some(_) || p.text.len()>1024 {return code_at(p.text,pos)}
+    let n=if pos.is_nan() {0.0} else {pos.trunc()}
+    if p.code_units.is_empty() {
+        if n>=0.0 && n<p.text.len().to_f64() {return p.text.byte(n.to_u64()).to_f64()}
+    } else if n>=0.0 && n<p.code_units.len().to_f64() {
+        return p.code_units[n.to_u64()].to_f64()
+    }
+    std.f64.NAN
+}

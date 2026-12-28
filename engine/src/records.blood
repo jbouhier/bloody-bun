@@ -1,21 +1,26 @@
 namespace engine
 
 // Rows keep their normal heap identity and prototype. Until a write, they
-// share one ordered key vector and own disjoint ranges of primitive values.
+// share one ordered key vector and own disjoint ranges of field values.
 struct Records {keys:Vec<str>, values:Vec<Value>}
 
 fn Vm.record_items(mut vm:Vm,move rows:Records,count:u64) -> Vec<Value> {
+    let base=vm.heap.len()
+    vm.add_records(move rows,count)
+    let items=Vec.with_capacity<Value>(count)
+    for j in 0..count {items.push(.Ref(base+j))}
+    items
+}
+
+fn Vm.add_records(mut vm:Vm,move rows:Records,count:u64) {
     let width=rows.keys.len()
     vm.records.push(move rows)
     let group=vm.records.len()
     let proto=vm.core.get_cloned("Object.prototype") ?? Value.Null
-    let items=Vec.with_capacity<Value>(count)
     vm.heap.reserve(count+1)
     for j in 0..count {
-        items.push(.Ref(vm.heap.len()))
         vm.heap.push(Object {kind:"object",details:[],prototype:proto.clone(),realm:vm.realm,record:group,offset:j*width})
     }
-    items
 }
 
 fn Vm.field_keys(vm:Vm,i:u64) -> Vec<str> {

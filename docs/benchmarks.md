@@ -40,24 +40,25 @@ Server throughput needs a separate test.
 
 [Inputs and expected output](../bench/fixtures/runtime.json) · [Raw times in milliseconds](../site/public/results.json)
 
-Six JavaScript snippets run via `-e`. Both CLIs load the same ESM and
+Five JavaScript snippets run via `-e`. Both CLIs load the same JSON benchmark, ESM and
 TypeScript files, including disk reads, resolution and transpilation.
 The runner checks exact stdout against the fixture on every invocation.
 Startup includes printing 42 and exiting.
 
 ## JSON profile
 
-With 25,000 unique names and shuffled IDs, bbun took **1.955 ms** versus
-Bun’s **4.154 ms** from creation through checksum verification. That’s
-52.9% less elapsed time on this machine. bbun won all 100 pairs in each phase.
+bbun took **2.144 ms** versus Bun’s **3.787 ms** for 25,000 records
+with shuffled IDs and nested profiles. That’s 43.4% less elapsed time
+on this machine. bbun won all 100 pairs overall and 96 of 100 for
+serialization, the closest phase.
 
 | Phase | bbun median | Bun median | bbun P95 | Bun P95 | bbun wins |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Array.from | 0.535 ms | 1.026 ms | 0.575 ms | 1.100 ms | 100/100 |
-| JSON.stringify | 0.268 ms | 0.504 ms | 0.290 ms | 0.522 ms | 100/100 |
-| JSON.parse | 0.598 ms | 1.536 ms | 0.635 ms | 1.626 ms | 100/100 |
-| Read and verify | 0.547 ms | 1.078 ms | 0.605 ms | 1.108 ms | 100/100 |
-| Total | 1.955 ms | 4.154 ms | 2.042 ms | 4.305 ms | 100/100 |
+| Array.from | 0.213 ms | 0.690 ms | 0.230 ms | 0.726 ms | 100/100 |
+| JSON.stringify | 0.611 ms | 0.658 ms | 0.642 ms | 0.697 ms | 96/100 |
+| JSON.parse | 0.943 ms | 1.909 ms | 0.987 ms | 1.975 ms | 100/100 |
+| Read and verify | 0.371 ms | 0.517 ms | 0.396 ms | 0.563 ms | 100/100 |
+| Total | 2.144 ms | 3.787 ms | 2.220 ms | 3.882 ms | 100/100 |
 
 ### What the timer covers
 
@@ -66,58 +67,72 @@ Both CLIs run the same [JavaScript file](../bench/fixtures/json-phases.js).
 Five calls to `Bun.nanoseconds()` mark the boundaries. Total is the median
 elapsed time from the first timestamp to the last on each run.
 
-For index `i`, the name is `"user-"+i` and the ID is
-`(i*7919+1237)%25000`. Since 7,919 and 25,000 are coprime, every ID
-occurs once. Both engines produced identical 802,781-byte JSON.
+The [generator](../bench/fixtures/generate-nested.mjs) uses xorshift32
+with seed `0x1badb002` and a Fisher-Yates shuffle of IDs 0 through 24,999.
+It draws 25,000 distinct mixed-case names of 8 to 16 letters and scores
+from 0 through 9,999. Run `bun bench/fixtures/generate-nested.mjs` to
+reproduce the [input columns](../bench/fixtures/nested-input.json).
 
-bbun materializes all 25,000 parsed objects during `JSON.parse`. Each
-has a distinct reference and its own number and string slots. The loop
-reads each ID, multiplies it by the one-based position and adds one for
-each name that exactly matches its expected value. The script checks
-**3,906,204,637,500** before the final timestamp. The runner checks the
-printed checksum again. Length and identity checks follow the timer.
+Both CLIs load those columns before the first timestamp. Inside the timer,
+`Array.from` creates 25,000 parents and 25,000 profiles, each with a
+name and score. Both engines serialized the same 1,485,474 bytes.
+bbun stores all 50,000 parsed objects before `JSON.parse` returns.
 
-An [engine test](../engine/src/eval_tests.blood) checks all 50,000
-stored values and all references, then checks them again after conversion
-to the general object layout. [Integration tests](../tests/json.test.ts)
-cover mismatched digits, Unicode, reordered keys, mutation and invalid JSON.
+The loop reads every ID, follows every profile reference, adds each score
+and compares every name to the corresponding input string. The checksum
+weights each ID by its one-based position and adds one for each matching
+name. The script verifies **3,898,291,333,121** before the final timestamp.
+The runner checks the printed checksum again. Length and identity checks
+follow the timer.
+
+An [engine test](../engine/src/eval_tests.blood) inspects every reference
+and all 75,000 leaf fields before traversal. [Integration tests](../tests/json.test.ts)
+cover mismatches, accessors, Unicode, independent edits, reordering and
+malformed JSON.
 
 ### Where the time went
 
-The [same workload on 3fb0872](../bench/results/json-unique-before.json)
-took 114.513 ms on bbun. Building the array took 42.510 ms and reading
-the result took 64.279 ms. Varying both fields sent those loops through
-the general interpreter.
+The [same workload on 1ad9737](../bench/results/json-nested-before.json)
+took 222.943 ms on bbun. Building the array took 65.127 ms and reading
+the result took 100.766 ms. The previous compact layout handled flat rows.
 
-The [record implementation](../engine/src/number_text.blood) handles
-two-field records with an unsigned integer and an unescaped string in
-either key order. The mapper evaluates numeric expressions and constructs
-each indexed name. The writer reuses key punctuation and writes each
-row’s values. The parser checks every integer, string and delimiter.
-Escapes, unsupported number formats and changing shapes can use the
-[general parser](../engine/src/json.blood).
+The [nested layout](../engine/src/nested_records.blood) stores parents
+and children in separate arrays. Each parent holds its number and an
+index into the child array. Each child owns a string and a number.
+The mapper checks for dense input arrays with ordinary data properties.
+The writer reuses encoded labels and writes four decimal digits at once
+for common integer widths. The parser checks every delimiter, string
+and integer before exposing the result.
 
-The [loop planner](../engine/src/numeric_loops.blood) evaluates the
-weighted sum in JavaScript order. It compares each stored name against
-the prefix and every decimal digit of the index without allocating
-a temporary comparison string. These timings describe a uniform shape
-with predictable names. They do not establish a speedup on arbitrary JSON.
+The [loop planner](../engine/src/numeric_loops.blood) resolves property
+paths once and preserves JavaScript addition order. General code can
+still mutate the objects and retain aliases. These results cover a
+uniform field order, unsigned integers and unescaped names. Other shapes,
+accessors and revivers can take the general paths.
 
-The [allocation profile](../bench/results/json-unique-allocations.txt)
-shows 32-byte objects and 8.0 MiB allocated across the entire process.
-To reproduce it, run
-`blood profile engine.main --alloc --limit 15 -- bench/fixtures/json-unique.js`
-on the [untimed copy](../bench/fixtures/json-unique.js).
+The [allocation profile](../bench/results/json-nested-allocations.txt)
+shows 16-byte parent slots and 32-byte child slots, excluding the array
+references and string backing storage. The full process allocated 29.9 MiB
+including fixture loading. To reproduce the profile, run
+`blood profile engine.main --alloc --limit 15 -- bench/fixtures/json-nested.js`.
 
 ### Full process
 
-The [CLI benchmark](../site/public/results.json) includes startup, all four
-phases, printing the checksum and exit. bbun won 100 of 100 pairs.
+The [CLI benchmark](../site/public/results.json) includes startup, loading
+the input columns, all four phases, printing the checksum and exit.
+bbun won 100 of 100 pairs.
 
 | Full process | bbun | Bun 1.5.0 |
 | --- | ---: | ---: |
-| Median | 4.81 ms | 14.17 ms |
-| P95 | 5.34 ms | 15.03 ms |
+| Median | 7.02 ms | 14.89 ms |
+| P95 | 7.31 ms | 15.30 ms |
+
+### Earlier flat fixture
+
+The [previous workload](https://github.com/jbouhier/bloody-bun/blob/1ad9737/bench/fixtures/json-phases.js)
+used indexed names and a single object per row. The
+[previous results](https://github.com/jbouhier/bloody-bun/blob/1ad9737/site/public/json-phases.json)
+cover a smaller payload and a different verification loop.
 
 ### Earlier fixture with a constant name
 
@@ -331,6 +346,19 @@ The other three import a shared file, package or path aliases through 32
 branches. After timing, the harness runs each output on Bun, verifies its
 sum and checks repeated bbun builds for byte equality.
 
+## HTML and import improvements
+
+In a separate [before and after comparison](html-imports.md), bbun improved
+on all 27 cases and finished ahead of Bun on 14. Short plain HTML fell from
+2,488 to 22.6 ns per call. Rotating four different strings took 56.2 ns,
+down from 2,881.1 ns. Bun took 36.0 ns on that workload.
+
+This comparison rotated three binaries and used 30 measured runs per
+binary for fixed inputs and imports, and 100 for changing inputs. The
+[raw samples](../bench/results/html-imports.json) list Bun, the previous
+bbun build and the optimized build in that order. The public two-CLI
+suites below use the 100-pair protocol.
+
 ## Repeated module loads
 
 [Runner](../bench/src/warm.blood) · [JS workload](../bench/fixtures/import.js) · [Raw nanoseconds](../site/public/modules.json)
@@ -340,6 +368,10 @@ checks the export, then times 128 requests for the same specifier. Each
 request must return the original object. The per-request time includes the
 loop, identity comparison and any promise await.
 
+Exact local paths now hit the module cache before filesystem lookup.
+The [loader](../engine/src/modules.blood) reads the current exports from
+the cached record. Extension searches and packages still use the resolver.
+
 ## Warm HTML calls
 
 [JS workload](../bench/fixtures/escape.js) · [Inputs](../bench/fixtures/html.json) · [Short strings](../bench/fixtures/boundary.json)
@@ -347,7 +379,11 @@ loop, identity comparison and any promise await.
 The script checks the escaped string against the fixture, warms one batch,
 then times one batch with Bun.nanoseconds(). Both batches must produce the
 same checksum. Nanoseconds per call include the loop, length and a sampled
-character read. Startup is excluded.
+character read. Startup is excluded. The [loop planner](../engine/src/string_loops.blood)
+reuses length for stable strings while still escaping on each iteration.
+The [changing-input control](../bench/fixtures/escape-varied.js) rotates
+plain text, markup, Unicode and an apostrophe and checks the result against
+independently escaped strings.
 
 [Isolated](../site/public/escape-isolated.json) runs each input in a fresh
 process. [Original](../site/public/escape.json) and [reversed](../site/public/escape-reverse.json)

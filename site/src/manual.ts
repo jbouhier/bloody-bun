@@ -10,6 +10,8 @@ export const pages = [
   ['docs/playground.md', 'docs/playground/', 'Playground'],
   ['docs/development.md', 'docs/development/', 'Development'],
   ['docs/benchmarks.md', 'results/methodology/', 'Benchmark methodology'],
+  ['docs/html-imports.md', 'results/html-imports/', 'HTML and import timings'],
+  ['docs/string-simd.md', 'engineering/string-simd/', 'String SIMD'],
   ['docs/performance.md', 'engineering/performance/', 'Runtime performance'],
   ['docs/html-profile.md', 'engineering/html-escaping/', 'HTML escaping'],
   ['docs/media.md', 'docs/media/', 'Media kit'],

@@ -29,9 +29,8 @@ try{
  await page.goto(process.env.SITE_URL||'http://127.0.0.1:4321/?skin=1')
  assert.equal(await page.locator('#mascot img').evaluate(img=>img.src),new URL('buns/1.svg',page.url()).href)
  assert.equal(await page.evaluate(()=>performance.getEntriesByType('resource').some(r=>r.name.endsWith('/drips.wav'))),false)
- await page.click('#sound')
- await page.waitForFunction(()=>window.cues.length)
- await page.waitForTimeout(350)
+ assert.equal(await page.locator('#sound').getAttribute('aria-pressed'),'true')
+ assert.equal(await page.locator('#sound').textContent(),'')
  await page.click('#mascot')
  await page.waitForTimeout(1700)
  const first=await page.evaluate(()=>window.cues.slice())
@@ -42,16 +41,17 @@ try{
  writeFileSync('/tmp/bun-audition.f32',Buffer.from(Float32Array.from(samples).buffer))
 
  assert.ok(cues.every(offset=>offset===0||offset===.6))
- const [preview,grab,click]=first
+ const [grab,click]=first
  const keyboard=cues[first.length]
  assert.equal(grab,0)
- assert.equal(click,.6-preview)
- assert.equal(keyboard,preview)
+ assert.equal(keyboard,.6-click)
  assert.ok(samples.every(x=>Math.abs(x)<.25))
  assert.ok(samples.some(x=>Math.abs(x)>.01))
  await page.click('#sound')
  await page.click('#mascot')
  await page.waitForTimeout(500)
  assert.ok(await page.evaluate(()=>window.samples.slice(-5000).every(x=>Math.abs(x)<.0001)))
+ await page.click("#sound")
+ await page.waitForFunction(()=>window.samples.slice(-5000).some(x=>Math.abs(x)>.001),null,{timeout:2500})
  assert.deepEqual(errors,[])
 }finally{await browser.close()}

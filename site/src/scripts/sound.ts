@@ -1,8 +1,8 @@
-// Mono foley and synthesized effects. No audio context until a user opts in.
+// Mono foley and synthesized effects. No audio context until the first interaction.
 let ctx: AudioContext | undefined
 let master: GainNode
 let buffer: AudioBuffer
-let enabled=false
+let enabled=true
 // Two faded liquid tails, with the impact transients trimmed out.
 const cuts={trickle:0,drops:.6} as const
 let reel:AudioBuffer|undefined
@@ -18,7 +18,11 @@ function loadReel(context:AudioContext){
  return loading
 }
 function play(cut:keyof typeof cuts,level:number,pitch:number){
- if(!ctx||!enabled||!reel)return
+ if(!ctx||!enabled)return
+ if(!reel){
+   void loadReel(ctx).then(()=>{if(reel)play(cut,level,pitch)})
+   return
+ }
  const source=ctx.createBufferSource(),gain=ctx.createGain()
  source.buffer=reel
  source.playbackRate.value=pitch*(.94+.12*Math.random())
@@ -62,7 +66,7 @@ export function chop(){
  splash(.85)
 }
 function splash(level:number){
- if(!enabled||!reel)return
+ if(!enabled||!ctx)return
  play(nextHit,level,.8+Math.random()*.42)
  nextHit=nextHit==='trickle'?'drops':'trickle'
 }
@@ -99,7 +103,7 @@ export function impact(strength=1){
 }
 export function soundControls(){
  const toggles=document.querySelectorAll<HTMLButtonElement>('[data-sound],#sound')
- for(const b of toggles)b.onclick=()=>{
+ function activate(){
    if(!ctx){
      ctx=new AudioContext()
      master=ctx.createGain();master.connect(ctx.destination)
@@ -107,18 +111,31 @@ export function soundControls(){
      const data=buffer.getChannelData(0)
      for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1
    }
+   master.gain.cancelScheduledValues(ctx.currentTime)
+   master.gain.setValueAtTime(.7,ctx.currentTime)
+   void ctx.resume()
+   void loadReel(ctx)
+ }
+ function unlock(event:Event){
+   if(!enabled || (event.target instanceof Element && event.target.closest('#sound,[data-sound]')))return
+   if(!ctx)activate()
+   else if(ctx.state==='suspended')void ctx.resume()
+ }
+ for(const event of ['pointerdown','keydown','click'])document.addEventListener(event,unlock,true)
+ for(const b of toggles)b.onclick=()=>{
    enabled=!enabled
    if(enabled){
-     void ctx.resume()
-     void loadReel(ctx).then(()=>{if(enabled&&reel)splash(.58)})
-   }else{
+     activate()
+     splash(.58)
+   }else if(ctx){
+     master.gain.setTargetAtTime(0,ctx.currentTime,.008)
      for(const source of voices)source.stop(ctx.currentTime+.04)
      voices.clear()
    }
-   master.gain.setTargetAtTime(enabled?.7:0,ctx.currentTime,.008)
    for(const button of toggles){
      button.setAttribute('aria-pressed',String(enabled))
-     button.querySelector('span')!.textContent=enabled?'on':'off'
+     const label=button.querySelector('span')
+     if(label)label.textContent=enabled?'on':'off'
      button.querySelector('#waves')?.setAttribute('d',enabled?'M14 7q3 3 0 6M17 4q5 6 0 12':'m14 8 4 4m0-4-4 4')
    }
 

@@ -80,7 +80,7 @@ fn write_pairs(rows:RecordSeries) -> Option<str> {
     let first="{${std.json.encode(rows.keys[0])}:"
     let next=",${std.json.encode(rows.keys[1])}:"
     let count=rows.objects.len()
-    let out=std.bytes.Bytes.with_capacity(2+count*(first.len()+next.len()+std.num.min(rows.objects[0].text.len(),64)+16))
+    let out=std.text.Builder.with_capacity(2+count*(first.len()+next.len()+std.num.min(rows.objects[0].text.len(),64)+16))
     out.push_byte(91)
     if rows.column==0 {
         let middle="$next\""
@@ -109,7 +109,7 @@ fn write_pairs(rows:RecordSeries) -> Option<str> {
         out.push_byte(125)
     }
     out.push_byte(93)
-    .Some(std.bytes.Bytes.into_str(move out) ?? {return .None})
+    .Some(out.finish())
 }
 
 // Scan unescaped strings and unsigned integers in either key order. Any
@@ -134,22 +134,15 @@ fn parse_pairs(text:str,keys:Vec<str>,column:u64) -> Option<Vec<NumberTextObject
                 pos+=next.len()
             }
             if k==column {
-                let base=pos
-                while pos<end && digit(src[pos]) {
-                    if pos-base>=15 {return .None}
-                    number=number*10+(src[pos]-48).to_u64()
-                    pos+=1
-                }
-                if pos==base || pos-base>1 && src[base]==48 {return .None}
+                let .Some((n,after))=json_uint(src,pos,end) else {return .None}
+                number=n
+                pos=after
             } else {
                 if pos>=end || src[pos]!=34 {return .None}
                 pos+=1
                 start=pos
-                while pos<end && src[pos]!=34 {
-                    if src[pos]<32 || src[pos]==92 {return .None}
-                    pos+=1
-                }
-                if pos>=end {return .None}
+                pos=json_plain_end(src,pos)
+                if pos>=end || src[pos]!=34 {return .None}
                 stop=pos
                 pos+=1
             }

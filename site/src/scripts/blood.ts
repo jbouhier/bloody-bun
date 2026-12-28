@@ -160,7 +160,7 @@ function overflow(layer:SVGElement,w:number,h:number,small:boolean){
 function mount(el:HTMLElement){
  const title=el.matches('h1,h2')
  const header=el.matches('header')
- const small=el.matches('.links a')
+ const small=el.matches('#watch')
  const reduced=matchMedia('(prefers-reduced-motion: reduce)')
  const front=()=>{
    if(!title&&!header&&!reduced.matches&&!el.matches('.studio:focus-within')&&el.classList.contains('in-view')){
@@ -179,7 +179,7 @@ function mount(el:HTMLElement){
      if(Math.random()<.72||el.matches('h1')){
        layer.prepend(splash(-6,2,range(.38,.78),range(-62,-18)))
      }else layer.prepend(splash(w-5,0,range(.35,.6),range(5,40)))
-   }else if(!title&&!el.matches('header,.links a')){
+   }else if(!title&&!el.matches('header,#watch')){
      const right=Math.random()<.5
      const bottom=Math.random()<.36
      layer.append(splash(right?w+2:-2,bottom?h:0,range(.32,.78),bottom?(right?121:235):(right?47:-47)))
@@ -224,7 +224,7 @@ document.fonts.ready.then(()=>{
    const scope=button.closest('#playground,section,main')
    scope?.querySelectorAll('.bleeds').forEach(el=>el.dispatchEvent(new Event('bloodspill')))
  })
- for(const el of document.querySelectorAll<HTMLElement>('header,h1,h2,.links a:nth-child(-n+2),.snippet,.studio,#race .track,.results,.chart')){
+ for(const el of document.querySelectorAll<HTMLElement>('header,h1,h2,#watch,.snippet,.studio,#race .track,.results,.chart')){
    mount(el)
    observer.observe(el)
  }

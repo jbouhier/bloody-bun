@@ -7,28 +7,30 @@
 Bloody Bun (`bbun`) is an experimental [Bun](https://github.com/oven-sh/bun) port written in [Blood](https://blood-lang.org/). The interpreter, package manager, test runner and bundler are written in Blood. Build from source on Windows x64, macOS ARM64 or Linux x64.
 
 <!-- startup -->
-**2.41 ms to start** with bbun 0.7.0-dev vs 7.93 ms with Bun 1.5.0. Median of [100 runs on Apple M3 Pro](https://jbouhier.github.io/bloody-bun/results/methodology/).
+**2.30 ms to start** with bbun 0.7.0-dev vs 7.40 ms with Bun 1.5.0. Median of [100 runs on Apple M3 Pro](https://jbouhier.github.io/bloody-bun/results/methodology/).
 
-bbun had a lower median in 8/8 runtime cases, 5/5 package operations, 0/4 cached imports, 4/4 builds, 0/8 isolated HTML inputs.
+bbun had a lower median in 8/8 runtime cases, 5/5 package operations, 3/4 cached imports, 4/4 builds, 3/8 isolated HTML inputs.
 
-[JSON round trip (25,000 objects)](docs/benchmarks.md#json-profile) took **4.81 ms** on bbun and 14.17 ms on Bun. bbun finished first in 100 of 100 [pairs](site/public/results.json), including startup and exit.
+[JSON round trip (25,000 objects)](docs/benchmarks.md#json-profile) took **7.02 ms** on bbun and 14.89 ms on Bun. bbun finished first in 100 of 100 [pairs](site/public/results.json), including startup and exit.
 
-**Full JSON materialization without startup, 25,000 unique names and shuffled IDs**. Each run reads all 50,000 fields and verifies the checksum of 3,906,204,637,500 inside the timer. Medians from [100 pairs](site/public/json-phases.json).
+**Full JSON materialization without startup, 25,000 nested records with random names and shuffled IDs**. Each run reads all 75,000 leaf fields and verifies the checksum of 3,898,291,333,121 inside the timer. Medians from [100 pairs](site/public/json-phases.json).
 
 | Phase | bbun | Bun | bbun wins |
 | --- | ---: | ---: | ---: |
-| Array.from | 0.535 ms | 1.026 ms | 100/100 |
-| JSON.stringify | 0.268 ms | 0.504 ms | 100/100 |
-| JSON.parse | 0.598 ms | 1.536 ms | 100/100 |
-| Read and verify | 0.547 ms | 1.078 ms | 100/100 |
-| Total | 1.955 ms | 4.154 ms | 100/100 |
+| Array.from | 0.213 ms | 0.690 ms | 100/100 |
+| JSON.stringify | 0.611 ms | 0.658 ms | 96/100 |
+| JSON.parse | 0.943 ms | 1.909 ms | 100/100 |
+| Read and verify | 0.371 ms | 0.517 ms | 100/100 |
+| Total | 2.144 ms | 3.787 ms | 100/100 |
 
-[Numeric sort (50,000 elements)](docs/benchmarks.md#numeric-sort-profile) took **6.35 ms** on bbun and 12.91 ms on Bun.
+[Numeric sort (50,000 elements)](docs/benchmarks.md#numeric-sort-profile) took **6.41 ms** on bbun and 12.75 ms on Bun.
 
-[Regex (50,000 repetitions)](docs/benchmarks.md#regex-profile) took **6.87 ms** on bbun and 9.61 ms on Bun.
+[Regex (50,000 repetitions)](docs/benchmarks.md#regex-profile) took **7.09 ms** on bbun and 9.38 ms on Bun.
 
-[Map (100,000 entries)](docs/benchmarks.md#map-profile) took **5.85 ms** on bbun and 12.17 ms on Bun.
+[Map (100,000 entries)](docs/benchmarks.md#map-profile) took **5.93 ms** on bbun and 11.81 ms on Bun.
 <!-- /startup -->
+
+[HTML escaping and cached imports](docs/html-imports.md) improved in all 27 cases. In this separate comparison, short plain HTML fell from 2,488 to **22.6 ns** per call and cached CommonJS from 13.45 to **1.60 µs** per request. bbun beat Bun on 14 of 27 cases.
 
 ## Install the macOS release
 

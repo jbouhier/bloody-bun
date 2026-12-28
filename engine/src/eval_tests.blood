@@ -289,3 +289,34 @@ test "full record traversal leaves distinct heap objects with all field values" 
         }
     }
 }
+
+test "nested parsing builds distinct parents and children with all fields before traversal" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let parser=new_parser("const input=require('./nested-input.json');const ids=input.ids,names=input.names,scores=input.scores; const rows=Array.from({length:25000},(_,i)=>({id:ids[i],profile:{name:names[i],score:scores[i]}}));const parsed=JSON.parse(JSON.stringify(rows));[parsed,ids,names,scores,rows]")?
+        let root=parser.block("")?
+        let vm=runtime([])?
+        vm.paths.push("bench/fixtures/check-nested.js")
+        vm.register_tree(parser)
+        let _=vm.module_frame("bench/fixtures/check-nested.js")?
+        let result=vm.eval(parser.nodes,root)?
+        let .Ref(bundle)=result else {assert false;return}
+        let .Ref(a)=vm.heap[bundle].items[0] else {assert false;return}
+        let group=vm.heap[a].series-1
+        let rows=vm.series[group]
+        assert rows.parents.len()==25000 && rows.objects.len()==25000
+        assert rows.keys==["id","profile"] && rows.inner==["name","score"]
+        let .Ref(ids)=vm.heap[bundle].items[1] else {assert false;return}
+        let .Ref(names)=vm.heap[bundle].items[2] else {assert false;return}
+        let .Ref(scores)=vm.heap[bundle].items[3] else {assert false;return}
+        let .Ref(original)=vm.heap[bundle].items[4] else {assert false;return}
+        assert vm.heap[original].series!=0 && vm.heap[original].series!=group+1
+        for i in 0..25000 {
+            assert vm.heap[a].items[i]==Value.RowRef {group,index:i}
+            let parent=rows.parents[i]
+            assert parent.child==i && vm.heap[ids].items[i]==.Num(parent.number)
+            let child=rows.objects[parent.child]
+            assert vm.heap[names].items[i]==.Text(child.text.clone())
+            assert vm.heap[scores].items[i]==.Num(child.number)
+        }
+    }
+}

@@ -16,6 +16,9 @@ struct RecordSeries {
     loaded:u64=0
     objects:Vec<NumberTextObject>=[]
     plain:bool=false
+    parents:Vec<NumberChild>=[]
+    inner:Vec<str>=[]
+    child_slot:u64=0
 }
 
 fn Vm.series_items(mut vm:Vm,a:u64,move rows:RecordSeries,count:u64) -> Vec<Value> {
@@ -30,11 +33,25 @@ fn Vm.load_row(mut vm:Vm,a:u64,j:u64) {
     if vm.series[group-1].loaded==0 {
         vm.records.push(Records {keys:vm.series[group-1].keys.clone(),values:[]})
         vm.series[group-1].loaded=vm.records.len()
+        if !vm.series[group-1].parents.is_empty() {
+            vm.records.push(Records {keys:vm.series[group-1].inner.clone(),values:[]})
+            vm.series[group-1].child_slot=vm.records.len()
+        }
     }
     let rows=vm.series[group-1]
     let slot=rows.loaded-1
     let offset=vm.records[slot].values.len()
-    if vm.heap[a].items[j] is .RowRef {index,..} {
+    if !rows.parents.is_empty() {
+        let parent=rows.parents[j]
+        let child=rows.objects[parent.child]
+        let children=rows.child_slot-1
+        let base=vm.records[children].values.len()
+        vm.records[children].values.push(.Text(child.text.clone()))
+        vm.records[children].values.push(.Num(child.number))
+        vm.records[slot].values.push(.Num(parent.number))
+        vm.records[slot].values.push(.Ref(vm.heap.len()))
+        vm.heap.push(Object {kind:"object",details:[],realm:vm.heap[a].realm,prototype:rows.prototype.clone(),record:children+1,offset:base})
+    } else if vm.heap[a].items[j] is .RowRef {index,..} {
         let row=rows.objects[index]
         for k in 0..2 {
             vm.records[slot].values.push(if k==rows.column {.Num(row.number)} else {.Text(row.text.clone())})
@@ -118,6 +135,8 @@ fn Vm.expand_series(mut vm:Vm,a:u64) {
     vm.series[group].constants=[]
     vm.series[group].keys=[]
     vm.series[group].objects=[]
+    vm.series[group].parents=[]
+    vm.series[group].inner=[]
     vm.heap[a].series=0
 }
 
@@ -151,6 +170,10 @@ fn Vm.write_series(vm:Vm,a:u64,op:u64) -> Option<str> {
     if !rows.objects.is_empty() {
         if !rows.plain {return .None}
         for key in rows.keys {if key=="toJSON" || vm.symbol_keys.contains(key) {return .None}}
+        if !rows.parents.is_empty() {
+            for key in rows.inner {if vm.symbol_keys.contains(key) {return .None}}
+            return write_nested(rows)
+        }
         return write_pairs(rows)
     }
     let .Some((prefix,suffix))=series_parts(vm,rows) else {return .None}
@@ -231,6 +254,10 @@ fn Vm.parse_series(mut vm:Vm,text:str) -> Option<Value> {
         let key=std.json.key_str(raw) ?? {return .None}
         if keys.len()>=32 || keys.contains(key) || property_index(key)<4294967295 {return .None}
         let kind=reader.peek_kind() ?? {return .None}
+        if kind is .Object && column==0 && keys.len()==1 {
+            keys.push(move key)
+            return vm.parse_nested(text,keys,mut reader)
+        }
         let value:Value=match kind {
             .Number=>{
                 if column!=std.u64.MAX {return .None}

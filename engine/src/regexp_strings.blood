@@ -175,6 +175,13 @@ fn Vm.global_matches(mut vm:Vm,obj:Value,input:Value,flags:str) -> Option<Value>
     let ascii=std.text.is_ascii(text)
     let data=if ascii {[]} else {vm.units_of(input)?}
     if legacy && (!ascii && regex_length(text,true)!=data.len() || regex_length(source,true)!=std.utf16.utf8_to_utf16(source).len()) {return .None}
+    // Construction already validated the pattern. Exact range runs need no DFA.
+    if ascii && flags=="g" && text.len()>=32 && range_runs(source) is .Some(plan) {
+        let matches:Vec<Value>=[]
+        let .Some(last)=plan.collect(text,mut matches)? else {return .Some(.Null)}
+        vm.record_match(i,input,text,data,legacy,false,[.Some(move last)])
+        return .Some(vm.alloc(Object {kind:"array",items:move matches}))
+    }
     let .Linear(matcher)=regex_compile(source,flags)? else {return .None}
     let sticky=flags.contains("y")
     let hits:Vec<Value>=[]

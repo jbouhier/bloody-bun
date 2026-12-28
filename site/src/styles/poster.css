@@ -16,9 +16,12 @@
 .hero{display:grid;grid-template-columns:55% 45%;align-items:center;padding:clamp(20px,3vw,60px) 0}
 .intro{position:relative;z-index:1;pointer-events:none}
 .intro a,#watch{pointer-events:auto}
-#watch{margin-top:1.25em;padding:.45em 0;font-size:.94em;font-weight:bold}
-#watch span{color:var(--blood)}
-#watch:hover{text-decoration:underline;text-underline-offset:.25em}
+#watch{
+ position:relative;padding:.8em 1.45em;font-size:1em;font-weight:bold;
+ background:var(--button);color:white;border:2px solid var(--type);border-radius:5px;box-shadow:4px 4px var(--type)
+}
+#watch:hover{translate:0 -3px}
+#watch:active{translate:3px 3px;box-shadow:1px 1px var(--type)}
 .hero h1{
  display:block;position:relative;width:max-content;transform:rotate(-4deg);margin:0 0 .39em -.025em;
  font:400 min(11.35vw,189px)/1.1 Anton,sans-serif;letter-spacing:-.025em;
@@ -28,10 +31,6 @@
 .hero p{max-width:33em;text-wrap:pretty;margin:0 0 1.7em}
 .hero strong{display:block;font:400 clamp(26px,2.7vw,45px)/1.25 Anton,sans-serif;margin-bottom:.35em}
 .hero strong a{text-decoration:underline;text-decoration-color:var(--blood);text-underline-offset:.13em}
-.links{flex-wrap:wrap;gap:1.2em;font-size:.94em;font-weight:bold}
-.links a:nth-child(-n+2){border:2px solid var(--type);padding:.75em 1.25em;box-shadow:4px 4px var(--type);border-radius:5px;background:var(--paper)}
-.links .primary:first-child{background:var(--button);color:white;text-shadow:1px 1px #700}
-.links a:hover{translate:0 -3px;text-decoration:underline}
 .orbit{position:relative;aspect-ratio:1;user-select:none}
 .target,#sky{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .target{background:radial-gradient(var(--blood) 1.6px,transparent 1.8px) 0 0/7px 7px;mask-image:radial-gradient(ellipse,black 25%,transparent 69%);rotate:12deg}
@@ -42,19 +41,16 @@
 
 @media(max-width:1050px){
  .poster nav{gap:1em}
- .links{font-size:12px;gap:.8em}
- .links a:nth-child(-n+2){padding:.7em}
 }
 @media(max-width:800px){
  .poster header{gap:.4em;font-size:12px;padding:12px 0}
- #sound span,nav a[href="#install"]{display:none}
+ nav a[href="#install"]{display:none}
  .poster .hero{display:flex;flex-direction:column-reverse;gap:6px;padding:14px 0 30px}
  .poster .intro{padding:0;text-align:center}
  .poster h1{width:max-content;font-size:min(19vw,112px);margin:0 auto .36em}
  .poster .orbit{width:min(68vw,315px);margin:0 auto}
  .hero p{font-size:13px;margin:0 auto 1.35em}
  .hero strong{font-size:24px}
- .links{justify-content:center;gap:1em}
  .hint{right:-12%;font-size:17px}
 }
 @media(max-width:600px){
@@ -64,7 +60,6 @@
 }
 @media(max-width:370px){
  .poster nav a[href*="releases"]{display:none}
- .links{font-size:11px}
 }
 .hero{position:relative}
 .ink{position:absolute;width:112%;height:100%;left:-6%;top:0;opacity:.63;pointer-events:none}
@@ -90,6 +85,7 @@
 .gear{transform-origin:center}
 @media(max-width:1000px){.poster nav a[href*="releases"]{display:none}}
 @media(max-width:370px){.poster nav a[href="#playground"]{display:none}}
+
 .doll.simulation{aspect-ratio:636/470;transform:none}
 .simulation canvas[data-bun]{position:absolute;left:0;bottom:0}
 .simulation .gear{display:none}

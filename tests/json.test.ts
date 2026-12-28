@@ -1,6 +1,38 @@
 import { expect, test } from "bun:test";
 
 const cases = {
+  "nested data survives aliasing, iteration, reserialization and independent child edits": `
+    const codes=Array.from({length:411},(_,j)=>(j*113)%411);
+    const tags=Array.from({length:411},(_,j)=>"Å🙂"+j);
+    const counts=Array.from({length:411},(_,j)=>j*12345);
+    const a=Array.from({length:411},(_,k)=>({code:codes[k],data:{tag:tags[k],count:counts[k]}}));
+    const text=JSON.stringify(a), b=JSON.parse(text);
+    let sum=11;
+    for(let i=0;i<b.length;i++)sum+=b[i].code*(i+5)+b[i].data.count+(b[i].data.tag===tags[i]?4:7);
+    console.log(text,JSON.stringify(b)===text,sum);
+    const first=b[0], child=first.data;
+    child.tag="new";
+    console.log(first===b[0],child===b[0].data,child!==a[0].data,b[1].data.tag);
+    b.reverse();
+    console.log(b.at(-1)===first,child===b.at(-1).data,JSON.stringify(b));`,
+  "nested comparison rechecks input and respects lookup effects": `
+    const ids=Array.from({length:320},(_,j)=>j*3), names=Array.from({length:320},(_,j)=>"Q"+j);
+    const a=Array.from({length:320},(_,j)=>({id:ids[j],nested:{str:names[j],num:ids[j]}}));
+    const copy=JSON.parse(JSON.stringify(a));
+    names[50]="different";
+    let sum=0;
+    for(let i=0;i<copy.length;i++)sum+=copy[i].nested.num+(copy[i].nested.str===names[i]?1:0);
+    let hits=0;
+    Object.defineProperty(names,32,{get(){hits++;return "intercepted"}});
+    let x=0;
+    for(let i=0;i<copy.length;i++)x+=(copy[i].nested.str===names[i]?1:0);
+    console.log(sum,x,hits,copy[50].nested.str);`,
+  "nested JSON validates delimiters, escapes, numbers, keys and tails": String.raw`
+    const head='['+'{"i":9999,"a":{"s":"random","n":10000}},'.repeat(130);
+    for(const tail of ['{"i":0,"a":{"s":"a\\tb","n":2}}','{"i":1,"a":{"s":"a","n":-0}}','{"i":42,"a":{"s":"a","n":4,"n":7}}','{"i":00,"a":{"s":"a","n":2}}','{"i":1,"a":{"s":"q","n":1}', '{"i":2,"a":{"s":"a","n":3}},','{"i":2,"a":{"s":"a","n":3}}]x']) {
+      try { const a=JSON.parse(head+tail+']'); console.log(a.length,JSON.stringify(a.at(-1)),Object.is(a.at(-1).a.n,-0)) }
+      catch(e){console.log(e.name)}
+    }`,
   "indexed strings and shuffled numbers round-trip in either field order": `
     const a=Array.from({length:501},(_,i)=>({label:"💙"+i,key:(97*i+3)%503}));
     const json=JSON.stringify(a), b=JSON.parse(json);

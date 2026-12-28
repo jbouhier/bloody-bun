@@ -35,9 +35,7 @@ fn quoted(word:str) -> Value fails {Fault} {
 fn escape_units(data:Vec<u16>) -> Value {
     let out:Vec<u16>=[]
     for c in data {
-        let entity=match c {
-            38=>"&amp;",60=>"&lt;",62=>"&gt;",34=>"&quot;",39=>"&#x27;",_=>""
-        }
+        let entity=html_entity(c)
         if entity.is_empty() {out.push(c)}
         else {for b in std.bytes.of_str(entity) {out.push(b.to_u16())}}
     }
@@ -161,6 +159,9 @@ fn Vm.string_method(mut vm:Vm,tree:Vec<Node>,raw:Value,key:str,args:Vec<Value>) 
     if key=="split" {
         if !(b is .Undefined) {b=.Num(vm.numeric_arg(tree,b)?)}
         if !(a is .Undefined) {a=vm.string_arg(tree,a,false)?}
+    }
+    if key=="charCodeAt" && receiver is .Text(s) && a is .Num(pos) {
+        return .Num(code_at(s,pos))
     }
     let data=vm.units_of(receiver)?
     let len=data.len()

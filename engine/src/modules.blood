@@ -250,11 +250,14 @@ fn Vm.module_frame(mut vm: Vm, path: str) -> Value fails { Fault } {
     record
 }
 
+priv fn local_path(request:str,parent:str) -> str {
+    std.path.normalize(std.path.join(std.path.parent(parent) ?? ".",request))
+}
+
 fn resolve_source(request: str, parent: str, importing: bool) -> ModuleSource needs { std.sys.Fs } fails { Fault } {
-    let dir = std.path.parent(parent) ?? "."
     let found = if local_request(request) {
-        resolve_local(std.path.normalize(std.path.join(dir,request)))
-    } else { package_file(request,dir,importing) }
+        resolve_local(local_path(request,parent))
+    } else { package_file(request,std.path.parent(parent) ?? ".",importing) }
     let .Some(file) = move found else { fail Fault { message:"Cannot resolve $request from $parent" } }
     move file
 }
@@ -262,15 +265,28 @@ fn resolve_source(request: str, parent: str, importing: bool) -> ModuleSource ne
 fn Vm.load(mut vm: Vm, request: str, importing: bool) -> Value needs { Runtime } fails { Fault } {
     let key = if request.starts_with("node:") { request[5..request.len()].clone() } else { request.clone() }
     if vm.core.get_cloned(key) is .Some(lib) { return lib.clone() }
+    // An exact local hit already has a canonical path. Reuse its record
+    // before checking the filesystem. Extension and package lookup stay
+    // with the resolver so newly created higher-priority files can win.
+    if local_request(request) {
+        let path=local_path(request,vm.paths[vm.program])
+        if vm.modules.get_cloned(path) is .Some(record) {return vm.cached_exports(record,importing)?}
+        let file=resolve_local(path) ?? {fail Fault {message:"Cannot resolve $request from ${vm.paths[vm.program]}"}}
+        return vm.load_file(file,importing)?
+    }
     let file = resolve_source(request,vm.paths[vm.program],importing)?
     vm.load_file(file,importing)?
 }
 
+priv fn Vm.cached_exports(mut vm:Vm,record:Value,importing:bool) -> Value fails {Fault} {
+    if record is .Ref(r) && vm.heap[r].code==2 {fail Fault {message:"Module evaluation failed",thrown:.Some(vm.details(r).home.clone())}}
+    if importing && record is .Ref(root) && vm.heap[root].code==1 {vm.link_cycle(root)?}
+    vm.get(record,"exports")?
+}
+
 fn Vm.load_file(mut vm:Vm,file:ModuleSource,importing:bool) -> Value needs {Runtime} fails {Fault} {
     if vm.modules.get_cloned(file.path) is .Some(record) {
-        if record is .Ref(r) && vm.heap[r].code==2 {fail Fault {message:"Module evaluation failed",thrown:.Some(vm.details(r).home.clone())}}
-        if importing && record is .Ref(root) && vm.heap[root].code==1 {vm.link_cycle(root)?}
-        return vm.get(record,"exports")?
+        return vm.cached_exports(record,importing)?
     }
     if file.path.ends_with(".json") {
         let json=std.json.Value.parse(file.source) ?? {fail Fault {message:"Invalid JSON module"}}

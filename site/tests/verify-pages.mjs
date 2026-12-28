@@ -36,6 +36,14 @@ for (const file of ['../README.md', 'dist/index.html', 'dist/docs/compatibility/
 }
 
 const phases = JSON.parse(read('dist/json-phases.json'))
+const input = JSON.parse(read('../bench/fixtures/nested-input.json'))
+assert.equal(new Set(input.names).size, 25000)
+assert.equal(input.names.length, 25000)
+assert.equal(input.scores.length, 25000)
+assert.deepEqual([...input.ids].sort((a,b) => a-b), Array.from({length:25000}, (_,i) => i))
+const checksum = input.ids.reduce((sum, id, i) => sum + id*(i+1) + input.scores[i] + 1, 0)
+assert.ok(phases.results.every(row => row.expected === String(checksum)))
+assert.ok(read('dist/results/index.html').includes(checksum.toLocaleString('en-US')))
 const table = read('dist/results/index.html').split('id="json-phases"')[1].split('</table>')[0]
 const rows = [...table.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].slice(1)
 assert.equal(rows.length, 5)
@@ -50,3 +58,28 @@ for (const [i, {name, samples}] of phases.results.entries()) {
   const cells = [...rows[i][1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(match => match[1])
   assert.deepEqual(cells, [...times, wins + '/100'])
 }
+
+const comparison = read('dist/results/html-imports/index.html')
+const {samples} = JSON.parse(read('../bench/results/html-imports.json'))
+const timings = [...comparison.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].slice(1)
+assert.equal(timings.length, 27)
+assert.equal(timings.length, Object.keys(samples).length)
+let faster = 0
+for (const [,row] of timings) {
+  const [name, ...cells] = [...row.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(match => match[1])
+  const [bun, before, after] = samples[name].map(series => {
+    assert.equal(series.length, name === 'changing inputs' ? 100 : 30)
+    const sorted = [...series].sort((a,b) => a-b)
+    const mid = sorted.length / 2
+    return (sorted[mid-1] + sorted[mid]) / 2
+  })
+  assert.ok(after < before)
+  if (after < bun) faster++
+  assert.equal(cells.length, 4)
+  for (const [i,value] of [before, after, bun, before/after].entries()) {
+    const displayed = Number(cells[i].replace(/[,×]/g, ''))
+    assert.ok(Math.abs(displayed-value) <= (i === 3 ? 0.005001 : 0.050001), name)
+  }
+}
+assert.equal(faster, 14)
+assert.ok(read('dist/results/index.html').includes('href="/bloody-bun/results/html-imports/"'))

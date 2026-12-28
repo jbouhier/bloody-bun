@@ -8,7 +8,6 @@ try{
  page.on('pageerror',e=>errors.push(e.message))
  await page.goto(process.env.SITE_URL||'http://127.0.0.1:4321/')
  const go=page.locator('#race .go'),menu=page.locator('#race select')
- await page.locator('[data-sound]').click()
  assert.equal(await page.locator('#sound').getAttribute('aria-pressed'),'true')
  await go.click()
  await page.waitForTimeout(1800)
@@ -17,10 +16,11 @@ try{
  assert.equal(await go.innerText(),'Race ▶')
  await go.click()
  await page.waitForFunction(()=>document.querySelector('.winner'))
- await page.waitForTimeout(1100)
+ await page.waitForFunction(()=>document.querySelector('.verdict').innerText.includes(' wins'))
  assert.match(await page.locator('.verdict').innerText(),/^bbun wins/)
  await page.emulateMedia({reducedMotion:'reduce'})
  await page.locator('[data-sound]').click()
+ assert.equal(await page.locator('#sound').getAttribute('aria-pressed'),'false')
  await page.setViewportSize({width:360,height:760})
  let index=0
  for(const file of ['results','packages','bundles','modules','escape-isolated']){
