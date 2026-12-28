@@ -1,0 +1,105 @@
+namespace integration
+
+fn load_rows(path:str, partial:bool=false) -> Map<str,Scenario> needs { std.sys.Fs } fails { Error } {
+    let rows:Map<str,Scenario>=Map.new()
+    let data=read(path)?.split("\n")
+    for i in 0..data.len() {
+        if partial && i+1==data.len() {break}
+        if data[i].is_empty() {continue}
+        let row=std.json.decode<Scenario>(data[i]) ?? {fail Error {message:"Invalid scenario in $path at line ${i+1}"}}
+        let key="${row.file}\0${row.mode}"
+        if row.file.is_empty() || row.mode.is_empty() || row.status.is_empty() || rows.contains(key) {
+            fail Error {message:"Invalid or duplicate scenario in $path at line ${i+1}"}
+        }
+        rows.insert(move key,move row)
+    }
+    if !partial && rows.is_empty() {fail Error {message:"Empty report $path"}}
+    rows
+}
+
+fn increment(mut counts:Map<str,u64>, key:str) {
+    let n=counts.get_cloned(key) ?? 0
+    counts.insert(key.clone(),n+1)
+}
+
+fn rate(passed:u64, total:u64) -> str {
+    let points=(passed*10000+total/2)/total
+    let digits=if points%100<10 {"0"} else {""}
+    "${points/100}.$digits${points%100}%"
+}
+
+fn ranked(counts:Map<str,u64>, limit:u64) needs { std.sys.Stdio } {
+    let keys=counts.keys()
+    keys.sort_by(|a,b| {
+        let x=counts.get_cloned(a) ?? 0
+        let y=counts.get_cloned(b) ?? 0
+        if x==y {if a<b {.Less} else if a==b {.Equal} else {.Greater}}
+        else if x>y {.Less} else {.Greater}
+    })
+    for i in 0..keys.len() {
+        if i==limit {break}
+        say("| ${keys[i]} | ${counts.get_cloned(keys[i]) ?? 0} |")
+    }
+}
+
+fn summary(path:str, base:str) needs { std.sys.Fs, std.sys.Stdio } fails { Error } {
+    let rows=load_rows(path)?
+    let earlier:Map<str,Scenario>=Map.new()
+    if !base.is_empty() {earlier=load_rows(base)?}
+    let areas:Map<str,u64>=Map.new()
+    let passes:Map<str,u64>=Map.new()
+    let status:Map<str,u64>=Map.new()
+    let failures:Map<str,u64>=Map.new()
+    let files:Set<str>=Set.new()
+    let regressions:Vec<str>=[]
+    let matched=0u64
+    let fixed=0u64
+    for key in rows.keys() {
+        let row=rows.get_cloned(key) ?? {continue}
+        files.insert(row.file.clone())
+        increment(mut status,row.status)
+        let parts=row.file.split("/")
+        let area=parts[0]
+        increment(mut areas,area)
+        if row.status=="pass" {increment(mut passes,area)}
+        else {
+            let sub=parts.get_cloned(1) ?? ""
+            increment(mut failures,if sub.is_empty() || sub.ends_with(".js") {area.clone()} else {"$area/$sub"})
+        }
+        if earlier.get_view(key) is .Some(prev) {
+            matched+=1
+            if prev.status=="pass" && row.status!="pass" {regressions.push(key.clone())}
+            if prev.status!="pass" && row.status=="pass" {fixed+=1}
+        }
+    }
+    let n=rows.len()
+    let passed=status.get_cloned("pass") ?? 0
+    say("# Test262 results\n")
+    say("$passed of $n scenarios passed (${rate(passed,n)}).")
+    say("${n-passed} failed. The run covered ${files.len()} files.\n")
+    if !base.is_empty() {
+        say("Compared $matched scenarios by file and mode. $fixed started passing and ${regressions.len()} stopped passing.")
+        say("${n-matched} were added and ${earlier.len()-matched} were removed.\n")
+    }
+    say("## Coverage\n\n| Area | Passed | Failed | Total | Rate |\n| --- | ---: | ---: | ---: | ---: |")
+    let names=areas.keys()
+    names.sort()
+    for name in names {
+        let total=areas.get_cloned(name) ?? {continue}
+        let count=passes.get_cloned(name) ?? 0
+        say("| $name | $count | ${total-count} | $total | ${rate(count,total)} |")
+    }
+    say("\n## Outcomes\n\n| Outcome | Scenarios |\n| --- | ---: |")
+    ranked(status,status.len())
+    say("\n## Largest groups of failures\n\n| Directory | Failed |\n| --- | ---: |")
+    ranked(failures,20)
+    if !regressions.is_empty() {
+        say("\n## Previously passing scenarios\n\n| Scenario | Mode | Outcome |\n| --- | --- | --- |")
+        regressions.sort()
+        for key in regressions {
+            let row=rows.get_cloned(key) ?? {continue}
+            let name=row.file.replace("|","\\|")
+            say("| $name | ${row.mode} | ${row.status} |")
+        }
+    }
+}

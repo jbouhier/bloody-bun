@@ -1,0 +1,42 @@
+namespace integration
+
+test "weak-references: weak references preserve identity and validate targets and receivers" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"class R extends WeakRef {}
+    for(const x of [{},Symbol(),Symbol.iterator,Array]){
+      const ref=new R(x);console.log(ref.deref()===x,ref instanceof R)
+    }
+    for(const x of [Symbol.for('x'),null,1]){try{new WeakRef(x)}catch(e){console.log(e.name)}}
+    try{WeakRef.prototype.deref.call({})}catch(e){console.log(e.name)}"#, 5000)?.trim()) == r#"true true
+true true
+true true
+true true
+TypeError
+TypeError
+TypeError
+TypeError"#
+    }
+}
+
+test "weak-references: unregister removes all matching registrations and preserves other cells" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const r=new FinalizationRegistry(()=>{}), a={}, b=Symbol(), c={};
+    r.register(c,1,a);r.register(c,2,b);r.register(c,3,a);
+    console.log(r.unregister(a),r.unregister(a),r.unregister(b));
+    for(const f of [()=>r.register(c,c),()=>r.register(c,0,null),()=>r.unregister(Symbol.for('x')),()=>new FinalizationRegistry(1)]){
+      try{f()}catch(e){console.log(e.name)}
+    }"#, 5000)?.trim()) == "true false true\nTypeError\nTypeError\nTypeError\nTypeError"
+    }
+}
+
+test "weak-references: weak collection identity lookup survives deletion and reinsertion" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const keys=Array.from({length:256},()=>({}));
+    const m=new WeakMap(),s=new WeakSet();
+    for(let i=0;i<keys.length;i++){m.set(keys[i],i);s.add(keys[i])}
+    for(const k of keys){m.delete(k);s.delete(k)}
+    console.log(m.has(keys[17]),s.has(keys[17]));
+    m.set(keys[17],99);s.add(keys[17]);console.log(m.get(keys[17]),s.has(keys[17]),m.get({}));
+  "#)?.trim()) == "false false\n99 true undefined"
+    }
+}

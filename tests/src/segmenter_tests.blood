@@ -1,0 +1,20 @@
+namespace integration
+
+test "segmenter: grapheme clusters keep UTF-16 offsets and independent cursors" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const s=new Intl.Segmenter("en").segment("Á👩🏽‍🚀🇫🇷Z");
+    console.log([...s].map(x=>x.index).join(","));
+    const a=s[Symbol.iterator](),b=s[Symbol.iterator]();
+    console.log(a.next().value.segment,a.next().value.segment,b.next().value.segment);
+    console.log(s.containing(4).segment,s.containing(-1),s.containing(14));"#, 5000)?.trim()) == "0,2,9,13\nÁ 👩🏽‍🚀 Á\n👩🏽‍🚀 undefined undefined"
+    }
+}
+
+test "segmenter: word and sentence boundaries keep punctuation and trailing whitespace" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const w=new Intl.Segmenter("en",{granularity:"word"});
+    const s=new Intl.Segmenter("en",{granularity:"sentence"});
+    console.log([...w.segment("don't pay 1.25!")].filter(x=>x.isWordLike).map(x=>x.segment).join("|"));
+    console.log([...s.segment("We left. Next? Yes!")].map(x=>x.segment).join("|"));"#, 5000)?.trim()) == "don't|pay|1.25\nWe left. |Next? |Yes!"
+    }
+}

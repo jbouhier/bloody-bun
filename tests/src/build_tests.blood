@@ -1,0 +1,225 @@
+namespace integration
+
+test "build: build a portable graph without evaluating its entry or reading sources at runtime" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        std.sys.Fs.make_dir_all("$dir1/src")?
+        save("$dir1/src/entry.ts", r#"
+      import type { Missing } from "./only-types";
+      import {count,bump} from "./counter";
+      import path from "node:path";
+      const data=require("./values.json");
+      const {bump:again}=await import("./counter");
+      bump(); again();
+      console.log(count,data.n,path.basename("/a/b"),import.meta.main);
+    "#)?
+        save("$dir1/src/counter.ts", "export let count:number=0;export function bump(){count++}")?
+        save("$dir1/src/values.json", "{\"n\":\"🙂\"}")?
+        let p1 = launch(bbun()?, ["src/entry.ts"], 5000, "$dir1")?
+        assert p1.stderr == ""
+        assert code(p1)? == 0
+        assert p1.stdout == "2 🙂 b true\n"
+        let p2 = launch(bbun()?, ["build", "src/entry.ts", "--outdir=dist"], 5000, "$dir1")?
+        assert p2.stderr == ""
+        assert code(p2)? == 0
+        assert p2.stdout == ""
+        assert !std.sys.Fs.read_text("$dir1/dist/entry.js")?.contains("$dir1")
+        assert !std.sys.Fs.read_text("$dir1/dist/entry.js")?.contains("only-types")
+        let p3 = launch(bbun()?, ["build", "src/entry.ts"], 5000, "$dir1")?
+        assert p3.stderr == ""
+        assert code(p3)? == 0
+        assert p3.stdout.trim_end() == std.sys.Fs.read_text("$dir1/dist/entry.js")?.trim_end()
+        std.sys.Fs.rename("$dir1/src", "$dir1/moved")?
+        let p4 = launch(bbun()?, ["$dir1/dist/entry.js"], 5000, "$dir1")?
+        assert p4.stderr == ""
+        assert code(p4)? == 0
+        assert p4.stdout == p1.stdout
+        let p5 = launch("bun", ["$dir1/dist/entry.js"], 5000, "$dir1")?
+        assert p5.stderr == ""
+        assert code(p5)? == 0
+        assert p5.stdout == p1.stdout
+        let p6 = launch("node", ["$dir1/dist/entry.js"], 5000, "$dir1")?
+        assert p6.stderr == ""
+        assert code(p6)? == 0
+        assert p6.stdout == p1.stdout
+    }
+}
+
+test "build: bundled import and require choose distinct registry package exports and cache CommonJS cycles" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        std.sys.Fs.make_dir_all("$dir1/node_modules/pkg")?
+        save("$dir1/node_modules/pkg/package.json", r#"{"exports":{"import":"./esm.mjs","require":"./common.cjs"}}"#)?
+        save("$dir1/node_modules/pkg/esm.mjs", "export default \"esm\";")?
+        save("$dir1/node_modules/pkg/common.cjs", "module.exports=\"cjs\"")?
+        save("$dir1/a.js", "exports.n=1;exports.b=require(\"./b\").n;")?
+        save("$dir1/b.js", "exports.n=require(\"./a\").n+1;")?
+        save("$dir1/index.ts", r#"import v from "pkg";console.log(v,require("pkg"),require("./a").b)"#)?
+        let p1 = launch(bbun()?, ["build", "--outfile", "dist/app.cjs", "index.ts"], 5000, "$dir1")?
+        assert p1.stderr == ""
+        assert code(p1)? == 0
+        std.sys.Fs.rename("$dir1/node_modules", "$dir1/hidden")?
+        let p2 = launch(bbun()?, ["dist/app.cjs"], 5000, "$dir1")?
+        assert p2.stderr == ""
+        assert code(p2)? == 0
+        assert p2.stdout == "esm cjs 2\n"
+    }
+}
+
+test "build: ESM re-exports and TSX factories keep the same output in a standalone bundle" {
+    provide { std.sys.Host } {
+        let root = project()?
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        let p1 = launch(bbun()?, ["build", "$root/bench/fixtures/esm.mjs", "--outfile=$dir1/out.js"], 5000, "$dir1")?
+        assert p1.stderr == ""
+        assert code(p1)? == 0
+        let p2 = launch(bbun()?, ["$dir1/out.js"], 5000, "$dir1")?
+        assert p2.stderr == ""
+        assert code(p2)? == 0
+        let p3 = launch(bbun()?, ["$root/bench/fixtures/esm.mjs"], 5000, "$dir1")?
+        assert p3.stderr == ""
+        assert code(p3)? == 0
+        assert p2.stdout == p3.stdout
+        let p4 = launch(bbun()?, ["build", "$root/bench/fixtures/typescript.ts", "--outfile=$dir1/out.js"], 5000, "$dir1")?
+        assert p4.stderr == ""
+        assert code(p4)? == 0
+        let p5 = launch(bbun()?, ["$dir1/out.js"], 5000, "$dir1")?
+        assert p5.stderr == ""
+        assert code(p5)? == 0
+        let p6 = launch(bbun()?, ["$root/bench/fixtures/typescript.ts"], 5000, "$dir1")?
+        assert p6.stderr == ""
+        assert code(p6)? == 0
+        assert p5.stdout == p6.stdout
+        let p7 = launch(bbun()?, ["build", "$root/bench/fixtures/view-test.tsx", "--outfile=$dir1/out.js"], 5000, "$dir1")?
+        assert p7.stderr == ""
+        assert code(p7)? == 0
+        let p8 = launch(bbun()?, ["$dir1/out.js"], 5000, "$dir1")?
+        assert p8.stderr == ""
+        assert code(p8)? == 0
+        let p9 = launch(bbun()?, ["$root/bench/fixtures/view-test.tsx"], 5000, "$dir1")?
+        assert p9.stderr == ""
+        assert code(p9)? == 0
+        assert p8.stdout == p9.stdout
+    }
+}
+
+test "build: build failures preserve prior output and reject aliases of inputs" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        save("$dir1/out.js", "keep")?
+        save("$dir1/entry.js", "require(\"./missing\")")?
+        save("$dir1/bad.json", "{")?
+        let p1 = launch(bbun()?, ["build", "entry.js", "--outfile", "out.js"], 5000, "$dir1")?
+        assert code(p1)? == 1
+        assert p1.stderr.len() > 0
+        assert std.sys.Fs.read_text("$dir1/out.js")? == "keep"
+        save("$dir1/entry.js", "import(\"./\"+name)")?
+        save("$dir1/bad.json", "{")?
+        let p2 = launch(bbun()?, ["build", "entry.js", "--outfile", "out.js"], 5000, "$dir1")?
+        assert code(p2)? == 1
+        assert p2.stderr.len() > 0
+        assert std.sys.Fs.read_text("$dir1/out.js")? == "keep"
+        save("$dir1/entry.js", "require(name)")?
+        save("$dir1/bad.json", "{")?
+        let p3 = launch(bbun()?, ["build", "entry.js", "--outfile", "out.js"], 5000, "$dir1")?
+        assert code(p3)? == 1
+        assert p3.stderr.len() > 0
+        assert std.sys.Fs.read_text("$dir1/out.js")? == "keep"
+        save("$dir1/entry.js", "import { x } from \"./bad.json\"")?
+        save("$dir1/bad.json", "{")?
+        let p4 = launch(bbun()?, ["build", "entry.js", "--outfile", "out.js"], 5000, "$dir1")?
+        assert code(p4)? == 1
+        assert p4.stderr.len() > 0
+        assert std.sys.Fs.read_text("$dir1/out.js")? == "keep"
+        save("$dir1/entry.js", "const x=;")?
+        save("$dir1/bad.json", "{")?
+        let p5 = launch(bbun()?, ["build", "entry.js", "--outfile", "out.js"], 5000, "$dir1")?
+        assert code(p5)? == 1
+        assert p5.stderr.len() > 0
+        assert std.sys.Fs.read_text("$dir1/out.js")? == "keep"
+        save("$dir1/entry.js", "require(\"./dep\")")?
+        save("$dir1/dep.js", "module.exports=42")?
+        std.sys.Fs.link_os(std.path.OsPath.from_str("$dir1/dep.js"), std.path.OsPath.from_str("$dir1/linked.js"))?
+        let p6 = launch(bbun()?, ["build", "entry.js", "--outfile", "entry.js"], 5000, "$dir1")?
+        assert code(p6)? == 1
+        let p7 = launch(bbun()?, ["build", "entry.js", "--outfile", "dep.js"], 5000, "$dir1")?
+        assert code(p7)? == 1
+        let p8 = launch(bbun()?, ["build", "entry.js", "--outfile", "linked.js"], 5000, "$dir1")?
+        assert code(p8)? == 1
+        let p9 = launch(bbun()?, ["build", "entry.js", "--outfile", "new/../entry.js"], 5000, "$dir1")?
+        assert code(p9)? == 1
+        assert std.sys.Fs.read_text("$dir1/entry.js")? == "require(\"./dep\")"
+        assert std.sys.Fs.read_text("$dir1/dep.js")? == "module.exports=42"
+        let p10 = launch(bbun()?, ["build", "entry.js", "--outdir", "unused", "--outfile", "oops.js"], 5000, "$dir1")?
+        assert code(p10)? == 2
+        assert std.sys.Fs.exists("$dir1/oops.js")? == false
+    }
+}
+
+test "build: bundle resolution separates package roots, conditions and rebuilds" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        std.sys.Fs.make_dir_all("$dir1/east/node_modules/pkg")?
+        save("$dir1/east/node_modules/pkg/package.json", r#"{"exports":{"import":"./i.ts","require":"./r.js"}}"#)?
+        save("$dir1/east/node_modules/pkg/i.ts", "export default \"east-i\";")?
+        save("$dir1/east/node_modules/pkg/r.js", "module.exports=\"east-r\";")?
+        save("$dir1/east/a.ts", r#"import v from "pkg";export default v+require("pkg")"#)?
+        save("$dir1/east/b.ts", r#"import v from "pkg";export default require("pkg")+v"#)?
+        std.sys.Fs.make_dir_all("$dir1/west/node_modules/pkg")?
+        save("$dir1/west/node_modules/pkg/package.json", r#"{"exports":{"import":"./i.ts","require":"./r.js"}}"#)?
+        save("$dir1/west/node_modules/pkg/i.ts", "export default \"west-i\";")?
+        save("$dir1/west/node_modules/pkg/r.js", "module.exports=\"west-r\";")?
+        save("$dir1/west/a.ts", r#"import v from "pkg";export default v+require("pkg")"#)?
+        save("$dir1/west/b.ts", r#"import v from "pkg";export default require("pkg")+v"#)?
+        save("$dir1/index.ts", r#"
+      import a from "./east/a"; import b from "./east/b";
+      import c from "./west/a"; import d from "./west/b";
+      console.log(a,b,c,d);
+    "#)?
+        let p1 = launch(bbun()?, ["build", "index.ts", "--outfile", "out.js"], 5000, "$dir1")?
+        assert p1.stderr == ""
+        assert code(p1)? == 0
+        let p2 = launch(bbun()?, ["out.js"], 5000, "$dir1")?
+        assert p2.stderr == ""
+        assert code(p2)? == 0
+        assert p2.stdout == "east-ieast-r east-reast-i west-iwest-r west-rwest-i\n"
+        save("$dir1/east/node_modules/pkg/i.ts", "export default \"new\";")?
+        let p3 = launch(bbun()?, ["build", "index.ts", "--outfile", "out.js"], 5000, "$dir1")?
+        assert p3.stderr == ""
+        assert code(p3)? == 0
+        let p4 = launch(bbun()?, ["out.js"], 5000, "$dir1")?
+        assert p4.stderr == ""
+        assert code(p4)? == 0
+        assert p4.stdout == "neweast-r east-rnew west-iwest-r west-rwest-i\n"
+    }
+}
+
+test "build: shared paths, extension aliases and cycles evaluate a single module record" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        save("$dir1/entry.js", r#"
+      const first=require("./lib");
+      console.log(first===require("./lib.ts"),first===require("./lib.js"),first===require("././lib"),first.self);
+    "#)?
+        save("$dir1/lib.ts", "exports.self=require(\"./lib\")===exports;")?
+        let p1 = launch(bbun()?, ["build", "entry.js", "--outfile", "out.js"], 5000, "$dir1")?
+        assert p1.stderr == ""
+        assert code(p1)? == 0
+        let p2 = launch(bbun()?, ["out.js"], 5000, "$dir1")?
+        assert p2.stderr == ""
+        assert code(p2)? == 0
+        assert p2.stdout == "true true true true\n"
+    }
+}

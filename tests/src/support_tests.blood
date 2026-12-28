@@ -1,0 +1,102 @@
+namespace integration
+
+bundle Host = { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio }
+
+fn project() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.resolve(if std.sys.Fs.exists("engine/src")? {"."} else {".."})?
+}
+
+fn bbun() -> str needs { Host } fails { std.sys.IoError } {
+    let path = if std.os.target() is .Windows {"bbun.exe"} else {"bbun"}
+    std.sys.Fs.resolve(std.sys.Env.var("BBUN") ?? "${project()?}/$path")?
+}
+
+fn environment(extra:Vec<str>) -> Vec<str> needs { std.sys.Env } {
+    let result = extra.clone()
+    for entry in std.sys.Env.vars_bytes() {
+        let key = entry.key.to_str() ?? {continue}
+        let value = entry.value.to_str() ?? {continue}
+        let overridden = for item in extra {
+            if item.starts_with("$key=") {break true}
+        } else {false}
+        if !overridden {result.push("$key=$value")}
+    }
+    result
+}
+
+fn launch(bin:str, args:Vec<str>, ms:u64=5000, cwd:str="", extra:Vec<str>=[]) -> std.sys.Output needs { Host } fails { std.sys.IoError } {
+    let cmd = std.sys.command(bin)
+    cmd.args = args.clone()
+    cmd.cwd = if cwd.is_empty() {project()?} else {cwd.clone()}
+    cmd.timeout_ns = ms*1000000
+    if !extra.is_empty() {cmd.env = .Some(environment(extra))}
+    std.sys.Process.run_status(cmd)?
+}
+
+fn code(p:std.sys.Output) -> u8 fails { std.sys.IoError } {
+    if p.status is .Code(n) {return n}
+    fail std.sys.IoError {kind:.Invalid, path:"Child terminated: ${p.stderr}"}
+}
+
+fn save(path:str, text:str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+}
+
+fn lines(text:str) -> str {text.replace("\r\n","\n")}
+
+fn count_lines(text:str, prefix:str) -> u64 {
+    let n = 0u64
+    for line in text.split("\n") {if line.starts_with(prefix) {n+=1}}
+    n
+}
+
+fn json(text:str) -> std.json.Value fails { std.json.Bad } {
+    std.json.decode<std.json.Value>(text)?
+}
+
+fn output(bin:str, source:str, ms:u64) -> str needs { Host, std.r#test.Asserts } fails { std.sys.IoError } {
+    let p = launch(bin, ["-e", source.clone()], ms)?
+    assert p.stderr == ""
+    assert code(p)? == 0
+    p.stdout.clone()
+}
+
+fn evaluate(source:str, ms:u64=5000) -> str needs { Host, std.r#test.Asserts } fails { std.sys.IoError } {
+    output(bbun()?, source, ms)?
+}
+
+fn compare(source:str, ms:u64=5000) needs { Host, std.r#test.Asserts } fails { std.sys.IoError } {
+    assert evaluate(source, ms)? == output("bun", source, ms)?
+}
+
+fn run_module(source:str) -> std.sys.Output needs { Host } fails { std.sys.IoError } {
+    let tmp = std.r#test.TempDir.new()?
+    let dir1 = tmp.path()
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    save("$dir1/dep.mjs", r#"export default async function named(){return 5};export {named as "an alias"};"#)?
+    save("$dir1/anon.mjs", "export default function*(){yield 8}")?
+    save("$dir1/data.json", "{\"key\":1}")?
+    std.sys.Fs.write("$dir1/raw.bin", [0,255,128,7])?
+    save("$dir1/lazy.mjs", "globalThis.count++;export const x=1;")?
+    save("$dir1/a.mjs", "export * from \"./b.mjs\"")?
+    save("$dir1/b.mjs", r#"export {y as x} from "./a.mjs";export let y=7;export function inc(){y++}"#)?
+    save("$dir1/c.mjs", "import {x} from \"./a.mjs\";export {x}")?
+    save("$dir1/slow.mjs", r#"globalThis.trace=["start"]; await 0; trace.push("resume");export const n=8"#)?
+    save("$dir1/sibling.mjs", "trace.push(\"sibling\")")?
+    save("$dir1/wait.mjs", "await new Promise(r=>globalThis.finish=r); export const done=true")?
+    save("$dir1/reject.mjs", r#"await Promise.reject(new RangeError("failed"))"#)?
+    save("$dir1/stars.mjs", r#"export * from "./cycle.mjs";export * from "./leaf.mjs""#)?
+    save("$dir1/cycle.mjs", "export {value} from \"./stars.mjs\"")?
+    save("$dir1/leaf.mjs", "export let value=17")?
+    save("$dir1/deferred.mjs", r#"import "./slow.mjs";trace.push("read");export let x=3"#)?
+    save("$dir1/blocked.mjs", "import \"./side.mjs\";import \"./entry.mjs\"")?
+    save("$dir1/side.mjs", "globalThis.touched=true")?
+    save("$dir1/root.mjs", r#"import "./member.mjs"; await 0;throw globalThis.failure"#)?
+    save("$dir1/member.mjs", "import \"./root.mjs\";await 0;export let x=1")?
+    save("$dir1/nested.mjs", r#"import defer * as ns from "./slow.mjs";export let n=ns.n"#)?
+    save("$dir1/top.mjs", r#"import "./bottom.mjs"; await 0;trace.push("top")"#)?
+    save("$dir1/bottom.mjs", r#"import "./top.mjs";globalThis.trace=["bottom"];await 0"#)?
+    save("$dir1/consumer.mjs", "import \"./bottom.mjs\";trace.push(\"consumer\")")?
+    save("$dir1/entry.mjs", source)?
+    launch(bbun()?, ["$dir1/entry.mjs"], 4000)?
+}

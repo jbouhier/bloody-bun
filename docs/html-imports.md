@@ -46,12 +46,13 @@ Darwin arm64, Blood 0.0.22, Bun 1.5.0. Before is the local build immediately bef
 
 HTML timings include the loop, escaping, length and a changing code-unit read. Standard fixtures repeat one string. The changing-input fixture rotates four different strings and checks against independently escaped values. Import timings measure repeated requests after a successful load. These results cover this CPU and these loop shapes.
 
-[Comparison runner](../bench/compare-html.mjs) · [Changing inputs](../bench/fixtures/escape-varied.js) · [SIMD background](string-simd.md)
+[Comparison runner](../bench/src/compare_html.blood) · [Changing inputs](../bench/fixtures/escape-varied.js) · [SIMD background](string-simd.md)
 
 [Raw samples](../bench/results/html-imports.json) are grouped by case in Bun, before, after order. To repeat from the repo root with a saved baseline binary, run
 
 ```sh
 bash tools/build.sh
-bun bench/compare-html.mjs /path/to/before ./bbun 30 100 > /tmp/html-imports.json
+(cd bench && blood build -o ../build-bench)
+./build-bench compare-html /path/to/before ./bbun 30 100 > /tmp/html-imports.json
 blood profile --bin ./bbun --runs 11 --warmup 3 --no-checksum -- bench/fixtures/escape-profile.js
 ```

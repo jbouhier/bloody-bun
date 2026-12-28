@@ -1,0 +1,60 @@
+namespace integration
+
+test "generator-finally: generator return waits for finally and preserves the pending completion" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"function* f(){try{yield 1}finally{yield 2;yield 3}}
+    const a=f();console.log(a.next().value,a.return(42).value,a.next().value,JSON.stringify(a.next()));
+    const b=f();b.next();b.return(1);console.log(JSON.stringify(b.return(5)))"#, 5000)?.trim()) == r#"1 2 3 {"value":42,"done":true}
+{"value":5,"done":true}"#
+    }
+}
+
+test "generator-finally: generator throw enters catch, nested finally blocks unwind inside out" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"function* f(){try{try{yield 1}catch(e){yield e;throw 4}finally{yield 3}}finally{yield 5}}
+    const a=f();console.log(a.next().value,a.throw(2).value,a.next().value,a.next().value);
+    try{a.next()}catch(e){console.log(e)}console.log(a.next().done)"#, 5000)?.trim()) == "1 2 3 5\n4\ntrue"
+    }
+}
+
+test "generator-finally: a return or throw in finally replaces the previous completion" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"function* f(){try{return 1}finally{yield 2;return 3}}
+    const a=f();console.log(a.next().value,a.next().value);
+    function* g(){try{yield 10}finally{throw 99}}
+    const b=g();b.next();try{b.return(20)}catch(e){console.log(e)}"#, 5000)?.trim()) == "2 3\n99"
+    }
+}
+
+test "generator-finally: for-of retains iteration scope and closes the source on generator return" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"function* source(){try{yield 1;yield 2;yield 3}finally{console.log("closed")}}
+    function* outer(){for(const n of source()){yield ()=>n}}
+    const g=outer(),one=g.next().value,two=g.next().value;
+    console.log(one(),two());console.log(g.return(11).value)"#, 5000)?.trim()) == "1 2\nclosed\n11"
+    }
+}
+
+test "generator-finally: generator cleanup disposes active block and loop resources" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"function item(n){return {[Symbol.dispose](){console.log(n)}}}
+    function* f(){using first=item(1);for(using second of [item(2)]){yield 0}}
+    const g=f();g.next();g.return()"#, 5000)?.trim()) == "2\n1"
+    }
+}
+
+test "generator-finally: nested yields preserve evaluation order without repeating earlier side effects" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"let calls=0;
+    function* f(){const v=(++calls + (yield 1)) * (yield 2); yield yield v; return calls}
+    const g=f();console.log(g.next().value,g.next(3).value,g.next(4).value,g.next(7).value,g.next().value)"#, 5000)?.trim()) == "1 2 16 7 1"
+    }
+}
+
+test "generator-finally: yield in spread, assignment and conditionals resumes the selected operand" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"function* f(){let x; x=yield; const obj={...yield 2,...yield 3};
+    const n=x ? yield 4 : yield 5; return [obj.a,obj.b,n]}
+    const g=f();g.next();console.log(g.next(false).value,g.next({a:1}).value,g.next({b:2}).value,g.next(9).value.join())"#, 5000)?.trim()) == "2 3 5 1,2,9"
+    }
+}

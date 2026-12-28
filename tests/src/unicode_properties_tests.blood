@@ -1,0 +1,38 @@
+namespace integration
+
+test "unicode-properties: Unicode 17 properties match new letters and aliases both inside and outside classes" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"console.log(/\p{Alphabetic}/u.test("\u088F"),/\p{Alpha}/u.test("\u088F"));
+    console.log(/\p{Script=Sidetic}/u.test("\u{10940}"),/[\p{sc=Sidt}]/u.test("\u{10940}"));
+    console.log(/\P{Letter}/u.test("\u{10940}"),/\p{Assigned}/u.test("\u{1fac8}"))"#, 5000)?.trim()) == "true true\ntrue true\nfalse true"
+    }
+}
+
+test "unicode-properties: RegExp constructor observes match, constructor, source and flags in order" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const log=[];
+    const r={get [Symbol.match](){log.push("match");return true},
+      get constructor(){log.push("ctor")},get source(){log.push("source");return "a"},
+      get flags(){log.push("flags");return "i"}};
+    console.log(RegExp(r).test("A"),log.join());
+    const x=/x/;x.constructor=null;console.log(x===RegExp(x));
+    console.log(new RegExp({toString(){return "abc"}}).test("abc"))"#, 5000)?.trim()) == "true match,ctor,source,flags\nfalse\ntrue"
+    }
+}
+
+test "unicode-properties: unassigned code points have the Unknown script" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"console.log(/\p{sc=Unknown}/u.test("\u0378"),/\p{scx=Zzzz}/u.test("\u0378"))"#)?.trim()) == "true true"
+    }
+}
+
+test "unicode-properties: Unicode properties distinguish lone surrogates, pairs, private use and replacement text" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    console.log(/^\p{Cs}+$/u.test("\uDC00\uD800"),/\p{Surrogate}/u.test("😄�"));
+    console.log(/\p{Other}/u.test("\uD800"),/\p{So}/u.test("\uD800"),/\p{So}/u.test("�"));
+    console.log(/\p{Co}/u.test("\uD800"),/\p{Co}/u.test("\uE000"));
+    const r=/\p{Cs}/dgu,m=r.exec("🐈\uD800x");console.log(m.index,r.lastIndex,m[0].charCodeAt(0),m.indices[0].join());
+  "#)?.trim()) == "true false\ntrue false true\nfalse true\n2 3 55296 2,3"
+    }
+}

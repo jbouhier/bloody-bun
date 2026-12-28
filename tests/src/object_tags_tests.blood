@@ -1,0 +1,67 @@
+namespace integration
+
+test "object-tags: object tags read boxed primitive and inherited symbols" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const tag=x=>Object.prototype.toString.call(x);
+    console.log(tag(String.prototype),tag(Boolean.prototype),tag(1n),tag(Promise.resolve(1)));
+    Boolean.prototype[Symbol.toStringTag]="flag";
+    delete Set.prototype[Symbol.toStringTag];delete BigInt.prototype[Symbol.toStringTag];
+    console.log(tag(true),tag(new Set()),tag(1n),tag(new Proxy([],{})),tag(new Proxy(function(){},{})));"#, 5000)?.trim()) == r#"[object String] [object Boolean] [object BigInt] [object Promise]
+[object flag] [object Object] [object Object] [object Array] [object Function]"#
+    }
+}
+
+test "object-tags: entries and values check each property again after getters run" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"for(const op of [Object.entries,Object.values]){
+    const x={get a(){delete this.b;Object.defineProperty(this,'c',{enumerable:false});return 1},b:2,c:3};
+    console.log(JSON.stringify(op(x)))
+  }"#, 5000)?.trim()) == "[[\"a\",1]]\n[1]"
+    }
+}
+
+test "object-tags: Reflect rejects symbol primitives before converting keys or enumerating arguments" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"
+    const sym=Symbol(),key={toString(){throw 1}};
+    let errors=0;
+    for(const method of ["get","set","getOwnPropertyDescriptor","defineProperty","deleteProperty","has","ownKeys","getPrototypeOf","setPrototypeOf","isExtensible","preventExtensions"]){
+      try{Reflect[method](sym,key)}catch(e){if(e instanceof TypeError)errors++}
+    }
+    for(const action of [()=>Reflect.apply(()=>0,null,sym),()=>Reflect.construct(Object,sym),()=>Reflect.setPrototypeOf({},sym)]){
+      try{action()}catch(e){if(e instanceof TypeError)errors++}
+    }
+    console.log(errors,Reflect.get(Object(sym),"description"));
+  "#])?
+        assert p1.stdout.trim() == "14 undefined"
+    }
+}
+
+test "object-tags: own keys preserve creation order through descriptor changes and reinsertion" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    const x={a:1,b:2};
+    Object.defineProperty(x,"a",{enumerable:false});x.c=3;
+    console.log(Object.getOwnPropertyNames(x).join(","),Object.keys(x).join(","));
+    Object.defineProperty(x,"a",{enumerable:true});
+    console.log(Object.keys(x).join(","));
+    delete x.a;x.a=4;console.log(Reflect.ownKeys(x).join(","));
+    const a=[];a.z=1;a[4]=2;Object.defineProperty(a,"1",{value:3});
+    console.log(Object.getOwnPropertyNames(a).join(","),Object.keys(a).join(","));
+    const re=/a/;re.z=2;console.log(Object.getOwnPropertyNames(re).join(","));
+    const f=()=>{};f.x=1;Object.defineProperty(f,"name",{enumerable:true});console.log(Object.keys(f).join(","));
+  "#)?.trim()) == "a,b,c b,c\na,b,c\nb,c,a\n1,4,length,z 4,z\nlastIndex,z\nname,x"
+    }
+}
+
+test "object-tags: delete evaluates non-references once and leaves literals and this intact" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    "use strict";
+    let count=0;
+    console.log(delete true,delete false,delete null,delete this,delete (count++),count);
+    console.log(true,false,null);
+    try{delete (()=>{throw 7})()}catch(e){console.log(e)}
+  "#)?.trim()) == "true true true true true 1\ntrue false null\n7"
+    }
+}

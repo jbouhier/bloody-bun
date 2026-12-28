@@ -1,0 +1,66 @@
+namespace integration
+
+test "templates: tagged templates preserve receiver, frozen site identity, raw escapes and substitutions" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"let last; const obj={tag(a,x){console.log(this===obj,Object.isFrozen(a),Object.isFrozen(a.raw),a[0].length,a.raw[0].length,x,a[1],a===last);last=a}}; for(let i=0;i<2;i++)obj.tag`a\n${i}b`"#)?.trim()) == "true true true 2 3 0 b false\ntrue true true 2 3 1 b true"
+    }
+}
+
+test "templates: invalid template escapes are undefined only in tags" {
+    provide { std.sys.Host } {
+        assert lines(evaluate("function tag(a){console.log(a[0]===undefined,a.raw[0])} tag`\\xg`; console.log(`\\u{1f600}\\x21`)")?.trim()) == "true \\xg\n😀!"
+    }
+}
+
+test "templates: new.target follows Reflect.construct, super and lexical arrows" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"function A(){return ()=>new.target} function B(){}
+    console.log(A()()===undefined,new A()()===A,Reflect.construct(A,[],B)()===B);
+    class C {constructor(){this.target=new.target}} class D extends C {}
+    console.log(new D().target===D)"#, 5000)?.trim()) == "true true true\ntrue"
+    }
+}
+
+test "templates: String.raw interleaves reads and coercion, skips unused substitutions" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"let log=[];
+    const parts={length:2,get 0(){log.push("a");return "A"},get 1(){log.push("b");return "B"}};
+    console.log(String.raw({raw:parts},{toString(){log.push("x");return "X"}}, Symbol()),log.join(""));
+    console.log(String.raw({raw:"abc"},"*"),String.raw.length);
+    try{String.raw({raw:["",""]},Symbol())}catch(e){console.log(e.name)}"#, 5000)?.trim()) == "AXB axb\na*bc 1\nTypeError"
+    }
+}
+
+test "templates: literal control characters and legacy escapes follow strictness" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"console.log(Number("  +2	"),"\101\7\8","\400".length); try{eval('"use strict"; "\\12"')}catch(e){console.log(e.name)}"#)?.trim()) == "2 A\u{7}8 2\nSyntaxError"
+    }
+}
+
+test "templates: new.target resolves in defaults and direct eval, and resets in field initializers" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"function F(arg=new.target){console.log(arg===F,eval("new.target")===F)}
+    new F(); F();
+    class C { field=new.target; static {this.value=new.target} }
+    console.log(new C().field,C.value);
+    try{eval("()=>new.target")}catch(e){console.log(e.name)}"#, 5000)?.trim()) == "true true\nfalse false\nundefined undefined\nSyntaxError"
+    }
+}
+
+test "templates: a substitution starts an expression and the tail can be divided" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"console.log(`${/a/.source}${/b/.source}`,`4${0}` / 2)"#)?.trim()) == "ab 20"
+    }
+}
+
+test "templates: new constructs the function returned by a template tag" {
+    provide { std.sys.Host } {
+        assert lines(evaluate("function tag(a){return class {constructor(x){this.s=a[0]+x}}} console.log(new tag`hi`(1).s)")?.trim()) == "hi1"
+    }
+}
+
+test "templates: new.target cannot be assigned or incremented" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"for(const s of ["new.target=0","++new.target"]){try{Function(s)}catch(e){console.log(e.name)}}"#)?.trim()) == "SyntaxError\nSyntaxError"
+    }
+}

@@ -97,6 +97,7 @@ fn runtime() needs { Host } fails { Error } {
 
 fn run() needs { Host, std.sys.Net, std.tasks.Tasks } fails { Error } {
     let suite=std.sys.Env.arg(0) ?? "all"
+    if suite=="compare-html" {compare_html()?;return}
     if suite=="--check" || suite=="report" {summary(suite=="--check")?;return}
     let suites:Vec<str>=["all","paired","runtime","json-phases","modules","packages","bundles","escape","escape-reverse","escape-isolated","escape-boundary"]
     if !suites.contains(suite) {fail Error {message:"Unknown suite: $suite"}}

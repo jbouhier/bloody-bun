@@ -1,0 +1,99 @@
+namespace integration
+
+test "labels: labelled jumps cross loops and close inner iterators" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"
+    const log=[];
+    function* items(){try{yield 1;yield 2}finally{log.push("close")}}
+    end:{ outer: again: for(let i=0;i<4;i++){
+      for(const j of items()){log.push(i); if(i===2)break end;continue outer}
+    }log.push("miss")}
+    console.log(log.join());
+  "#], 3000)?
+        assert p1.stderr == ""
+        assert p1.stdout.trim() == "0,close,1,close,2,close"
+    }
+}
+
+test "labels: labels and regex literals start statements after declarations and blocks" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"{length:3000}[];{}/x/g;function f(){}/a/.test("a");class C{}/z/;console.log(({valueOf(){return 6}})/2);"#], 3000)?
+        assert p1.stderr == ""
+        assert p1.stdout.trim() == "3"
+    }
+}
+
+test "labels: labels are unique, local to a function and continue targets are loops" {
+    provide { std.sys.Host } {
+        for source in [
+            "L:L:;",
+            "L:{continue L}",
+            "L:while(false){function f(){break L}}",
+            "break missing;",
+            "L:const x=0;",
+        ] {
+            assert code(launch(bbun()?, ["-e", source.clone()], 3000)?)? != 0
+        }
+    }
+}
+
+test "labels: eval preserves prior statement values across empty completions and labelled exits" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"
+    for(const code of ["1;{};var x;","{x:42};","a:{2;break a}","for(let i=0;i<4;i++){i;continue}",
+      "outer:do{for(const x of [6]){x;continue outer}}while(false)",
+      "switch(1){case 1:3;case 2:break}","1;if(true){}","1;void 0;","1;try{}finally{2}"]){
+      console.log(eval(code));
+    }
+  "#], 3000)?
+        assert lines(p1.stdout.trim()) == "1\n42\n2\n3\n6\n3\nundefined\nundefined\nundefined"
+    }
+}
+
+test "labels: loop string concatenation invalidates cached parameter length and indexing" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"function f(x){let i=0;while(x.length<16 && ++i<6)x+=x;console.log(i,x.length,x.charCodeAt(8))}f("1")"#], 3000)?
+        assert p1.stdout.trim() == "4 16 49"
+    }
+}
+
+test "labels: labelled declarations respect module, static block and statement boundaries" {
+    provide { std.sys.Host } {
+        for source in [
+            "if(true) L:function f(){}",
+            "while(false) L:function f(){}",
+            "class C{static{await:0}}",
+            "L:export default 1;",
+        ] {
+            assert code(launch(bbun()?, ["-e", source.clone()], 3000)?)? != 0
+        }
+    }
+}
+
+test "labels: static blocks reject await bindings while nested ordinary functions may read await" {
+    provide { std.sys.Host } {
+        for source in [
+            "class C{static{var await}}",
+            "class C{static{let await}}",
+            "class C{static{class await{}}}",
+        ] {
+            assert code(launch(bbun()?, ["-e", source.clone()], 3000)?)? != 0
+        }
+        let p4 = launch(bbun()?, ["-e", "var await=4;class C{static{function f(){return await}console.log(f())}}"], 3000)?
+        assert p4.stdout.trim() == "4"
+    }
+}
+
+test "labels: arrow parameters inherit static block restrictions, arrow bodies retain lexical arguments rules" {
+    provide { std.sys.Host } {
+        for source in [
+            "class C{static{((x=await)=>0)}}",
+            "class C{x=()=>arguments}",
+            "async(x=await)=>x",
+        ] {
+            assert code(launch(bbun()?, ["-e", source.clone()], 3000)?)? != 0
+        }
+        let p4 = launch(bbun()?, ["-e", "class C{static{(()=>({await}))}}"], 3000)?
+        assert code(p4)? == 0
+    }
+}

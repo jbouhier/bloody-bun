@@ -58,4 +58,8 @@ jobs:
           for args in [["pkg", "fetch"], ["check"], ["lint"], ["test"], ["build", "-o", exe]]:
               subprocess.run(["blood", *args], check=True)
       - name: Run all integration suites
-        run: bun test ./tests
+        working-directory: tests
+        run: |
+          blood check
+          blood lint
+          blood test

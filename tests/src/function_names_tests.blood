@@ -1,0 +1,147 @@
+namespace integration
+
+test "function-names: native function coercion uses ordinary primitive conversion" {
+    provide { std.sys.Host } {
+        compare(r#"
+    console.log((""+Math.min).includes("[native code]"),(""+Object).includes("function Object"));
+    Object[Symbol.toPrimitive]=hint=>"ctor:"+hint;
+    console.log(""+Object,String(Object));
+  "#)?
+    }
+}
+
+test "function-names: destructuring default names preserve explicit names and static methods" {
+    provide { std.sys.Host } {
+        compare(r#"
+    let [arrow=()=>{},fn=function(){},gen=function*(){},cls=class {},x=class X{},y=class {static name(){}}]=[];
+    console.log(arrow.name,fn.name,gen.name,cls.name,x.name,typeof y.name);"#, 5000)?
+    }
+}
+
+test "function-names: parameter defaults and nested object bindings infer the target name" {
+    provide { std.sys.Host } {
+        compare(r#"
+    function check({a:{b:c=function(){}}},d=()=>{}){console.log(c.name,d.name)}
+    check({a:{}});
+    let x;[x=()=>{}]=[];console.log(x.name);"#, 5000)?
+    }
+}
+
+test "function-names: assignment and literal names apply only to anonymous definitions" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const a=()=>{},o={p:function(){},q:a};let x;x=function(){};
+    console.log(a.name,o.p.name,o.q.name,x.name);
+    const d=Object.getOwnPropertyDescriptor(x,"name");
+    console.log(d.writable,d.configurable,d.enumerable);"#, 5000)?
+    }
+}
+
+test "function-names: anonymous class static initializers see inferred name" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const C=class {static label=this.name};
+    console.log(C.label,C.name);"#, 5000)?
+    }
+}
+
+test "function-names: toString preserves exact comments, delimiters and class bodies" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"
+    function /*a*/ f( x ){ return x; }
+    const g=async /*hi*/ x => 'yes' /* excluded */;
+    class C { static /* before */ m( ){ return 2 } }
+    const o={get value( ) {return 7}};
+    for(const fn of [f,g,C,C.m,Object.getOwnPropertyDescriptor(o,"value").get])console.log(fn.toString());
+    console.log(Function.prototype.toString.call(Math.max).includes("[native code]"));
+  "#])?
+        assert code(p1)? == 0
+        assert lines(p1.stdout.trim()) == r#"function /*a*/ f( x ){ return x; }
+async /*hi*/ x => 'yes'
+class C { static /* before */ m( ){ return 2 } }
+m( ){ return 2 }
+get value( ) {return 7}
+true"#
+    }
+}
+
+test "function-names: binding preserves target prototype, partial arguments, length and name" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"
+    function F(x,y,z){this.sum=x+y+z}
+    const obj={},B=F.bind(obj,1).bind(null,2);
+    console.log(B.name,B.length,Object.hasOwn(B,"prototype"));
+    B(3);const b=new B(5);console.log(obj.sum,b.sum,b instanceof F,b instanceof B);
+    console.log(Object.getPrototypeOf(B)===Object.getPrototypeOf(F));
+  "#])?
+        assert code(p1)? == 0
+        assert lines(p1.stdout.trim()) == "bound bound F 1 false\n6 8 true true\ntrue"
+    }
+}
+
+test "function-names: instanceof consults the symbol hook while the intrinsic uses ordinary semantics" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"
+    const h=Function.prototype[Symbol.hasInstance];
+    const obj={[Symbol.hasInstance](x){return x===4}};
+    console.log(4 instanceof obj,3 instanceof obj,h.call(obj,4));
+    console.log(typeof Function.prototype,Function.prototype(),h.call(Array,[]));
+    try{(()=>{}).apply(null,"abc")}catch(e){console.log(e.name)}
+  "#])?
+        assert code(p1)? == 0
+        assert lines(p1.stdout.trim()) == "true false false\nfunction undefined true\nTypeError"
+    }
+}
+
+test "function-names: async functions and generators have distinct prototypes and dynamic constructors" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    for(const f of [async function(){},function*(){},async function*(){}]){
+      const proto=Object.getPrototypeOf(f);
+      console.log(typeof proto,proto.constructor.name,Object.getPrototypeOf(proto)===Function.prototype);
+      console.log(Object.getPrototypeOf(proto.constructor)===Function);
+    }
+    const G=(function*(){}).constructor,A=(async function(){}).constructor;
+    const f=G("x","yield x"),it=f(7);
+    console.log(it.next().value,Object.getPrototypeOf(it)===f.prototype);
+    console.log(await A("x","return x+2")(3));
+    try{new f()}catch(e){console.log(e.name)}
+  "#)?.trim()) == r#"object AsyncFunction true
+true
+object GeneratorFunction true
+true
+object AsyncGeneratorFunction true
+true
+7 true
+5
+TypeError"#
+    }
+}
+
+test "function-names: generator calls fall back to the intrinsic prototype for non-object prototypes" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"
+    for(const f of [function*(){},async function*(){}]){
+      const proto=Object.getPrototypeOf(f.prototype);
+      f.prototype=null;
+      console.log(Object.getPrototypeOf(f())===proto,typeof f().next);
+    }
+  "#])?
+        assert p1.stdout.trim() == "true function\ntrue function"
+    }
+}
+
+test "function-names: dynamic functions preserve parameter and body comments in canonical source" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"
+    console.log(Function("x","/*y*/y","//body").toString());
+    const getter=Object.getOwnPropertyDescriptor(Iterator.prototype,Symbol.toStringTag).get;
+    console.log(getter.toString());
+  "#])?
+        assert p1.stdout.trim() == r#"function anonymous(x,/*y*/y
+) {
+//body
+}
+function get [Symbol.toStringTag]() { [native code] }"#
+    }
+}

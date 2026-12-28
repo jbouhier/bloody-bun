@@ -116,7 +116,7 @@ both ranges. It also recognizes `\d+`. The scanner finds separators in
 32-byte blocks, expands both runs, and limits the left edge to the end of
 the previous match. Blood's wide byte search skips empty stretches.
 The existing engine handles other patterns, flags, non-ASCII text and
-custom execution hooks. The [differential tests](../tests/string-scans.test.ts)
+custom execution hooks. The [differential tests](../tests/src/string_scans_tests.blood)
 compare output with Bun.
 
 ### Process profiles

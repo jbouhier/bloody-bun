@@ -1,0 +1,30 @@
+namespace integration
+
+test "errors: native errors and subclasses retain constructor, cause and prototype identity" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"class E extends TypeError {}
+    const err=new E("msg",{cause:42});
+    console.log(err.constructor===E,err instanceof E,err instanceof TypeError,err instanceof Error,err.cause);
+    console.log(Error.isError(err),Error.isError(new Proxy(err,{})),Error.isError(Object.create(Error.prototype)));
+    console.log(Object.getPrototypeOf(TypeError)===Error,Object.hasOwn(new Error(),"message"),Object.hasOwn(err,"name"))"#, 5000)?.trim()) == "true true true true 42\ntrue false false\ntrue false false"
+    }
+}
+
+test "errors: stack is an inherited accessor and assignment creates a data property" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"function make(){return new Error("failure")}
+    const err=make(),d=Object.getOwnPropertyDescriptor(Error.prototype,"stack");
+    console.log(typeof err.stack,Object.hasOwn(err,"stack"),d.get.call({}));
+    err.stack="custom";console.log(err.stack,Object.keys(err).join());delete err.stack;
+    console.log(typeof err.stack);try{err.stack=1}catch(e){console.log(e.name)}"#, 5000)?.trim()) == "string false undefined\ncustom stack\nstring\nTypeError"
+    }
+}
+
+test "errors: AggregateError converts the message and cause before iterating errors" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"let log=[];const list={*[Symbol.iterator](){log.push("iterate");yield 3}};
+    const e=AggregateError(list,{toString(){log.push("message");return "m"}},{get cause(){log.push("cause");return false}});
+    console.log(e.errors[0],e.cause,e.toString(),log.join(","));
+    console.log(Error.prototype.toString.call({name:"",message:"test"}))"#, 5000)?.trim()) == "3 false AggregateError: m message,cause,iterate\ntest"
+    }
+}

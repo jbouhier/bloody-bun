@@ -1,0 +1,29 @@
+namespace integration
+
+test "literals: sloppy leading zeros distinguish octal and non-octal decimal numbers" {
+    provide { std.sys.Host } {
+        assert lines(evaluate("console.log(070, 009, 018, 00, 08.5)")?.trim()) == "56 9 18 0 8.5"
+    }
+}
+
+test "literals: strict leading zeros, malformed escapes and missing numeric boundaries fail early" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"for (const s of ['"use strict"; 08','"use strict"; 00','0_7','1foo','2e+','"\\u123"','"\\uZZZZ"']){
+    try{eval(s)}catch(e){console.log(e.name)}
+  }"#, 5000)?.trim()) == r#"SyntaxError
+SyntaxError
+SyntaxError
+SyntaxError
+SyntaxError
+SyntaxError
+SyntaxError"#
+    }
+}
+
+test "literals: block lexical names conflict with nested var declarations in the same function" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"for(const body of ["{let n; if(1){var n}}","{class X{} {var X}}","{function* f(){} function f(){}}"]){
+    try{Function(body)}catch(e){console.log(e.name)}
+  }"#, 5000)?.trim()) == "SyntaxError\nSyntaxError\nSyntaxError"
+    }
+}

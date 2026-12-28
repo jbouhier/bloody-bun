@@ -1,0 +1,59 @@
+namespace integration
+
+test "block-functions: sloppy block functions have a var binding and copy only at declaration" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"function f(flag){
+    console.log(typeof fn);
+    if(flag){console.log(fn());function fn(){return 1}}
+    console.log(typeof fn);
+  } f(false);f(true);
+  function g(){var h=2; {console.log(h());function h(){return 3}}console.log(h())} g();"#, 5000)?.trim()) == "undefined\nundefined\nundefined\n1\nfunction\n3\n3"
+    }
+}
+
+test "block-functions: strict functions, parameters and lexical bindings suppress Annex B copying" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"function f(p){let g=3;{function p(){} function g(){}}console.log(p,g)}
+    f(2);(function(){"use strict";{function x(){}}console.log(typeof x)})();"#, 5000)?.trim()) == "2 3\nundefined"
+    }
+}
+
+test "block-functions: switch and eval create the right function binding in the caller" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"function f(){eval("{function fn(){return 42}}");console.log(fn())}
+    f();(0,eval)("if(true) function globalFn(){return 5}");console.log(globalThis.globalFn());
+    function s(){switch(0){case 0: console.log(x());function x(){return 3}}console.log(x())}s();"#, 5000)?.trim()) == "42\n5\n3\n3"
+    }
+}
+
+test "block-functions: parameter eval rejects conflicting var declarations before any side effects" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"let writes=0;
+    function a(value=eval("writes++;var arguments")){}
+    function b(p=eval("writes++;var later"),later=0){}
+    function c(p=eval("var local=3")){return local}
+    for(const f of [a,b]){try{f()}catch(e){console.log(e.name)}}
+    console.log(writes,c());
+    {let y=1;try{eval("var y=5")}catch(e){console.log(e.name)}console.log(y)}"#, 5000)?.trim()) == "SyntaxError\nSyntaxError\n0 3\nSyntaxError\n1"
+    }
+}
+
+test "block-functions: Annex B updates an existing top-level function and eval preflights global declarations" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"if(true) function outer(){return 2} function outer(){return 1}
+    console.log(outer());
+    try{(0,eval)("function before(){} function NaN(){} var after;")}catch(e){console.log(e.name)}
+    console.log("before" in globalThis,"after" in globalThis)"#, 5000)?.trim()) == "2\nTypeError\nfalse false"
+    }
+}
+
+test "block-functions: sloppy eval can introduce deletable bindings without changing existing locals" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"function f(arg){
+    var kept=1;
+    return eval("if(true){var temporary=2} var kept; var arg; let lexical; (function(){return [delete temporary,typeof temporary,delete kept,delete arg,delete lexical]})")
+  }
+  const probe=f(3);console.log(...probe());console.log(...probe());"#, 5000)?.trim()) == r#"true undefined false false false
+true undefined false false false"#
+    }
+}

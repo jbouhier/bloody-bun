@@ -1,0 +1,20 @@
+namespace integration
+
+test "intl-options: plural operands accept ECMAScript whitespace and bigint ranges" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    const pr=new Intl.PluralRules("en");
+    console.log(pr.select("\uFEFF1\u00a0"),pr.selectRange(1n,2n))
+  "#)?.trim()) == "one other"
+    }
+}
+
+test "intl-options: locale extensions fall back and supported collations override locale preferences" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    const o=new Intl.Collator("de-u-co-phonebk",{collation:"eor"}).resolvedOptions();
+    console.log(o.locale,o.collation,new Intl.Collator("ar",{collation:"compat"}).resolvedOptions().collation);
+    console.log(new Intl.DateTimeFormat("zh-u-ca").resolvedOptions().calendar,Intl.supportedValuesOf("timeZone").includes("UTC"));
+  "#)?.trim()) == "de eor compat\ngregory true"
+    }
+}

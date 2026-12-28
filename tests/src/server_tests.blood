@@ -1,0 +1,92 @@
+namespace integration
+
+struct Resource { path:str, body:Vec<u8> }
+
+fn loopback(port:u16) -> std.sys.SocketAddr {
+    .V4 {ip:std.sys.Ipv4Addr {addr:2130706433},port}
+}
+
+fn stop(port:u16) needs { std.sys.Net } {
+    let peer=std.sys.Net.connect(loopback(port),.None) ?? {return}
+    std.sys.Net.send(peer,"stop\n\n") ?? ()
+    std.sys.Net.close_quiet(move peer)
+}
+
+fn respond(peer:std.os.Fd, status:str, body:Vec<u8>) needs { std.sys.Net } {
+    let wire=std.bytes.Bytes.new()
+    wire.push_str("HTTP/1.1 $status\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n")
+    wire.push_bytes(body)
+    std.sys.Net.send(peer,wire) ?? ()
+}
+
+@derive(std.Json)
+struct Echo { method:str, h:str, body:str }
+
+fn header(request:str, name:str) -> str {
+    for line in request.split("\r\n") {
+        if line.is_empty() {break}
+        if line.lower().starts_with("$name:") {return line[name.len()+1..line.len()].trim().clone()}
+    }
+    ""
+}
+
+fn serve(listener:std.os.Fd, files:Vec<Resource>, allow_slow:bool=true) -> u64 needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks } {
+    let count=0u64
+    loop {
+        let peer=std.sys.Net.accept(listener) ?? {return count}
+        defer std.sys.Net.close_quiet(move peer)
+        let data=std.bytes.Bytes.new()
+        let request=""
+        while data.len()<16384 {
+            if (std.sys.Net.recv_upto(peer,mut data,8192) ?? 0)==0 {break}
+            request=data.to_str() ?? ""
+            if request=="stop\n\n" {return count}
+            let parts=std.text.split_once(request,"\r\n\r\n") ?? {continue}
+            let size=std.num.parse_u64(header(request,"content-length")) ?? 0
+            if parts.after.len()>=size {break}
+        }
+        count+=1
+        let path=(request.split(" ").get_cloned(1) ?? "").replace("%2f","/").replace("%2F","/")
+        if allow_slow && path=="/slow" {
+            // Keep accepting requests while this response is pending.
+            scope {
+                let slow=fork {
+                    std.sys.Clock.sleep(std.time.millis(100))
+                    respond(peer,"200 OK",std.bytes.of_str("slow"))
+                }
+                count+=serve(listener,files,false)
+                std.tasks.Task.join_ok(move slow)
+            }
+            return count
+        }
+        if path=="/echo" {
+            let echo=Echo {
+                method:request.split(" ")[0].clone(),
+                h:header(request,"x-example"),
+                body:request.split("\r\n\r\n").get_cloned(1) ?? ""
+            }
+            respond(peer,"200 OK",std.bytes.of_str(std.json.encode(echo)))
+            continue
+        }
+        let found=for file in files {
+            if file.path!=path {continue}
+            respond(peer,"200 OK",file.body)
+            break true
+        } else {false}
+        if !found {respond(peer,"404 Not Found",std.bytes.of_str("missing"))}
+    }
+}
+
+fn served(listener:std.os.Fd, port:u16, files:Vec<Resource>, bin:str, args:Vec<str>, cwd:str, extra:Vec<str>) -> (std.sys.Output,u64)
+    needs { Host, std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError } {
+    scope {
+        let server=fork {serve(listener,files)}
+        let result=try launch(bin,args,10000,cwd,extra)
+        stop(port)
+        let requests=std.tasks.Task.join_ok(move server)
+        match result {
+            .Ok(p)=> (move p,requests)
+            .Err(e)=>fail e
+        }
+    }
+}

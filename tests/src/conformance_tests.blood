@@ -1,0 +1,463 @@
+namespace integration
+
+test "conformance: fromAsync reads the first item immediately and observes later mutations" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const items=[1,2,3], events=[];
+    const result=Array.fromAsync(items,x=>{events.push(x);return x*2});
+    items[0]=9;
+    items[1]=5;
+    items.push(4);
+    console.log(events.length,(await result).join(),events.join());
+    const obj={length:2,0:Promise.resolve(1),1:2};
+    const copy=Array.fromAsync(obj);
+    obj[1]=3;
+    console.log((await copy).join());
+  "#)?
+    }
+}
+
+test "conformance: generator loops suspend with live lexical bindings and resume control flow" {
+    provide { std.sys.Host } {
+        compare(r#"
+    function* items(){
+      for(let i=0;i<5;i++){
+        if(i===1)continue;
+        if(i===4)break;
+        let n=yield ()=>i;
+        while(n>0){yield i+n;n--}
+      }
+      let j=0;
+      do {yield j++} while(j<2);
+    }
+    const it=items(), first=it.next().value;
+    console.log(it.next(2).value,it.next().value,it.next().value(),it.next().value());
+    console.log([...it].join(),first());
+  "#)?
+    }
+}
+
+test "conformance: async generators suspend in nested blocks" {
+    provide { std.sys.Host } {
+        compare(r#"
+    async function* seq(){for(let i=0;i<4;i++){if(i%2===0){yield Promise.resolve(i)}}}
+    console.log((await Array.fromAsync(seq())).join());
+  "#)?
+    }
+}
+
+test "conformance: groupBy retains object identity and supports symbol keys" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const key={}, symbol=Symbol("item");
+    const groups=Object.groupBy([1,2,3],x=>x%2?symbol:"__proto__");
+    console.log(Object.getPrototypeOf(groups)===null,groups[symbol].join(),groups.__proto__.join());
+    const map=Map.groupBy([1,2,3],(x,i)=>i===1?NaN:key);
+    console.log(map.get(key).join(),map.get(NaN).join());
+  "#)?
+    }
+}
+
+test "conformance: getOwnPropertyDescriptors preserves accessors without calling them" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const key=Symbol("property");
+    const obj={get x(){throw 1},[key]:3};
+    Object.defineProperty(obj,"hidden",{value:42});
+    const descriptors=Object.getOwnPropertyDescriptors(obj);
+    console.log(descriptors[key].value,typeof descriptors.x.get,descriptors.hidden.enumerable)
+  "#)?
+    }
+}
+
+test "conformance: fromAsync accepts async iterators, promises and array-like inputs" {
+    provide { std.sys.Host } {
+        compare(r#"
+    async function* items(){yield 1;yield 2}
+    console.log((await Array.fromAsync(items(),async (x,i)=>x+i)).join());
+    console.log((await Array.fromAsync({0:Promise.resolve(5),length:1})).join());
+    try {await Array.fromAsync([1],()=>{throw 7})}catch(e){console.log(e)}
+  "#)?
+    }
+}
+
+test "conformance: Array.from interleaves next and mapping and closes on abrupt completion" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const log=[];
+    const source={
+      [Symbol.iterator](){return this},
+      next(){log.push("next");return {value:1,done:log.length>6}},
+      return(){log.push("close");return {}}
+    };
+    try { Array.from(source,(v,i)=>{log.push(i);if(i===1)throw 7;return v}) }
+    catch(e){console.log(e,log.join())}
+    console.log(Array.from(new ArrayBuffer(4)).length,Array.from.length);
+  "#)?
+    }
+}
+
+test "conformance: descriptor defaults ignore inherited values and use SameValue" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const child=Object.create({x:7});
+    Object.defineProperty(child,"x",{configurable:true});
+    Object.defineProperty(child,"n",{value:NaN});
+    Object.defineProperty(child,"n",{value:NaN});
+    console.log(Object.hasOwn(child,"x"),child.x,child.n);
+    Object.defineProperty(child,"z",{value:-0});
+    console.log(Reflect.defineProperty(child,"z",{value:0}))
+  "#)?
+    }
+}
+
+test "conformance: property keys use string hints and respect boxed values" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const keys={[new Boolean(true)]:2,[new Number(5)]:8};
+    const prop={[Symbol.toPrimitive](hint){console.log(hint);return "true"}};
+    console.log(keys[prop],keys[5],prop in keys);
+    Object.defineProperty(keys,prop,{value:42});
+    console.log(keys.true)
+  "#)?
+    }
+}
+
+test "conformance: symbol keys preserve identity and stay out of string enumeration" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const first=Symbol("name"),second=Symbol("name"), shared=Symbol.for("shared");
+    const obj={[first]:1,[second]:2,name:3,[Symbol.iterator]:4,"Symbol.iterator":5};
+    const copy={...obj};
+    console.log(typeof first,typeof Symbol.iterator,first===second,first.description,String(first));
+    console.log(Object.keys(obj).join(),Object.getOwnPropertySymbols(obj).length,Reflect.ownKeys(obj).length);
+    console.log(copy[first],copy[second],copy[Symbol.iterator],copy["Symbol.iterator"],JSON.stringify(copy));
+    console.log(shared===Symbol.for("shared"),Symbol.keyFor(shared),Symbol.keyFor(first));
+    console.log(Object(first).valueOf()===first,Object.prototype.toString.call(first))
+  "#)?
+    }
+}
+
+test "conformance: promise resolution reads then once and schedules the invocation" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const order=[];
+    const item={get then(){order.push("get");return function(resolve,reject){
+      order.push("call");resolve(7);reject(8);throw new Error("late")
+    }}};
+    const pending=Promise.resolve(item);
+    order.push("sync");
+    console.log(await pending,order.join());
+    const fresh=Promise.resolve(1);
+    fresh.then=resolve=>resolve(9);
+    console.log(await Promise.resolve().then(()=>fresh))
+  "#)?
+    }
+}
+
+test "conformance: promise callbacks run in queue order" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const log=[];
+    Promise.resolve(1).then(v=>{log.push(v);return 3}).then(v=>log.push(v));
+    queueMicrotask(()=>log.push(2));
+    log.push(0);
+    setTimeout(()=>console.log(log.join()),0);
+  "#)?
+    }
+}
+
+test "conformance: promise groups preserve positions and rejection reasons" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const pending=Promise.withResolvers();
+    const combined=Promise.all([pending.promise,2]);
+    pending.resolve(1);
+    console.log((await combined).join());
+    console.log(await Promise.any([Promise.reject(1),Promise.resolve(2)]));
+    console.log(await Promise.race([Promise.resolve("first"),Promise.resolve("second")]));
+    const outcomes=await Promise.allSettled([3,Promise.reject("bad")]);
+    console.log(outcomes[0].status,outcomes[0].value,outcomes[1].status,outcomes[1].reason);
+    try{await Promise.any([Promise.reject(4)])}catch(e){console.log(e.name,e.errors.join())}
+  "#)?
+    }
+}
+
+test "conformance: promise subclass capabilities" {
+    provide { std.sys.Host } {
+        compare(r#"
+    class P extends Promise {}
+    const pair=P.withResolvers();
+    pair.resolve(8);
+    console.log(pair.promise instanceof P, pair.promise.constructor===P, await pair.promise);
+    console.log(await P.resolve(6))
+  "#)?
+    }
+}
+
+test "conformance: promise identity, nested resolution and rejection values" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const p=Promise.resolve(2);
+    console.log(typeof Promise,typeof p.then,p instanceof Promise,Promise.resolve(p)===p);
+    const token={};
+    const failed=new Promise(()=>{throw token});
+    console.log(await failed.catch(e=>e===token));
+    async function f(){return null.x}
+    console.log(await f().catch(e=>e instanceof TypeError));
+    const pair=Promise.withResolvers();
+    pair.resolve(Promise.resolve(3)); pair.reject(4);
+    console.log(await pair.promise);
+  "#)?
+    }
+}
+
+test "conformance: code points and lone surrogate units" {
+    provide { std.sys.Host } {
+        compare(r#"
+    console.log(String.fromCodePoint(65,0x1f600),String.fromCharCode(-1).charCodeAt(0));
+    console.log(String.fromCodePoint(0xd800).charCodeAt(0));
+    try{String.fromCodePoint(0x110000)}catch(e){console.log(e.name)}
+  "#)?
+    }
+}
+
+test "conformance: Unicode escapes, nested rest bindings and custom iterables" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const \u{3c0}=3;
+    function read(...[first,...[second]]) {return first+second}
+    const values = { *[Symbol.iterator]() { yield π; yield 9 } };
+    const [a, ...[b]] = values;
+    console.log(read(a,b),new Uint16Array(values).join())
+  "#)?
+    }
+}
+
+test "conformance: lazy iterator transformations close the source" {
+    provide { std.sys.Host } {
+        compare(r#"
+    let reads=0, closed=0;
+    class Source extends Iterator {
+      next() { return {value: ++reads,done:false} }
+      return() { closed++; return {done:true} }
+    }
+    const seq = new Source().drop(1).filter(n=>n%2===0).map((n,i)=>n+i).take(3);
+    console.log(reads,seq.toArray().join(),reads,closed);
+    console.log(Iterator.from([1,2]).flatMap(n=>[n,n]).reduce((a,b)=>a+b));
+  "#)?
+    }
+}
+
+test "conformance: yield delegation stays lazy and forwards return" {
+    provide { std.sys.Host } {
+        compare(r#"
+    let calls=0;
+    const values = { [Symbol.iterator]() { return this },
+      next(){return {value:++calls,done:false}},
+      return(v){return {value:v+1,done:true}} };
+    function* g(){yield* values}
+    const it=g();
+    console.log(it.next().value,it.return(8).value,calls,it.next().done)
+  "#)?
+    }
+}
+
+test "conformance: reflection, integrity levels and inherited accessors" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const p={get x(){return this.y}, set x(v){this.y=v}};
+    const child=Object.create(p);
+    console.log(Reflect.set(p,"x",5,child),Reflect.get(p,"x",child),Reflect.has(child,"x"));
+    console.log(Reflect.apply((a,b)=>a+b,null,[3,4]));
+    function Box(v){this.v=v}
+    console.log(Reflect.construct(Box,[6]).v);
+    Object.seal(child);
+    console.log(Object.isSealed(child),Reflect.deleteProperty(child,"y"),Reflect.set(child,"z",7));
+    Object.freeze(child);
+    console.log(Object.isFrozen(child),Reflect.set(child,"y",8),child.y)
+  "#)?
+    }
+}
+
+test "conformance: object coercion uses hints in evaluation order" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const a = { [Symbol.toPrimitive](hint){console.log(hint);return 4} };
+    const b = { valueOf(){return 5} };
+    console.log(a+b,a*b,a==4,b===b)
+  "#)?
+    }
+}
+
+test "conformance: large integers retain precision and signed widths" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const x = 0xFFFF_FFFF_FFFF_FFFFn;
+    console.log(typeof x, String(x + 2n), String(BigInt.asIntN(64, x)), (2n**100n).toString(16));
+    try { x + 1 } catch (err) { console.log(err.name) }
+    try { JSON.stringify(x) } catch (err) { console.log(err.name) }
+  "#)?
+    }
+}
+
+test "conformance: class fields have per-instance private storage" {
+    provide { std.sys.Host } {
+        compare(r#"
+    class Counter {
+      #n = 0;
+      static calls = 0;
+      static { this.calls++ }
+      #increment() { return ++this.#n }
+      increment() { Counter.calls++; return this.#increment() }
+      has(other) { return #n in other }
+    }
+    const a = new Counter(), b = new Counter();
+    console.log(a.increment(), a.increment(), b.increment(), a.has(b), a.has({}), Counter.calls);
+    try { a.increment.call({}) } catch (e) { console.log(e.name) }
+  "#)?
+    }
+}
+
+test "conformance: accessors and descriptors" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const obj = { get n(){ return this.v }, set n(x){ this.v = x + 1 } };
+    obj.n = 7;
+    Object.defineProperty(obj, "hidden", { value: 5 });
+    console.log(obj.n, obj.hidden, Object.keys(obj).join(), Object.getOwnPropertyDescriptor(obj,"hidden").writable)
+  "#)?
+    }
+}
+
+test "conformance: suspended generators and iterator closing" {
+    provide { std.sys.Host } {
+        compare(r#"
+    let seen=0;
+    function* g(){seen++;const x=yield 3;yield* [x,5];return 6}
+    const it=g();console.log(seen,it.next().value,seen,it.next(4).value,it.next().value,it.next().done);
+    const custom = { [Symbol.iterator]() { return {
+      next(){return {done:false,value:9}}, return(){seen++;return {}}
+    } } };
+    for(const item of custom){console.log(item);break}
+    console.log(seen)
+  "#)?
+    }
+}
+
+test "conformance: async iteration over promises" {
+    provide { std.sys.Host } {
+        compare(r#"
+    async function sum(){
+      let n=0;
+      for await (const [x,y=2] of [Promise.resolve([3]),[1,4]]) n+=x+y;
+      return n
+    }
+    console.log(await sum())
+  "#)?
+    }
+}
+
+test "conformance: dynamic evaluation and strict receivers" {
+    provide { std.sys.Host } {
+        compare(r#"
+    function f(){const x=5;return eval("x+2")}
+    function strict(){"use strict";return this}
+    console.log(f(),new Function("x","return x*3")(4),typeof strict())
+  "#)?
+    }
+}
+
+test "conformance: regular expression captures and lastIndex" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const r=/a(b+)/gi;const m=r.exec("zAbb");
+    console.log(m.index,m[0],m[1],r.lastIndex,r.test("zAbb"),r.lastIndex,/['/]/.test("'"))
+  "#)?
+    }
+}
+
+test "conformance: typed conversions and dates" {
+    provide { std.sys.Host } {
+        compare(r#"
+    const a = new Int8Array([255,128,0]);a[2]=257;
+    console.log(a.join(),a.byteLength,new Uint8ClampedArray([1.5,2.5,300]).join());
+    console.log(String(new BigInt64Array([0xffffffffffffffffn])[0]));
+    console.log(new Date(-1).toISOString(),new Date(Date.UTC(2024,1,29)).toISOString())
+  "#)?
+    }
+}
+
+test "conformance: numeric prefixes and math" {
+    provide { std.sys.Host } {
+        compare(r#"
+    console.log(parseInt(" -0x10z"),Number.parseInt("1012",2),parseFloat("+2.5e-1px"),Math.imul(-1,2),Math.clz32(1),Math.hypot(3,4))
+  "#)?
+    }
+}
+
+test "conformance: Test262 host separates harness, parse and runtime failures" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        for (source, harness, action, diagnostic) in [
+            ("let st\\u0061tic=1", "", "parse", "parse SyntaxError"),
+            ("class A { x(){return this.#missing} }", "", "parse", "parse SyntaxError"),
+            ("function f([x]){'use strict'}", "", "parse", "parse SyntaxError"),
+            ("let a;let a", "", "parse", "parse SyntaxError"),
+            ("const [a,...b,c]=[]", "", "parse", "parse SyntaxError"),
+            ("/(?i-i:x)/", "", "parse", "parse SyntaxError"),
+            ("/(?ss:x)/", "", "parse", "parse SyntaxError"),
+            ("/(?g:x)/", "", "parse", "parse SyntaxError"),
+            ("/\\p{ascii}/u", "", "parse", "parse SyntaxError"),
+            ("/\\P{RGI_Emoji}/v", "", "parse", "parse SyntaxError"),
+            ("/\\p{ASCII=True}/u", "", "parse", "parse SyntaxError"),
+            ("let =", "", "parse", "parse SyntaxError"),
+            ("let a=1;", "throw new TypeError()", "run", "harness TypeError"),
+            ("throw new TypeError()", "", "run", "runtime TypeError"),
+            ("missing=1", "", "run", "runtime ReferenceError"),
+        ] {
+            save("$dir1/test.js", source)?
+            save("$dir1/harness.js", harness)?
+            let p = launch(bbun()?, ["--test262", "$dir1/test.js", "strict", "$dir1/harness.js", action.clone()])?
+            assert code(p)? == 1
+            assert p.stderr.starts_with(diagnostic)
+        }
+    }
+}
+
+test "conformance: bundles preserve catch bindings, computed keys and nested rest targets" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        save("$dir1/input.js", r#"
+    const key="values", target={};
+    try { throw {values:[1,2,3]} }
+    catch ({[key]:[head,...[second,third]]}) {
+      [target.a,target.b]=[head,second+third];
+    }
+    console.log(target.a,target.b);
+  "#)?
+        let p1 = launch(bbun()?, ["build", "--outfile", "$dir1/bundle.js", "$dir1/input.js"])?
+        assert p1.stderr == ""
+        assert code(p1)? == 0
+        let p2 = launch("bun", ["$dir1/input.js"])?
+        assert p2.stderr == ""
+        assert code(p2)? == 0
+        assert p2.stdout.trim() == "1 5"
+        let p3 = launch(bbun()?, ["$dir1/input.js"])?
+        assert p3.stderr == ""
+        assert code(p3)? == 0
+        assert p3.stdout.trim() == "1 5"
+        let p4 = launch("bun", ["$dir1/bundle.js"])?
+        assert p4.stderr == ""
+        assert code(p4)? == 0
+        assert p4.stdout.trim() == "1 5"
+        let p5 = launch(bbun()?, ["$dir1/bundle.js"])?
+        assert p5.stderr == ""
+        assert code(p5)? == 0
+        assert p5.stdout.trim() == "1 5"
+    }
+}

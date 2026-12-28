@@ -28,8 +28,20 @@ tasks:
     cmds:
       - blood test
       - task: build
-      - bun test ./tests
+      - task: integration
       - ./bbun test bench/fixtures/check.cjs
+
+  integration:
+    desc: Run the Blood integration suite against the existing bbun build
+    dir: tests
+    cmds:
+      - blood test {{.CLI_ARGS}}
+
+  test262:
+    desc: Run Test262 against the existing bbun build (task test262 -- built-ins/Iterator/)
+    cmds:
+      - (cd tests && blood build -o ../.blood/test262-runner)
+      - ./.blood/test262-runner {{.CLI_ARGS}}
 
   bench:build:
     desc: Build the benchmark runner

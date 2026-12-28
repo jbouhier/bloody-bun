@@ -1,0 +1,47 @@
+namespace integration
+
+struct Error { message:str }
+bundle System = { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
+
+struct Config {
+    root:str, bin:str, report:str, resume:str="", lock_dir:str=".blood"
+    jobs:u64=3, timeout:u64=120000, prefixes:Vec<str>=[]
+}
+
+fn positive(key:str, fallback:str) -> u64 needs { std.sys.Env } fails { Error } {
+    let n=std.num.parse_u64(std.sys.Env.var(key) ?? fallback) ?? 0
+    if n==0 || n>std.u64.MAX/1000000 {fail Error {message:"Invalid $key"}}
+    n
+}
+
+fn workers(requested:u64) -> u64 {if requested>3 {3} else {requested}}
+
+fn run(args:Vec<str>) -> u8 needs { System } fails { Error } {
+    if args.get_cloned(0)==.Some("--report") {
+        summary(args.get_cloned(1) ?? ".blood/test262-results.jsonl",args.get_cloned(2) ?? "")?
+        return 0
+    }
+    let exe=if std.os.target() is .Windows {"bbun.exe"} else {"bbun"}
+    let requested=positive("JOBS","3")?
+    let config=Config {
+        root:std.sys.Env.var("TEST262") ?? ".blood/test262",
+        bin:std.sys.Env.var("BBUN") ?? "./$exe",
+        report:std.sys.Env.var("REPORT") ?? ".blood/test262-results.jsonl",
+        resume:std.sys.Env.var("RESUME") ?? "",
+        jobs:workers(requested),
+        timeout:positive("TIMEOUT","120000")?,prefixes:args.clone()
+    }
+    execute(config)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        run(std.os.args()) catch {
+            Error {message} => {std.sys.Stdio.eprintln(message);return 1}
+        }
+    }
+}
+
+fn say(text:str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("$text\n") ?? ()
+}

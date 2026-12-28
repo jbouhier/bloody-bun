@@ -1,6 +1,6 @@
 namespace engine
 
-// Host protocol for tools/test262.ts. The harness and test are separate
+// Host protocol for tests/src/test262.blood. The harness and test are separate
 // scripts sharing a realm. Parse failures in helpers cannot pass negatives.
 fn conformance(args: Vec<str>) -> u8 needs { Runtime } {
     if args.len()!=5 { return 2 }

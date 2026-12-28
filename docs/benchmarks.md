@@ -86,7 +86,7 @@ The runner checks the printed checksum again. Length and identity checks
 follow the timer.
 
 An [engine test](../engine/src/eval_tests.blood) inspects every reference
-and all 75,000 leaf fields before traversal. [Integration tests](../tests/json.test.ts)
+and all 75,000 leaf fields before traversal. [Integration tests](../tests/src/json_tests.blood)
 cover mismatches, accessors, Unicode, independent edits, reordering and
 malformed JSON.
 
