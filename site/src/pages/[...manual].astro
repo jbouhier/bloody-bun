@@ -103,14 +103,14 @@ const base = import.meta.env.BASE_URL
 </html>
 
 <style>
-main{display:grid;grid-template-columns:230px minmax(0,1fr);gap:clamp(28px,3.5vw,64px);width:var(--site-width);padding:clamp(32px,5vw,78px) 0 12vh}
+main{display:grid;grid-template-columns:230px minmax(0,1fr);gap:clamp(28px,3.5vw,88px);padding:clamp(32px,5vw,78px) 0 12vh}
 aside,.sections{position:sticky;top:24px;align-self:start;max-height:calc(100vh - 48px);overflow:auto;font-size:clamp(16px,1.25vw,18px)}
 aside nav,.sections nav{display:grid;gap:0;font-size:inherit;overflow-wrap:anywhere}
 aside a,.sections a{padding:.35em .8em;border-left:2px solid #40363a}
 aside a[aria-current],.sections a[aria-current]{color:#ff536a;border-color:var(--red);background:linear-gradient(90deg,#fa29461f,transparent)}
 summary{cursor:pointer;font:32px Anton;margin-bottom:16px}
 @media(min-width:1200px){
-  main{grid-template-columns:230px minmax(0,1fr) 220px}
+  main{grid-template-columns:clamp(230px,15%,320px) minmax(0,1fr) clamp(220px,14%,300px)}
   .sections summary{display:block}
 }
 .sections{font-family:'Space Mono',monospace;line-height:1.5}

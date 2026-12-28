@@ -1,4 +1,5 @@
 ---
+import '../styles/layout.css'
 import SoundToggle from '../components/SoundToggle.astro'
 import Playground from '../components/Playground.astro'
 import '@fontsource/anton/latin-400.css'
@@ -30,7 +31,6 @@ soundControls()
 <style>
 :global(*){box-sizing:border-box}
 body{margin:0;background:radial-gradient(ellipse at 8% 0,#420c17,transparent 36%),radial-gradient(#ffffff0b .65px,transparent .8px) 0 0/4px 4px,#0c0b0b;color:#f7eee8;font:clamp(13px,1.08vw,16px)/1.6 'Space Mono',monospace;min-height:100vh;color-scheme:dark}
-main,header{width:min(92%,1380px);margin:auto}
 header,nav,.brand,.toolbar,.title,.bar,.status,.langs{display:flex;align-items:center;gap:1.3em}
 header,.bar,.status{justify-content:space-between}
 header{padding:1.4rem 0;flex-wrap:wrap}

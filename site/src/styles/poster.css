@@ -21,7 +21,7 @@
 #watch:active{translate:3px 3px;box-shadow:1px 1px var(--type)}
 .hero h1{
  display:block;position:relative;width:max-content;transform:rotate(-4deg);margin:0 0 .39em -.025em;
- font:400 min(11.35vw,189px)/1.1 Anton,sans-serif;letter-spacing:-.025em;
+ font:400 min(11.35vw,148px + 2.7vw,227px)/1.1 Anton,sans-serif;letter-spacing:-.025em;
  color:var(--blood);text-shadow:-.035em .045em var(--shadow);
 }
 .hero p,.poster+main p{font-size:var(--body-size)}

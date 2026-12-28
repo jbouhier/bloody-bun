@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 const browser=await launch()
 try{
  const page=await browser.newPage()
- for(const width of [1920,1300,860,375,320]){
+ for(const width of [3440,2560,1920,1300,860,375,320]){
   await page.setViewportSize({width,height:900})
   let home,bodySize,sectionSize
   for(const route of ['','docs/','docs/benchmarks/']){
@@ -17,6 +17,9 @@ try{
    const size=selector=>page.locator(selector).first().evaluate(el=>getComputedStyle(el).fontSize)
    if(!route){
     home=dims
+    assert.equal(dims[0][0],dims[5][0])
+    assert.equal(dims[0][2],dims[5][1])
+    if(width>=1300)assert.ok(Math.abs(dims[5][1]-Math.min(width*.92,1200+width*.22,1840))<1)
     bodySize=await size('.hero p')
     sectionSize=await size('#bench h2')
     for(const selector of ['#install p','#race p','#bench p'])assert.equal(await size(selector),bodySize)
