@@ -1,6 +1,11 @@
 ---
 import {suites} from '../benchmarks'
 const base=import.meta.env.BASE_URL
+function comparison(winner:string,ratio:number){
+  if(winner==='tie')return 'Same time'
+  if(ratio<1.005)return 'Within 0.5%'
+  return (winner==='bbun'?'':'Bun ')+ratio.toFixed(2)+'×'
+}
 ---
 <section id="bench" aria-labelledby="bench-title">
   <h2 id="bench-title">Benchmarks</h2>
@@ -10,30 +15,27 @@ const base=import.meta.env.BASE_URL
         aria-selected={i===0} tabindex={i===0?0:-1}>{label}</button>
     )}
   </div>
-  {suites.map(({id,file,context,unit,rows,wins,source},i)=>
+  {suites.map(({id,file,unit,rows,source},i)=>
     <div role="tabpanel" id={'panel-'+id} aria-labelledby={'tab-'+id} tabindex="0" hidden={i!==0}>
       <aside>
-        <p>bbun had the lower median in <mark>{wins} of {rows.length}</mark> {context}.</p>
-        {id==='bench' && <p>100,000 regex matches and 100,000 Map entries per run.</p>}
-        <p>Median of {source.runs} runs<br/><span>{source.cpu}</span></p>
+        <p>Median of {source.runs} runs</p>
       </aside>
       <div class="chart">
         <div class="key">
-          <small>Lower is faster</small>
+          <small>bbun vs Bun</small>
           <span>bbun {source.versions.at(-1)}</span><span>Bun {source.versions[0]}</span>
         </div>
-        {rows.map(({name,values})=>
+        {rows.map(({name,values,winner,ratio})=>
           <div class="row">
-            <div class="name">{name}</div>
+            <div class="name">{name}<strong>{comparison(winner,ratio)}</strong></div>
             {values.map((value,j)=><div class="reading">
-              <div class="fill" style={{width:100*value/Math.max(...values)+'%'}}></div>
+              <div class="fill" style={{width:100*value/Math.max(...values)+'%'}} aria-hidden="true"><i></i></div>
               <span><span class="sr">{j?'Bun':'bbun'} </span>{value.toFixed(unit==='ms'?2:1)} {unit}</span>
             </div>)}
           </div>
         )}
       </div>
       <div class="sources">
-        <a href={base+'results/#'+id}>Results &amp; methodology ↗</a>
         <a href={base+file+'.json'} download>Raw data ↓</a>
       </div>
     </div>
@@ -41,6 +43,25 @@ const base=import.meta.env.BASE_URL
 </section>
 <script>
 const tabs=[...document.querySelectorAll<HTMLButtonElement>('#bench [role=tab]')]
+const rows=new IntersectionObserver(entries=>{
+  let delay=0
+  for(const entry of entries){
+    const row=entry.target as HTMLElement
+    row.style.setProperty('--lag',delay+'ms')
+    row.classList.toggle('flow',entry.isIntersecting)
+    if(entry.isIntersecting)delay+=55
+  }
+},{rootMargin:'0px 0px -5% 0px'})
+function reveal(tab:HTMLButtonElement){
+  rows.disconnect()
+  const panel=document.getElementById(tab.getAttribute('aria-controls')!)!
+  for(const row of panel.querySelectorAll('.row')){
+    row.classList.remove('flow')
+    row.classList.add('observed')
+    rows.observe(row)
+  }
+}
+reveal(tabs[0])
 function select(tab:HTMLButtonElement){
   for(const button of tabs){
     const active=button===tab
@@ -48,6 +69,7 @@ function select(tab:HTMLButtonElement){
     button.tabIndex=active?0:-1
     document.getElementById(button.getAttribute('aria-controls')!)!.hidden=!active
   }
+  reveal(tab)
 }
 tabs.forEach((tab,i)=>{
   tab.onclick=()=>select(tab)
@@ -77,20 +99,50 @@ p:first-child{color:#f0eced}
 small{margin-right:auto;color:var(--muted);font-size:inherit}
 .key span:before{content:'';display:inline-block;width:1.3em;height:.52em;background:currentColor;margin-right:.6em;vertical-align:middle}
 .row{display:grid;grid-template-columns:28% 1fr;border-top:1px solid #ffffff19;align-items:center;padding:.65em 0;font-size:.92em}
-.name{grid-row:span 2;padding-right:.6em}
-.reading{display:grid;grid-template-columns:1fr 9em;align-items:center;text-align:right;color:#b6afb0;font-size:.94em;line-height:1.48}
+.name{grid-row:span 2;padding-right:.6em;color:#d6c9c7}
+.name strong{display:block;color:#fff1df;font-size:1.05em;line-height:1.4}
+.reading{display:grid;grid-template-columns:1fr 9em;align-items:center;text-align:right;color:#b6afb0;font-size:.88em;line-height:1.55}
 .key span:first-of-type{color:var(--red)}
 .name+.reading{color:#ff4159}
-.fill{height:.54em;background:#978f91}
-.name+.reading .fill{background:var(--red)}
+.fill{height:.62em;--light:#e4dede;--body:#aaa3a5;--shade:#71686c}
+.name+.reading .fill{--light:#ff7886;--body:#f61132;--shade:#9f001b}
+.fill i{
+ display:block;position:relative;height:100%;border-radius:0 1em 1em 0;
+ background:linear-gradient(var(--light),var(--body) 32%,var(--body) 55%,var(--shade))
+}
+.fill i:after{
+ content:'';position:absolute;right:0;top:-10%;height:120%;width:min(100%,.76em);border-radius:55% 45% 48% 52%;
+ background:radial-gradient(ellipse at 67% 24%,#ffffffaa 0 7%,transparent 19%),linear-gradient(var(--light),var(--body) 42%,var(--shade));
+ transform-origin:right center
+}
+@media(prefers-reduced-motion:no-preference){
+ .observed:not(.flow) .fill i{width:0}
+ .flow .fill i{animation:pour 1050ms var(--lag) cubic-bezier(.34,.03,.18,1) both}
+ .flow .fill i:after{animation:surge 1050ms var(--lag) ease-in-out both}
+ .flow .fill i:before{
+   content:'';position:absolute;right:0;top:18%;width:.38em;height:.38em;border-radius:50%;background:var(--body);
+   animation:bead 1050ms var(--lag) ease-in-out both
+ }
+}
+@keyframes pour{from{width:0}to{width:100%}}
+@keyframes surge{
+ 0%,100%{transform:scale(1)}
+ 22%{transform:scale(1.9,.85)}
+ 52%{transform:scale(1.2,1.45)}
+ 74%{transform:scale(1.55,.95)}
+ 88%{transform:scale(.88,1.22)}
+}
+@keyframes bead{
+ 0%,22%,72%,100%{transform:translateX(0) scale(0)}
+ 40%{transform:translateX(1.1em) scale(1.35,.85)}
+ 56%{transform:translateX(.78em) scale(1)}
+}
 .sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
 @media(max-width:800px){
  section{grid-template-columns:100%;padding-bottom:2em}
  [role=tablist]{margin:1em 0;justify-content:space-between;font-size:clamp(11px,3vw,14px);gap:0}
  [role=tabpanel]{grid-area:3/1;grid-template-rows:auto 1fr auto}
  .chart{grid-area:auto}
- br{display:none}
- aside p:last-child{display:flex;justify-content:space-between;font-size:.9em}
  aside{max-width:none;padding:0}
  p{margin:.35em 0}
  .key{justify-content:start;margin-top:1.3em;gap:1em;flex-wrap:wrap}
@@ -98,9 +150,10 @@ small{margin-right:auto;color:var(--muted);font-size:inherit}
  .sources{display:flex;justify-content:space-between;margin-top:1em;font-size:.8em}
 }
 @media(max-width:480px){
- .key{font-size:clamp(10px,2.9vw,12px)}
+ .key{font-size:clamp(10px,2.9vw,12px);gap:.65em}
  .row{grid-template-columns:1fr;padding:.55em 0}
- .name{grid-row:auto}
+ .name{grid-row:auto;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:.2em .6em;padding:0 0 .25em}
+ .name strong{font-size:1em}
  .reading{line-height:1.3}
 }
 </style>

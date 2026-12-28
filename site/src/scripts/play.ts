@@ -122,7 +122,7 @@ function execute(){
  run.innerText='Stop ■';status.innerText='Running…'
  monitor.classList.add('running')
  $('idle').querySelector('span')!.textContent='Running…'
- rush(.24);tone(200,550,.16,.08)
+ rush(.24);tone(200,550,.16)
  const started=performance.now()
  function finish(data:{error?:string,output?:string}){
    if(serial!==id)return
@@ -131,7 +131,7 @@ function execute(){
    out.textContent=data.error||data.output||'No output. Try console.log().'
    $('screen').scrollTop=0
    status.innerText=(data.error?'Error':'Finished')+' · '+Math.round(performance.now()-started)+' ms including setup'
-   tone(data.error?250:540,data.error?60:1120,.25,.09,'triangle')
+   tone(data.error?250:540,data.error?60:1120,.25,.07,'triangle')
  }
  timer=window.setTimeout(()=>finish({error:'Execution timed out.'}),3500)
  if(native){

@@ -28,7 +28,7 @@ body{overflow-x:clip}
  89%,100%{opacity:0;transform:translateY(27px)}
 }
 body{--ink:#100c0d;--red:#ff3048;--muted:#c0afad}
-body main{width:min(90%,1500px)}
+body main{width:var(--site-width)}
 body main>section:is(.guide,#race,#bench,.compare){
  position:relative;border-top:1px solid #563038;padding-block:clamp(40px,4.5vw,80px);
 }
@@ -36,7 +36,7 @@ body main>section:is(.guide,#race,#bench,.compare):before{
  content:"";position:absolute;top:-1px;left:0;width:16%;height:3px;background:linear-gradient(90deg,#f41130,transparent)
 }
 body main h2{
- width:fit-content;max-width:95%;font:400 clamp(29px,3.05vw,51px)/1.2 Anton,sans-serif;
+ width:fit-content;max-width:95%;font:400 var(--section-size)/1.2 Anton,sans-serif;
  letter-spacing:-.012em;color:#fff1df;transform:rotate(-2deg);text-shadow:-.04em .055em #ac001d;margin:0 0 .55em;
 }
 body main h1{width:fit-content;color:#ff253c;text-shadow:-.04em .055em #910017;transform:rotate(-2deg);display:block;letter-spacing:-.018em}
@@ -50,8 +50,7 @@ body main :is(#run,#race .go,.snippet button){
 body main .snippet button{padding:.42em .65em;text-align:center}
 body main :is(#run,#race .go,.snippet button):hover{background:#fff1df;color:#17080b;box-shadow:3px 3px #f30627}
 body main .chart,body main .results{border-block:1px solid #812332;padding-block:.65em}
-body main .chart .fill,body main .bars .bar{border-radius:0 8px 8px 0}
-body main .chart .name+.reading .fill{background:linear-gradient(#ff4b5b,#ee0024 50%,#ac0018)}
+body main .bars .bar{border-radius:0 8px 8px 0}
 body main .lane:first-child .trail{height:6px;border-radius:100%;background:linear-gradient(90deg,#8c001422,#f01030)}
 body>header{border-bottom:1px solid #703037}
 body main .studio{margin-bottom:1.45em}
@@ -64,15 +63,18 @@ body main :is(.results,.chart){padding-inline:clamp(10px,1.35vw,22px);background
 body main .results h2,body main .compare h2{font:400 clamp(26px,2.5vw,42px)/1.2 Anton;letter-spacing:0}
 body main .snippet{margin-bottom:1.55em}
 body main .snippet button[data-copy]{text-align:center}
-body main .chart .name+.reading .fill{position:relative}
-body main .chart .name+.reading .fill:after{
- content:"";position:absolute;right:0;top:-10%;width:.55em;height:120%;border-radius:50%;background:#f60b33;box-shadow:inset 1px 2px #ff697b
-}
 @media(prefers-reduced-motion:no-preference){
+ .blood-flow .corner-pool{animation:gather var(--period) var(--lag) ease-in-out infinite;animation-play-state:paused}
  .blood-flow .meniscus{animation:pool var(--period) var(--lag) ease-in-out infinite;animation-play-state:paused}
  .blood-flow .stain{animation:bloom 6s ease-in-out infinite;animation-play-state:paused}
- .in-view>.blood-flow :is(.meniscus,.stain){animation-play-state:running}
+ .in-view>.blood-flow :is(.meniscus,.stain,.corner-pool){animation-play-state:running}
  .pool>ellipse{transform-box:fill-box;transform-origin:center;animation:ripple 3.7s ease-in-out infinite}
+}
+@keyframes gather{
+ 0%,60%,100%{opacity:0;transform:scale(.15,.1)}
+ 70%{opacity:1;transform:scale(.8,.4)}
+ 82%{opacity:1;transform:scale(1,1)}
+ 88%{opacity:1;transform:scale(.85,1.16)}
 }
 @keyframes pool{0%,20%,100%{transform:scale(.3,.4)}55%,79%{transform:scale(1.25,1.15)}}
 @keyframes bloom{0%,100%{scale:.85;opacity:.62}18%,75%{scale:1;opacity:1}}

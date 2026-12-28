@@ -1,6 +1,5 @@
 ---
-import GitHubLink from '../components/GitHubLink.astro'
-import SoundToggle from '../components/SoundToggle.astro'
+import SiteHeader from '../components/SiteHeader.astro'
 import Playground from '../components/Playground.astro'
 import Race from '../components/Race.astro'
 import '@fontsource/anton/latin-400.css'
@@ -28,15 +27,15 @@ const base=import.meta.env.BASE_URL
 <meta name="viewport" content="width=device-width"/>
 <title>Bloody Bun • JavaScript and TypeScript in Blood</title>
 <meta name="description" content="Run JavaScript with the Blood interpreter. Compare eight CLI benchmarks against Bun on Apple Silicon."/>
-<link rel="icon" href={base+'bun.svg'}/>
-<meta property="og:image" content="https://jbouhier.github.io/bloody-bun/linkedin.png"/>
+<link rel="icon" href={base+'favicon.png'}/>
+<meta property="og:image" content="https://jbouhier.github.io/bloody-bun/horizontal.png"/>
 </head>
 <body>
 <script>
 import '../scripts/blood'
 </script>
 <div class="poster">
-<header><a href={base} class="logo"><img src={base+'buns/6.svg'} alt=""/>BLOODY BUN</a><nav><a href="#playground">playground</a><a href="#install">install</a><a href="#bench">benchmarks</a><a href={base+'docs/'}>docs</a><a href={repo+'/releases/latest'}>releases ↗</a><GitHubLink href={repo}/><SoundToggle/></nav></header>
+<SiteHeader/>
 <section class="hero">
 <Ink/>
 <div class="intro">
@@ -48,7 +47,7 @@ import '../scripts/blood'
 <div class="target"></div>
 <canvas id="sky" aria-hidden="true"></canvas>
 <Scene/>
-<button id="mascot" aria-label="Animate the mascot"><span class="doll"><img src={base+'buns/1.svg'} width="636" height="470" alt=""/>
+<button id="mascot" aria-label="Animate the mascot"><span class="doll"><img src={base+'bun.svg'} width="636" height="470" alt=""/>
 <script is:inline>
  const variant = new URLSearchParams(location.search).get('bun')
  const bun = /^(?:[1-9]|1[0-7])$/.test(variant) ? variant : '17'
@@ -62,7 +61,7 @@ import '../scripts/blood'
    canvas.dataset.bun=bun
    canvas.setAttribute('aria-hidden','true')
    img.replaceWith(canvas)
- }else document.currentScript.previousElementSibling.src = new URL(bun+'.svg',document.currentScript.previousElementSibling.src).href
+ }else document.currentScript.previousElementSibling.src = new URL('buns/'+bun+'.svg',document.currentScript.previousElementSibling.src).href
 </script><Costumes/></span></button>
 <div class="hint"><span>Chop me!</span><svg width="80" height="48" viewBox="0 0 80 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M74 3Q68 47 6 35m13-12L5 35l14 10"/></svg>
 <svg class="slice-arrow" viewBox="0 0 112 102" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M106 4C103 37 53 48 58 26C62 8 90 36 65 62Q46 82 7 96M16 77L7 96L29 98"/></svg></div>
@@ -131,8 +130,6 @@ document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach(button=>{
     setTimeout(()=>button.innerText='copy',1800)
   }
 })
-import {soundControls} from '../scripts/sound'
-soundControls()
 
 const dialog=document.querySelector('dialog')!
 const video=document.querySelector('video')!
@@ -162,8 +159,6 @@ dialog{border:none;background:none;width:min(920px,96vw);padding:0;text-align:ri
 .guide p{color:var(--muted);margin-top:0;max-width:52em}.guide aside p{margin-top:1em}
 .guide .snippet{max-width:100%}.guide code{min-width:0}
 @media(max-width:800px){.guide{display:block}.guide aside{margin-bottom:1em}}
-@media(max-width:520px){nav a[href="#bench"]{display:none}}
-@media(max-width:440px){nav{gap:.7em;font-size:11px}.logo{font-size:18px}}
 .choices{display:flex;align-items:center;gap:1.35em;font-size:.95em;margin-bottom:1em}
 .guide .snippet{border-left:2px solid var(--red)}
 .guide .snippet button:hover{color:var(--red)}

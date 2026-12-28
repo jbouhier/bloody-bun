@@ -44,11 +44,11 @@ const wins=[report.results.wins,report.packages.wins]
 export {repo,groups,wins,comparisons,profiles,html,packages,data}
 
 export const suites=[
-  {label:'Runtime',context:'runtime tests',id:'bench',file:'results',unit:'ms'},
-  {label:'Packages',context:'local registry tests',id:'package-bench',file:'packages',unit:'ms'},
-  {label:'Build',context:'single-file builds',id:'bundle-bench',file:'bundles',unit:'ms'},
-  {label:'Imports',context:'cached imports',id:'module-bench',file:'modules',unit:'ns'},
-  {label:'HTML',context:'isolated HTML tests',id:'escape-bench',file:'escape-isolated',unit:'ns'}
+  {label:'Runtime',id:'bench',file:'results',unit:'ms'},
+  {label:'Packages',id:'package-bench',file:'packages',unit:'ms'},
+  {label:'Build',id:'bundle-bench',file:'bundles',unit:'ms'},
+  {label:'Imports',id:'module-bench',file:'modules',unit:'ns'},
+  {label:'HTML',id:'escape-bench',file:'escape-isolated',unit:'ns'}
 ].map(item=>{
   const source=report[item.file]
   const rows=source.rows.map(row=>({
@@ -56,5 +56,5 @@ export const suites=[
     name:item.file==='packages'?packageCases[row.name][0]:row.name,
     values:[row.times[1],row.times[0]]
   }))
-  return {...item,source,rows,wins:source.wins}
+  return {...item,source,rows}
 })

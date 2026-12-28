@@ -54,24 +54,34 @@ for(const width of [1300,375]){
    const data=await (await page.request.get(base+file+'.json')).json()
    const rows=panel.locator('.row')
    assert.equal(await rows.count(),data.results.length)
-   let wins=0
    for(const [j,row] of data.results.entries()){
      const times=[row.samples.at(-1),row.samples[0]].map(samples=>{
        const sorted=samples.toSorted((a,b)=>a-b)
        return (sorted[49]+sorted[50])/2
      })
-     if(times[0]<times[1]) wins++
+     const [bbun,bun]=times
+     const ratio=bbun<bun?bun/bbun:bbun/bun
+     const label=bbun===bun?'Same time':ratio<1.005?'Within 0.5%':
+       (bbun<bun?'':'Bun ')+ratio.toFixed(2)+'×'
+     assert.equal(await rows.nth(j).locator('.name strong').innerText(),label)
      assert.deepEqual(await rows.nth(j).locator('.reading > span').allTextContents(),
        times.map((v,k)=>(k?'Bun ':'bbun ')+(i<3?v.toFixed(2)+' ms':v.toFixed(1)+' ns')))
    }
-   assert.equal(await panel.locator('mark').innerText(),wins+' of '+data.results.length)
+   assert.equal(await panel.locator('mark').count(),0)
    assert.equal(await panel.locator('[download]').evaluate(a=>a.href),new URL(file+'.json',base).href)
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
    if(i===0 || i===4)await page.locator('#bench').screenshot({path:'/tmp/bbun-'+width+'-'+i+'.png'})
  }
  await tabs.last().press('ArrowRight')
  assert.equal(await tabs.first().getAttribute('aria-selected'),'true')
- await page.getByRole('link',{name:/Results & methodology/}).click()
+ assert.equal(await page.locator('header nav a[href^="#"],#bench a[href*="results/"]').count(),0)
+ assert.deepEqual(await page.locator('header nav a').allTextContents(),['Docs','GitHub'])
+ await page.locator('header nav').getByText('Docs',{exact:true}).click()
+ const docs=page.locator('aside details')
+ if(!await docs.evaluate(el=>el.open))await docs.locator('summary').click()
+ await docs.getByText('Results & methodology',{exact:true}).click()
+ await page.waitForURL('**/docs/benchmarks/')
+ await page.locator('article').getByText('Runtime',{exact:true}).click()
  await page.waitForURL('**/results/#bench')
  for (const [id,source] of [['bench','results'],['package-bench','packages']]) {
    const data=await (await page.request.get(base+source+'.json')).json()

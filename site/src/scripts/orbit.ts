@@ -216,8 +216,7 @@ mascot.onpointermove=e=>{
  hold.x=e.clientX;hold.y=e.clientY;hold.time=e.timeStamp
 }
 function tap(at?:{x:number,y:number},from?:{x:number,y:number}){
- game.hit(at,from)
- launch(0,0)
+ if(game.hit(at,from)!==false)launch(0,0)
 }
 mascot.onlostpointercapture=mascot.onpointercancel=mascot.onpointerup=e=>{
  if(!hold||e.pointerId!==hold.id)return

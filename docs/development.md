@@ -63,7 +63,7 @@ To preview the docs, run `bun install --frozen-lockfile` and `bun run dev` in `s
 ## Media and browser checks
 
 Run `bun run media` in `site/` before rebuilding the site.
-The [media script](../site/media.blood) uses the [mascot](assets/mascot/stills/05.png),
+The [media script](../site/media.blood) uses the [mascot mark](../site/public/bun.svg),
 PCM samples and benchmark results to generate the logo, banner, social cards,
 sound effect, trailer and media kit [preview GIF](media.md).
 Node and Playwright rasterize Blood's SVGs in Brave on macOS. Set `CHROME_PATH`

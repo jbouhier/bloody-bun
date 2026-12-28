@@ -80,10 +80,11 @@ fn fragments(mut p:[u32],s:[f64],n:u64,age:f64,fall:f64,spawn:f64,blink:bool) {
         let y=j.to_f64()
         for i in 0..636 {
             let x=i.to_f64()
-            let color=pigment(x-318.0,y,false,blink,0.0)
+            // The shared SVG supplies the whole surface, including the face and crease.
+            let color=s[28000+j*636+i].to_u32()
             if color==0 {continue}
-            if color==RED || color==SHADE || (color==ROSE && y<120.0) {
-                color=s[28000+j*636+i].to_u32()
+            if blink && (y-145.0).abs()<20.0 && ((x-318.0).abs()-94.0).abs()<16.0 {
+                color=if (y-145.0).abs()<4.0 {0xff080a17} else {0xff1900e5}
             }
             let px=x
             let py=y
@@ -212,7 +213,6 @@ fn ghost(mut p:[u32],age:f64) {
 @export("carve")
 pub fn carve(mut p:[u32],mut s:[f64],t:f64,serial:u32,points:[f64],preview:u32,reduced:u32) -> u32 {
     for i in 0..p.len() {p[i]=0}
-    prepare_flesh(mut s,14)
     let dt=limit(t-s[0],0.0,0.1)
     s[0]=t
     let n=s[1].to_u64()
