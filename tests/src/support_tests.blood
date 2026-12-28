@@ -3,7 +3,7 @@ namespace integration
 bundle Host = { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio }
 
 fn project() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.resolve(if std.sys.Fs.exists("engine/src")? {"."} else {".."})?
+    std.sys.Fs.resolve(if std.sys.Fs.exists("bbun/src")? {"."} else {".."})?
 }
 
 fn bbun() -> str needs { Host } fails { std.sys.IoError } {

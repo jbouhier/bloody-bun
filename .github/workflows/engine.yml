@@ -54,6 +54,9 @@ jobs:
           exe = "blood.exe" if os.name == "nt" else "blood"
           with open(os.environ["GITHUB_PATH"], "a") as f:
               print(next((tmp / "compiler").rglob(exe)).parent, file=f)
+      - name: Check Blood formatting
+        if: runner.os == 'Linux'
+        run: bash tools/fmt.sh --check
       - name: Verify the pure interpreter
         shell: python
         run: |

@@ -1,12 +1,16 @@
 Package {
-    name: "engine"
+    name: "bbun"
     version: "0.7.0-dev"
-    src: "engine/src"
-    entry: "engine.main"
+    src: "bbun/src"
+    entry: "bbun.main"
     deps: [
+        Dep {
+            name: "http",
+            source: .Blood,
+            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+        },
         Dep { name: "regex", source: .Blood },
-        Dep { name: "semver", source: .Blood },
-        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "semver", source: .Blood }
     ]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] },

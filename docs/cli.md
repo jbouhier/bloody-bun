@@ -1,6 +1,6 @@
 # CLI reference
 
-Build the [Blood engine](../engine/README.md) from source. Run `bbun --help` for the command list. For dependencies, see the [package manager](packages.md).
+Build the [Blood engine](../bbun/README.md) from source. Run `bbun --help` for the command list. For dependencies, see the [package manager](packages.md).
 
 | Entry point | Supported behavior |
 | --- | --- |
@@ -14,7 +14,7 @@ Build the [Blood engine](../engine/README.md) from source. Run `bbun --help` for
 
 Run `bbun build bench/fixtures/esm.mjs --outdir dist` and then `bbun dist/esm.js`. Without an output flag the CLI prints the JavaScript to stdout. Output files use atomic replacement after resolution and validation. The builder checks for collisions with the entry and its dependencies.
 
-The [Blood graph builder](../engine/src/bundle.blood) parses dependencies without executing them. It emits JavaScript module factories and a cache shared across imports. Literal requests can resolve different package targets for import and require. File reads and other assets remain external.
+The [Blood graph builder](../bbun/src/bundle.blood) parses dependencies without executing them. It emits JavaScript module factories and a cache shared across imports. Literal requests can resolve different package targets for import and require. File reads and other assets remain external.
 
 Review the output before sharing. Literal requests inside dead branches can include files. Computed module requests, tree shaking, minification, plugins, splitting and source maps remain open. The graph limit is 10,000 modules.
 

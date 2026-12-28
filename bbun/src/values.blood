@@ -1,0 +1,760 @@
+namespace bbun
+
+@derive(Eq)
+enum Value {
+    // Internal markers. A missing element differs from an explicit undefined.
+    Hole, ShortCircuit, Uninitialized, Big { integer: std.bigint.BigInt },
+    Units { data:Vec<u16> }, Undefined, Null, Bool { b: bool }, Num { n: f64 }, Text { s: str },
+    Link { frame: u64, key: str }, Ref { index: u64 }, Native { name: str },
+    RowRef { group:u64, index:u64 }
+}
+
+struct PrivateSlot {value:Value = .Undefined, getter:Value = .Undefined, setter:Value = .Undefined, kind:str="field"}
+struct FieldInitializer {transforms:Vec<Value>=[], inferred:str="",key:str, func:Value, block:bool=false, private_kind:str=""}
+
+// Ordinary records need identity, prototype and a range of field slots.
+// Keep descriptors, functions and other optional state off their hot path.
+struct Object {
+    series:u64=0
+    record:u64=0
+    offset:u64=0
+    sparse_length:u64=0
+    realm:u64=0
+    extensible: bool = true
+    typed: str = ""
+    prototype: Value = .Null
+    kind: str
+    direct_keys:u64=0
+    map_slots: ObjectTable<MapKey,u64> = ObjectTable {}
+    items: Vec<Value> = []
+    code: u64 = 0
+    details:Vec<ObjectDetails>=[ObjectDetails {}]
+}
+
+struct ObjectDetails {
+    evaluation:u64=0
+    order:Vec<str>=[]
+    calendar:str="iso8601"
+    store:u64=0
+    byte_start:u64=0
+    view_bytes:u64=std.u64.MAX
+    raw_json: bool = false
+    reactions: Vec<Value> = []
+    private_slots: ObjectTable<str,PrivateSlot> = ObjectTable {}
+    initializers: Vec<FieldInitializer> = []
+    home: Value = .Undefined
+    derived:bool=false
+    is_class: bool = false
+    attrs: ObjectTable<str,Attributes> = ObjectTable {}
+    setters: ObjectTable<str,Value> = ObjectTable {}
+    getters: ObjectTable<str,Value> = ObjectTable {}
+    fields: ObjectTable<str,Value> = ObjectTable {}
+    keys: Vec<str> = []
+    program: u64 = 0
+    scope: u64 = 0
+}
+
+fn Vm.details(vm:Vm,i:u64) -> view ObjectDetails {
+    if vm.heap[i].details.is_empty() {vm.empty_details} else {vm.heap[i].details[0]}
+}
+
+struct Frame {
+    function_binding:bool=false
+    eval_body:bool=false
+    explicit_arguments:bool=false
+    script_vars:Vec<str>=[]
+    global_lexical:u64=0
+    patterns:Vec<PatternCursor>=[]
+    pattern_source:Value=.Undefined
+    deletable:Vec<str>=[]
+    mapped_arguments:u64=0
+    operands:Map<u64,Value>=Map.new()
+    catch_name:str=""
+    parameter_names:Vec<str>=[]
+    body:bool=false
+    annex:Map<u64,u64>=Map.new()
+    split_body:bool=false
+    with_base:Value=.Undefined
+    initializer:bool=false
+    resources:Value=.Undefined
+    parent: u64 = 0
+    block: bool = false
+    captured: bool = false
+    units: Map<str,Vec<u16>> = Map.new()
+    vars: Map<str,Value> = Map.new()
+    constants: Vec<str> = []
+}
+
+struct Vm {
+    series:Vec<RecordSeries>=[]
+    records:Vec<Records>=[]
+    tail_call:Option<TailCall>=.None
+    zone_offsets:Map<u64,f64>=Map.new()
+    realm:u64=0
+    realms:Vec<Realm>=[]
+    zips:Vec<ZipState>=[]
+    calls:Vec<u64>=[]
+    call_args:Vec<Vec<Value>>=[]
+    has_with:bool=false
+    import_metadata:Map<u64,Value>=Map.new()
+    template_sites:Map<str,Value>=Map.new()
+    weak_dirty:Map<u64,bool>=Map.new()
+    weak_slots:Map<str,u64>=Map.new()
+    joining:Vec<Value>=[]
+    stores:Vec<ByteStore>=[]
+    agents:Vec<HostAgent>=[]
+    active_agent:u64=std.u64.MAX
+    agent_reports:Vec<Value>=[]
+    report_index:u64=0
+    waiters:Vec<AtomicWaiter>=[]
+    can_block:bool=true
+    first_timer:u64=0
+    async_arrays: Vec<AsyncArray> = []
+    helpers: Vec<IteratorHelper> = []
+    generators: Vec<GeneratorState> = []
+    empty_details:ObjectDetails=ObjectDetails {}
+    heap: Vec<Object> = []
+    frames: Vec<Frame> = []
+    scope: u64 = 0
+    flow: str = ""
+    super_depth:u64=0
+    depth: u64 = 0
+    suite: Suite = Suite {}
+    web: Web = Web {}
+    timers: Vec<Timer> = []
+    started: u64 = 0
+    program: u64 = 0
+    sources:Vec<str>=[]
+    trees: Vec<Vec<Node>> = []
+    paths: Vec<str> = []
+    last_program:u64=std.u64.MAX
+    last_request:str=""
+    last_path:str=""
+    deferred_modules: Map<str,Value> = Map.new()
+    modules: Map<str,Value> = Map.new()
+    registry: Map<str,Value> = Map.new()
+    symbol_keys: Map<str,Value> = Map.new()
+    native_objects: Map<str,Value> = Map.new()
+    core: Map<str,Value> = Map.new()
+}
+
+fn Vm.register_tree(mut vm:Vm,parser:Parser) {
+    vm.sources.push(parser.source.clone())
+    vm.trees.push(parser.nodes.clone())
+}
+
+fn Vm.alloc(mut vm: Vm, move obj: Object) -> Value {
+    if obj.prototype is .Null && obj.kind!="bare" {
+        let key=match obj.kind {
+            "Symbol"=>"Symbol.prototype"
+            "pending" | "promise" | "rejected" | "fetch"=>"Promise.prototype"
+            "elementResolve" | "elementReject" | "resolve" | "reject" | "finallyThunk" | "finallyHandler" | "capability"=>"Function.prototype"
+            "helper"=>if vm.helpers[obj.code].kind=="from" {"WrapForValidIterator.prototype"} else {"IteratorHelper.prototype"}
+            "iterator"=>if obj.typed=="Iterator.string" {"StringIterator.prototype"} else {"ArrayIterator.prototype"}
+            "generator"=>if vm.generators[obj.code].asynchronous {"AsyncGenerator.prototype"} else {"Generator.prototype"}
+            "array"=>"Array.prototype","revoker" | "fn" | "bound"=>"Function.prototype","map"=>"Map.prototype",
+            "set"=>"Set.prototype","error"=>"Error.prototype",_=>"Object.prototype"
+        }
+        obj.prototype=vm.core.get_cloned(key) ?? Value.Null
+    }
+    obj.realm=vm.realm
+    vm.heap.push(move obj)
+    .Ref(vm.heap.len()-1)
+}
+
+fn Vm.find(vm: Vm, name: str) -> u64 fails { Fault } {
+    let i = vm.scope
+    loop {
+        if vm.frames[i].vars.contains(name) { return i }
+        if i==0 {
+            if vm.frames[0].vars.get_view("globalThis") is .Some(.Ref(g)) && vm.details(g).getters.contains(name) {return 0}
+            fail Fault {kind:"ReferenceError",message:"ReferenceError: $name is not defined"}
+        }
+        i = vm.frames[i].parent
+    }
+}
+
+fn truth(v: Value) -> bool {
+    match v {
+        .Native(name) if name=="IsHTMLDDA"=>false
+        .Undefined | .Null => false
+        .Bool(b) => b
+        .Big(n) => !n.is_zero()
+        .Num(n) => n != 0.0 && !n.is_nan()
+        .Units(data) => !data.is_empty()
+        .Text(s) => !s.is_empty()
+        _ => true
+    }
+}
+
+// Keep power-of-two radix input exact until binary64 conversion. Once
+// overflow is certain, still validate the remaining digits.
+fn radix_decimal(digits:str,radix:u8) -> Option<str> {
+    let start=digits.len()
+    for i in 0..digits.len() {
+        let c=digits.byte(i)
+        let n=if digit(c) {c-48} else if c>=65 && c<=70 {c-55} else if c>=97 && c<=102 {c-87} else {return .None}
+        if n>=radix {return .None}
+        if start==digits.len() && n!=0 {start=i}
+    }
+    if digits.is_empty() {return .None}
+    if start==digits.len() {return .Some("0")}
+    if digits.len()-start>1024 {return .Some("1e999")}
+    let n=std.bigint.BigInt.parse_radix(digits[start..digits.len()],radix.to_u32()) ?? {return .None}
+    .Some(n.to_str())
+}
+
+fn numeric_text(input: str) -> f64 {
+    let s = trim_numeric(input)
+    if s.is_empty() { return 0.0 }
+    if s=="Infinity" || s=="+Infinity" { return std.f64.INFINITY }
+    if s=="-Infinity" { return -std.f64.INFINITY }
+    if s.len()>2 && s.byte(0)==48 {
+        let radix = match s.byte(1) { 88 | 120 => 16u8, 66 | 98 => 2u8, 79 | 111 => 8u8, _ => 0u8 }
+        if radix!=0 {
+            let text=radix_decimal(s[2..s.len()],radix) ?? {return std.f64.NAN}
+            return std.num.parse_f64(text) ?? std.f64.NAN
+        }
+    }
+    for b in std.bytes.of_str(s) {if !digit(b) && b!=43 && b!=45 && b!=46 && b!=69 && b!=101 {return std.f64.NAN}}
+    std.num.parse_f64(s) ?? std.f64.NAN
+}
+
+fn number(v: Value) -> f64 {
+    match v {
+        .Big(n) => n.to_f64()
+        .Num(n) => n
+        .Units(data) => {
+            let s = std.utf16.utf16_to_utf8_lossy(data)
+            numeric_text(s)
+        }
+        .Null => 0.0
+        .Bool(b) => if b { 1.0 } else { 0.0 }
+        .Text(s) => numeric_text(s)
+        _ => std.f64.NAN
+    }
+}
+
+fn Vm.omitted(vm: Vm, value: Value) -> bool {
+    if value is .Undefined | .Native(_) { return true }
+    if value is .Ref(i) {
+        let kind = vm.heap[i].kind.clone()
+        return kind=="fn" || kind=="bound" || kind=="Symbol"
+    }
+    false
+}
+
+fn Vm.render(vm: Vm, v: Value, json: bool, depth: u64) -> str fails { Fault } {
+    if depth > 64 { fail Fault { message: "Nested or circular value" } }
+    match v {
+        .Units(data) => if json {json_units(data)} else {std.utf16.utf16_to_utf8_lossy(data)}
+        .Link { .. } => vm.render(vm.deref(v),json,depth+1)?
+        .RowRef {group:g,index:j} => {
+            if !json {return "[object Object]"}
+            let rows=vm.series[g]
+            if !rows.parents.is_empty() {
+                let parent=rows.parents[j]
+                let child=rows.objects[parent.child]
+                let outer=std.json.encode(rows.keys[0])
+                let nested=std.json.encode(rows.keys[1])
+                let name=std.json.encode(rows.inner[0])
+                let score=std.json.encode(rows.inner[1])
+                return "{$outer:${parent.number.to_u64()},$nested:{$name:${std.json.encode(child.text)},$score:${child.number.to_u64()}}}"
+            }
+            let row=rows.objects[j]
+            let members:Vec<str>=[]
+            for k in 0..2 {
+                let text=if k==rows.column {vm.render(.Num(row.number),true,depth+2)?} else {std.json.encode(row.text)}
+                members.push("${std.json.encode(rows.keys[k])}:$text")
+            }
+            "{${std.text.join(members,",")}}"
+        }
+        .Uninitialized => fail Fault {kind:"ReferenceError",message:"Binding is not initialized"}
+        .Hole | .ShortCircuit | .Undefined => if json { "null" } else { "undefined" }
+        .Null => "null"
+        .Bool(b) => if b { "true" } else { "false" }
+        .Big(n) => {
+            if json {fail Fault {kind:"TypeError",message:"Cannot serialize BigInt"}}
+            n.to_str()
+        }
+        .Num(n) => {
+            if n == 0.0 { return "0" }
+            if n >= -9007199254740991.0 && n <= 9007199254740991.0 && n.trunc() == n { return "${n.to_i64()}" }
+            if n.is_finite() { return finite_decimal(n) }
+            if json { return "null" }
+            if n.is_nan() { "NaN" } else if n < 0.0 { "-Infinity" } else { "Infinity" }
+        }
+        .Text(s) => if json { std.json.encode(s) } else { s.clone() }
+        .Native(name) => name.clone()
+        .Ref(i) => {
+            if vm.heap[i].kind=="Symbol" {
+                let desc=vm.heap[i].items[0].clone()
+                if desc is .Undefined {return "Symbol()"}
+                return "Symbol(${vm.text(desc)?})"
+            }
+            if vm.heap[i].kind=="date" {
+                let ms=number(vm.heap[i].items[0])
+                if ms.is_nan() {return if json {"null"} else {"Invalid Date"}}
+                let iso=iso_date(ms)
+                return if json {std.json.encode(iso)} else {iso}
+            }
+            if !json && vm.heap[i].kind == "error" {
+                let name = vm.render(vm.get(v,"name")?,false,depth+1)?
+                let message = vm.render(vm.get(v,"message")?,false,depth+1)?
+                if message.is_empty() { return name }
+                return "$name: $message"
+            }
+            let parts: Vec<str> = []
+            if vm.heap[i].kind == "array" {
+                for j in 0..vm.heap[i].items.len() {
+                    let item=vm.heap[i].items[j]
+                    if vm.heap[i].series!=0 && item is .Uninitialized {
+                        if !json {parts.push("[object Object]");continue}
+                        let rows=vm.series[vm.heap[i].series-1]
+                        let number=if rows.numbers.is_empty() {j} else {rows.numbers[j]}
+                        let members:Vec<str>=[]
+                        for k in 0..rows.keys.len() {
+                            let text=if k==rows.column {"$number"} else {vm.render(rows.constants[k],true,depth+2)?}
+                            members.push("${std.json.encode(rows.keys[k])}:$text")
+                        }
+                        parts.push("{${std.text.join(members,",")}}")
+                        continue
+                    }
+                    if json && vm.omitted(item) {parts.push("null")}
+                    else if !json && item is .Null | .Undefined | .Hole { parts.push("") }
+                    else { parts.push(vm.render(item,json,depth+1)?) }
+                }
+                let body = std.text.join(parts,",")
+                if json { "[$body]" } else { body.clone() }
+            } else if json {
+                for key in vm.field_keys(i) {
+                    let item = vm.field_value(i,key) ?? Value.Undefined
+                    if vm.omitted(item) { continue }
+                    let text = vm.render(item,true,depth+1)?
+                    parts.push("${std.json.encode(key)}:$text")
+                }
+                "{${std.text.join(parts,",")}}"
+            } else { "[object Object]" }
+        }
+    }
+}
+
+fn Vm.text(vm: Vm, v: Value) -> str fails { Fault } { vm.render(v,false,0)? }
+
+fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
+    if v is .Null | .Undefined { fail Fault { kind:"TypeError", message: "Cannot read property $key" } }
+    if v is .Native(name) {
+        if vm.native_objects.get_cloned(name) is .Some(.Ref(i)) {
+            if vm.details(i).fields.contains(key) || intrinsic_statics(name).contains(key) || key=="name" || key=="length" || key=="prototype" {
+                return vm.get(.Ref(i),key)?
+            }
+        }
+        if name=="ThrowTypeError" && key=="name" {return .Text("")}
+        if name=="Error" && key=="isError" {return .Native("Error.isError")}
+        if key=="\0Symbol.species" && (name=="Array" || name=="Promise" || name=="RegExp" || name=="Map" || name=="Set" || name=="ArrayBuffer" || name=="SharedArrayBuffer" || name=="TypedArray" || element_size(name)>0) {return v.clone()}
+        if vm.symbol_keys.contains(key) {return .Undefined}
+        if name=="import" && (key=="source" || key=="defer") {return .Native("import.$key")}
+        if name=="RegExp" && key=="escape" {return .Native("RegExp.escape")}
+        if name=="Proxy" && key=="revocable" {return .Native("Proxy.revocable")}
+        if (format_class(name) || temporal_class(name)) && intrinsic_statics(name).contains(key) {return .Native("$name.$key")}
+        if name=="Date" && (key=="now" || key=="parse" || key=="UTC") {return .Native("Date.$key")}
+        if name=="Promise" && intrinsic_statics(name).contains(key) {return .Native("Promise.$key")}
+        if name=="Iterator" && intrinsic_statics(name).contains(key) {return .Native("Iterator.$key")}
+        if (key=="from" || key=="of") && (element_size(name)>0 || name=="TypedArray") {return .Native("TypedArray.$key")}
+        if name=="Uint8Array" && (key=="fromHex" || key=="fromBase64") {return .Native("Uint8Array.$key")}
+        if key=="BYTES_PER_ELEMENT" && element_size(name)>0 {return .Num(element_size(name).to_f64())}
+        if key=="isView" && name=="ArrayBuffer" {return .Native("ArrayBuffer.isView")}
+        if key=="prototype" {return vm.core.get_cloned("$name.prototype") ?? .Undefined}
+        if key=="name" {return native_function_name(name)}
+        if key=="length" {return .Num(intrinsic_arity(name).to_f64())}
+        if vm.core.get_cloned("Function.prototype") is .Some(.Ref(proto)) {
+            let owner=vm.property_owner(proto,key)
+            if vm.details(owner).fields.get_cloned(key) is .Some(method) {return method.clone()}
+        }
+    }
+    if v is .Num(_) | .Bool(_) | .Big(_) {
+        let kind=if v is .Num(_) {"Number"} else if v is .Bool(_) {"Boolean"} else {"BigInt"}
+        if vm.core.get_cloned("$kind.prototype") is .Some(proto) {return vm.get(proto,key)?}
+    }
+    if v is .Big(_) && (key=="toString" || key=="valueOf") {return .Native("BigInt.prototype.$key")}
+    if v is .Native(name) && name=="BigInt" && (key=="asIntN" || key=="asUintN") {return .Native("$name.$key")}
+    if v is .Native(name) && name=="Number" {
+        if key=="parseInt" || key=="parseFloat" {return .Native(key.clone())}
+        if key=="MAX_VALUE" {return .Num(std.f64.from_bits(9218868437227405311u64))}
+        if key=="MIN_VALUE" {return .Num(std.f64.from_bits(1))}
+        if key=="MAX_SAFE_INTEGER" {return .Num(9007199254740991.0)}
+        if key=="MIN_SAFE_INTEGER" {return .Num(-9007199254740991.0)}
+        if key=="NaN" {return .Num(std.f64.NAN)}
+        if key=="POSITIVE_INFINITY" {return .Num(std.f64.INFINITY)}
+        if key=="NEGATIVE_INFINITY" {return .Num(-std.f64.INFINITY)}
+        if key=="EPSILON" {return .Num(2.220446049250313e-16)}
+    }
+    if v is .Native(name) && (name=="Array" || name=="Number" || name=="Object" || name=="Map") && intrinsic_statics(name).contains(key) {return .Native("$name.$key")}
+    if v is .Native(name) && name=="String" {
+        if key=="raw" || key=="fromCharCode" || key=="fromCodePoint" {return .Native("String.$key")}
+        if key=="prototype" {return vm.core.get_cloned("String.prototype") ?? .Undefined}
+    }
+    if v is .Text(_) | .Units(_) && key!="length" && (key.is_empty() || !digit(key.byte(0))) {
+        if vm.core.get_cloned("String.prototype") is .Some(.Ref(i)) {
+            let owner=vm.property_owner(i,key)
+            return vm.details(owner).fields.get_cloned(key) ?? .Undefined
+        }
+    }
+    if v is .Units(data) {
+        if key=="length" {return .Num(data.len().to_f64())}
+        let j=std.num.parse_u64(key) ?? data.len()
+        if j<data.len() {return unit_value(data[j])}
+        return .Undefined
+    }
+    if v is .Native(name) && (name=="test" || name=="it" || name=="describe") { return .Native("$name.$key") }
+    if v is .Ref(i) {
+        if vm.heap[i].kind=="new Symbol" && key=="description" {return vm.get(vm.heap[i].items[0],key)?}
+        if vm.heap[i].kind=="Symbol" && key=="description" {return vm.heap[i].items[0].clone()}
+        if vm.heap[i].kind=="new String" && (key=="length" || property_index(key)<4294967295) && !vm.details(i).fields.contains(key) {
+            return vm.get(vm.heap[i].items[0],key)?
+        }
+        if vm.heap[i].kind=="global" && vm.heap[i].realm!=vm.realm {return vm.realms[vm.heap[i].realm].global.vars.get_cloned(key) ?? .Undefined}
+        if vm.heap[i].kind=="global" && vm.frames[0].vars.get_cloned(key) is .Some(value) {return value.clone()}
+        if vm.heap[i].kind == "array" {
+            if vm.heap[i].code!=0 && vm.details(i).fields.get_cloned(key) is .Some(own) {return own}
+            if vm.heap[i].code!=0 && (key=="buffer" || key=="byteOffset" || key=="byteLength") {
+                return vm.typed_property(v,key)?
+            }
+            if key == "length" { return .Num(vm.indexed_length(i).to_f64()) }
+            let n = std.num.parse_u64(key) ?? vm.heap[i].items.len()
+            if n < vm.heap[i].items.len() && key=="$n" && !(vm.heap[i].items[n] is .Hole) { return vm.heap[i].items[n].clone() }
+        }
+        let owner = vm.property_owner(i,key)
+        if owner!=i && vm.heap[owner].kind=="array" {return vm.get(.Ref(owner),key)?}
+        if vm.heap[i].kind=="fn" && owner==i && !vm.own(v,key) && vm.heap[i].prototype is .Ref(base) && vm.heap[base].kind=="fn" {
+            let current=base
+            while vm.heap[current].prototype is .Ref(next) && vm.heap[next].kind=="fn" {current=next}
+            if vm.heap[current].prototype is .Native(parent) {
+                let inherited=vm.get(.Native(parent.clone()),key)?
+                if key=="\0Symbol.species" && inherited==Value.Native(parent.clone()) {return v.clone()}
+                return inherited
+            }
+        }
+        if vm.heap[i].kind=="fn" && !vm.details(owner).fields.contains(key) && vm.heap[i].prototype is .Native(parent) {
+            let inherited=vm.get(.Native(parent.clone()),key)?
+            if key=="\0Symbol.species" && inherited==Value.Native(parent.clone()) {return v.clone()}
+            return inherited
+        }
+        let member=vm.deref(vm.field_value(owner,key) ?? .Undefined)
+        if member is .Uninitialized {fail Fault {kind:"ReferenceError",message:"Cannot access $key before initialization"}}
+        return member
+    }
+    if v is .Text(s) {
+        if key!="length" && (key.is_empty() || !digit(key.byte(0))) {return .Undefined}
+        if key=="length" {return .Num(text_units_len(s).to_f64())}
+        let n=std.num.parse_u64(key) ?? {return .Undefined}
+        if text_code_unit(s,n) is .Some(unit) {return unit_value(unit)}
+    }
+    .Undefined
+}
+
+fn Vm.put(mut vm: Vm, v: Value, key: str, value: Value) fails { Fault } {
+    if v is .Native(_) {
+        let data=vm.storage(v)?
+        vm.put(data,key,value)?
+        return
+    }
+    let .Ref(i) = v else { fail Fault { kind:"TypeError",message: "Invalid assignment" } }
+    vm.expand_series(i)
+    vm.materialize_record(i)
+    if vm.details(i).attrs.get_view(key) is .Some(attr) && !attr.writable {return}
+    if vm.heap[i].kind=="arguments" && vm.details(i).fields.get_cloned(key) is .Some(.Link {frame,key:name}) {
+        let _=vm.frames[frame].units.remove(name)
+        vm.frames[frame].vars.insert(name.clone(),value.clone())
+        return
+    }
+    if vm.heap[i].kind == "env" {
+        let text = vm.text(value)?
+        vm.heap[i].details[0].fields.insert(key.clone(),.Text(move text))
+        return
+    }
+    if vm.heap[i].kind=="global" && vm.heap[i].realm!=vm.realm {vm.realms[vm.heap[i].realm].global.vars.insert(key.clone(),value.clone());return}
+    if vm.heap[i].kind == "global" { vm.global(key,value); return }
+    if vm.heap[i].kind == "array" && vm.heap[i].code==0 && key == "length" {
+        let n = number(value)
+        if !(n>=0.0 && n<=4294967295.0 && n==n.trunc()) { fail Fault {kind:"RangeError",message:"Invalid array length"} }
+        if !vm.resize_array(i,n.to_u64())? {fail Fault {kind:"TypeError",message:"Cannot truncate array"}}
+        return
+    }
+    if vm.heap[i].kind == "array" {
+        let n = property_index(key)
+        if n < 4294967295 {
+            if element_size(vm.heap[i].typed)>0 {
+                if n<vm.heap[i].items.len() {
+                    let converted=typed_value(vm.heap[i].typed,value)?
+                    if vm.details(i).store==0 {vm.heap[i].items[n]=move converted}
+                    else {
+                        let kind=vm.heap[i].typed.clone()
+                        let offset=vm.details(i).byte_start+n*vm.heap[i].code
+                        let id=vm.details(i).store-1
+                        vm.write_bytes(id,offset,kind,converted,true)?
+                    }
+                }
+                return
+            }
+            if n<1000000 {
+                while vm.heap[i].items.len() <= n { vm.heap[i].items.push(.Hole) }
+                vm.heap[i].items[n] = value.clone()
+                return
+            }
+            if n>=vm.indexed_length(i) {vm.heap[i].sparse_length=n+1}
+        }
+    }
+    if !vm.details(i).fields.contains(key) && !vm.details(i).getters.contains(key) {
+        if !vm.details(i).order.is_empty() {vm.remember_key(i,key)}
+        insert_property_key(mut vm.heap[i].details[0].keys,key)
+    }
+    vm.heap[i].details[0].fields.insert(key.clone(),value.clone())
+}
+
+fn Vm.binary(vm: Vm, op: str, a: Value, b: Value) -> Value fails { Fault } {
+    if op == "instanceof" {
+        if b is .Native(name) && (element_size(name)>0 || name=="SharedArrayBuffer" || name=="ArrayBuffer" || name=="DataView") {
+            return .Bool(a is .Ref(i) && vm.heap[i].typed==name)
+        }
+        if b==Value.Native("Symbol") {return .Bool(a is .Ref(i) && vm.heap[i].kind=="new Symbol")}
+        if b==Value.Native("Promise") {return .Bool(a is .Ref(i) && promise_kind(vm.heap[i].kind))}
+        if b==Value.Native("Date") {return .Bool(a is .Ref(i) && vm.heap[i].kind=="date")}
+        if b == Value.Native("RegExp") {return .Bool(a is .Ref(i) && vm.heap[i].kind=="regex")}
+        if b == Value.Native("Map") { return .Bool(a is .Ref(i) && vm.heap[i].kind=="map") }
+        if b == Value.Native("Set") { return .Bool(a is .Ref(i) && vm.heap[i].kind=="set") }
+        if b == Value.Native("Array") { return .Bool(a is .Ref(i) && vm.heap[i].kind=="array" && vm.heap[i].code==0) }
+        if b==Value.Native("Object") && a is .Native(_) {return .Bool(true)}
+        if b==Value.Native("Object") && a is .Ref(i) && vm.heap[i].kind=="Symbol" {return .Bool(false)}
+        if !(b is .Native(kind) && vm.core.contains("$kind.prototype")) && !(b is .Ref(j) && vm.heap[j].kind=="fn") { fail Fault {kind:"TypeError",message:"Expected constructor"} }
+        let proto = vm.get(b,"prototype")?
+        if !(proto is .Ref(_)) { fail Fault {kind:"TypeError",message:"Invalid constructor prototype"} }
+        let current = a.clone()
+        while current is .Ref(i) {
+            current = vm.heap[i].prototype.clone()
+            if current == proto { return .Bool(true) }
+        }
+        return .Bool(false)
+    }
+    if op == "in" {
+        let .Ref(i) = b else { fail Fault { kind: "TypeError", message: "Expected object after in" } }
+        let key = vm.property_key(a)?
+        if vm.heap[i].kind == "array" && key == "length" { return .Bool(true) }
+        let owner = vm.property_owner(i,key)
+        return .Bool(vm.own(.Ref(owner),key))
+    }
+    if (op=="<" || op=="<=" || op==">" || op==">=") && a is .Units(_) | .Text(_) && b is .Units(_) | .Text(_) {
+        let left=vm.units_of(a)?
+        let right=vm.units_of(b)?
+        let equal=left.len()==right.len()
+        let less=left.len()<right.len()
+        for i in 0..std.num.min(left.len(),right.len()) {
+            if left[i]!=right[i] {less=left[i]<right[i];equal=false;break}
+        }
+        return .Bool(if op=="<" {less} else if op=="<=" {less || equal} else if op==">" {!less && !equal} else {!less})
+    }
+    if (a is .Units(_) || b is .Units(_)) && (op == "+" || (a is .Text(_) | .Units(_) && b is .Text(_) | .Units(_))) {
+        let x=vm.units_of(a)?
+        let y=vm.units_of(b)?
+        if op=="+" { for c in y {x.push(c)}; return .Units(move x) }
+        if op=="===" || op=="==" {return .Bool(x==y)}
+        if op=="!==" || op=="!=" {return .Bool(x!=y)}
+    }
+    if op == "+" && (a is .Text(_) | .Ref(_) || b is .Text(_) | .Ref(_)) {
+        let x = vm.text(a)?
+        x.push(vm.text(b)?)
+        return .Text(move x)
+    }
+    if op=="&&" || op=="||" || op=="??" {return b.clone()}
+    if a is .Big(_) || b is .Big(_) {return big_binary(op,a,b)?}
+    let x = number(a)
+    let y = number(b)
+    match op {
+        "&" => .Num(signed_bits(bits(x) & bits(y)))
+        "|" => .Num(signed_bits(bits(x) | bits(y)))
+        "^" => .Num(signed_bits(bits(x) ^ bits(y)))
+        "<<" => .Num(signed_bits(bits(x) << (bits(y) & 31)))
+        ">>>" => .Num((bits(x) >> (bits(y) & 31)).to_f64())
+        ">>" => .Num((signed_bits(bits(x)) / (1u64 << (bits(y) & 31)).to_f64()).floor())
+        "+" => .Num(x+y)
+        "-" => .Num(x-y)
+        "*" => .Num(x*y)
+        "/" => .Num(x/y)
+        "%" => .Num(x%y)
+        "**" => .Num(js_power(x,y))
+        "<" => .Bool(x<y)
+        ">" => .Bool(x>y)
+        "<=" => .Bool(x<=y)
+        ">=" => .Bool(x>=y)
+        "===" => .Bool(a==b)
+        "!==" => .Bool(a!=b)
+        "==" | "!=" => {
+            let equal = if a is .Null | .Undefined { b is .Null | .Undefined || b==Value.Native("IsHTMLDDA") }
+                else if b is .Null | .Undefined { a==Value.Native("IsHTMLDDA") }
+                else if a is .Text(_) && b is .Text(_) { a == b }
+                else { a == b || x == y }
+            .Bool(equal == (op == "=="))
+        }
+        "&&" | "||" | "??" => b.clone()
+        _ => fail Fault { message: "Unknown operator $op" }
+    }
+}
+
+// ToUint32 truncates before reducing modulo 2^32. Keep the intermediate
+// unsigned so left shifts cannot overflow a signed integer.
+fn bits(n: f64) -> u64 {
+    if !n.is_finite() { return 0 }
+    let whole = n.trunc()
+    let low = whole - (whole / 4294967296.0).trunc() * 4294967296.0
+    if low < 0.0 { return (low + 4294967296.0).to_u64() }
+    low.to_u64()
+}
+
+fn signed_bits(n: u64) -> f64 {
+    let low = (n & 4294967295).to_f64()
+    if low >= 2147483648.0 { low - 4294967296.0 } else { low }
+}
+
+// Keep creation order when a property's enumerable flag changes. Ordinary
+// objects with only enumerable data use their existing key list directly.
+fn Vm.remember_key(mut vm:Vm,i:u64,key:str) {
+    if vm.heap[i].kind=="array" && property_index(key)<1000000 {return}
+    vm.materialize_record(i)
+    if vm.details(i).order.is_empty() {vm.heap[i].details[0].order=vm.details(i).keys.clone()}
+    if !vm.details(i).order.contains(key) {vm.heap[i].details[0].order.push(key.clone())}
+}
+
+fn Vm.property_keys(vm:Vm,value:Value,all:bool) -> Vec<str> fails {Fault} {
+    let keys:Vec<str>=[]
+    if value is .Ref(i) {
+        let array=vm.heap[i].kind=="array"
+        let string=vm.heap[i].kind=="new String"
+        if array {
+            for j in 0..vm.heap[i].items.len() {
+                if (!(vm.heap[i].items[j] is .Hole) || vm.details(i).getters.contains("$j")) && (all || vm.attributes(value,"$j").enumerable) {keys.push("$j")}
+            }
+        }
+        if string {
+            let data=vm.units_of(vm.heap[i].items[0])?
+            for j in 0..data.len() {keys.push("$j")}
+        }
+        let ordered=!vm.details(i).order.is_empty() && vm.heap[i].kind!="namespace"
+        let names=if ordered {vm.details(i).order.clone()} else {vm.field_keys(i)}
+        if all {
+            for key in vm.details(i).attrs.keys() {
+                if array && property_index(key)<vm.heap[i].items.len() {continue}
+                if !names.contains(key) {names.push(key.clone())}
+            }
+        }
+        let ordinary:Vec<str>=[]
+        let symbols:Vec<str>=[]
+        if all && (array && vm.heap[i].code==0 || string) {ordinary.push("length")}
+        for key in names {
+            if ordered && !vm.own(value,key) {continue}
+            if !all && !vm.attributes(value,key).enumerable {continue}
+            if vm.symbol_keys.contains(key) {symbols.push(key.clone());continue}
+            let index=property_index(key)
+            if index<4294967295 && vm.heap[i].kind!="namespace" {
+                if array && index<vm.heap[i].items.len() {continue}
+                let j=keys.len()
+                keys.push(key.clone())
+                while j>0 && property_index(keys[j-1])>index {
+                    keys[j]=keys[j-1].clone()
+                    j-=1
+                }
+                keys[j]=key.clone()
+            } else if key!="length" || !(array && vm.heap[i].code==0 || string) {ordinary.push(key.clone())}
+        }
+        for key in ordinary {keys.push(key.clone())}
+        for key in symbols {keys.push(key.clone())}
+    } else if value is .Text(_) | .Units(_) {
+        let data=vm.units_of(value)?
+        for j in 0..data.len() {keys.push("$j")}
+        if all {keys.push("length")}
+    } else if value is .Null | .Undefined {fail Fault {message:"Expected object",kind:"TypeError"}}
+    move keys
+}
+
+fn Vm.own_keys(vm:Vm,value:Value) -> Vec<str> fails {Fault} {
+    vm.property_keys(value,false)?
+}
+
+fn Vm.iterable(mut vm: Vm, value: Value) -> Vec<Value> fails { Fault } {
+    if value is .Ref(i) && vm.heap[i].kind=="map" { return vm.collection_items(i,"entries") }
+    if value is .Ref(i) && vm.heap[i].kind=="set" { return vm.collection_items(i,"values") }
+    if value is .Ref(i) && vm.heap[i].kind == "array" {
+        vm.expand_series(i)
+        let items: Vec<Value> = []
+        for item in vm.heap[i].items { items.push(element(item)) }
+        return move items
+    }
+    if value is .Text(_) | .Units(_) {
+        let data = vm.units_of(value)?
+        let items: Vec<Value> = []
+        let i = 0u64
+        while i < data.len() {
+            if data[i] >= 55296 && data[i] <= 56319 && i+1 < data.len() && data[i+1] >= 56320 && data[i+1] <= 57343 {
+                items.push(.Text(std.utf16.utf16_to_utf8_lossy(data.slice(i,i+2))))
+                i += 2
+            } else { items.push(unit_value(data[i])); i += 1 }
+        }
+        return move items
+    }
+    fail Fault { message: "Expected iterable", kind: "TypeError" }
+}
+
+fn relative_index(value: Value, len: u64, fallback: u64) -> u64 {
+    if value is .Undefined { return fallback }
+    let n = number(value).trunc()
+    if n.is_nan() || n <= -len.to_f64() { return 0 }
+    if n >= len.to_f64() { return len }
+    if n < 0.0 { return len - (-n).to_u64() }
+    n.to_u64()
+}
+
+
+fn element(v: Value) -> Value {
+    if v is .Hole { .Undefined } else { v.clone() }
+}
+
+// Canonical integer indices precede the remaining insertion-ordered keys.
+fn insert_property_key(mut keys:Vec<str>,key:str) {
+    let index=property_index(key)
+    let j=keys.len()
+    keys.push(key.clone())
+    if index<4294967295 {
+        while j>0 && property_index(keys[j-1])>index {
+            keys.swap(j-1,j)
+            j-=1
+        }
+    }
+}
+
+fn property_index(key: str) -> u64 {
+    if key.is_empty() || key.len()>10 || !digit(key.byte(0)) { return 4294967295 }
+    let n = std.num.parse_u64(key) ?? 4294967295u64
+    if n<4294967295 && key=="$n" {n} else {4294967295}
+}
+
+fn native_function_name(name:str) -> Value {
+    if name.starts_with("RegExp.get ") {
+        let slot=std.num.parse_u64(name[11..name.len()]) ?? 14u64
+        let keys=["input","lastMatch","lastParen","leftContext","rightContext","$1","$2","$3","$4","$5","$6","$7","$8","$9"]
+        if slot<keys.len() {return .Text("get ${keys[slot]}")}
+    }
+    let parts=name.split(".")
+    if name=="Symbol.prototype.toPrimitive" || name=="Date.prototype.toPrimitive" {return .Text("[Symbol.toPrimitive]")}
+    if name.starts_with("speciesGetter.") {return .Text("get [Symbol.species]")}
+    if name=="TypedArray.prototype.get [Symbol.toStringTag]" {return .Text("get [Symbol.toStringTag]")}
+    if name=="Iterator.asyncSelf" {return .Text("[Symbol.asyncIterator]")}
+    if name=="Iterator.asyncDispose" {return .Text("[Symbol.asyncDispose]")}
+    if name=="Iterator.dispose" {return .Text("[Symbol.dispose]")}
+    if name.starts_with("Iterator.get ") || name.starts_with("Iterator.set ") {return .Text(name[9..name.len()].clone())}
+    if name=="Function.hasInstance" {return .Text("[Symbol.hasInstance]")}
+    if name=="Segments.iterator" || name=="Iterator.string" || name=="Iterator.self" {return .Text("[Symbol.iterator]")}
+    let method=parts[parts.len()-1].clone()
+    if name.starts_with("RegExp.prototype.") && (method=="match" || method=="matchAll" || method=="search" || method=="split" || method=="replace") {
+        return .Text("[Symbol.$method]")
+    }
+    .Text(method.clone())
+}

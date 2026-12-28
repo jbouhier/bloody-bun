@@ -10,10 +10,12 @@ Run `task` from the repository root with [Task](https://taskfile.dev/) v3 to lis
 | --- | --- |
 | `task setup` | Fetch Blood packages and install site dependencies. |
 | `task build` | Compile `build/bin/bbun` (`bbun.exe` on Windows). |
+| `task fmt` | Run `blood fmt`. Blood 0.0.22 uses a fallback that formats only the root `package.blood`. |
+| `task fmt:check` | Check formatting without writing files, as in CI. |
 | `task check` | Type-check and lint the engine. |
 | `task test` | Run engine tests, rebuild bbun and run integration tests. |
 | `task integration` | Test the existing build. Filter with `task integration -- -k cli:`. |
-| `task test262` | Run [Test262](../engine/README.md#test262) against the existing build. Select cases with `task test262 -- built-ins/Iterator/`. |
+| `task test262` | Run [Test262](../bbun/README.md#test262) against the existing build. Select cases with `task test262 -- built-ins/Iterator/`. |
 | `task verify` | Run local CI checks, including benchmark validation and GitHub Pages. |
 
 ### Benchmarks
@@ -52,25 +54,25 @@ Task headings go to stderr so you can redirect command output. The compiler cach
 
 ## Repository layout
 
-The [root package](../package.blood) builds one executable from [engine.main](../engine/src/main.blood). The [build script](../tools/build.sh) and [native CI matrix](../.github/workflows/engine.yml) use the same entry point.
+The [root package](../package.blood) builds one executable from [bbun.main](../bbun/src/main.blood). The [build script](../tools/build.sh) and [native CI matrix](../.github/workflows/engine.yml) use the same entry point.
 
 ### Runtime source
 
-- [Parser](../engine/src/parser.blood), [evaluator](../engine/src/eval.blood) and [values](../engine/src/values.blood) implement the interpreter.
-- [Module resolution](../engine/src/modules.blood) serves both the interpreter and [bundler](../engine/src/bundle.blood).
-- [Installer](../engine/src/install.blood), [npm resolver](../engine/src/npm.blood) and [archive extraction](../engine/src/archive.blood) use Blood libraries for semver, HTTP, integrity checks and gzip.
-- [HTTP](../engine/src/web.blood) and [timers](../engine/src/timers.blood) use Blood system capabilities.
+- [Parser](../bbun/src/parser.blood), [evaluator](../bbun/src/eval.blood) and [values](../bbun/src/values.blood) implement the interpreter.
+- [Module resolution](../bbun/src/modules.blood) serves both the interpreter and [bundler](../bbun/src/bundle.blood).
+- [Installer](../bbun/src/install.blood), [npm resolver](../bbun/src/npm.blood) and [archive extraction](../bbun/src/archive.blood) use Blood libraries for semver, HTTP, integrity checks and gzip.
+- [HTTP](../bbun/src/web.blood) and [timers](../bbun/src/timers.blood) use Blood system capabilities.
 
 ### Tests and benchmarks
 
-- `tests/` is a standalone Blood package. It runs the compiled CLI against command, bundle, package and HTTP cases. Portable evaluator tests live in [engine/src/eval_tests.blood](../engine/src/eval_tests.blood).
+- `tests/` is a standalone Blood package. It runs the compiled CLI against command, bundle, package and HTTP cases. Portable evaluator tests live in [bbun/src/eval_tests.blood](../bbun/src/eval_tests.blood).
 - `bench/` holds [benchmark runners](benchmarks.md). Both runners and integration tests use `bench/fixtures/`. The benchmarks use a [Blood registry](../bench/src/registry.blood). Integration tests use a [Blood registry](../tests/src/packages_tests.blood).
 - `bench/results/` stores raw profiling samples. `bench/patches/` holds experimental changes used in those profiles.
 - `site/public/` holds the raw samples for the published benchmarks. After updating samples or running one suite (for example, `task bench -- runtime`), run `task bench:report` to refresh `site/src/benchmark-data.json` and the README. Run `task site:build` to rebuild the pages.
 
 ### Documentation and site
 
-- `docs/` contains the Markdown manual. To add a page, create `docs/<name>.md` and register its path, URL and title in [site/src/manual.ts](../site/src/manual.ts). The [content loader](../site/src/content.config.ts) also reads `engine/README.md`.
+- `docs/` contains the Markdown manual. To add a page, create `docs/<name>.md` and register its path, URL and title in [site/src/manual.ts](../site/src/manual.ts). The [content loader](../site/src/content.config.ts) also reads `bbun/README.md`.
 - `site/src/pages/` defines Astro routes. Shared views live in `components/`, browser code in `scripts/` and CSS in `styles/`, all under `site/src/`.
 - `site/play/` runs the optional [native playground server](playground.md). The browser playground runs in [play.worker.ts](../site/src/scripts/play.worker.ts).
 - `docs/assets/` holds README images and mascot sources. `site/assets/` holds audio samples and `site/film/` holds trailer sources. Astro copies `site/public/` into the generated `build/site/` build.

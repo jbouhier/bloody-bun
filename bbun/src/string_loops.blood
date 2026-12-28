@@ -1,0 +1,237 @@
+namespace bbun
+
+// A loop-local string is private to one iteration. Resolve only ordinary
+// data bindings. A getter, coercion or custom method needs the interpreter.
+priv fn Vm.escape_method(vm:Vm,tree:Vec<Node>,callee:u64,local:str) -> bool {
+    if tree[callee].op!="get" {return false}
+    let base=tree[tree[callee].kids[0]]
+    let key=tree[tree[callee].kids[1]]
+    if base.op!="id" || base.text==local || base.text=="super" || key.op!="str" ||
+        key.encoded_source || key.text!="escapeHTML" {return false}
+    let frame=vm.find(base.text) ?? {return false}
+    if frame==0 {
+        let .Some(.Ref(g))=vm.frames[0].vars.get_cloned("globalThis") else {return false}
+        if vm.heap[g].kind!="global" || vm.details(g).getters.contains(base.text) {return false}
+    }
+    let .Some(.Ref(i))=vm.frames[frame].vars.get_cloned(base.text) else {return false}
+    vm.heap[i].kind=="object" && vm.heap[i].realm==vm.realm &&
+        !vm.details(i).getters.contains(key.text) &&
+        vm.details(i).fields.get_cloned(key.text)==.Some(.Native("Bun.escapeHTML"))
+}
+
+fn Vm.plan_string(vm:Vm,tree:Vec<Node>,decl:Node,mut p:NumericPlan) -> bool {
+    if decl.op!="const" || tree[decl.kids[1]].op!="id" ||
+        decl.text==p.counter || decl.text==p.target || p.array is .Some(_) {return false}
+    let expr=tree[decl.kids[0]]
+    let source=decl.kids[0]
+    if expr.op=="call" {
+        if expr.kids.len()!=2 || !vm.escape_method(tree,expr.kids[0],decl.text) {return false}
+        source=expr.kids[1]
+        p.escape=true
+    }
+    let input=tree[source]
+    if input.op=="get" {
+        let base=tree[input.kids[0]]
+        if base.op!="id" || base.text==decl.text || base.text=="super" || base.text=="arguments" || base.text=="this" {return false}
+        let frame=vm.loop_local(base.text) ?? {return false}
+        let .Some(.Ref(a))=vm.frames[frame].vars.get_cloned(base.text) else {return false}
+        if vm.heap[a].kind!="array" || vm.heap[a].code!=0 || vm.heap[a].realm!=vm.realm ||
+            vm.heap[a].series!=0 || !vm.details(a).getters.is_empty() || !vm.details(a).setters.is_empty() ||
+            !vm.details(a).attrs.is_empty() {return false}
+        p.index_only=true
+        let slot=vm.loop_number(tree,input.kids[1],mut p,0) ?? {return false}
+        p.index_only=false
+        p.string_array=.Some(a)
+        p.string_index=slot
+        p.string_name=decl.text.clone()
+        return true
+    }
+    if input.op!="id" || input.text==decl.text || input.text=="super" {return false}
+    let frame=vm.loop_local(input.text) ?? {return false}
+    let .Some(.Text(s))=vm.frames[frame].vars.get_cloned(input.text) else {return false}
+    p.string_name=decl.text.clone()
+    p.input=move s
+    true
+}
+
+fn NumericPlan.string_member(p:NumericPlan,tree:Vec<Node>,id:u64,key:str) -> bool {
+    if tree[id].op!="get" {return false}
+    let base=tree[tree[id].kids[0]]
+    let prop=tree[tree[id].kids[1]]
+    base.op=="id" && base.text==p.string_name && prop.op=="str" && !prop.encoded_source && prop.text==key
+}
+
+fn Vm.original_char_code(vm:Vm) -> bool {
+    let .Some(.Ref(proto))=vm.core.get_cloned("String.prototype") else {return false}
+    !vm.details(proto).getters.contains("charCodeAt") &&
+        vm.details(proto).fields.get_cloned("charCodeAt")==.Some(.Native("String.prototype.charCodeAt"))
+}
+
+fn code_at(text:str,pos:f64) -> f64 {
+    let n=if pos.is_nan() {0.0} else {pos.trunc()}
+    if n>=0.0 && n<text.len().to_f64() {
+        let i=n.to_u64()
+        let bytes:[u8]=text
+        if std.bytes.is_ascii(bytes[0..i+1]) {return bytes[i].to_f64()}
+        if text_code_unit(text,i) is .Some(unit) {return unit.to_f64()}
+    }
+    std.f64.NAN
+}
+
+// The plan cannot call JS or write array elements. Cache only small
+// primitive values, by slot, until the first bailout or end of this loop.
+struct PreparedString {
+    ready:bool=false
+    length:f64=0.0
+    units:Vec<u16>=[]
+}
+
+fn NumericPlan.prepare_indexed(mut p:NumericPlan,s:str,i:u64) {
+    p.active_slot=0
+    if i<32 && s.len()<=256 {
+        while p.prepared.len()<=i {p.prepared.push(PreparedString {})}
+        if !p.prepared[i].ready {
+            let text=if p.escape {html_escape(s.clone())} else {s.clone()}
+            if p.uses_code {
+                p.prepared[i].units=std.utf16.utf8_to_utf16(text)
+                p.prepared[i].length=p.prepared[i].units.len().to_f64()
+            } else {p.prepared[i].length=text_units_len(text).to_f64()}
+            p.prepared[i].ready=true
+        }
+        p.active_slot=i+1
+        if p.length_slot!=0 {p.registers[p.length_slot]=p.prepared[i].length}
+        return
+    }
+    p.text=if p.escape {html_escape(s.clone())} else {s.clone()}
+    if p.length_slot!=0 {p.registers[p.length_slot]=text_units_len(p.text).to_f64()}
+}
+
+@inline(always)
+fn NumericPlan.loop_code_at(p:NumericPlan,pos:f64) -> f64 {
+    if p.active_slot!=0 {
+        let slot=p.active_slot-1
+        let n=if pos.is_nan() {0.0} else {pos.trunc()}
+        if n>=0.0 && n<p.prepared[slot].length {return p.prepared[slot].units[n.to_u64()].to_f64()}
+        return std.f64.NAN
+    }
+    if p.string_array is .Some(_) || p.text.len()>1024 {return code_at(p.text,pos)}
+    let n=if pos.is_nan() {0.0} else {pos.trunc()}
+    if p.code_units.is_empty() {
+        if n>=0.0 && n<p.text.len().to_f64() {return p.text.byte(n.to_u64()).to_f64()}
+    } else if n>=0.0 && n<p.code_units.len().to_f64() {
+        return p.code_units[n.to_u64()].to_f64()
+    }
+    std.f64.NAN
+}
+
+// Stream a sequential or cyclic charCodeAt sum over a stable short string.
+// The optional additive term must be invariant. Keep both additions in
+// source order so fractional accumulators and values near 2^53 round as in JS.
+fn NumericPlan.sum_units(p:NumericPlan,split:u64) -> Option<f64> {
+    if split!=1 || p.steps.len()<3 || p.text.is_empty() || p.text.len()>1024 {return .None}
+    let check=p.steps[0]
+    if !(check.op is .Lt) || check.a!=0 || check.b<2 {return .None}
+    let limit=p.registers[check.b]
+    if !(limit>0.0 && limit<=9007199254740991.0 && limit.trunc()==limit) {return .None}
+    let n=limit.to_u64()
+    let width=if p.code_units.is_empty() {p.text.len()} else {p.code_units.len()}
+    let j=1u64
+    let index=0u64
+    if p.steps[j].op is .Rem {
+        let rem=p.steps[j]
+        if rem.a!=0 || rem.b!=p.length_slot || p.length_slot==0 {return .None}
+        index=rem.out
+        j+=1
+    } else if n>width {return .None}
+    let read=p.steps[j]
+    if !(read.op is .CodeUnit) || read.b!=index {return .None}
+    let term=read.out
+    j+=1
+    let offset=0.0
+    if j+2==p.steps.len() {
+        let add=p.steps[j]
+        if !(add.op is .Add) || (add.a!=term && add.b!=term) {return .None}
+        let other=if add.a==term {add.b} else {add.a}
+        if other<2 || other==index || other==term {return .None}
+        offset=p.registers[other]
+        term=add.out
+        j+=1
+    }
+    if j+1!=p.steps.len() {return .None}
+    let last=p.steps[j]
+    if !(last.op is .Add) || last.a!=1 || last.b!=term {return .None}
+    let total=p.registers[1]
+    let pos=0u64
+    for _ in 0..n {
+        let unit=if p.code_units.is_empty() {p.text.byte(pos).to_f64()} else {p.code_units[pos].to_f64()}
+        total+=unit+offset
+        pos+=1
+        if pos==width {pos=0}
+    }
+    .Some(total)
+}
+
+// An indexed store can fill a hole only if no prototype intercepts it.
+priv fn Vm.plain_store_chain(vm:Vm,dest:u64,len:u64) -> bool {
+    let current=vm.heap[dest].prototype.clone()
+    for _ in 0..16 {
+        let .Ref(i)=current else {return current is .Null}
+        if vm.heap[i].realm!=vm.realm || vm.heap[i].record!=0 ||
+            (vm.heap[i].kind!="object" && vm.heap[i].kind!="bare" && vm.heap[i].kind!="array") {return false}
+        if !vm.heap[i].items.is_empty() || vm.heap[i].code!=0 {return false}
+        for key in vm.details(i).getters.keys() {if property_index(key)<len {return false}}
+        for key in vm.details(i).setters.keys() {if property_index(key)<len {return false}}
+        for key in vm.details(i).attrs.keys() {if property_index(key)<len {return false}}
+        current=vm.heap[i].prototype.clone()
+    }
+    false
+}
+
+priv fn Vm.loop_indexed_array(vm:Vm,tree:Vec<Node>,expr:Node,counter:str) -> u64 fails {SlowLoop} {
+    if expr.op!="get" {fail SlowLoop {}}
+    let base=tree[expr.kids[0]]
+    let index=tree[expr.kids[1]]
+    if base.op!="id" || base.text=="arguments" || base.text=="this" || base.text=="super" ||
+        index.op!="id" || index.text!=counter {fail SlowLoop {}}
+    let frame=vm.loop_local(base.text)?
+    let .Some(.Ref(a))=vm.frames[frame].vars.get_cloned(base.text) else {fail SlowLoop {}}
+    if vm.heap[a].kind!="array" || vm.heap[a].realm!=vm.realm || vm.heap[a].code!=0 ||
+        vm.heap[a].series!=0 || vm.heap[a].sparse_length!=0 || !vm.details(a).fields.is_empty() ||
+        !vm.details(a).attrs.is_empty() || !vm.details(a).getters.is_empty() ||
+        !vm.details(a).setters.is_empty() {fail SlowLoop {}}
+    a
+}
+
+// Lower forward indexed string copies and native transforms. All checks
+// precede the first write, so falling back never replays an assignment.
+fn Vm.indexed_string_loop(mut vm:Vm,tree:Vec<Node>,check:Node,body:Node,counter:str) -> Value fails {SlowLoop} {
+    let left=tree[check.kids[0]]
+    let bound=tree[check.kids[1]]
+    if check.text!="<" || left.op!="id" || left.text!=counter || bound.op!="get" {fail SlowLoop {}}
+    let prop=tree[bound.kids[1]]
+    if prop.op!="str" || prop.encoded_source || prop.text!="length" {fail SlowLoop {}}
+    let dest=vm.loop_indexed_array(tree,tree[body.kids[0]],counter)?
+    let rhs=tree[body.kids[1]]
+    let escape=rhs.op=="call"
+    let read=body.kids[1]
+    if escape {
+        if rhs.kids.len()!=2 || !vm.escape_method(tree,rhs.kids[0],counter) {fail SlowLoop {}}
+        read=rhs.kids[1]
+    }
+    let source=vm.loop_indexed_array(tree,tree[read],counter)?
+    let base=tree[bound.kids[0]]
+    if base.op!="id" || base.text!=tree[tree[read].kids[0]].text {fail SlowLoop {}}
+    let len=vm.heap[source].items.len()
+    if dest==source || !vm.heap[dest].extensible || vm.heap[dest].items.len()<len ||
+        !vm.plain_store_chain(dest,len) {fail SlowLoop {}}
+    for item in vm.heap[source].items {if !(item is .Text(_)) {fail SlowLoop {}}}
+    if len==0 {return .Undefined}
+    for i in 0..len {
+        if vm.heap[source].items[i] is .Text(text) {
+            let value=if escape {escape_borrowed(text)} else {text.clone()}
+            vm.heap[dest].items[i]=.Text(move value)
+        }
+    }
+    vm.frames[vm.scope].vars.insert(counter.clone(),.Num(len.to_f64()))
+    vm.heap[dest].items[len-1].clone()
+}

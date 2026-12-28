@@ -25,7 +25,8 @@ files = {
     "THIRD-PARTY-NOTICES.md": compiler / "THIRD-PARTY-NOTICES.md",
     "UNICODE-LICENSE.txt": compiler / "UNICODE-LICENSE.txt",
     "README.md": Path("README.md"),
-    "engine/README.md": Path("engine/README.md"),
+    # The Unix executable occupies the archive's top-level bbun path.
+    "docs/portable-engine.md": Path("bbun/README.md"),
 }
 for directory in ("docs", "bench/fixtures", "skills/bbun"):
     for path in sorted(Path(directory).rglob("*")):
@@ -33,6 +34,13 @@ for directory in ("docs", "bench/fixtures", "skills/bbun"):
             files[path.as_posix()] = path
 
 with tempfile.TemporaryDirectory() as tmp:
+    for name, path in files.items():
+        if path.parent == Path("docs") and path.suffix == ".md":
+            data = path.read_bytes()
+            if b"../bbun/README.md" in data:
+                copy = Path(tmp) / path.name
+                copy.write_bytes(data.replace(b"../bbun/README.md", b"portable-engine.md"))
+                files[name] = copy
     if windows:
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as out:
             for name, path in files.items():

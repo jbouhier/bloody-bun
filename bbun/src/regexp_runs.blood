@@ -1,0 +1,69 @@
+namespace bbun
+
+// Greedy ASCII ranges separated by a literal outside both ranges.
+// Each separator has at most one maximal run on either side.
+struct RangeRuns {low:u8,high:u8,separator:u8,right_low:u8,right_high:u8}
+
+priv fn run_range(pattern:[u8],at:u64) -> Option<(u8,u8,u64)> {
+    if at+3<=pattern.len() && pattern[at]==92 && pattern[at+1]==100 && pattern[at+2]==43 {
+        return .Some((48,57,at+3))
+    }
+    if at+6>pattern.len() || pattern[at]!=91 || pattern[at+2]!=45 ||
+        pattern[at+4]!=93 || pattern[at+5]!=43 {return .None}
+    let lo=pattern[at+1]
+    let hi=pattern[at+3]
+    if lo>hi || !(letter(lo) || digit(lo)) || !(letter(hi) || digit(hi)) {return .None}
+    .Some((lo,hi,at+6))
+}
+
+fn range_runs(pattern:[u8]) -> Option<RangeRuns> {
+    let .Some((low,high,at))=run_range(pattern,0) else {return .None}
+    if at>=pattern.len() {return .None}
+    let separator=pattern[at]
+    // Only literal punctuation, never metacharacters or assertions.
+    if !"-_:,;@#%=/ ".contains(std.text.from_scalar(separator.to_u32())) {return .None}
+    let .Some((right_low,right_high,end))=run_range(pattern,at+1) else {return .None}
+    if end!=pattern.len() || separator>=low && separator<=high ||
+        separator>=right_low && separator<=right_high {return .None}
+    .Some(RangeRuns {low,high,separator,right_low,right_high})
+}
+
+fn RangeRuns.collect(r:RangeRuns,text:str,mut hits:Vec<Value>) -> Option<regex.Span> fails {Fault} {
+    let bytes:[u8]=text
+    let at=std.bytes.find_byte(bytes,0,bytes.len(),r.separator)
+    let last:Option<regex.Span>=.None
+    let offset=0u64
+    while at<bytes.len() {
+        let mask=0u32
+        if at+32<=bytes.len() {
+            let x=std.simd.u8x32.load_slice(bytes,at)
+            mask=(x==std.simd.u8x32.splat(r.separator)).bitmask()
+            if mask==0 {
+                at=std.bytes.find_byte(bytes,at+32,bytes.len(),r.separator)
+                continue
+            }
+        } else {
+            for j in 0..(bytes.len()-at) {
+                if bytes[at+j]==r.separator {mask=mask | (1u32<<j.to_u32())}
+            }
+        }
+        while mask!=0 {
+            let mid=at+mask.trailing_zeros().to_u64()
+            mask=mask & (mask-1)
+            let lo=mid
+            let hi=mid+1
+            while lo>offset && bytes[lo-1]>=r.low && bytes[lo-1]<=r.high {lo-=1}
+            if lo==mid {continue}
+            while hi<bytes.len() && bytes[hi]>=r.right_low && bytes[hi]<=r.right_high {hi+=1}
+            if hi==mid+1 {continue}
+            // Estimate result density only after seeing enough real matches.
+            if hits.len()==256 {hits.reserve(std.num.min(131072,(bytes.len()/hi+1)*256))}
+            hits.push(.Text(text[lo..hi].clone()))
+            if hits.len()>1000000 {fail Fault {kind:"RangeError",message:"Too many matches"}}
+            offset=hi
+            last=.Some(regex.Span {lo,hi})
+        }
+        at+=32
+    }
+    last
+}

@@ -2,7 +2,7 @@
 
 ## Repeated strings
 
-On December 28, 2026, bbun had a lower median than Bun in all 38 fixed-input measurements. The [loop planner](../engine/src/numeric_loops.blood) now escapes an immutable local string once per nonempty batch. It streams sequential and wrapping character sums for short strings, preserving UTF-16 indexing and addition order. These numbers measure time per loop iteration with reuse. They do not estimate the cost of escaping fresh text.
+On December 28, 2026, bbun had a lower median than Bun in all 38 fixed-input measurements. The [loop planner](../bbun/src/numeric_loops.blood) now escapes an immutable local string once per nonempty batch. It streams sequential and wrapping character sums for short strings, preserving UTF-16 indexing and addition order. These numbers measure time per loop iteration with reuse. They do not estimate the cost of escaping fresh text.
 
 ## Rotating four strings
 
@@ -92,7 +92,7 @@ Medians in ns per request on the same Apple M3 Pro. Each build ran 100 pairs aft
 
 On an Apple M3 Pro, short plain HTML started roughly 103× behind Bun. A control loop that skipped escaping but kept the string reads still took about 1.9 µs per iteration. The biggest cost was interpreting the loop.
 
-In the earlier comparison the [numeric loop planner](../engine/src/string_loops.blood) now handles local string reads and guarded native escaping. That build called the escaper each iteration, reuses UTF-16 length and short wide code units for stable strings, and rechecks indexed inputs each time. A missing or non-string element resumes ordinary evaluation at that iteration. The [scanner](../engine/src/html.blood) filters 128 bytes at a time on clean prefixes and uses fixed-width entity writes for dense markup. Exact local module cache hits skip the filesystem and read the current exports.
+In the earlier comparison the [numeric loop planner](../bbun/src/string_loops.blood) now handles local string reads and guarded native escaping. That build called the escaper each iteration, reuses UTF-16 length and short wide code units for stable strings, and rechecks indexed inputs each time. A missing or non-string element resumes ordinary evaluation at that iteration. The [scanner](../bbun/src/html.blood) filters 128 bytes at a time on clean prefixes and uses fixed-width entity writes for dense markup. Exact local module cache hits skip the filesystem and read the current exports.
 
 The three-loop [profile](../bench/fixtures/escape-profile.js) produced checksum 1,112,000 in both builds. Across 11 process runs after three warmups, median wall time fell from 33.65 ms to 2.85 ms. Retired instructions fell from 515.89 million to 30.45 million and allocations from 143,800 to 3,800. These figures include process startup.
 

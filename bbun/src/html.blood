@@ -1,0 +1,213 @@
+namespace bbun
+
+@inline(always)
+priv fn html_matches(bytes:[u8],at:u64) -> simd<bool,32> {
+    let x=std.simd.u8x32.load_slice(bytes,at)
+    let angles=(x | std.simd.u8x32.splat(2)) == std.simd.u8x32.splat(62)
+    let pair=(x | std.simd.u8x32.splat(1)) == std.simd.u8x32.splat(39)
+    angles | pair | (x == std.simd.u8x32.splat(34))
+}
+
+@inline(always)
+priv fn html_half(bytes:[u8],at:u64) -> u32 {
+    let x=std.simd.u8x16.load_slice(bytes,at)
+    let angles=(x | std.simd.u8x16.splat(2)) == std.simd.u8x16.splat(62)
+    let pair=(x | std.simd.u8x16.splat(1)) == std.simd.u8x16.splat(39)
+    (angles | pair | (x == std.simd.u8x16.splat(34))).bitmask()
+}
+
+// Every entity byte lies between the double quote and greater-than.
+// Subtraction wraps below 34, keeping control bytes outside the range.
+@inline(always)
+@overflow(wrap)
+priv fn html_candidates(bytes:[u8],at:u64) -> simd<bool,32> {
+    let x=std.simd.u8x32.load_slice(bytes,at)
+    (x-std.simd.u8x32.splat(34))<=std.simd.u8x32.splat(28)
+}
+
+// Bit positions are the five ASCII entity characters.
+@inline(always)
+priv fn html_special(b:u8) -> bool {
+    b<64 && (0x500000c400000000u64 & (1u64<<b.to_u64()))!=0
+}
+
+@inline(always)
+priv fn append_entity(mut out:std.text.Builder,b:u8) {
+    match b {
+        38=>out.push_str("&amp;")
+        60=>out.push_str("&lt;")
+        62=>out.push_str("&gt;")
+        34=>out.push_str("&quot;")
+        _=>out.push_str("&#x27;")
+    }
+}
+
+// ASCII entity bytes are always UTF-8 boundaries, even across vector loads.
+fn html_escape(move text:str) -> str {
+    if html_replacement(text) is .Some(result) {return move result}
+    move text
+}
+
+// Borrowed inputs need an owned copy only when the scan finds no entity.
+fn escape_borrowed(text:str) -> str {
+    html_replacement(text) ?? text.clone()
+}
+
+priv fn html_replacement(text:str) -> Option<str> {
+    let bytes:[u8]=text
+    if bytes.len()>=16 && bytes.len()<32 && (html_half(bytes,0) | html_half(bytes,bytes.len()-16))==0 {return .None}
+    let out=std.text.Builder.new()
+    let start=0u64
+    let at=0u64
+    // Reduce four vectors once on a clean prefix. Revisit the first
+    // matching group to recover exact byte positions.
+    while at+128<=bytes.len() {
+        let matches=html_candidates(bytes,at) | html_candidates(bytes,at+32) |
+            html_candidates(bytes,at+64) | html_candidates(bytes,at+96)
+        if matches.any() {break}
+        at+=128
+    }
+    while at+32<=bytes.len() {
+        let mask=html_matches(bytes,at).bitmask()
+        if start==0 && mask!=0 {
+            if mask.popcount()>=4 && bytes.len()>=128 && dense_html(bytes,at) is .Some(result) {return .Some(move result)}
+            out=std.text.Builder.with_capacity(bytes.len()+32)
+        }
+        while mask!=0 {
+            let i=at+mask.trailing_zeros().to_u64()
+            out.push_str(text[start..i])
+            append_entity(mut out,bytes[i])
+            start=i+1
+            mask=mask & (mask-1)
+        }
+        at+=32
+    }
+    while at<bytes.len() {
+        if html_special(bytes[at]) {
+            if start==0 {out=std.text.Builder.with_capacity(bytes.len()+32)}
+            out.push_str(text[start..at])
+            append_entity(mut out,bytes[at])
+            start=at+1
+        }
+        at+=1
+    }
+    if start==0 {return .None}
+    out.push_str(text[start..text.len()])
+    .Some(out.finish())
+}
+
+// Dense markup has many tiny runs. Copy the original byte ranges
+// directly and write the entities with fixed-width stores.
+@inline(always)
+priv fn entity_bytes(mut out:std.bytes.Bytes,b:u8) {
+    match b {
+        60=>out.push_u32_le(0x3b746c26) // &lt;
+        62=>out.push_u32_le(0x3b746726) // &gt;
+        38=>{out.push_u32_le(0x706d6126);out.push_byte(59)} // &amp;
+        34=>{out.push_u32_le(0x6f757126);out.push_u16_le(0x3b74)} // &quot;
+        _=>{out.push_u32_le(0x32782326);out.push_u16_le(0x3b37)} // &#x27;
+    }
+}
+
+@overflow(wrap)
+priv fn dense_html(bytes:[u8],first:u64) -> Option<str> {
+    // Expansion is at most 6x. Reserve two more multiples for block
+    // padding and capped growth, so all offsets fit without wrapping.
+    if first>bytes.len() || bytes.len()>std.u64.MAX/8 {return .None}
+    // The five matched characters have distinct low nibbles. Pack the
+    // output length in the high byte, overwritten by the following store.
+    let entities:Vec<u64>=[
+        0,0,0x06003b746f757126,0, // &quot;
+        0,0,0x0500003b706d6126,0x06003b3732782326, // &amp; &#x27;
+        0,0,0,0,
+        0x040000003b746c26,0,0x040000003b746726,0 // &lt; &gt;
+    ]
+    let out=std.bytes.Bytes.zeroed(bytes.len()+std.num.min(2*(bytes.len()-first),1048576)+8)
+    let at=first
+    let start=0u64
+    let pos=0u64
+    while at+32<=bytes.len() {
+        let mask=html_matches(bytes,at).bitmask()
+        // Include the preceding literal run, six bytes per entity and
+        // room for the last overlapping store. Grow only on matching blocks.
+        if mask!=0 {
+            let needed=pos+(at-start)+32*6+8
+            if needed>out.len() {out.resize(needed+std.num.min(out.len()/2,1048576),0)}
+        }
+        while mask!=0 {
+            let i=at+mask.trailing_zeros().to_u64()
+            let gap=i-start
+            if gap<=8 && start+8<=bytes.len() {
+                out.put_u64_le(pos,std.bytes.load_u64_le(bytes,start))
+            } else {out.copy_from_slice(pos,bytes,start,gap)}
+            pos+=gap
+            let entity=entities[(bytes[i] & 15).to_u64()]
+            out.put_u64_le(pos,entity)
+            pos+=entity>>56
+            start=i+1
+            mask=mask & (mask-1)
+        }
+        at+=32
+    }
+    out.truncate(pos)
+    while at<bytes.len() {
+        if html_special(bytes[at]) {
+            out.push_bytes(bytes[start..at])
+            entity_bytes(mut out,bytes[at])
+            start=at+1
+        }
+        at+=1
+    }
+    out.push_bytes(bytes[start..bytes.len()])
+    .Some(std.bytes.Bytes.into_str(move out) ?? {return .None})
+}
+
+fn html_entity(c:u16) -> str {
+    match c {
+        38=>"&amp;",60=>"&lt;",62=>"&gt;",34=>"&quot;",39=>"&#x27;",_=>""
+    }
+}
+
+test "HTML masks preserve UTF-8 and match exactly five ASCII bytes" {
+    for pad in 0u64..65u64 {
+        let prefix=std.text.repeat("a",pad)
+        let suffix=std.text.repeat("🐇東0=;",8)
+        for b in 32u32..127u32 {
+            let c=std.text.from_scalar(b)
+            let entity=html_entity(b.to_u16())
+            let expected=if entity.is_empty() {c.clone()} else {entity.clone()}
+            assert html_escape("$prefix$c$suffix")=="$prefix$expected$suffix"
+        }
+    }
+}
+
+// Check the entire input before allocating. A hole can have an inherited
+// getter, and converting an object can change subsequent elements.
+fn map_html(values:Vec<Value>) -> Option<Vec<Value>> {
+    for value in values {if !(value is .Text(_)) {return .None}}
+    let items:Vec<Value>=[]
+    items.reserve(values.len())
+    for value in values {
+        if value is .Text(text) {
+            items.push(.Text(escape_borrowed(text)))
+        }
+    }
+    .Some(move items)
+}
+
+test "packed HTML writes preserve UTF-8, long gaps and every block tail" {
+    for pad in 0u64..64u64 {
+        let prefix=std.text.repeat("a",pad)
+        let gap=std.text.repeat("東🙂",pad)
+        let tail=std.text.repeat("z",pad)
+        let chunk="<>&\"'"
+        let escaped="&lt;&gt;&amp;&quot;&#x27;"
+        let run=std.text.repeat(chunk,96)
+        let expanded=std.text.repeat(escaped,96)
+        let source="$prefix$run$gap$chunk$tail"
+        let expected="$prefix$expanded$gap$escaped$tail"
+        let bytes:[u8]=source
+        assert dense_html(bytes,0)==.Some(expected.clone())
+        assert html_escape(source.clone())==expected
+    }
+}

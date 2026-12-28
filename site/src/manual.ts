@@ -5,7 +5,7 @@ export const pages = [
   ['docs/cli.md', 'docs/cli/', 'CLI reference'],
   ['docs/runtime.md', 'docs/compatibility/', 'Compatibility'],
   ['docs/packages.md', 'docs/packages/', 'Package manager'],
-  ['engine/README.md', 'docs/portable-engine/', 'Portable engine'],
+  ['bbun/README.md', 'docs/portable-engine/', 'Portable engine'],
   ['docs/playground.md', 'docs/playground/', 'Playground'],
   ['docs/development.md', 'docs/development/', 'Development'],
   ['docs/benchmark-results.md', 'docs/benchmarks/', 'Results & methodology'],

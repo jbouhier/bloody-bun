@@ -5,7 +5,7 @@ export const collections = {
   manual: defineCollection({
     loader: glob({
       base: '../',
-      pattern: ['docs/*.md', 'engine/README.md'],
+      pattern: ['docs/*.md', 'bbun/README.md'],
       generateId: ({ entry }) => entry,
     }),
   }),

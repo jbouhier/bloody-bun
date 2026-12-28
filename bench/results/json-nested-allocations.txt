@@ -2,18 +2,18 @@ profile engine.main  cpu=apple-arm64  mode=hybrid  def=a4180ee7  std=default (ok
 run (med of 6 +1w): wall 7.20ms  instrumentation rss 20.5MiB  text 5.4MiB  stripped 9.1MiB  load 8.24/12
 ALLOC: allocs 3.8K  bytes 29.9MiB (8143.0 B/alloc)  buf-copies 63  runtime-sites=15  static-relocs=15
 RUNTIME ALLOC SITES (15):
-  7.5MiB  42x  elem=40B  engine:engine.Vm.json_value (engine/src/host.blood:302)  <- engine_engine.Vm.json_value
+  7.5MiB  42x  elem=40B  engine:engine.Vm.json_value (bbun/src/host.blood:302)  <- engine_engine.Vm.json_value
   7.0MiB  28x  elem=56B  std.try_push_leaf_inline (std/json/dom.blood:255)  <- std.try_push_leaf
   3.5MiB  14x  elem=56B  std.try_push_leaf_inline (std/json/dom.blood:285)  <- std.try_push_leaf
-  2.0MiB  1x  elem=1B  clone<Str> (engine/src/modules.blood:110)  <- engine_engine.Vm.deref
-  2.0MiB  1x  elem=1B  clone<Str> (engine/src/with.blood:35)  <- std.Map.get_cloned  [via engine_engine.Vm.binding_read_45f6afc9a9085e20c8b4aa94f432315231]
-  1.9MiB  2x  elem=40B  engine:engine.Vm.object_items (engine/src/number_text.blood:32)  <- engine_engine.Vm.object_items
+  2.0MiB  1x  elem=1B  clone<Str> (bbun/src/modules.blood:110)  <- engine_engine.Vm.deref
+  2.0MiB  1x  elem=1B  clone<Str> (bbun/src/with.blood:35)  <- std.Map.get_cloned  [via engine_engine.Vm.binding_read_45f6afc9a9085e20c8b4aa94f432315231]
+  1.9MiB  2x  elem=40B  engine:engine.Vm.object_items (bbun/src/number_text.blood:32)  <- engine_engine.Vm.object_items
   1.7MiB  221x  elem=1B  std.bytes.Bytes.with_capacity (std/bytes.blood:46)
-  967.1KiB  1x  elem=32B  engine:engine.Vm.parse_nested (engine/src/nested_records.blood:140)  <- engine_engine.Vm.parse_nested
-  781.3KiB  1x  elem=32B  engine:engine.Vm.index_nested (engine/src/nested_records.blood:55)  <- engine_engine.Vm.index_nested
+  967.1KiB  1x  elem=32B  engine:engine.Vm.parse_nested (bbun/src/nested_records.blood:140)  <- engine_engine.Vm.parse_nested
+  781.3KiB  1x  elem=32B  engine:engine.Vm.index_nested (bbun/src/nested_records.blood:55)  <- engine_engine.Vm.index_nested
   621.1KiB  2x  elem=1B  std.bytes.Bytes.with_capacity (std/bytes.blood:46)  <- std.read_to_end
-  483.6KiB  1x  elem=16B  engine:engine.Vm.parse_nested (engine/src/nested_records.blood:139)  <- engine_engine.Vm.parse_nested
-  390.6KiB  1x  elem=16B  engine:engine.Vm.index_nested (engine/src/nested_records.blood:54)  <- engine_engine.Vm.index_nested
-  112.1KiB  7x  elem=224B  engine:engine.Vm.alloc (engine/src/values.blood:158)  <- engine_engine.Vm.alloc
+  483.6KiB  1x  elem=16B  engine:engine.Vm.parse_nested (bbun/src/nested_records.blood:139)  <- engine_engine.Vm.parse_nested
+  390.6KiB  1x  elem=16B  engine:engine.Vm.index_nested (bbun/src/nested_records.blood:54)  <- engine_engine.Vm.index_nested
+  112.1KiB  7x  elem=224B  engine:engine.Vm.alloc (bbun/src/values.blood:158)  <- engine_engine.Vm.alloc
   110.6KiB  146x  elem=40B  std.map_init_first#260751ebfa58eeb107de3d57d387eef61bd0d6cb778bd2c0b8ae4b824a97bec7 (std/map.blood:141)  <- std.map_init_first_260751ebfa58eeb107de3d57d387eef61bd0d6cb778bd
   109.9KiB  40x  elem=40B  std.buf.reserve#40d04244178de7bb6358ce83a7efe53b3baa4bbfccf67821ecbaf5d46ae01eb8 (std/vec.blood:42)  <- std.buf.reserve_40d04244178de7bb6358ce83a7efe53b3baa4bbfccf67821
