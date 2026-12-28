@@ -272,7 +272,7 @@ Bun.serve({
 });
 ```
 
-Streams accept strings and byte views. Readers support `read()`, `releaseLock()` and cancellation. A response created with a stream exposes it as `body`. Text and JSON consumption collects up to 16 MiB. External fetch responses and incoming request bodies still buffer before delivery. A slow stream or blocking socket write can delay other HTTP requests.
+Streams accept strings and byte views. Readers support `read()`, `releaseLock()` and cancellation. A response created with a stream exposes it as `body`. Text and JSON consumption collects up to 16 MiB. A single external fetch exposes a reader for an unencoded body without a Content-Length header, including chunked transfer. Read chunks as Uint8Array values and call `reader.cancel()` to release a partially read response. Fixed-length responses, encoded responses, batched fetches and incoming request bodies still buffer before delivery. A slow stream or blocking socket write can delay other HTTP requests.
 
 ### WebSockets
 

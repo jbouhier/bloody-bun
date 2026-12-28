@@ -58,6 +58,8 @@ fn Vm.stream_action(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,args:Vec<Value>) -> V
 }
 
 fn Vm.cancel_stream(mut vm:Vm,tree:Vec<Node>,id:u64,reason:Value) needs {Runtime} fails {Fault} {
+    let slot=vm.heap[id].details[0].body_slot
+    if slot>0 {vm.bodies[slot-1].close()}
     let open=vm.heap[id].typed=="open"
     vm.heap[id].typed="closed"
     vm.heap[id].code=vm.heap[id].items.len()
@@ -72,6 +74,8 @@ fn Vm.cancel_stream(mut vm:Vm,tree:Vec<Node>,id:u64,reason:Value) needs {Runtime
 
 fn Vm.next_chunk(mut vm:Vm,tree:Vec<Node>,id:u64) -> Option<Value> needs {Runtime} fails {Fault} {
     let source=vm.heap[id].items[0].clone()
+    let slot=vm.heap[id].details[0].body_slot
+    if slot>0 {return vm.pull_http(id,slot-1)?}
     let pull=vm.option(source,"pull")
     let offset=vm.heap[id].code
     if vm.heap[id].typed=="open" && offset==vm.heap[id].items.len() {
@@ -123,4 +127,36 @@ fn Vm.send_stream(mut vm:Vm,tree:Vec<Node>,id:u64,peer:std.os.Fd) needs {Runtime
         std.sys.Net.send(peer,"\r\n") ?? {fail web_error("Disconnected")}
     }
     std.sys.Net.send(peer,"0\r\n\r\n") ?? ()
+}
+
+// A live HTTP response transfers its linear body handle to the VM. EOF,
+// cancellation and VM teardown all release the same slot exactly once.
+linear struct FetchBody {
+    handles:Vec<http.BodyHandle>=Vec.new_linear<http.BodyHandle>()
+}
+
+fn FetchBody.close(mut body:FetchBody) needs {http.Client} {
+    let h=body.handles.pop_linear() ?? {return}
+    http.BodyHandle.close_quiet(move h)
+}
+
+fn FetchBody.release(move body:FetchBody) needs {http.Client} {
+    let FetchBody {handles}=move body
+    Vec.drain_with(move handles) {move h=>http.BodyHandle.close_quiet(move h)}
+}
+
+fn Vm.pull_http(mut vm:Vm,id:u64,slot:u64) -> Option<Value> needs {http.Client} fails {Fault} {
+    if vm.bodies[slot].handles.is_empty() {return .None}
+    loop {
+        let chunk=http.Client.read_body(mut vm.bodies[slot].handles[0],16384) catch {_=>{
+            vm.bodies[slot].close()
+            fail web_error("HTTP body read failed")
+        }}
+        if chunk.done {
+            vm.bodies[slot].close()
+            vm.heap[id].typed="closed"
+        }
+        if !chunk.data.is_empty() {return .Some(vm.bytes(chunk.data.view_of()))}
+        if chunk.done {return .None}
+    }
 }

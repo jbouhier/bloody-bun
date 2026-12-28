@@ -193,6 +193,17 @@ fn Vm.fetch_batch(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
     let ids=std.mem.take(mut vm.web.pending)
     let requests:Vec<http.ClientRequest>=[]
     for id in ids {requests.push(vm.request(vm.heap[id].items[0])?)}
+    if requests.len()==1 {
+        let id=ids[0]
+        vm.heap[id].code=1
+        let r=vm.fetch_one(tree,requests[0]) catch {e=>{
+            vm.heap[id].typed=e.message.clone()
+            return
+        }}
+        vm.heap[id].items.push(move r)
+        vm.run_until(tree,std.sys.Clock.now())?
+        return
+    }
     let responses=http.Client.execute_all(requests,16)
     for j in 0..ids.len() {
         let id=ids[j]
@@ -355,4 +366,38 @@ fn Vm.web_step(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
             }
         }
     }
+}
+
+// Keep the batch path for concurrent fetches. With one outstanding request
+// return a reader as soon as the headers arrive for an unencoded stream.
+fn Vm.fetch_one(mut vm:Vm,tree:Vec<Node>,req:http.ClientRequest) -> Value needs {Runtime} fails {Fault} {
+    let opened=http.Client.open(req) ?? {fail web_error("Fetch failed")}
+    let (status,fields,body)=http.OpenedResponse.into_parts(move opened)
+    let slot=vm.bodies.len()
+    let resource=FetchBody {}
+    resource.handles.push_linear(move body)
+    vm.bodies.push_linear(move resource)
+    errdefer vm.bodies[slot].close()
+    let headers=vm.alloc(Object {kind:"headers"})
+    for field in fields.entries() {
+        let v=std.text.from_utf8_slice(field.value) ?? ""
+        vm.put(headers,std.text.ascii_lower_str(field.name),.Text(v.clone()))?
+    }
+    let coding=std.text.join(fields.get_all("content-encoding"),",")
+    let head=req.method is .Head
+    if !head && status!=204 && status!=205 && status!=304 && coding.is_empty() && vm.option(headers,"content-length") is .Undefined {
+        let stream=vm.new_stream(tree,.Undefined)?
+        if stream is .Ref(id) {vm.heap[id].details[0].body_slot=slot+1}
+        return vm.response(status.to_u64(),stream,headers)?
+    }
+    let data:Vec<u8>=[]
+    defer vm.bodies[slot].close()
+    loop {
+        let chunk=http.Client.read_body(mut vm.bodies[slot].handles[0],65536) ?? {fail web_error("Fetch failed")}
+        if data.len()+chunk.data.len()>fetch_limit() {fail web_error("Response too large")}
+        data.push_bytes(chunk.data.view_of())
+        if chunk.done {break}
+    }
+    let text=fetch_text(data.view_of(),coding,status.to_u64(),head)?
+    vm.response(status.to_u64(),.Text(move text),headers)?
 }

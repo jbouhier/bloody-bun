@@ -106,6 +106,41 @@ def check_websocket():
         conn.close()
 
 
+
+def check_fetch_reader():
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(5)
+        url = "http://127.0.0.1:" + str(listener.getsockname()[1])
+        source = """
+            const r=await fetch("@URL");
+            const reader=r.body.getReader();
+            const first=await reader.read();
+            console.log(first.value.join(","));
+            await reader.cancel();
+            console.log((await reader.read()).done);
+        """.replace("@URL", url)
+        with subprocess.Popen([BBUN, "-e", source], stdout=subprocess.PIPE, text=True) as proc:
+            try:
+                peer, _ = listener.accept()
+                with peer:
+                    peer.settimeout(5)
+                    request = b""
+                    while b"\r\n\r\n" not in request:
+                        piece = peer.recv(8192)
+                        assert piece
+                        request += piece
+                    peer.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                                 b"3\r\nabc\r\n")
+                    # No terminal chunk. The reader must deliver data before EOF
+                    # and cancellation must let the process exit on its own.
+                    output, _ = proc.communicate(timeout=5)
+                    assert proc.returncode == 0 and output == "97,98,99\ntrue\n", output
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+
 if __name__ == "__main__":
     check_stream()
     check_websocket()
+    check_fetch_reader()

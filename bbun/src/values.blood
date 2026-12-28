@@ -32,6 +32,7 @@ struct Object {
 }
 
 struct ObjectDetails {
+    body_slot:u64=0
     db_timer:u64=0
     evaluation:u64=0
     order:Vec<str>=[]
@@ -89,6 +90,7 @@ struct Frame {
 struct Vm {
     uuid_sequence:std.uuid.Sequence=std.uuid.Sequence {}
     clients:Vec<ClientHandle>=[]
+    bodies:Vec<FetchBody>=Vec.new_linear<FetchBody>()
     io:DbIo=DbIo {}
     databases:Vec<SqlDb>=Vec.new_linear<SqlDb>()
     series:Vec<RecordSeries>=[]

@@ -21,10 +21,11 @@ linear struct SqlStatement {
     safe:bool=false
 }
 
-fn Vm.close_sql(move vm:Vm) needs {std.sys.Fs,std.sys.Net,std.sys.Poll} {
+fn Vm.close_sql(move vm:Vm) needs {http.Client,std.sys.Fs,std.sys.Net,std.sys.Poll} {
     vm.close_peers()
     vm.stop_server()
-    let Vm {databases,io,..}=move vm
+    let Vm {databases,io,bodies,..}=move vm
+    Vec.drain_with(move bodies) {move body=>FetchBody.release(move body)}
     DbIo.release(move io)
     Vec.drain_with(move databases) {move db=>SqlDb.close(move db)}
 }
