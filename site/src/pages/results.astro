@@ -4,6 +4,14 @@ import '@fontsource/space-mono/latin-400.css'
 import '../styles/base.css'
 import {repo,groups,wins,comparisons,profiles,html,packages,data} from '../benchmarks'
 import phases from '../../public/json-phases.json'
+import fresh from '../../public/escape-fresh.json'
+const freshRows=fresh.results.map(({name,samples,units})=>{
+  const times=samples.map(series=>{
+    const sorted=series.toSorted((a,b)=>a-b)
+    return (sorted[49]+sorted[50])/2
+  })
+  return {name,times,rates:times.map(ns=>units/ns*1e9/1048576)}
+})
 const phaseRows=phases.results.map(({name,samples})=>({
   name,
   wins:samples[1].filter((v,i)=>v<samples[0][i]).length,
@@ -91,6 +99,17 @@ import '../scripts/blood'
 <p class="note">{item.note}</p>
 <footer><a href={base+item.id+'s.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/src/'+(item.id==='module'?'warm':'bundles')+'.blood'}>Runner ↗</a></footer>
 </div></section>)}
+<section class="compare warm" id="escape-fresh">
+<aside><h2>Fresh HTML strings</h2>
+<p>Each string is escaped once. Median time per string and input throughput across {fresh.runs} pairs on {fresh.cpu}.</p>
+<a href={base+'results/methodology/#fresh-html-strings'}>Fresh input methodology</a></aside>
+<div class="results">
+<p>bbun had the lower median on <mark>{freshRows.filter(r=>r.times[1]<r.times[0]).length} of {freshRows.length}</mark> inputs.</p>
+<table><thead><tr><th>Input</th>{fresh.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
+<tbody>{freshRows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map((ns,i)=><td class:list={{fast:ns===Math.min(...row.times)}}>{ns.toFixed(1)} ns<br/><small>{row.rates[i].toFixed(1)} MiB/s</small></td>)}</tr>)}</tbody></table>
+<p class="note">The timer covers array mapping, escaping and output allocation. Warmup uses a separate batch. Every output is checked after timing. Rates use UTF-8 input bytes.</p>
+<footer><a href={base+'escape-fresh.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/fixtures/escape-fresh.js'}>Workload ↗</a></footer>
+</div></section>
 <section class="compare warm" id="escape-bench">
 <aside><h2>Warm HTML calls</h2>
 <p>Median nanoseconds per iteration across {html.runs} trials. Lower is faster.</p>

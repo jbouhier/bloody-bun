@@ -63,9 +63,19 @@ fn summary(check:bool) needs { Host } fails { Error } {
     let runtime=load_report("results")?
     let html=load_report("escape-isolated")?
     for (name,count) in [("results",8u64),("packages",5u64),("modules",4u64),("bundles",4u64),
-                         ("escape-isolated",8u64),("escape",8u64),("escape-reverse",8u64),("escape-boundary",14u64)] {
+                         ("escape-isolated",8u64),("escape",8u64),("escape-reverse",8u64),("escape-boundary",14u64),("escape-fresh",8u64)] {
         let data=load_report(name)?
         validate(data,runtime,name,count)?
+        if name=="escape-fresh" {
+            let rows=fresh_rows()?
+            if rows.len()!=count || data.unit!="ns per string" {fail Error {message:"Invalid fresh HTML suite"}}
+            for i in 0..count {
+                let row=data.results[i]
+                if row.name!=rows[i].name || row.code!=rows[i].code || row.iterations!=rows[i].iterations || row.units!=rows[i].units {
+                    fail Error {message:"Stale fresh HTML fixture"}
+                }
+            }
+        }
         if name=="escape" || name=="escape-reverse" {
             for i in 0..count {
                 let other=html.results[if name=="escape" {i} else {count-1-i}]

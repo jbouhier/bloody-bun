@@ -2,7 +2,7 @@
 
 The [Blood harness](../bench/src/main.blood) compares Bun 1.5.0 with the
 bbun 0.7.0-dev interpreter built from the [engine source](../engine/src/main.blood).
-Each deployment runs all nine suites on a macOS ARM64 GitHub runner with
+Each deployment runs all ten suites on a macOS ARM64 GitHub runner with
 Blood 0.0.22. The [results page](https://jbouhier.github.io/bloody-bun/results/)
 shows the runner CPU, date and raw samples. CI validates the new reports
 before building the site. The README and profiles below use the saved
@@ -19,9 +19,9 @@ bash tools/build.sh
 ./build-bench --check
 ```
 
-The default run replaces the nine data files in `site/public/` and updates
+The default run replaces the ten data files in `site/public/` and updates
 the README results. To run one suite, pass `runtime`, `json-phases`, `packages`, `bundles`, `modules`,
-`escape-isolated`, `escape`, `escape-reverse` or `escape-boundary`. Use
+`escape-isolated`, `escape`, `escape-reverse`, `escape-boundary` or `escape-fresh`. Use
 `./build-bench report` to validate the results and refresh the README.
 `--check` checks the saved data and README without running either CLI.
 Set `BENCH_CPU` to the machine's model if sysctl is unavailable.
@@ -375,6 +375,27 @@ loop, identity comparison and any promise await.
 Exact local paths now hit the module cache before filesystem lookup.
 The [loader](../engine/src/modules.blood) reads the current exports from
 the cached record. Extension searches and packages still use the resolver.
+
+## Fresh HTML strings
+
+Run `./build-bench escape-fresh` for [100 pairs](../site/public/escape-fresh.json)
+per case. The [workload](../bench/fixtures/escape-fresh.js) builds two disjoint
+arrays before timing. Each [input body](../bench/fixtures/html.json) gets a
+unique five-digit suffix. Warmup starts at 10000 and measurement at 20000.
+Short batches contain 1,024 strings. Long batches use 10 to 24 strings.
+
+The timer covers `fresh.map(Bun.escapeHTML)`, including callback dispatch,
+any string flattening and output allocation. Each input is visited once.
+After timing, every output must equal the independently specified escaped
+body plus its own suffix. The harness reports median batch time divided by
+string count. Throughput uses original UTF-8 bytes including the suffix,
+divided by elapsed time in seconds and 1,048,576.
+
+On Apple M3 Pro the largest initial gap was Latin-1 plain. Direct native
+mapping cut the median from 14,345.5 to 4,948.8 ns per string. Bun took
+6,034.7 ns in the second run. The engine checks array species and dense
+primitive elements before mapping. Holes, accessors and coercion use the
+general callback path. [Baseline samples](../bench/results/escape-fresh-before.json).
 
 ## Warm HTML calls
 
