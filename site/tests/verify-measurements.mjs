@@ -15,7 +15,7 @@ for (const [id,folder,os,arch] of [
   const base = '/bloody-bun/'+folder
   assert.ok(home.includes('data-platform="'+id+'"'))
   assert.ok(results.includes('data-platform="'+id+'"'))
-  for (const path of ['windows/','linux/','']) {
+  for (const path of ['windows/','linux/','macos/']) {
     assert.ok(home.includes('href="/bloody-bun/'+path+'#bench"'))
     assert.ok(home.includes('href="/bloody-bun/'+path+'#race"'))
     assert.ok(results.includes('href="/bloody-bun/'+path+'results/"'))
