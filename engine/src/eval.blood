@@ -32,6 +32,13 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
                 for arg in args {if arg is .Ref(a) {vm.expand_series(a)}}
             }
         }
+        if name=="import" || name=="import.source" || name=="import.defer" {
+            return vm.dynamic_import(tree,args,name) catch {e=>{vm.rejection(e)}}
+        }
+        if name == "require" {
+            let .Text(request) = args.get_cloned(0) ?? Value.Undefined else { fail Fault { message: "Expected module name" } }
+            return vm.load(request,false)?
+        }
         // The caller has already resolved the method, including overrides.
         if receiver is .Ref(i) && vm.heap[i].kind=="map" {
             if name=="Map.prototype.get size" {return .Num(vm.collection_size(i).to_f64())}
@@ -280,13 +287,6 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
             vm.promise_executor(tree,promise,arg_at(args,0))?
             return promise
         }
-        if name=="import" || name=="import.source" || name=="import.defer" {
-            return vm.dynamic_import(tree,args,name) catch {e=>{vm.rejection(e)}}
-        }
-        if name == "require" {
-            let .Text(request) = args.get_cloned(0) ?? Value.Undefined else { fail Fault { message: "Expected module name" } }
-            return vm.load(request,false)?
-        }
         if name=="Bun.escapeHTML" || name.ends_with(".dirname") {
             let input=vm.string_arg(tree,arg_at(args,0),name.ends_with(".dirname"))?
             if name=="Bun.escapeHTML" {
@@ -348,7 +348,6 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
     if vm.heap[i].kind=="generatorPromise" {vm.resume_promise(tree,i)?;return .Undefined}
     if vm.heap[i].kind=="generatorComplete" {vm.finish_request(tree,i);return .Undefined}
     if vm.heap[i].kind=="deferredReady" || vm.heap[i].kind=="moduleReady" || vm.heap[i].kind=="importReady" {vm.module_ready(tree,i);return .Undefined}
-    if vm.heap[i].kind=="importJob" {vm.import_job(tree,i)?;return .Undefined}
     if vm.heap[i].kind=="disposal" {vm.dispose_step(tree,i)?;return .Undefined}
     if vm.heap[i].kind=="asyncArray" {
         vm.resume_array(tree,i)
@@ -564,6 +563,13 @@ priv fn Vm.call(mut vm: Vm, tree: Vec<Node>, kids: Vec<u64>, optional: bool, tai
     let args: Vec<Value> = []
     for i in 1..kids.len() {
         let value = vm.eval(tree,kids[i])?
+        // A resolved loader with one primitive string needs no argument
+        // vector, coercion, spread handling or import-attribute lookup.
+        if kids.len()==2 && !construct && value is .Text(request) &&
+            callee is .Native(loader) && tree[kids[i]].op!="..." && tree[target].text!="super" {
+            if loader=="require" {return vm.load(request,false)?}
+            if loader=="import" {return vm.queue_import(move value,.Undefined,loader)}
+        }
         if tree[kids[i]].op == "..." {
             let items = vm.collect_values(tree,value)?
             for item in items { args.push(item.clone()) }
@@ -774,7 +780,7 @@ fn Vm.named_eval(mut vm:Vm,tree:Vec<Node>,id:u64,name:str) -> Value needs {Runti
 
 fn Vm.eval(mut vm: Vm, tree: Vec<Node>, id: u64) -> Value
     needs { Runtime } fails { Fault } {
-    if vm.frames[vm.scope].operands.get_cloned(id) is .Some(cached) {return cached}
+    if !vm.frames[vm.scope].operands.is_empty() && vm.frames[vm.scope].operands.get_cloned(id) is .Some(cached) {return cached}
     if vm.depth >= 128+std.num.min(96u64,vm.super_depth) { fail Fault {kind:"RangeError", message: "Maximum call depth exceeded" } }
     vm.depth += 1
     let scope = vm.scope

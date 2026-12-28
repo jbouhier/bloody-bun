@@ -2,6 +2,7 @@ namespace engine
 
 struct Timer {
     callback: Value
+    module_job: Option<ImportJob> = .None
     args: Vec<Value>
     due: u64
     repeat: u64 = 0
@@ -96,13 +97,18 @@ fn Vm.pump(mut vm: Vm, tree: Vec<Node>, deadline: u64, pending: u64) needs { Run
             if vm.timers[i].due < due { next=i; due=vm.timers[i].due }
         }
         if !live { break }
-        let now = std.sys.Clock.now()
-        if due > now { std.sys.Clock.sleep(std.time.millis(((due-now+999999)/1000000).to_i64())) }
+        if due!=0 {
+            let now = std.sys.Clock.now()
+            if due > now { std.sys.Clock.sleep(std.time.millis(((due-now+999999)/1000000).to_i64())) }
+        }
         if next==vm.timers.len() { break }
         let timer = vm.timers[next].clone()
         if timer.repeat==0 { vm.timers[next].active=false }
         else { vm.timers[next].due=std.sys.Clock.now()+timer.repeat }
-        let _ = vm.invoke(tree,timer.callback,timer.args)?
+        if timer.module_job is .Some(job) {
+            vm.timers[next].args=[]
+            vm.import_job(tree,job,timer.args)?
+        } else {let _ = vm.invoke(tree,timer.callback,timer.args)?}
     }
 }
 

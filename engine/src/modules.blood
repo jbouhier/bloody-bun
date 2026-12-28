@@ -269,7 +269,14 @@ fn Vm.load(mut vm: Vm, request: str, importing: bool) -> Value needs { Runtime }
     // before checking the filesystem. Extension and package lookup stay
     // with the resolver so newly created higher-priority files can win.
     if local_request(request) {
-        let path=local_path(request,vm.paths[vm.program])
+        // Program paths are append-only. Memoize just the normalization,
+        // then consult the active realm's live module map on every load.
+        if vm.last_program!=vm.program || vm.last_request!=request {
+            vm.last_program=vm.program
+            vm.last_request=request.clone()
+            vm.last_path=local_path(request,vm.paths[vm.program])
+        }
+        let path=vm.last_path.clone()
         if vm.modules.get_cloned(path) is .Some(record) {return vm.cached_exports(record,importing)?}
         let file=resolve_local(path) ?? {fail Fault {message:"Cannot resolve $request from ${vm.paths[vm.program]}"}}
         return vm.load_file(file,importing)?
@@ -419,6 +426,9 @@ fn Vm.module_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs {
     lib
 }
 
+// Import jobs are internal queue entries. Only the promise needs a JS identity.
+struct ImportJob { promise:u64, program:u64, phase:str }
+
 // Convert the specifier and read attributes in the caller. Module evaluation
 // is a separate job, retaining the referring program for relative resolution.
 fn Vm.dynamic_import(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>,phase:str) -> Value needs {Runtime} fails {Fault} {
@@ -444,20 +454,24 @@ fn Vm.dynamic_import(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>,phase:str) -> Valu
         }
     }
     if invalid {fail Fault {kind:"TypeError",message:"Invalid import attributes"}}
+    vm.queue_import(move specifier,move kind,phase)
+}
+
+fn Vm.queue_import(mut vm:Vm,move specifier:Value,move kind:Value,phase:str) -> Value {
     let promise=vm.alloc(Object {kind:"pending"})
     if promise is .Ref(id) {
-        let job=vm.alloc(Object {kind:"importJob",code:id,typed:phase.clone(),items:[move specifier,move kind],details:[ObjectDetails {program:vm.program}]})
-        vm.timers.push(Timer {callback:move job,args:[],due:0})
+        let job=ImportJob {promise:id,program:vm.program,phase:phase.clone()}
+        vm.timers.push(Timer {callback:.Undefined,module_job:.Some(move job),args:[move specifier,move kind],due:0})
     }
     promise
 }
 
-fn Vm.import_job(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} fails {Fault} {
+fn Vm.import_job(mut vm:Vm,tree:Vec<Node>,job:ImportJob,args:Vec<Value>) needs {Runtime} fails {Fault} {
     let parent=vm.program
-    let id=vm.heap[job].code
-    let request=vm.text(vm.heap[job].items[0])?
-    vm.program=vm.details(job).program
-    let result=vm.import_phase(tree,job,request) catch {
+    let id=job.promise
+    let request=vm.text(args[0])?
+    vm.program=job.program
+    let result=vm.import_phase(tree,job.phase,request,args[1]) catch {
         e=>{
             vm.program=parent
             let reason=vm.exception_value(e)
@@ -475,6 +489,13 @@ fn Vm.import_job(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} fails {Fault}
         let dep=evaluation-1
         let ready=vm.alloc(Object {kind:"importReady",code:id,details:[ObjectDetails {scope:dep,home:result.clone()}]})
         vm.enqueue_reaction(dep,move ready)
+        return
+    }
+    // A sealed namespace has a null prototype. Only an exported "then"
+    // can trigger thenable assimilation, including a live binding.
+    if result is .Ref(ns) && vm.heap[ns].kind=="namespace" &&
+        vm.heap[ns].prototype is .Null && !vm.has_field(ns,"then") && !vm.details(ns).getters.contains("then") {
+        vm.settle(id,false,move result)
         return
     }
     vm.resolve_into(tree,id,move result)
@@ -594,11 +615,10 @@ fn Vm.namespace_access(mut vm:Vm,obj:Value,key:str) needs {Runtime} fails {Fault
     if key!="then" && !key.starts_with("\0") && obj is .Ref(i) && vm.heap[i].kind=="deferred" {vm.evaluate_namespace(i)?}
 }
 
-fn Vm.import_phase(mut vm:Vm,tree:Vec<Node>,job:u64,request:str) -> Value needs {Runtime} fails {Fault} {
-    if vm.heap[job].typed=="import.source" {return vm.import_source(request)?}
-    let kind=arg_at(vm.heap[job].items,1)
+fn Vm.import_phase(mut vm:Vm,tree:Vec<Node>,phase:str,request:str,kind:Value) -> Value needs {Runtime} fails {Fault} {
+    if phase=="import.source" {return vm.import_source(request)?}
     if !(kind is .Undefined) {return vm.synthetic_module(tree,request,vm.text(kind)?)?}
-    if vm.heap[job].typed=="import.defer" {return vm.deferred_module(request)?}
+    if phase=="import.defer" {return vm.deferred_module(request)?}
     vm.load(request,true)?
 }
 
