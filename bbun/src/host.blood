@@ -43,6 +43,10 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     vm.install_web(bun)?
     vm.intrinsics()?
     vm.install_sqlite()?
+    vm.install_prototype("AbortController",["abort"])?
+    vm.install_prototype("AbortSignal",["throwIfAborted","addEventListener","removeEventListener"])?
+    vm.global("AbortController",.Native("AbortController"))
+    vm.global("AbortSignal",.Native("AbortSignal"))
     vm.install_prototype("WebSocket",[])?
     vm.global("WebSocket",.Native("WebSocket"))
     vm.install_prototype("ReadableStream",[])?

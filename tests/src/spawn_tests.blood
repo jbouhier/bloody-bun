@@ -63,3 +63,28 @@ test "spawn: child can catch termination and exit normally" {
         }
     }
 }
+
+test "spawn: abort shared children, reject pre-aborted launches and honor signal deadlines" {
+    provide {std.sys.Host} {
+        assert lines(evaluate(r#"
+            const cmd=["bun","-e","setInterval(()=>{},500)"];
+            const c=new AbortController();
+            const opts={signal:c.signal,killSignal:"SIGKILL"};
+            const a=Bun.spawn(cmd,opts);
+            const b=Bun.spawn(cmd,opts);
+            const ignored=()=>console.log("removed");
+            c.signal.addEventListener("abort",ignored);
+            c.signal.removeEventListener("abort",ignored);
+            c.signal.addEventListener("abort",event=>console.log(event.type,event.target.aborted));
+            c.abort("cancel");
+            c.abort("twice");
+            try {c.signal.throwIfAborted()} catch(e){console.log(e)}
+            console.log(await a.exited,await b.exited);
+            try {Bun.spawn(cmd,opts)}catch(e){console.log(e.name)}
+            const timeout=AbortSignal.timeout(100);
+            const q=Bun.spawn(cmd,{signal:timeout});
+            console.log(await q.exited,timeout.reason.name);
+            console.log(AbortSignal.abort().reason.name);
+        "#)?)=="abort true\ncancel\n137 137\nAbortError\n143 TimeoutError\nAbortError\n"
+    }
+}

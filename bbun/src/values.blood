@@ -385,6 +385,7 @@ fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
         if vm.core.get_cloned("$kind.prototype") is .Some(proto) {return vm.get(proto,key)?}
     }
     if v is .Big(_) && (key=="toString" || key=="valueOf") {return .Native("BigInt.prototype.$key")}
+    if v is .Native("AbortSignal") && (key=="abort" || key=="timeout") {return .Native("AbortSignal.$key")}
     if v is .Native(name) && name=="BigInt" && (key=="asIntN" || key=="asUintN") {return .Native("$name.$key")}
     if v is .Native(name) && name=="Number" {
         if key=="parseInt" || key=="parseFloat" {return .Native(key.clone())}

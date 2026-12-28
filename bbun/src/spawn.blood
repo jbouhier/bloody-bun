@@ -83,10 +83,16 @@ fn Vm.spawn_child(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>,sync:bool) -> Value n
     let pipe=input==Value.Text("pipe")
     let inherit=input==Value.Text("inherit")
     if !pipe && !inherit && !(input is .Undefined) && !(input is .Null) && input!=Value.Text("ignore") {fail web_error("Invalid subprocess stdin")}
+    let cancel=vm.option(opts,"signal")
+    if !(cancel is .Undefined) {
+        let .Ref(token)=cancel else {fail web_error("Expected AbortSignal")}
+        if vm.heap[token].kind!="abortSignal" {fail web_error("Expected AbortSignal")}
+        if vm.heap[token].code!=0 {fail Fault {kind:"AbortError",message:"Subprocess launch aborted"}}
+    }
     let timeout=vm.option(opts,"timeout")
     let duration=if timeout is .Undefined || timeout==Value.Num(0.0) {0u64} else {db_limit(timeout,0,2147483647,"timeout")?*1000000}
     let signal=child_signal(vm.option(opts,"killSignal"))?
-    if duration>0 && signal==0 {fail web_error("Timeout requires a termination signal")}
+    if (duration>0 || !(cancel is .Undefined)) && signal==0 {fail web_error("Timeout requires a termination signal")}
     if sync {
         if duration>0 && !(vm.option(opts,"killSignal") is .Undefined) && signal!=9 {fail web_error("spawnSync timeouts require SIGKILL")}
         cmd.timeout_ns=duration
@@ -110,7 +116,7 @@ fn Vm.spawn_child(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>,sync:bool) -> Value n
     slot.handles.push_linear(move child)
     let id=vm.children.len()
     vm.children.push_linear(move slot)
-    let proc=vm.alloc(Object {kind:"subprocess",code:id,items:[vm.option(opts,"onExit")]})
+    let proc=vm.alloc(Object {kind:"subprocess",code:id,items:[vm.option(opts,"onExit"),cancel.clone()]})
     let promise=vm.alloc(Object {kind:"pending"})
     vm.put(proc,"exited",promise)?
     vm.put(proc,"pid",.Num(pid.to_f64()))?
@@ -152,12 +158,16 @@ fn Vm.child_action(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Val
         return .Num(n.to_f64())
     }
     let manual=name=="child.kill"
+    let cancelled=vm.heap[i].items[1] is .Ref(token) && vm.heap[token].code!=0
     let expired=vm.children[id].deadline!=0 && std.sys.Clock.now()>=vm.children[id].deadline
     let signal=if manual {child_signal(arg_at(args,0))?} else {vm.children[id].timeout_signal}
     let finished=vm.children[id].handles[0].try_wait() catch {e=>{fail web_error("${e}")}}
     let forced=false
-    if (manual || expired) && finished is .None {
-        if !manual {vm.children[id].deadline=0}
+    if (manual || expired || cancelled) && finished is .None {
+        if !manual {
+            vm.children[id].deadline=0
+            vm.heap[i].items[1]=.Undefined
+        }
         if std.os.target() is .Windows {
             if signal==0 {return .Undefined}
             forced=true

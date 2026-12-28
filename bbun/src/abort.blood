@@ -1,0 +1,82 @@
+namespace bbun
+
+fn Vm.new_abort_signal(mut vm:Vm) -> Value fails {Fault} {
+    let proto=vm.core.get_cloned("AbortSignal.prototype") ?? Value.Null
+    let signal=vm.alloc(Object {kind:"abortSignal",prototype:move proto})
+    vm.hidden(signal,"aborted",.Bool(false))?
+    vm.hidden(signal,"reason",.Undefined)?
+    move signal
+}
+
+fn Vm.abort_signal(mut vm:Vm,tree:Vec<Node>,signal:Value,reason:Value,timeout:bool) needs {Runtime} fails {Fault} {
+    let .Ref(i)=signal else {fail web_error("Expected AbortSignal")}
+    if vm.heap[i].code!=0 {return}
+    let why=reason.clone()
+    if why is .Undefined {
+        why=vm.new_error(tree,"Error",[.Text(if timeout {"Operation timed out"} else {"Operation aborted"})],.Native("Error"))?
+        vm.hidden(why,"name",.Text(if timeout {"TimeoutError"} else {"AbortError"}))?
+    }
+    // Mark first, so a listener can safely call abort again. Each child
+    // observes this same state once during its next I/O poll.
+    vm.heap[i].code=1
+    vm.hidden(signal,"reason",why)?
+    vm.hidden(signal,"aborted",.Bool(true))?
+    let listeners=vm.heap[i].items.clone()
+    vm.heap[i].items=[]
+    let handler=vm.option(signal,"onabort")
+    if vm.callable(handler) {listeners.push(move handler)}
+    if listeners.is_empty() {return}
+    let event=vm.alloc(Object {kind:"object"})
+    vm.put(event,"type",.Text("abort"))?
+    vm.put(event,"target",signal)?
+    for listener in listeners {
+        if vm.callable(listener) {let _=vm.invoke_with(tree,listener,[event.clone()],signal)?}
+    }
+}
+
+fn Vm.abort_call(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    if name=="AbortSignal" {fail web_error("Illegal constructor")}
+    if name=="AbortController" {
+        let proto=vm.core.get_cloned("AbortController.prototype") ?? Value.Null
+        let signal=vm.new_abort_signal()?
+        let ctrl=vm.alloc(Object {kind:"abortController",prototype:move proto,items:[signal.clone()]})
+        vm.hidden(ctrl,"signal",signal)?
+        return move ctrl
+    }
+    let first=arg_at(args,0)
+    if name=="AbortSignal.abort" {
+        let signal=vm.new_abort_signal()?
+        vm.abort_signal(tree,signal,first,false)?
+        return move signal
+    }
+    if name=="AbortSignal.timeout" {
+        let ms=if first==Value.Num(0.0) {0u64} else {db_limit(first,0,2147483647,"timeout")?}
+        if first is .Undefined {fail web_error("Missing timeout")}
+        let signal=vm.new_abort_signal()?
+        vm.timers.push(Timer {callback:.Native("AbortSignal.expire"),args:[signal.clone()],due:std.sys.Clock.now()+ms*1000000,referenced:false})
+        return move signal
+    }
+    if name=="AbortSignal.expire" {vm.abort_signal(tree,first,.Undefined,true)?;return .Undefined}
+    let .Ref(i)=receiver else {fail web_error("Invalid abort receiver")}
+    if name=="AbortController.prototype.abort" {
+        if vm.heap[i].kind!="abortController" {fail web_error("Expected AbortController")}
+        let signal=vm.heap[i].items[0].clone()
+        vm.abort_signal(tree,signal,first,false)?
+        return .Undefined
+    }
+    if vm.heap[i].kind!="abortSignal" {fail web_error("Expected AbortSignal")}
+    if name=="AbortSignal.prototype.throwIfAborted" {
+        if vm.heap[i].code!=0 {fail Fault {message:"Aborted",thrown:.Some(vm.option(receiver,"reason"))}}
+        return .Undefined
+    }
+    let listener=arg_at(args,1)
+    if vm.heap[i].code!=0 || first!=Value.Text("abort") || !vm.callable(listener) {return .Undefined}
+    if name=="AbortSignal.prototype.addEventListener" {
+        if !vm.heap[i].items.contains(listener) {vm.heap[i].items.push(move listener)}
+    } else {
+        for k in 0..vm.heap[i].items.len() {
+            if vm.heap[i].items[k]==listener {vm.heap[i].items[k]=.Undefined}
+        }
+    }
+    .Undefined
+}
