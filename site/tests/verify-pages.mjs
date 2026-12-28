@@ -61,7 +61,24 @@ for (const [i, {name, samples}] of phases.results.entries()) {
 
 const comparison = read('dist/results/html-imports/index.html')
 const {samples} = JSON.parse(read('../bench/results/html-imports.json'))
-const timings = [...comparison.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].slice(1)
+const tables = [...comparison.matchAll(/<table[^>]*>(.*?)<\/table>/gs)]
+const rowsOf = table => [...table.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].slice(1)
+const baseline = JSON.parse(read('../bench/results/loop-baseline.json'))
+const median100 = values => {
+  assert.equal(values.length, 100)
+  const sorted = [...values].sort((a,b) => a-b)
+  return (sorted[49]+sorted[50])/2
+}
+for (const [i,suite] of ['escape-isolated','escape-boundary','escape','escape-reverse'].entries()) {
+  const {results} = JSON.parse(read('dist/'+suite+'.json'))
+  const rows = rowsOf(tables[i][1])
+  assert.equal(rows.length, results.length)
+  for (const [j,{name,samples:[bun,after]}] of results.entries()) {
+    const cells = [...rows[j][1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(m=>m[1])
+    assert.deepEqual(cells, [name,...[baseline[suite][name],after,bun].map(v=>median100(v).toFixed(1))])
+  }
+}
+const timings = rowsOf(tables.at(-1)[1])
 assert.equal(timings.length, 27)
 assert.equal(timings.length, Object.keys(samples).length)
 let faster = 0
