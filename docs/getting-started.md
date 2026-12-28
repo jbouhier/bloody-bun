@@ -1,12 +1,44 @@
 # Getting started
 
-Build the [Blood engine](../engine/README.md) from source for Windows x64, macOS ARM64 or Linux x64. The macOS installer below downloads the published release.
+Bloody Bun runs JavaScript and TypeScript on Windows, Linux, and macOS. The same CLI installs npm packages, runs tests, and bundles code.
 
 To try a snippet without installing anything, open the [playground](https://jbouhier.github.io/bloody-bun/play/). The browser runs [QuickJS](playground.md#engines).
 
 ## Install bbun
 
-For **macOS 15+ on Apple Silicon**. The installer puts `bbun` in `~/.local/bin`.
+Check [Releases](https://github.com/jbouhier/bloody-bun/releases/latest) for your platform. Download the archive and `SHA256SUMS.txt`, [verify the checksum](development.md#releases), and extract the archive. Run `.\bbun.exe --version` in PowerShell or `./bbun --version` on Linux and macOS. Add the extracted directory to your PATH to use `bbun` from any project.
+
+If your platform is missing from the release, use the source build below.
+
+Build from a [source checkout](https://github.com/jbouhier/bloody-bun) with [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and a native linker. Run these commands from the repository root.
+
+### Windows x64
+
+```powershell
+blood pkg fetch
+New-Item -ItemType Directory -Force build/bin | Out-Null
+blood build -o build/bin/bbun.exe
+$env:Path = "$PWD\build\bin;$env:Path"
+bbun -p '6 * 7'
+# 42
+```
+
+### Linux x64 and macOS ARM64
+
+```sh
+blood pkg fetch
+mkdir -p build/bin
+blood build -o build/bin/bbun
+export PATH="$PWD/build/bin:$PATH"
+bbun -p '6 * 7'
+# 42
+```
+
+Both builds add `bbun` to the current shell’s PATH. To keep using it in new sessions, add the absolute path to `build/bin` to your user PATH.
+
+### Prebuilt installer for macOS 15+ on Apple Silicon
+
+The installer puts `bbun` in `~/.local/bin`.
 
 ```sh
 curl -fsSL https://jbouhier.github.io/bloody-bun/install | bash
@@ -17,10 +49,16 @@ Check the installed version with `bbun --version`. The installer downloads the [
 
 ## Run your first TypeScript file
 
-Try this in an empty directory.
+In an empty directory, save this code as `total.ts`.
+
+```ts
+const prices: number[] = [18, 24]
+console.log(prices.reduce((a, b) => a + b))
+```
+
+Run it in PowerShell or your terminal.
 
 ```sh
-echo 'const prices: number[] = [18, 24]; console.log(prices.reduce((a, b) => a + b))' > total.ts
 bbun total.ts
 # 42
 ```

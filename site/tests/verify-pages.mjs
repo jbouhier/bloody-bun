@@ -9,7 +9,11 @@ const read = path => readFileSync(path, 'utf8')
 
 assert.equal(read(dist + '/install'), read('public/install'))
 for (const file of ['../README.md', dist + '/index.html', dist + '/docs/index.html']) {
-  assert.ok(read(file).replace(/<[^>]*>/g, '').includes(command), file)
+  const text = read(file).replace(/<[^>]*>/g, '')
+  assert.ok(text.includes(command), file)
+  for (const target of ['Windows x64', 'Linux x64', 'macOS ARM64']) {
+    assert.ok(text.includes(target), file + ' should list ' + target)
+  }
 }
 const kit = unzipSync(readFileSync(dist + '/bloody-bun-media.zip'))
 const assets = ['trailer.mp4','trailer.vtt','preview.gif','bun.svg','logo.png','favicon.png','horizontal.png','vertical.png']

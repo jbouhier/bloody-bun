@@ -159,7 +159,7 @@ async function initialize(){
        if(info.engine==='bbun'){
          native=true
          $('engine').innerText='bbun '+info.version+' · local'
-         $('scope').innerText='Native JavaScriptCore on this Mac. Run trusted code only.'
+         $('scope').innerText='Local bbun running the Blood interpreter. Run trusted code only.'
        }
      }
    }catch{}

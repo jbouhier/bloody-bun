@@ -26,7 +26,7 @@ const base=import.meta.env.BASE_URL
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width"/>
 <title>Bloody Bun • JavaScript and TypeScript in Blood</title>
-<meta name="description" content="Run JavaScript with the Blood interpreter. Compare eight CLI benchmarks against Bun on Apple Silicon."/>
+<meta name="description" content="Run JavaScript and TypeScript on Windows, Linux, and macOS. Install npm packages, run tests, and bundle code with bbun."/>
 <link rel="icon" href={base+'favicon.png'}/>
 <meta property="og:image" content="https://jbouhier.github.io/bloody-bun/horizontal.png"/>
 </head>
@@ -40,7 +40,7 @@ import '../scripts/blood'
 <Ink/>
 <div class="intro">
 <h1>BLOODY BUN</h1>
-<p><strong>Bun, rewritten in <a href="https://blood-lang.org/">Blood</a>.</strong>Run JavaScript and TypeScript. Install npm packages. Run tests.</p>
+<p><strong>Bun, rewritten in <a href="https://blood-lang.org/">Blood</a>.</strong>Run JavaScript and TypeScript on Windows, Linux, and macOS.</p>
 <button id="watch" aria-haspopup="dialog"><span aria-hidden="true">▶</span> Watch trailer</button>
 </div>
 <div class="orbit">
@@ -73,19 +73,19 @@ import '../scripts/blood'
 <dialog id="trailer" aria-label="The Factory trailer"><form method="dialog"><button aria-label="Close">Close ×</button></form><video src={base+'trailer.mp4'} controls playsinline preload="none"><track kind="captions" srclang="en" label="English" src={base+'trailer.vtt'}/></video></dialog>
 <Playground embedded/>
 <section id="install" class="guide">
-<aside><h2>Install bbun</h2><p>Experimental release. Requires macOS 15+ on Apple Silicon.</p></aside>
+<aside><h2>Install bbun</h2><p>Build the experimental CLI for Windows x64, Linux x64, or macOS ARM64.</p></aside>
 <div>
-<div class="choices"><button aria-pressed="true" data-mode="agent">AGENT</button><button aria-pressed="false" data-mode="terminal">TERMINAL</button></div>
+<div class="choices"><button aria-pressed="true" data-mode="agent">AGENT</button><button aria-pressed="false" data-mode="terminal">macOS 15+</button></div>
 <div class="install-panels">
 <div id="agent">
-<div class="snippet"><code id="prompt">Set up bbun from https://github.com/jbouhier/bloody-bun and read skills/bbun/SKILL.md. Verify the installed version and run a TypeScript smoke test.</code><button data-copy="prompt">copy</button></div>
+<div class="snippet"><code id="prompt">Read skills/bbun/SKILL.md at https://github.com/jbouhier/bloody-bun and set up bbun for my OS and CPU. Verify the installed version and run a TypeScript smoke test.</code><button data-copy="prompt">copy</button></div>
 <a href={repo+'/blob/main/skills/bbun/SKILL.md'}>Read the agent skill ↗</a>
 </div>
 <div id="terminal" inert>
 <div class="snippet"><code id="installer">curl -fsSL https://jbouhier.github.io/bloody-bun/install | bash</code><button data-copy="installer">copy</button></div>
-<a href={base+'install'} download>Read the installer ↓</a></div>
+<a href={base+'install'} download>Apple Silicon installer ↓</a></div>
 </div>
-<p>Install the latest release into <code>~/.local/bin</code>.</p>
+<p><a href={base+'docs/#windows-x64'}>Windows build</a> · <a href={base+'docs/#linux-x64-and-macos-arm64'}>Linux and macOS builds</a></p>
 <p>The Blood source build passed all 103,970 Test262 scenarios on macOS ARM64. <a href={base+'docs/compatibility/#ecmascript'}>ECMAScript coverage and limits</a></p>
 </div>
 </section>

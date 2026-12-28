@@ -3,7 +3,7 @@
 install_bbun() (
   set -euo pipefail
   [[ "$(uname -s)-$(uname -m)" == Darwin-arm64 ]] || {
-    echo "bbun requires macOS on Apple Silicon." >&2
+    echo "This installer is for macOS 15+ on Apple Silicon. For Windows and Linux builds, see https://jbouhier.github.io/bloody-bun/docs/" >&2
     exit 1
   }
   local repo=jbouhier/bloody-bun archive=bbun-macos-arm64.tar.gz

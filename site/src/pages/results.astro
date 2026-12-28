@@ -32,11 +32,11 @@ import '../scripts/blood'
 {groups.map((rows,g)=><section class="compare" id={g?'package-bench':'bench'}>
 {g?<aside><h2>Package timings</h2>
 <p>bbun recorded a lower median than Bun in <mark>{wins[g]} of {rows.length}</mark> local tests.</p>
-<p>{packages.runs} runs per CLI per test on an {packages.cpu}. Lower is faster. Bars scale within each row.</p>
+<p>{packages.runs} runs per CLI per test on {packages.cpu}. Lower is faster. Bars scale within each row.</p>
 <a href={base+'packages.json'} download>raw data ↓</a></aside>:
 <aside><h2>Benchmarks</h2>
 <p>bbun recorded a lower median than Bun in <mark>{wins[g]} of {rows.length}</mark> runtime tests.</p>
-<p>{data.runs} runs per CLI per test on an {data.cpu}. Lower is faster. Bars scale within each row.</p>
+<p>{data.runs} runs per CLI per test on {data.cpu}. Lower is faster. Bars scale within each row.</p>
 <a href={base+'results.json'} download>raw data ↓</a></aside>}
 <div class="results"><div class="head"><div class="tabs">{['MEDIAN','P95','MEAN'].map((label,i)=><button aria-pressed={i===0}>{label}</button>)}</div></div>
 
@@ -72,12 +72,12 @@ import '../scripts/blood'
 </div></section>
 <section class="compare warm" id="html-imports">
 <aside><h2>Before and after</h2>
-<p>Repeated HTML strings and cached imports on an Apple M3 Pro.</p>
+<p>Historical measurements of repeated HTML strings and cached imports.</p>
 <a href={base+'results/html-imports/'}>All comparisons →</a></aside>
 <div class="results">
 <p>With inputs in reverse order, short plain text fell from 22.0 to <mark>1.5 ns</mark> per iteration. Bun took 6.9 ns. Rotating four strings fell from 59.0 to 28.6 ns with per-slot reuse. Bun took 37.3 ns.</p>
 <p>Cached dynamic import fell from 2,458 to <mark>2,004 ns</mark> per request. Bun took 2,150 ns. bbun won 72 of 100 pairs.</p>
-<p class="note">Each fixed input ran for 100 pairs per build. The changing-input control rotated all three binaries across 100 trials.</p>
+<p class="note">These tests ran on an Apple M3 Pro with 100 pairs per fixed input per build. The changing-input control rotated all three binaries across 100 trials.</p>
 </div></section>
 {comparisons.map(item=><section class="compare warm" id={item.id+'-bench'}>
 <aside><h2>{item.title}</h2>

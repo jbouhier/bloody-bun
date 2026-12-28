@@ -2,7 +2,7 @@
 
 The [Blood harness](../bench/src/main.blood) compares Bun 1.5.0 with the
 bbun 0.7.0-dev interpreter built from the [engine source](../engine/src/main.blood).
-Each deployment runs all twelve suites on a macOS ARM64 GitHub runner with
+The CLI targets Windows x64, Linux x64, and macOS ARM64. Each deployment runs all twelve suites on a macOS ARM64 GitHub runner with
 Blood 0.0.22. The [results page](https://jbouhier.github.io/bloody-bun/results/)
 shows the runner CPU, date and raw samples. CI validates the new reports
 before building the site. The README and profiles below use the saved
