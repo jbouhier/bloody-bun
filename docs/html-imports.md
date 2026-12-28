@@ -8,7 +8,7 @@ On December 28, 2026, bbun had a lower median than Bun in all 38 fixed-input mea
 
 A second pass cut the rotating-input median from **59.0 to 28.6 ns** per iteration. Bun took 37.3 ns. The planner checks the selected array element on every iteration and reuses the prepared UTF-16 result for up to 32 slots with inputs up to 256 bytes each. The cache lasts one loop. New values on the next call get fresh results. This measures repeated selection from a small array.
 
-The [raw baseline](../bench/results/loop-baseline.json) contains bbun samples by suite and input. The varied array lists Bun, bbun at `76c4406` and bbun with per-slot reuse, in that order.
+The [raw baseline](../bench/results/loop-baseline.json) contains bbun samples by suite and input. The varied array lists Bun, bbun at `79a0a91` and bbun with per-slot reuse, in that order.
 
 ## Fixed-input measurements
 
