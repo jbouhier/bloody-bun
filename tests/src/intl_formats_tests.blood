@@ -135,11 +135,15 @@ test "intl-formats: compact notation selects locale-specific powers, spacing and
 
 test "intl-formats: currency, units and non-numeric parts follow the resolved locale" {
     provide { std.sys.Host } {
-        compare(r#"for(const locale of ["de-DE","en-US","ko-KR","zh-TW"]){
+        // Unit spacing follows the bundled ICU 78.1 data, independent of host ICU.
+        assert lines(evaluate(r#"for(const locale of ["de-DE","en-US","ko-KR","zh-TW"]){
     console.log(new Intl.NumberFormat(locale,{style:"currency",currency:"USD",currencySign:"accounting"}).format(-1),
       new Intl.NumberFormat(locale,{style:"unit",unit:"kilometer-per-hour"}).format(5),
       new Intl.NumberFormat(locale).format(NaN));
-  }"#)?
+  }"#, 5000)?.trim()) == r#"-1,00 $ 5 km/h NaN
+($1.00) 5 km/h NaN
+(US$1.00) 5km/h NaN
+(US$1.00) 5公里/小時 非數值"#
     }
 }
 
@@ -193,10 +197,11 @@ h11"#
 
 test "intl-formats: compound unit affixes wrap the signed number with locale-specific spacing" {
     provide { std.sys.Host } {
-        compare(r#"for(const locale of ["ja","zh-TW","ko"]){
+        // Unit spacing follows the bundled ICU 78.1 data, independent of host ICU.
+        assert lines(evaluate(r#"for(const locale of ["ja","zh-TW","ko"]){
     const n=new Intl.NumberFormat(locale,{style:"unit",unit:"kilometer-per-hour",unitDisplay:"long"});
     console.log(n.format(-987),n.formatToParts(-987).filter(p=>p.type==="unit").length)
-  }"#)?
+  }"#, 5000)?.trim()) == "時速-987キロメートル 2\n每小時-987公里 2\n시속 -987킬로미터 2"
     }
 }
 

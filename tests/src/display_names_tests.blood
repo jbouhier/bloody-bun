@@ -2,13 +2,23 @@ namespace integration
 
 test "display-names: display names canonicalize codes and honor fallback and language display" {
     provide { std.sys.Host } {
-        compare(r#"function label(type,code){return new Intl.DisplayNames("en",{type}).of(code)}
+        // Pin the bundled ICU 78.1 region label across host ICU versions.
+        assert lines(evaluate(r#"function label(type,code){return new Intl.DisplayNames("en",{type}).of(code)}
     console.log(label("region","gb"),label("currency","usd"),label("script","latn"));
     console.log(label("language","en-US"),new Intl.DisplayNames("en",{type:"language",languageDisplay:"standard"}).of("en-US"));
     console.log(new Intl.DisplayNames("fr",{type:"region"}).of("DE"));
     console.log(new Intl.DisplayNames("en",{type:"region",fallback:"none"}).of("AA"),label("region","aa"));
     for(const t of ["calendar","dateTimeField","language","region","script","currency"]){
       try{label(t,"_")}catch(e){console.log(e.name)}
-    }"#)?
+    }"#, 5000)?.trim()) == r#"United Kingdom US Dollar Latin
+American English English (US)
+Allemagne
+undefined AA
+RangeError
+RangeError
+RangeError
+RangeError
+RangeError
+RangeError"#
     }
 }
