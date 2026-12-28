@@ -1,12 +1,45 @@
 namespace bbun
 
 linear struct ChildSlot {
+    deadline:u64=0
+    timeout_signal:u64=15
     handles:Vec<std.sys.IoChild>=Vec.new_linear<std.sys.IoChild>()
 }
 
 fn ChildSlot.release(move slot:ChildSlot) needs {std.sys.Process} {
     let ChildSlot {handles}=move slot
     Vec.drain_with(move handles) {move child=>std.sys.IoChild.abort(move child)}
+}
+
+// Signal numbers above SIGTERM vary between Darwin and Linux.
+priv fn child_signal_name(n:u64) -> str {
+    let common=["","SIGHUP","SIGINT","SIGQUIT","SIGILL","SIGTRAP","SIGABRT","SIGBUS","SIGFPE","SIGKILL","SIGUSR1","SIGSEGV","SIGUSR2","SIGPIPE","SIGALRM","SIGTERM","SIGSTKFLT","SIGCHLD","SIGCONT","SIGSTOP","SIGTSTP","SIGTTIN","SIGTTOU","SIGURG","SIGXCPU","SIGXFSZ","SIGVTALRM","SIGPROF","SIGWINCH","SIGIO","SIGPWR","SIGSYS"]
+    if std.os.target() is .MacOs {
+        let darwin=["","SIGHUP","SIGINT","SIGQUIT","SIGILL","SIGTRAP","SIGABRT","SIGEMT","SIGFPE","SIGKILL","SIGBUS","SIGSEGV","SIGSYS","SIGPIPE","SIGALRM","SIGTERM","SIGURG","SIGSTOP","SIGTSTP","SIGCONT","SIGCHLD","SIGTTIN","SIGTTOU","SIGIO","SIGXCPU","SIGXFSZ","SIGVTALRM","SIGPROF","SIGWINCH","SIGINFO","SIGUSR1","SIGUSR2"]
+        return if n<32 {darwin[n].clone()} else {""}
+    }
+    if n<32 {common[n].clone()} else {""}
+}
+
+priv fn child_signal(v:Value) -> u64 fails {Fault} {
+    let n=0u64
+    if v is .Undefined {return 15}
+    if v is .Num(x) && x>=0.0 && x<=31.0 && x.trunc()==x {n=x.to_u64()}
+    else if v is .Text(s) {
+        for k in 1..32 {if child_signal_name(k)==s {n=k;break}}
+        if n==0 {fail Fault {kind:"TypeError",message:"Unknown signal"}}
+    } else {fail Fault {kind:"TypeError",message:"Invalid signal"}}
+    if std.os.target() is .Windows && n!=0 && n!=2 && n!=9 && n!=15 {fail web_error("Unsupported Windows signal")}
+    n
+}
+
+priv fn child_signal_value(status:std.sys.Exit) -> Value {
+    if status is .Signal(n) {
+        let name=child_signal_name(n.to_u64())
+        if name.is_empty() {return .Num(n.to_f64())}
+        return .Text(move name)
+    }
+    .Null
 }
 
 priv fn child_code(status:std.sys.Exit) -> f64 {
@@ -50,13 +83,20 @@ fn Vm.spawn_child(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>,sync:bool) -> Value n
     let pipe=input==Value.Text("pipe")
     let inherit=input==Value.Text("inherit")
     if !pipe && !inherit && !(input is .Undefined) && !(input is .Null) && input!=Value.Text("ignore") {fail web_error("Invalid subprocess stdin")}
+    let timeout=vm.option(opts,"timeout")
+    let duration=if timeout is .Undefined || timeout==Value.Num(0.0) {0u64} else {db_limit(timeout,0,2147483647,"timeout")?*1000000}
+    let signal=child_signal(vm.option(opts,"killSignal"))?
+    if duration>0 && signal==0 {fail web_error("Timeout requires a termination signal")}
     if sync {
+        if duration>0 && !(vm.option(opts,"killSignal") is .Undefined) && signal!=9 {fail web_error("spawnSync timeouts require SIGKILL")}
+        cmd.timeout_ns=duration
         if pipe || inherit {fail web_error("spawnSync requires ignored stdin")}
         let out=std.sys.run_bytes(cmd,16777216) catch {e=>{fail web_error("${e}")}}
         if out.truncated {fail web_error("Subprocess output exceeded limit")}
         let result=vm.alloc(Object {kind:"object"})
         let code=child_code(out.status)
-        vm.put(result,"exitCode",.Num(code))?
+        vm.put(result,"exitCode",if out.status is .Signal(_) {.Null} else {.Num(code)})?
+        vm.put(result,"signalCode",child_signal_value(out.status))?
         vm.put(result,"success",.Bool(code==0.0))?
         let stdout=vm.bytes(out.stdout.view_of())
         let stderr=vm.bytes(out.stderr.view_of())
@@ -66,7 +106,7 @@ fn Vm.spawn_child(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>,sync:bool) -> Value n
     }
     let child=std.sys.spawn_io(cmd,std.sys.SpawnOptions {stdin:if pipe {.Pipe} else if inherit {.Inherit} else {.Null},stdout:cmd.stdout.clone(),stderr:cmd.stderr.clone(),own_group:true,reset_sigpipe:true}) catch {e=>{fail web_error("${e}")}}
     let pid=child.pid()
-    let slot=ChildSlot {}
+    let slot=ChildSlot {deadline:if duration==0 {0} else {std.sys.Clock.now()+duration},timeout_signal:signal}
     slot.handles.push_linear(move child)
     let id=vm.children.len()
     vm.children.push_linear(move slot)
@@ -75,6 +115,7 @@ fn Vm.spawn_child(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>,sync:bool) -> Value n
     vm.put(proc,"exited",promise)?
     vm.put(proc,"pid",.Num(pid.to_f64()))?
     vm.put(proc,"exitCode",.Null)?
+    vm.put(proc,"signalCode",.Null)?
     vm.put(proc,"killed",.Bool(false))?
     vm.put(proc,"kill",.Native("child.kill"))?
     if pipe {
@@ -110,8 +151,26 @@ fn Vm.child_action(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Val
         if name=="child.end" {vm.children[id].handles[0].close_stdin()}
         return .Num(n.to_f64())
     }
-    let kill=name=="child.kill"
-    let done=kill || (vm.children[id].handles[0].try_wait() catch {e=>{fail web_error("${e}")}}) is .Some(_)
+    let manual=name=="child.kill"
+    let expired=vm.children[id].deadline!=0 && std.sys.Clock.now()>=vm.children[id].deadline
+    let signal=if manual {child_signal(arg_at(args,0))?} else {vm.children[id].timeout_signal}
+    let finished=vm.children[id].handles[0].try_wait() catch {e=>{fail web_error("${e}")}}
+    let forced=false
+    if (manual || expired) && finished is .None {
+        if !manual {vm.children[id].deadline=0}
+        if std.os.target() is .Windows {
+            if signal==0 {return .Undefined}
+            forced=true
+        } else {
+            // Never use the writable JS pid property to select the target.
+            let pid=vm.children[id].handles[0].pid()
+            std.sys.Process.kill(pid.to_u64(),signal.to_i32()) ?? {fail web_error("Cannot signal subprocess")}
+            // The existing timer observes the actual exit, including a trapped
+            // signal that the child handles without terminating.
+            if manual {return .Undefined}
+        }
+    }
+    let done=forced || finished is .Some(_)
     for key in ["stdout","stderr"] {
         if vm.option(proc,key) is .Ref(s) && vm.heap[s].kind=="stream" && vm.heap[s].items[1] is .Ref(c) {
             let data=std.bytes.Bytes.new()
@@ -127,11 +186,15 @@ fn Vm.child_action(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Val
     }
     if !done {vm.poll_child(proc);return .Undefined}
     let child=vm.children[id].handles.pop_linear() ?? {return .Undefined}
-    let code=if kill {std.sys.IoChild.abort(move child);137.0} else {child_code(std.sys.IoChild.close_exit(move child) ?? .Unknown)}
-    vm.put(proc,"killed",.Bool(kill))?
-    vm.put(proc,"exitCode",.Num(code))?
+    let status:std.sys.Exit=if forced {std.sys.IoChild.abort(move child);.Signal(signal.to_u8())} else {std.sys.IoChild.close_exit(move child) ?? .Unknown}
+    let code=child_code(status)
+    let exit=if status is .Signal(_) {Value.Null} else {Value.Num(code)}
+    let reason=child_signal_value(status)
+    vm.put(proc,"killed",.Bool(status is .Signal(_)))?
+    vm.put(proc,"exitCode",exit)?
+    vm.put(proc,"signalCode",reason)?
     if vm.option(proc,"exited") is .Ref(p) {vm.settle(p,false,.Num(code))}
     let callback=vm.heap[i].items[0].clone()
-    if vm.callable(callback) {let _=vm.invoke(tree,callback,[proc.clone(),.Num(code),.Null,.Null])?}
+    if vm.callable(callback) {let _=vm.invoke(tree,callback,[proc.clone(),move exit,move reason,.Null])?}
     .Undefined
 }

@@ -24,3 +24,42 @@ test "spawn: stream stdin and stdout, wait for exit and reap killed children" {
         "#)?
     }
 }
+
+test "spawn: deliver named and numeric signals, reject invalid signals and report actual status" {
+    provide {std.sys.Host} {
+        assert lines(evaluate(r#"
+            for(const sig of ["SIGTERM",9]){
+                let calls=0;
+                const p=Bun.spawn(["bun","-e","setInterval(()=>{},500)"],{onExit(child,code,reason){calls++;console.log(code,reason)}});
+                try {p.kill("oops")} catch(e){console.log(e.name)}
+                p.kill(0);
+                p.kill(sig);
+                console.log(await p.exited,p.exitCode,p.signalCode,p.killed,calls);
+                p.kill();
+            }
+            const q=Bun.spawn(["bun","-e","setInterval(()=>{},500)"],{timeout:80,killSignal:"SIGKILL"});
+            console.log(await q.exited,q.signalCode);
+        "#)?)=="TypeError\nnull SIGTERM\n143 null SIGTERM true 1\nTypeError\nnull SIGKILL\n137 null SIGKILL true 1\n137 SIGKILL\n"
+    }
+}
+
+test "spawn: child can catch termination and exit normally" {
+    provide {std.sys.Host} {
+        assert lines(evaluate(r#"
+            const done=Bun.spawn(["bun","-e","process.exit(7)"]);
+            await done.exited;
+            done.kill();
+            console.log(done.exitCode,done.signalCode,done.killed);
+        "#)?)=="7 null false\n"
+        if !(std.os.target() is .Windows) {
+            compare(r#"
+                const p=Bun.spawn(["bun","-e","process.on('SIGTERM',()=>process.exit(23));console.log('ready');setInterval(()=>{},500)"]);
+                await p.stdout.getReader().read();
+                p.kill();
+                console.log(await p.exited,p.exitCode,p.signalCode);
+                const q=Bun.spawnSync(["sh","-c","kill -INT $$"]);
+                console.log(q.exitCode,q.signalCode,q.success);
+            "#)?
+        }
+    }
+}

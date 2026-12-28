@@ -361,6 +361,8 @@ console.log(await new Response(child.stdout).text());
 console.log(await child.exited);
 ```
 
-Piped stdin supports synchronous `write` and `end`. Children expose `pid`, `exitCode`, `killed`, and `kill()`. Forced termination reaps the process group and reports code 137. An optional `onExit` callback receives the process and exit code. Signal selection and detached processes are unsupported.
+Piped stdin supports synchronous `write` and `end`. Children expose `pid`, `exitCode`, `signalCode`, `killed`, and `kill(signal)`. The default signal is SIGTERM. POSIX accepts signal names or numbers through 31, including 0 for a liveness check. Windows supports 0 and maps SIGTERM, SIGINT and SIGKILL to forced termination. Detached processes are unsupported.
+
+Use `timeout` in milliseconds and an optional `killSignal` to signal a running child once. Synchronous timeouts terminate the process and throw a timeout error. If a signal terminates the child, `exited` resolves to 128 plus its number, `exitCode` stays null, and `signalCode` gives its name. A child that handles the signal and exits normally reports its own exit code. The optional callback receives `onExit(child, exitCode, signalCode, error)`.
 
 `Bun.spawnSync` returns `success`, `exitCode`, and byte arrays for stdout and stderr. It ignores stdin and limits captured output to 16 MiB.
