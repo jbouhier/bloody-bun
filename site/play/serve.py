@@ -11,8 +11,8 @@ import tempfile
 from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
-DIST = HERE.parent / "dist"
-BIN = HERE.parents[1] / "bbun"
+DIST = HERE.parents[1] / "build" / "site"
+BIN = HERE.parents[1] / "build" / "bin" / "bbun"
 MAX_SOURCE = 16384
 MAX_OUTPUT = 16384
 
@@ -106,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     if not BIN.exists() or not (DIST / "play/index.html").exists():
-        raise SystemExit("Build bbun and site/dist first.")
+        raise SystemExit("Build bbun and build/site first.")
     version = run("console.log(Bun.version)", "js").get("output", "").strip()
     if not version or not version.replace(".", "").isdigit():
         raise SystemExit("Native sandbox unavailable. Check the local build and macOS profile.")

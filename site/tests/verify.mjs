@@ -11,7 +11,7 @@ for(const width of [1300,375]){
  await page.waitForURL(base)
  await page.evaluate(()=>document.fonts.ready)
  await page.waitForTimeout(850)
- await page.screenshot({path:'/tmp/bun-page-'+width+'.png',fullPage:true})
+ await page.screenshot({path:'../build/screenshots/bun-page-'+width+'.png',fullPage:true})
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
  assert.equal(await page.locator('.hero .commands,.hero .snippet,[data-orbit]').count(),0)
  assert.equal(await page.locator('.intro h1').innerText(),'BLOODY BUN')
@@ -70,7 +70,7 @@ for(const width of [1300,375]){
    assert.equal(await panel.locator('mark').count(),0)
    assert.equal(await panel.locator('[download]').evaluate(a=>a.href),new URL(file+'.json',base).href)
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
-   if(i===0 || i===4)await page.locator('#bench').screenshot({path:'/tmp/bbun-'+width+'-'+i+'.png'})
+   if(i===0 || i===4)await page.locator('#bench').screenshot({path:'../build/screenshots/bbun-'+width+'-'+i+'.png'})
  }
  await tabs.last().press('ArrowRight')
  assert.equal(await tabs.first().getAttribute('aria-selected'),'true')

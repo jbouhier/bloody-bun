@@ -41,7 +41,7 @@ fn graph(dir:str,name:str) -> str needs { Host } fails { Error } {
 fn bundles() needs { Host } fails { Error } {
     let data=report("ms per build")?
     let root=command("pwd",[])?
-    let bins=["bun","$root/bbun"]
+    let bins=["bun","$root/build/bin/bbun"]
     for name in ["Linear chain","Shared TypeScript","Shared package","Mixed aliases"] {
         std.sys.Stdio.eprintln(name)
         let tmp=std.r#test.TempDir.with_prefix("bbun-graph-") ?? {fail Error {message:"Cannot create temp directory"}}

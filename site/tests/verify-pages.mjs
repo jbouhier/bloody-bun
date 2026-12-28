@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 
+const dist = '../build/pages'
 const base = '/bloody-bun/'
 const command = `curl -fsSL https://jbouhier.github.io${base}install | bash`
 const read = path => readFileSync(path, 'utf8')
 
-assert.equal(read('dist/install'), read('public/install'))
-for (const file of ['../README.md', 'dist/index.html', 'dist/docs/index.html']) {
+assert.equal(read(dist + '/install'), read('public/install'))
+for (const file of ['../README.md', dist + '/index.html', dist + '/docs/index.html']) {
   assert.ok(read(file).replace(/<[^>]*>/g, '').includes(command), file)
 }
-const pages = readdirSync('dist', {recursive:true}).filter(file => file.endsWith('.html'))
+const pages = readdirSync(dist, {recursive:true}).filter(file => file.endsWith('.html'))
 for (const page of pages) {
-  const html = read('dist/' + page)
+  const html = read(dist + '/' + page)
   for (const [, url] of html.matchAll(/(?:href|src)="([^"]+)"/g)) {
     const repo = 'https://github.com/jbouhier/bloody-bun/blob/main/'
     if (url.startsWith(repo)) {
@@ -21,27 +22,27 @@ for (const page of pages) {
     if (/^\w+:/.test(url)) continue
     assert.ok(url.startsWith(base) || url.startsWith('#'), `${page} links outside Pages at ${url}`)
     const [route, hash] = url.split('#')
-    const path = 'dist/' + (route ? route.slice(base.length).split('?')[0] : page)
+    const path = dist + '/' + (route ? route.slice(base.length).split('?')[0] : page)
     const target = path.endsWith('/') ? path + 'index.html' : path
     assert.ok(statSync(target).isFile(), url)
     if (hash) assert.ok(read(target).includes(`id="${hash}"`), `${page} → ${url}`)
   }
 }
 
-const compatibility = read('dist/docs/compatibility/index.html')
+const compatibility = read(dist + '/docs/compatibility/index.html')
 assert.ok(compatibility.includes('id="ecmascript"'))
 assert.ok(compatibility.includes('github.com/tc39/test262/tree/'))
 assert.ok(read('../README.md').includes('docs/runtime.md#ecmascript'))
-for (const file of ['../docs/runtime.md', 'dist/index.html', 'dist/docs/compatibility/index.html']) {
+for (const file of ['../docs/runtime.md', dist + '/index.html', dist + '/docs/compatibility/index.html']) {
   assert.ok(read(file).includes('103,970'), file + ' should show the verified Test262 scenario count')
 }
 
 for (const suite of ['results', 'packages', 'modules', 'bundles', 'json-phases',
   'escape', 'escape-isolated', 'escape-reverse', 'escape-boundary', 'escape-fresh', 'escape-for', 'escape-wrapper']) {
-  assert.equal(read(`dist/${suite}.json`), read(`public/${suite}.json`), suite)
+  assert.equal(read(`${dist}/${suite}.json`), read(`public/${suite}.json`), suite)
 }
 
-const phases = JSON.parse(read('dist/json-phases.json'))
+const phases = JSON.parse(read(dist + '/json-phases.json'))
 const input = JSON.parse(read('../bench/fixtures/nested-input.json'))
 assert.equal(new Set(input.names).size, 25000)
 assert.equal(input.names.length, 25000)
@@ -49,8 +50,8 @@ assert.equal(input.scores.length, 25000)
 assert.deepEqual([...input.ids].sort((a,b) => a-b), Array.from({length:25000}, (_,i) => i))
 const checksum = input.ids.reduce((sum, id, i) => sum + id*(i+1) + input.scores[i] + 1, 0)
 assert.ok(phases.results.every(row => row.expected === String(checksum)))
-assert.ok(read('dist/results/index.html').includes(checksum.toLocaleString('en-US')))
-const table = read('dist/results/index.html').split('id="json-phases"')[1].split('</table>')[0]
+assert.ok(read(dist + '/results/index.html').includes(checksum.toLocaleString('en-US')))
+const table = read(dist + '/results/index.html').split('id="json-phases"')[1].split('</table>')[0]
 const rows = [...table.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].slice(1)
 assert.equal(rows.length, 5)
 for (const [i, {name, samples}] of phases.results.entries()) {
@@ -65,7 +66,7 @@ for (const [i, {name, samples}] of phases.results.entries()) {
   assert.deepEqual(cells, [...times, wins + '/100'])
 }
 
-const comparison = read('dist/results/html-imports/index.html')
+const comparison = read(dist + '/results/html-imports/index.html')
 const {samples} = JSON.parse(read('../bench/results/html-imports.json'))
 const tables = [...comparison.matchAll(/<table[^>]*>(.*?)<\/table>/gs)]
 const rowsOf = table => [...table.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].slice(1)
@@ -76,8 +77,8 @@ const median100 = values => {
   return (sorted[49]+sorted[50])/2
 }
 for (const suite of ['escape-wrapper','escape-for','escape-fresh']) {
-  const fresh = JSON.parse(read('dist/'+suite+'.json'))
-  const freshTable = read('dist/results/index.html').split('id="'+suite+'"')[1].split('</table>')[0]
+  const fresh = JSON.parse(read(dist + '/'+suite+'.json'))
+  const freshTable = read(dist + '/results/index.html').split('id="'+suite+'"')[1].split('</table>')[0]
   const freshRows = rowsOf(freshTable)
   assert.equal(freshRows.length, 8)
   for (const [i,{name,units,samples}] of fresh.results.entries()) {
@@ -89,9 +90,9 @@ for (const suite of ['escape-wrapper','escape-for','escape-fresh']) {
     }))
   }
 }
-const wrapperCases = JSON.parse(read('dist/escape-wrapper.json')).results
-const forCases = JSON.parse(read('dist/escape-for.json')).results
-const mapCases = JSON.parse(read('dist/escape-fresh.json')).results
+const wrapperCases = JSON.parse(read(dist + '/escape-wrapper.json')).results
+const forCases = JSON.parse(read(dist + '/escape-for.json')).results
+const mapCases = JSON.parse(read(dist + '/escape-fresh.json')).results
 for (const [i,{name,units,iterations,code}] of forCases.entries()) {
   const wrapped=wrapperCases[i]
   assert.deepEqual([wrapped.name,wrapped.units,wrapped.iterations],[name,units,iterations])
@@ -114,7 +115,7 @@ for (const [suite,anchor,baseline=suite+'-before'] of [
 ]) {
   const beforeFresh = JSON.parse(read('../bench/results/'+baseline+'.json')).results
   const afterFresh = JSON.parse(read('../bench/results/'+suite+'-after.json')).results
-  const history = read('dist/results/methodology/index.html').split('id="'+anchor+'"')[1]
+  const history = read(dist + '/results/methodology/index.html').split('id="'+anchor+'"')[1]
   const historyRows = rowsOf(history.split('</table>')[0])
   assert.equal(historyRows.length, afterFresh.length)
   for (const [i,{name,code,samples:[bun,after]}] of afterFresh.entries()) {
@@ -124,10 +125,10 @@ for (const [suite,anchor,baseline=suite+'-before'] of [
     assert.deepEqual(cells,[name,...[beforeFresh[i].samples[1],after,bun].map(v=>median100(v).toFixed(1)),wins+'/100'])
   }
 }
-const profiles = read('dist/results/index.html').split('data-profile="').slice(1)
+const profiles = read(dist + '/results/index.html').split('data-profile="').slice(1)
 assert.equal(profiles.length, 4)
 for (const [i,suite] of ['escape-isolated','escape','escape-reverse','escape-boundary'].entries()) {
-  const {results} = JSON.parse(read(`dist/${suite}.json`))
+  const {results} = JSON.parse(read(`${dist}/${suite}.json`))
   const rows = rowsOf(profiles[i].split('</table>')[0])
   assert.equal(rows.length, results.length)
   for (const {name,samples} of results) {
@@ -176,4 +177,4 @@ for (const [,row] of timings) {
   }
 }
 assert.equal(faster, 14)
-assert.ok(read('dist/results/index.html').includes('href="/bloody-bun/results/html-imports/"'))
+assert.ok(read(dist + '/results/index.html').includes('href="/bloody-bun/results/html-imports/"'))

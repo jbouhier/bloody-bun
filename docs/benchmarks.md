@@ -14,16 +14,16 @@ From the repository root on macOS with Blood, Bun and tar on PATH, run
 ```sh
 blood pkg fetch
 bash tools/build.sh
-(cd bench && blood test && blood build -o ../build-bench)
-./build-bench
-./build-bench --check
+(cd bench && blood test && blood build -o ../build/bin/bench)
+./build/bin/bench
+./build/bin/bench --check
 ```
 
 The default run replaces the twelve data files in `site/public/` and updates
 the generated site statistics and README results. To run one suite, pass `runtime`, `json-phases`, `packages`, `bundles`, `modules`,
 `escape-isolated`, `escape`, `escape-reverse`, `escape-boundary`, `escape-fresh`, `escape-for` or `escape-wrapper`. After a single suite, regenerate the report.
 
-Run `task bench:report` (or `./build-bench report` with a current runner)
+Run `task bench:report` (or `./build/bin/bench report` with a current runner)
 to regenerate `site/src/benchmark-data.json` and the README from saved samples.
 Keep the generated file with the raw data so `task site:build` works without Blood.
 Run `task bench:check` to test the runner and check both outputs for drift.
@@ -70,7 +70,7 @@ serialization, the closest phase.
 
 ### What the timer covers
 
-Run `./build-bench json-phases` to repeat the [100 pairs](https://github.com/jbouhier/bloody-bun/blob/eb1db72/site/public/json-phases.json).
+Run `./build/bin/bench json-phases` to repeat the [100 pairs](https://github.com/jbouhier/bloody-bun/blob/eb1db72/site/public/json-phases.json).
 Both CLIs run the same [JavaScript file](../bench/fixtures/json-phases.js).
 Five calls to `Bun.nanoseconds()` mark the boundaries. Total is the median
 elapsed time from the first timestamp to the last on each run.
@@ -240,7 +240,7 @@ matcher. Custom exec methods still run for each attempt.
 | String.repeat | 0.030 ms | 0.029 ms | 0.003 ms |
 | String.match | 12.080 ms | 4.284 ms | 2.287 ms |
 
-Run `./bbun bench/fixtures/json-regex-phases.js` to repeat the
+Run `./build/bin/bbun bench/fixtures/json-regex-phases.js` to repeat the
 [diagnostic](../bench/fixtures/json-regex-phases.js). The regex table
 shows medians across [seven fresh processes](../bench/results/json-regex-phases.json)
 after one warmup on the same Apple M3 Pro. Phase timings exclude startup
@@ -273,7 +273,7 @@ with holes, accessors or NaNs and custom comparator logic use the general
 path. For plain array-like sources, `Array.from` can also evaluate pure
 arithmetic on the index without creating a callback frame per element.
 
-Run `./bbun bench/fixtures/sort-phases.js` to time the two phases.
+Run `./build/bin/bbun bench/fixtures/sort-phases.js` to time the two phases.
 The [diagnostic](../bench/fixtures/sort-phases.js) excludes startup and
 exit. Each cell is the median of [seven fresh processes](../bench/results/sort-phases.json)
 after one warmup on the same Apple M3 Pro.
@@ -303,7 +303,7 @@ collection index function itself was at the top in 16. These are counts
 of where the CPU was sampled, excluding time spent in callees.
 
 To separate loop overhead from Map operations, run
-`./bbun bench/fixtures/map-phases.js`. The [diagnostic](../bench/fixtures/map-phases.js)
+`./build/bin/bbun bench/fixtures/map-phases.js`. The [diagnostic](../bench/fixtures/map-phases.js)
 times four consecutive loops inside each process. Each cell shows the
 median milliseconds for 100,000 iterations over seven processes after
 one warmup. The [diagnostic samples](../bench/results/map-phases.json)
@@ -382,7 +382,7 @@ the cached record. Extension searches and packages still use the resolver.
 
 ## Fresh HTML strings
 
-Run `./build-bench escape-fresh` for [100 pairs](../site/public/escape-fresh.json)
+Run `./build/bin/bench escape-fresh` for [100 pairs](../site/public/escape-fresh.json)
 per case. The [workload](../bench/fixtures/escape-fresh.js) builds two disjoint
 arrays before timing. Each [input body](../bench/fixtures/html.json) gets a
 unique five-digit suffix. Warmup starts at 10000 and measurement at 20000.
@@ -397,7 +397,7 @@ divided by elapsed time in seconds and 1,048,576.
 
 ### Fresh HTML wrapper
 
-Run `./build-bench escape-wrapper` for [100 pairs per case](../site/public/escape-wrapper.json).
+Run `./build/bin/bench escape-wrapper` for [100 pairs per case](../site/public/escape-wrapper.json).
 The [wrapper workload](../bench/fixtures/escape-wrapper.js) changes one detail
 of the plain loop. Each indexed assignment calls a JavaScript function.
 
@@ -522,7 +522,7 @@ and 21,783 ns respectively. The slowdown did not reproduce in that check.
 
 ### Fresh HTML for loop
 
-Run `./build-bench escape-for` for [100 pairs per case](../site/public/escape-for.json).
+Run `./build/bin/bench escape-for` for [100 pairs per case](../site/public/escape-for.json).
 The [plain loop](../bench/fixtures/escape-for.js) uses the same unique inputs,
 disjoint warmup and complete output checks as the mapping suite. The timer
 includes a new output array and one indexed assignment per input.

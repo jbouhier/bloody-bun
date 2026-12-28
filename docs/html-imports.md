@@ -142,7 +142,8 @@ HTML timings include the loop, escaping, length and a changing code-unit read. S
 
 ```sh
 bash tools/build.sh
-(cd bench && blood build -o ../build-bench)
-./build-bench compare-html /path/to/before ./bbun 30 100 > /tmp/html-imports.json
-blood profile --bin ./bbun --runs 11 --warmup 3 --no-checksum -- bench/fixtures/escape-profile.js
+mkdir -p build/bin
+(cd bench && blood build -o ../build/bin/bench)
+./build/bin/bench compare-html /path/to/before ./build/bin/bbun 30 100 > /tmp/html-imports.json
+blood profile --bin ./build/bin/bbun --runs 11 --warmup 3 --no-checksum -- bench/fixtures/escape-profile.js
 ```

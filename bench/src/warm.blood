@@ -2,7 +2,7 @@ namespace timings
 
 // The JS workloads return batch averages. Keep startup outside these timers.
 fn measure(mut data:Report, code:str, first:u64, file:str="",checksum:u64=0) needs { Host } fails { Error } {
-    let bins=["bun","./bbun"]
+    let bins=["bun","./build/bin/bbun"]
     let args:Vec<str>=if file.is_empty() {["-e",code.clone()]} else {[file.clone()]}
     for i in 0..data.runs+data.warmups {
         for k in 0..2 {

@@ -55,7 +55,7 @@ fn sample(bin:str,cmd:str,url:str) -> f64 needs { Host } fails { Error } {
 fn package_runs(url:str) -> Report needs { Host } fails { Error } {
     let data=report("ms per command")?
     let root=command("pwd",[])?
-    let bins=["bun","$root/bbun"]
+    let bins=["bun","$root/build/bin/bbun"]
     for cmd in ["install","locked","add","remove","update"] {
         std.sys.Stdio.eprintln(cmd)
         let row=Row {name:cmd.clone()}

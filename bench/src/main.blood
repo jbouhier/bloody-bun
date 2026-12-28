@@ -55,7 +55,7 @@ fn report(unit:str, runs:u64=100, warmups:u64=5) -> Report needs { Host } fails 
         date:command("date",["-u","+%Y-%m-%dT%H:%M:%SZ"])?,
         cpu:cpu.clone(),os:command("uname",["-sr"])?,arch:command("uname",["-m"])?,
         blood:command("blood",["--version"])?,
-        versions:[command("bun",["--version"])?,command("./bbun",["--version"])?],
+        versions:[command("bun",["--version"])?,command("./build/bin/bbun",["--version"])?],
         runs,warmups,unit:unit.clone()
     }
 }
@@ -71,7 +71,7 @@ fn inputs() -> Vec<Input> needs { Host } fails { Error } {
 
 fn runtime() needs { Host } fails { Error } {
     let data=report("ms")?
-    let bins=["bun","./bbun"]
+    let bins=["bun","./build/bin/bbun"]
     for input in inputs()? {
         std.sys.Stdio.eprintln(input.name)
         let row=Row {name:input.name.clone(),expected:input.expected.clone(),file:input.file.clone(),code:input.code.clone()}
