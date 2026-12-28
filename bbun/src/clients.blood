@@ -32,22 +32,34 @@ fn Vm.install_clients(mut vm:Vm,bun:Value) needs {Runtime} fails {Fault} {
     vm.accessor(rp,"connected","get",.Native("RedisClient.prototype.connected"),false)?
     for name in ["SQL","RedisClient"] {
         vm.put(bun,name,.Native(name.clone()))?
-        let client=vm.new_client(name,.Undefined)?
+        let client=vm.new_client(name,.Undefined,.Undefined)?
         vm.put(bun,if name=="SQL" {"sql"} else {"redis"},client)?
     }
     vm.core.insert("bun",bun.clone())
 }
 
-fn Vm.new_client(mut vm:Vm,name:str,input:Value) -> Value needs {Runtime} fails {Fault} {
+fn Vm.new_client(mut vm:Vm,name:str,input:Value,options:Value) -> Value needs {Runtime} fails {Fault} {
     let sql=name=="SQL"
-    let url=match input {
+    let config=if input is .Ref(_) {input.clone()} else {options.clone()}
+    let source=if input is .Ref(_) {vm.option(input,"url")} else {input.clone()}
+    let size=vm.option(config,"max")
+    let limit=if size is .Undefined {if sql {DB_WORKERS} else {1u64}} else {
+        let n=number(size)
+        if !(size is .Num(_)) || !n.is_finite() || n<1.0 || n>DB_WORKERS.to_f64() || n.trunc()!=n {
+            fail Fault {kind:"RangeError",message:"max must be an integer from 1 to $DB_WORKERS"}
+        }
+        n.to_u64()
+    }
+    let lanes:Vec<DbLane>=[]
+    for _ in 0..limit {lanes.push(DbLane {})}
+    let url=match source {
         .Text(s)=>s.clone()
         .Undefined=>if sql {std.sys.Env.var("DATABASE_URL") ?? std.sys.Env.var("POSTGRES_URL") ?? "postgres://postgres@127.0.0.1:5432/postgres"}
             else {std.sys.Env.var("REDIS_URL") ?? "redis://127.0.0.1:6379"}
         _=>{fail Fault {kind:"TypeError",message:"Expected a connection URL"}}
     }
     let slot=vm.clients.len()
-    vm.clients.push(ClientHandle {url:move url})
+    vm.clients.push(ClientHandle {url:move url,lanes:move lanes})
     let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
     let obj=vm.alloc(Object {kind:if sql {"bound"} else {"redis"},typed:name.clone(),prototype:move proto,code:slot})
     if sql && obj is .Ref(i) {vm.heap[i].items=[.Native("SQL.prototype.tag"),obj.clone()]}
@@ -61,12 +73,13 @@ fn Vm.client_call(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Valu
     if vm.heap[i].typed!=prefix || vm.heap[i].code>=vm.clients.len() {fail Fault {kind:"TypeError",message:"Invalid client"}}
     let id=vm.heap[i].code
     let method=name[prefix.len()+11..name.len()]
-    if method=="connected" {return .Bool(vm.clients[id].connected)}
+    if method=="connected" {
+        for lane in vm.clients[id].lanes {if lane.connected && !vm.clients[id].closed {return .Bool(true)}}
+        return .Bool(false)
+    }
     if method=="close" || method=="end" {
         if !vm.clients[id].closed {
-            vm.clients[id].closed=true
-            vm.clients[id].connected=false
-            let pending=vm.submit(DbRequest {client:id,method:"close"},.Undefined)?
+            let pending=vm.close_pool(id)?
             if sql {return pending}
         }
         if !sql {return .Undefined}
@@ -113,7 +126,7 @@ fn Vm.pg_call(mut vm:Vm,tree:Vec<Node>,id:u64,method:str,args:Vec<Value>,receive
         else {fail Fault {kind:"TypeError",message:"Expected a scalar SQL parameter"}}
     }
     if method=="begin" {
-        let result=vm.pg_begin(tree,id,input,receiver)?
+        let result=vm.pg_begin(tree,id,input)?
         return vm.alloc(Object {kind:"promise",items:[move result]})
     }
     vm.submit(DbRequest {client:id,method:method.clone(),query:move query,params:move params},receiver)?
@@ -146,8 +159,18 @@ fn Vm.pg_rows(mut vm:Vm,tree:Vec<Node>,res:pg.QueryResult) -> Value needs {Runti
 
 // Callbacks can close the handle or allocate more clients. Reacquire the slot
 // after each call into JS and preserve the original error on rollback.
-fn Vm.pg_begin(mut vm:Vm,tree:Vec<Node>,id:u64,callback:Value,client:Value) -> Value needs {Runtime} fails {Fault} {
+fn Vm.pg_begin(mut vm:Vm,tree:Vec<Node>,id:u64,callback:Value) -> Value needs {Runtime} fails {Fault} {
     if !vm.callable(callback) {fail Fault {kind:"TypeError",message:"Expected a transaction callback"}}
+    if !(vm.clients[id].tx is .Undefined) {fail Fault {message:"Transaction already active"}}
+    let proto=vm.core.get_cloned("SQL.prototype") ?? Value.Null
+    let client=vm.alloc(Object {kind:"bound",typed:"SQL",code:id,prototype:move proto})
+    let .Ref(i)=client else {fail Fault {message:"Missing transaction handle"}}
+    vm.heap[i].items=[.Native("SQL.prototype.tag"),client.clone()]
+    vm.clients[id].tx=client.clone()
+    defer {
+        vm.heap[i].typed="expired"
+        vm.clients[id].tx=.Undefined
+    }
     vm.pg_control(tree,id,"BEGIN")?
     errdefer vm.pg_control(tree,id,"ROLLBACK") ?? ()
     let pending=vm.invoke(tree,callback,[client.clone()])?

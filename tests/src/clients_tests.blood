@@ -116,3 +116,54 @@ test "clients: timers advance during PostgreSQL and Redis socket waits" {
         }
     }
 }
+
+test "clients: pool limits are validated before connecting" {
+    provide {std.sys.Host} {
+        assert lines(evaluate(r#"
+            for(const max of [0,1.5,5,NaN]) {
+                try {new Bun.SQL({max})}catch(e){console.log(e.name)}
+            }
+            const r=new Bun.RedisClient({url:"redis://localhost",max:2});
+            console.log(r.connected);
+            r.close();
+        "#)?)=="RangeError\nRangeError\nRangeError\nRangeError\nfalse\n"
+    }
+}
+
+test "clients: two pooled sessions, queued reuse, transaction affinity and concurrent Redis" {
+    provide {std.sys.Host} {
+        if std.sys.Env.var("BBUN_TEST_POSTGRES_URL") is .Some(_) && std.sys.Env.var("BBUN_TEST_REDIS_URL") is .Some(_) {
+            assert lines(evaluate(r#"
+                const db=new Bun.SQL({url:process.env.BBUN_TEST_POSTGRES_URL,max:2});
+                const r=new Bun.RedisClient(process.env.BBUN_TEST_REDIS_URL,{max:2});
+                const slow=db.unsafe("select pg_backend_pid() as pid, pg_sleep(0.25)");
+                const fast=db.unsafe("select pg_backend_pid() as pid");
+                const queued=db.unsafe("select pg_backend_pid() as pid");
+                const events=[];
+                slow.then(()=>events.push("slow"));
+                fast.then(()=>events.push("fast"));
+                const [a,b,c]=await Promise.all([slow,fast,queued]);
+                console.log(events.join(","),a[0].pid!==b[0].pid,a[0].pid===c[0].pid);
+                await db.begin(async tx=>{
+                    const x=await tx`select pg_backend_pid() as pid`;
+                    const y=await db`select pg_backend_pid() as pid`;
+                    console.log(x[0].pid===a[0].pid,y[0].pid===b[0].pid);
+                });
+                const pop=r.send("BLPOP",["bbun:test:"+Math.random(),"0.25"]);
+                pop.then(()=>events.push("pop"));
+                console.log(await r.ping(),events.includes("pop"));
+                await pop;
+                const ids=await Promise.all([r.send("CLIENT",["ID"]),r.send("CLIENT",["ID"])]);
+                console.log(ids[0]!==ids[1]);
+                r.close();
+                await db.close();
+            "#,10000)?)=="fast,slow true true\ntrue true\nPONG false\ntrue\n"
+        } else {
+            assert lines(evaluate(r#"
+                const db=new Bun.SQL("invalid://localhost",{max:2});
+                await db.close();
+                try {await db.connect()} catch(e){console.log(e.message)}
+            "#)?)=="Client is closed\n"
+        }
+    }
+}
