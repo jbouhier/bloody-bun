@@ -1,0 +1,51 @@
+namespace integration
+
+test "async-close: Array.fromAsync awaits return before rejecting with the mapper error" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    let finish,settled=false;
+    const iter={
+      [Symbol.asyncIterator](){return this},
+      next(){return Promise.resolve({done:false,value:1})},
+      return(){return new Promise(r=>{finish=r})}
+    };
+    const result=Array.fromAsync(iter,()=>{throw new Error("mapper")});
+    result.catch(()=>{settled=true});
+    for(let i=0;i<10;i++)await 0;
+    console.log(typeof finish,settled);
+    finish({});
+    try{await result}catch(e){console.log(e.message,settled)}
+  "#)?.trim()) == "function false\nmapper true"
+    }
+}
+
+test "async-close: an iterator returning a symbol fails immediately" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"
+    let n=0;
+    const iter={next(){if(n++>0)return {done:true};return Symbol("step")}};
+    try {Iterator.prototype.toArray.call(iter)}catch(e){console.log(e.name,n)}
+  "#])?
+        assert code(p1)? == 0
+        assert p1.stdout.trim() == "TypeError 1"
+    }
+}
+
+test "async-close: dependencies with top-level await finish before the importer starts" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        let dir = tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        save("$dir/dep.mjs", r#"await 0;console.log("dependency");export default 42;"#)?
+        save("$dir/entry.mjs", r#"
+            let state="before";Promise.resolve().then(()=>{state="after"});
+            console.log("importer");
+            import answer from "./dep.mjs";
+            console.log(state,answer);
+        "#)?
+        let p1 = launch(bbun()?, ["$dir/entry.mjs"])?
+        assert p1.stderr == ""
+        assert code(p1)? == 0
+        assert lines(p1.stdout.trim()) == "dependency\nimporter\nbefore 42"
+    }
+}

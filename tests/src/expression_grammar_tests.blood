@@ -1,0 +1,185 @@
+namespace integration
+
+test "expression-grammar: yield without an operand before an array delimiter suspends inside spread" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"class C { *f(){yield [...yield]} }
+    const it=new C().f();console.log(it.next().done,...it.next([1,2]).value);
+    try{eval("function* g(){void yield}")}catch(e){console.log(e.name)}"#, 5000)?.trim()) == "false 1 2\nSyntaxError"
+    }
+}
+
+test "expression-grammar: literal assignment targets and private super properties are early errors" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"for(const src of ["true=1","(false)=0","null=2","class C {#x;f(){return super.#x}}"]){
+    try{eval(src)}catch(e){console.log(e.name)}
+  }"#, 5000)?.trim()) == "SyntaxError\nSyntaxError\nSyntaxError\nSyntaxError"
+    }
+}
+
+test "expression-grammar: named expressions have immutable private names shadowed by parameters and local vars" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const f=function self(){self=1;return ()=>self};
+    console.log(f()()===f,typeof self);
+    const g=function self(self){self++;return self};
+    const h=function self(){var self;return self};
+    console.log(g(2),h());
+    const k=function self(){"use strict";eval("self=3")};try{k()}catch(e){console.log(e.name)}"#, 5000)?.trim()) == "true undefined\n3 undefined\nTypeError"
+    }
+}
+
+test "expression-grammar: function expressions enforce name, parameter and body early errors" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"for(const src of ["(async function await(){})","(function* yield(){})","(function eval(){'use strict'})",
+    "function f(a){let a}","(async function*(a){const a=1})","function* g(a=yield){}"]){
+    try{eval(src)}catch(e){console.log(e.name)}
+  }"#, 5000)?.trim()) == r#"SyntaxError
+SyntaxError
+SyntaxError
+SyntaxError
+SyntaxError
+SyntaxError"#
+    }
+}
+
+test "expression-grammar: directive prologues scan all string statements and ignore escaped strict text" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    try{eval('function f(){"\\1";"use strict";}')}catch(e){console.log(e.name)}
+    function f(){"hint";"use strict";return this}
+    function g(){"use\x20strict";return this}
+    function h(){"use strict"+"";return this}
+    console.log(f()===undefined,g()===globalThis,h()===globalThis)"#, 5000)?.trim()) == "SyntaxError\ntrue true true"
+    }
+}
+
+test "expression-grammar: line terminators before arrows are syntax errors" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"for(const s of ["a\n=>0","(a)/*\n*/=>0","async (a,b)\n=>a"]){try{eval(s)}catch(e){console.log(e.name)}}"#)?.trim()) == "SyntaxError\nSyntaxError\nSyntaxError"
+    }
+}
+
+test "expression-grammar: legacy assignment to calls excludes constructors, tagged templates and dynamic import" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"for(const src of ["new f()=1","f`x`=1","import(\"x\")++","async()=>{(x=await/r/g)=>{}}"]){try{eval(src)}catch(e){console.log(e.name)}}"#)?.trim()) == "SyntaxError\nSyntaxError\nSyntaxError\nSyntaxError"
+    }
+}
+
+test "expression-grammar: yield identifiers support division and calls are invalid destructuring targets" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"var yield=12,a=3,b=6,g=2;yield /a; a=5; b/g;console.log(a);
+    try{eval("[f()]=[1]")}catch(e){console.log(e.name)}"#, 5000)?.trim()) == "5\nSyntaxError"
+    }
+}
+
+test "expression-grammar: for heads distinguish lexical declarations, grouped references and async arrows" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    let x;for((x) of [42]){}console.log(x);
+    for((x) in {a:1}){}console.log(x);
+    console.log(Function("var let;let=1;for(let=2;false;){}return let")());
+    for(async of=>{};false;){}
+    for(const code of ["for(let x;;){var x}","for(async of []){}","for await(x of []){}"]){
+      try{Function(code)}catch(e){console.log(e.name)}
+    }
+  "#)?.trim()) == "42\na\n2\nSyntaxError\nSyntaxError\nSyntaxError"
+    }
+}
+
+test "expression-grammar: ordinary parameter lists reset yield context and nested arrow parameters inherit restrictions" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    const gen=Function("var yield=23;return function*(){return (function(x=yield){return x})()}")();
+    console.log(gen().next().value);
+    for(const code of ["function* g(){(x=yield)=>{}}","async(a=(await)=>{})=>{}","class A extends ()=>{} {}","var a=...x=>x","function* g(){yield\n*x}"]){
+      try{Function(code)}catch(e){console.log(e.name)}
+    }
+  "#)?.trim()) == "23\nSyntaxError\nSyntaxError\nSyntaxError\nSyntaxError\nSyntaxError"
+    }
+}
+
+test "expression-grammar: escaped async is an ordinary for-of target" {
+    provide { std.sys.Host } {
+        assert lines(evaluate("var async;for(\\u0061sync of [3]){}console.log(async)")?.trim()) == "3"
+    }
+}
+
+test "expression-grammar: standalone spread is a syntax error across evaluation contexts" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"for(const run of [()=>eval("..."),()=>new ShadowRealm().evaluate("...")]){
+    try{run()}catch(e){console.log(e.name)}
+  }"#, 5000)?.trim()) == "SyntaxError\nSyntaxError"
+    }
+}
+
+test "expression-grammar: initial lexical loop captures predate the first condition" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    let before,body;
+    for(let x=1,save=before=()=>x;x===1 && ++x;){body=()=>x;break}
+    console.log(before(),body())
+  "#)?.trim()) == "1 2"
+    }
+}
+
+test "expression-grammar: yield delimiters, field terminators and debugger statements" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    function* g(){return `a${yield}b${4}c`}
+    const it=g();it.next();console.log(it.next(3).value);
+    class A { get
+      *a(){yield 42} }
+    debugger;
+    console.log(Object.hasOwn(new A(),"get"),new A().a().next().value);
+    for(const s of ["(debugger)","function* g(){class A{static{yield}}}","for(true?0:0 in {};;){}","function* g(){for(yield 1 in {};;){}}"]){
+      try{Function(s)}catch(e){console.log(e.name)}
+    }
+  "#)?.trim()) == "a3b4c\ntrue 42\nSyntaxError\nSyntaxError\nSyntaxError\nSyntaxError"
+    }
+}
+
+test "expression-grammar: sloppy switch permits duplicate functions and var for-in initializes before its object" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    console.log(Function("switch(0){case 0:function f(){return 1} case 1:function f(){return 2} return f()}")());
+    console.log(Function("var y;for(var x=7 in y=x,{a:1}){}return y")());
+    console.log(new Intl.Collator("ln",{collation:"phonetic"}).resolvedOptions().collation);
+  "#)?.trim()) == "2\n7\nphonetic"
+    }
+}
+
+test "expression-grammar: ordinary identifiers named type remain assignable and field initializers reset async context" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    var type;type=Symbol();
+    console.log(typeof type,Object.getOwnPropertySymbols(new Proxy({},{ownKeys(){return [type]}}))[0]===type);
+    Function("var await=3;async function f(){return class {x=await}}f().then(C=>console.log(new C().x))")()
+  "#)?.trim()) == "symbol true\n3"
+    }
+}
+
+test "expression-grammar: labelled declarations hoist in sloppy blocks and Annex B eval vars are deletable" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"function test(){eval("console.log(delete f);{console.log(f()); a:b:function f(){return 9} console.log(delete f)}");return f}
+    console.log(test()());{console.log(g());function g(){return 1}l:function g(){return 2}}
+    for(const src of ["if(1) l:function f(){}","'use strict';l:function f(){}"]){try{eval(src)}catch(e){console.log(e.name)}}"#, 5000)?.trim()) == "true\n9\nfalse\n9\n2\nSyntaxError\nSyntaxError"
+    }
+}
+
+test "expression-grammar: arrow bodies terminate before computed fields and inherit for-head in restrictions" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"class C{["first"]=()=>{}
+    ["second"]=async()=>{}}let c=new C;console.log(c.first.name,c.second.name);
+    for(const src of ["for (x=>0 in 1;;) break;","new Object?.()","new Object?.a()"]){try{Function(src)}catch(e){console.log(e.name)}}
+    Function("for (x=>(0 in {});;) break;")
+  "#)?.trim()) == "first second\nSyntaxError\nSyntaxError\nSyntaxError"
+    }
+}
+
+test "expression-grammar: slash after a restricted break begins a statement and await can be a dividend" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"let x=0;label:while(x)break
+    /y/g.exec("y");console.log(RegExp.lastMatch);
+    console.log(Function("await","r","g","return ((a=await/r/g)=>a)()")(18,3,2))
+  "#)?.trim()) == "y\n3"
+    }
+}

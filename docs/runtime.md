@@ -21,7 +21,7 @@ The [full run](../engine/README.md#test262) used Blood 0.0.22 on macOS ARM64 and
 
 ### Comparisons with Bun
 
-The [language suite](../tests/ecmascript.test.ts) compares 22 scripts with Bun, then executes all 22 in a single bundle on both runtimes. It also checks that 12 invalid snippets fail before the first statement runs.
+The [language suite](../tests/src/ecmascript_tests.blood) compares 22 scripts with Bun, then executes all 22 in a single bundle on both runtimes. It also checks that 12 invalid snippets fail before the first statement runs.
 
 | Area | Examples checked |
 | --- | --- |
@@ -31,7 +31,7 @@ The [language suite](../tests/ecmascript.test.ts) compares 22 scripts with Bun, 
 | Arrays and collections | Holes in `map` and `slice`, object identity and insertion order in Map and Set |
 | Strings and numbers | UTF-16 indexing, code point iteration, numeric separators and bitwise conversions |
 
-After building, run `bun test tests/ecmascript.test.ts tests/conformance.test.ts`. The [additional comparisons](../tests/conformance.test.ts) cover BigInt arithmetic, Unicode escapes, private fields, property descriptors, reflection, generators, iterator helpers, promises, dynamic evaluation, regular expressions, dates and typed arrays.
+After building, run `(cd tests && blood test -k ecmascript: && blood test -k conformance:)`. The [additional comparisons](../tests/src/conformance_tests.blood) cover BigInt arithmetic, Unicode escapes, private fields, property descriptors, reflection, generators, iterator helpers, promises, dynamic evaluation, regular expressions, dates and typed arrays.
 
 ## Runtime APIs
 

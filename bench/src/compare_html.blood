@@ -1,0 +1,40 @@
+namespace timings
+
+// Rotate the reference and both candidate binaries so none always runs first.
+fn compare_html() needs { Host } fails { Error } {
+    let usage=Error {message:"Usage: ./build-bench compare-html BEFORE AFTER [runs] [variedRuns]"}
+    let before=std.sys.Env.arg(1) ?? {fail usage}
+    let after=std.sys.Env.arg(2) ?? {fail usage}
+    let count=std.num.parse_u64(std.sys.Env.arg(3) ?? "30") ?? 0
+    let varied=std.num.parse_u64(std.sys.Env.arg(4) ?? "100") ?? 0
+    if count==0 || varied==0 || count>9007199254740991 || varied>9007199254740991 {fail usage}
+    let bins=["bun",before.clone(),after.clone()]
+    let cases=load_report("modules")?.results.clone()
+    let script=read("bench/fixtures/escape.js")?
+    for suite in ["html","boundary"] {
+        let data=read("bench/fixtures/$suite.json")?
+        let inputs=std.json.decode<Vec<Html>>(data) ?? {fail Error {message:"Invalid $suite inputs"}}
+        for input in inputs {
+            let one:Vec<Html>=[input.clone()]
+            cases.push(Row {name:input.name.clone(),code:"const fixtures=${std.json.encode(one)};\n$script"})
+        }
+    }
+    cases.push(Row {name:"changing inputs",code:read("bench/fixtures/escape-varied.js")?})
+    let samples:Map<str,Vec<Vec<f64>>>=Map.new()
+    for item in cases {
+        let runs=if item.name=="changing inputs" {varied} else {count}
+        let rows:Vec<Vec<f64>>=[[],[],[]]
+        let args:Vec<str>=["-e",item.code.clone()]
+        for i in 0..runs+5 {
+            for k in 0..3 {
+                let j=(i+k)%3
+                let values=std.json.decode<Vec<f64>>(command(bins[j],args)?) ?? {fail Error {message:"Invalid batch: ${item.name}"}}
+                let ns=values.get_cloned(0) ?? 0.0
+                if !ns.is_finite() || ns<=0.0 {fail Error {message:"Invalid duration: ${item.name}"}}
+                if i>=5 {rows[j].push(ns)}
+            }
+        }
+        samples.insert(item.name.clone(),move rows)
+    }
+    std.sys.Stdio.write_out("${std.json.encode(samples)}\n") ?? {fail Error {message:"Cannot write samples"}}
+}

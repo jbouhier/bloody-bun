@@ -1,0 +1,61 @@
+namespace integration
+
+test "keyed-promises: allKeyed preserves source order, symbol keys and null prototypes" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const a=Promise.withResolvers(),b=Promise.withResolvers(),k=Symbol();
+    const obj={__proto__:{inherited:1},a:a.promise,b:b.promise,[k]:3};
+    Object.defineProperty(obj,"hidden",{get(){throw 1}});
+    Promise.allKeyed(obj).then(o=>console.log(Object.getPrototypeOf(o)===null,Object.keys(o).join(),o.a,o.b,o[k]));
+    b.resolve(2);a.resolve(1)"#, 5000)?.trim()) == "true a,b 1 2 3"
+    }
+}
+
+test "keyed-promises: allSettledKeyed keeps rejection reasons and allKeyed rejects accessor errors" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"Promise.allKeyed({get x(){throw 7}}).catch(e=>console.log(e));
+    Promise.allSettledKeyed({ok:2,bad:Promise.reject("no")}).then(o=>console.log(o.ok.status,o.ok.value,o.bad.status,o.bad.reason))"#, 5000)?.trim()) == "7\nfulfilled 2 rejected no"
+    }
+}
+
+test "keyed-promises: promise capability functions have standard name, length and property order" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const c=Promise.withResolvers();for(const f of [c.resolve,c.reject])console.log(f.name==="",f.length,Object.getOwnPropertyNames(f).join());"#)?.trim()) == "true 1 length,name\ntrue 1 length,name"
+    }
+}
+
+test "keyed-promises: catch and finally use the receiver's then and preserve completion" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    const receiver={then(a,b){console.log(typeof a,typeof b,a===b);return 8}};
+    console.log(Promise.prototype.catch.call(receiver,()=>0));
+    console.log(Promise.prototype.finally.call(receiver,()=>0));
+    console.log(Promise.prototype.finally.call(receiver,3));
+    console.log(await Promise.resolve(9).finally(()=>42));
+    try{await Promise.reject(7).finally(()=>{})}catch(e){console.log(e)}
+    try{await Promise.resolve(1).finally(()=>Promise.reject(6))}catch(e){console.log(e)}
+  "#)?.trim()) == r#"undefined function false
+8
+function function false
+8
+number number true
+8
+9
+7
+6"#
+    }
+}
+
+test "keyed-promises: then constructs a capability through the selected species" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    const source=Promise.resolve(3);
+    source.constructor={[Symbol.species]:function C(executor){
+      executor(x=>console.log("ok",x),x=>console.log("error",x));
+      this.label="custom";
+    }};
+    console.log(source.then(x=>x+1).label);
+    source.then(()=>{throw 5});
+    console.log(Object.getOwnPropertyDescriptor(Promise,Symbol.species).get.call(source)===source);
+  "#)?.trim()) == "custom\ntrue\nok 4\nerror 5"
+    }
+}

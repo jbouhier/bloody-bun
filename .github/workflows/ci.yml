@@ -38,7 +38,7 @@ jobs:
           blood check
           blood lint
           bash tools/build.sh
-          bun test ./tests
+          (cd tests && blood test)
           ./bbun test bench/fixtures/check.cjs
           bash -n site/public/install
           (cd bench && blood test && blood build -o ../build-bench)

@@ -1,0 +1,87 @@
+namespace integration
+
+test "constructor-order: new accepts expression operands and primitive constructors throw at runtime" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"for(const s of ["new 1","new 'x'","new new Number(1)","new true","new null"]){try{eval(s)}catch(e){console.log(e.name)}}
+    console.log("prototype" in Array,"call" in Object);
+    for(const o of [null,undefined]){try{delete o.a}catch(e){console.log(e.name)}}"#, 5000)?.trim()) == r#"TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+true true
+TypeError
+TypeError"#
+    }
+}
+
+test "constructor-order: new resolves global overrides, aliases and constructor prototypes at runtime" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    const D=Date, P=Promise, R=RegExp;
+    globalThis.Date=function(v){this.value=v};
+    console.log(new Date(8).value, new D(12).getTime());
+    console.log(new P(r=>r(1)) instanceof P);
+    const pattern=/x/;console.log(new R(pattern)===pattern);
+    function F(){} F.prototype=7;
+    console.log(Object.getPrototypeOf(new F())===Object.prototype);
+    let reads=0;
+    Object.defineProperty(globalThis,"Array",{get(){reads++;return Date}});
+    console.log(new Array(9).value,reads);
+  "#)?.trim()) == "8 12\ntrue\nfalse\ntrue\n9 1"
+    }
+}
+
+test "constructor-order: native constructor prototypes shadow inherited getters" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    let reads=0;
+    Object.defineProperty(Function.prototype,"prototype",{get(){reads++;return Array.prototype}});
+    console.log(1 instanceof Function.prototype,reads,[] instanceof Function.prototype,reads);
+    console.log(new Intl.Locale("en-u-rg-true").toString())
+  "#)?.trim()) == "false 0 true 1\nen-u-rg"
+    }
+}
+
+test "constructor-order: dynamic functions parse before prototype lookup, without a synthetic inner binding" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r##"
+    const fn=new Function("return typeof anonymous");
+    console.log(fn.name,fn());
+    class F extends Function {}
+    const f=new F("x","return x+2");
+    console.log(f instanceof F,f instanceof Function,f(3));
+    const ctor=new Proxy(function(){},{get(){throw Error("prototype read")}});
+    for(const C of [Function,(async function(){}).constructor,(function*(){}).constructor,(async function*(){}).constructor]){
+      try{Reflect.construct(C,["#"],ctor)}catch(e){console.log(e.name)}
+    }
+    try{new Function("/*","*/) {")}catch(e){console.log(e.name)}
+  "##)?.trim()) == r#"anonymous undefined
+true true 5
+SyntaxError
+SyntaxError
+SyntaxError
+SyntaxError
+SyntaxError"#
+    }
+}
+
+test "constructor-order: nested bound constructors replace matching intermediate new targets" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    function A(){this.target=new.target}
+    const B=A.bind(null), C=B.bind(null), value=Reflect.construct(C,[],B);
+    console.log(value.target===A,Object.getPrototypeOf(value)===A.prototype);
+    delete decodeURI.length; delete decodeURI.name;
+    console.log(decodeURI.length,decodeURI.name==="")
+  "#)?.trim()) == "true true\n0 true"
+    }
+}
+
+test "constructor-order: a class inheriting from a native constructor sees Object prototype accessors" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"class A extends Object.getPrototypeOf(Int8Array){}
+    console.log(A.__proto__===Object.getPrototypeOf(A),A.from===Int8Array.from);
+    console.log(Object.create(Array.prototype) instanceof Array,Object.setPrototypeOf([],null) instanceof Array)"#, 5000)?.trim()) == "true true\ntrue false"
+    }
+}

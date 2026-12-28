@@ -11,6 +11,8 @@ For site work alone, run `task site:install` followed by `task dev`.
 | `task dev` | Serve the site and docs locally. Use `task dev -- --port 4322` to change ports. |
 | `task build` | Compile bbun. |
 | `task test` | Run engine tests, rebuild bbun and run integration tests. |
+| `task integration -- -k cli:` | Run matching Blood integration tests against the existing build. |
+| `task test262 -- built-ins/Iterator/` | Run selected [Test262 scenarios](../engine/README.md#test262). |
 | `task bench:check` | Validate saved benchmark data and README numbers. |
 | `task bench` | Rerun benchmarks and replace site data and README numbers. |
 | `task site:check` | Build and validate the GitHub Pages output. |
@@ -30,8 +32,8 @@ The [root package](../package.blood) builds one executable from [engine.main](..
 
 ### Tests and benchmarks
 
-- `tests/` runs the compiled CLI against command, bundle, package and HTTP cases. Portable evaluator tests live in [engine/src/eval_tests.blood](../engine/src/eval_tests.blood).
-- `bench/` holds [benchmark runners](benchmarks.md). Both runners and integration tests use `bench/fixtures/`. The benchmarks use a [Blood registry](../bench/src/registry.blood). Integration tests use a [Bun fixture](../tests/registry.ts).
+- `tests/` is a standalone Blood package. It runs the compiled CLI against command, bundle, package and HTTP cases. Portable evaluator tests live in [engine/src/eval_tests.blood](../engine/src/eval_tests.blood).
+- `bench/` holds [benchmark runners](benchmarks.md). Both runners and integration tests use `bench/fixtures/`. The benchmarks use a [Blood registry](../bench/src/registry.blood). Integration tests use a [Blood registry](../tests/src/packages_tests.blood).
 - `bench/results/` stores raw profiling samples. `bench/patches/` holds experimental changes used in those profiles. Published chart data lives in `site/public/`. Run `./build-bench --check` after [building the runner](benchmarks.md) to validate the published samples and README startup numbers.
 
 ### Documentation and site
@@ -44,7 +46,7 @@ The [root package](../package.blood) builds one executable from [engine.main](..
 
 ## Build and test
 
-Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and a native linker. CI uses Bun 1.5.0 and Node.js 24 for integration checks. Use `bbun.exe` as the output filename on Windows.
+Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and a native linker. The Blood suite uses Bun 1.5.0 as the reference runtime and Node.js 24 for bundle portability checks. Use `bbun.exe` as the output filename on Windows.
 
 ```sh
 blood pkg fetch
@@ -52,7 +54,7 @@ blood check
 blood lint engine
 blood test
 blood build -o bbun
-bun test ./tests
+(cd tests && blood test)
 ./bbun test bench/fixtures/check.cjs
 ```
 

@@ -1,0 +1,87 @@
+namespace integration
+
+test "Test262 reads includes and flags with CR, CRLF and LF line endings" {
+    for newline in ["\r","\r\n","\n"] {
+        let source=std.text.join(["/*---","includes: [nativeFunctionMatcher.js]","flags: [onlyStrict]","---*/"],newline)
+        let meta=metadata(source)?
+        assert meta.includes.contains("nativeFunctionMatcher.js")
+        assert meta.flags.contains("onlyStrict")
+    }
+}
+
+test "Test262 caps concurrency and refuses overlap before truncating a report" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp=std.r#test.TempDir.new()?
+        let root=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let report="$root/report.jsonl"
+        std.sys.Fs.make_dir_all("$root/test")?
+        save("$root/test/case.js","/*---\nflags: [raw]\n---*/\n0;")?
+        save(report,"preserved")?
+        let c=Config {root:root.clone(),lock_dir:root.clone(),bin:bbun()?,report:report.clone()}
+        let lock=std.sys.Fs.open("$root/test262-run.lock",.ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move lock)
+        std.sys.Fs.lock(lock,.ExclusiveNonBlocking)?
+        assert execute(c)?==2
+        assert std.sys.Fs.read_text(report)?=="preserved"
+        std.sys.Fs.lock(lock,.Unlock)?
+        assert c.timeout==120000
+        for (requested,expected) in [(6u64,3u64),(1u64,1u64)] {
+            c.jobs=workers(requested)
+            assert c.jobs==expected
+            assert execute(c)?==0
+            assert std.json.decode<Scenario>(std.sys.Fs.read_text(report)?)?.status=="pass"
+        }
+    }
+}
+
+test "Test262 runner classifies isolated scenarios and keeps failures visible" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp=std.r#test.TempDir.new()?
+        let root=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let report="$root/report.jsonl"
+        std.sys.Fs.make_dir_all("$root/test")?
+        std.sys.Fs.make_dir_all("$root/harness")?
+        for name in ["sta","assert","doneprintHandle"] {save("$root/harness/$name.js","")?}
+        save("$root/harness/broken.js","throw new TypeError();")?
+        for (file,meta,source) in [
+            ("both","flags: []","let isolated=1;"),
+            ("parse","flags: [onlyStrict]\nnegative: {phase: parse, type: SyntaxError}","let ="),
+            ("custom","flags: [noStrict]\nnegative: {phase: runtime, type: CustomError}","function CustomError(){};throw new CustomError()"),
+            ("runtime","flags:\n  - noStrict\nnegative:\n  phase: runtime\n  type: TypeError","throw new TypeError()"),
+            ("phase","flags: [onlyStrict]\nnegative: {phase: runtime, type: SyntaxError}","let ="),
+            ("missing","flags: [module]\nnegative: {phase: runtime, type: TypeError}","0"),
+            ("harness","flags: [noStrict]\nincludes: [broken.js]\nnegative: {phase: runtime, type: TypeError}","0"),
+            ("async","flags: [async, noStrict]","0"),
+            ("raw-module","flags: [module, raw]\nincludes: [broken.js]","0"),
+            ("skip_FIXTURE","flags: []","throw 1")
+        ] {save("$root/test/$file.js","/*---\n$meta\n---*/\n$source")?}
+        let c=Config {root:root.clone(),lock_dir:root.clone(),bin:bbun()?,report:report.clone(),jobs:2,timeout:3000}
+        assert execute(c)?==1
+        let rows=load_rows(report)?
+        let labels:Vec<str>=[]
+        for key in rows.keys() {
+            let row=rows.get_cloned(key) ?? {continue}
+            labels.push("${row.file} ${row.mode} ${row.status}")
+        }
+        labels.sort()
+        let expected:Vec<str>=[
+            "async.js sloppy async","both.js sloppy pass","both.js strict pass",
+            "custom.js sloppy pass","harness.js sloppy harness","missing.js module missing-error","parse.js strict pass",
+            "phase.js strict parse","raw-module.js module pass","runtime.js sloppy pass"
+        ]
+        assert labels==expected
+        let before=std.sys.Fs.read_text(report)?.trim().split("\n")
+        let saved="${before[0]}\n${before[1]}\n{"
+        c.resume="$root/partial.jsonl"
+        c.jobs=1
+        save(c.resume,saved)?
+        assert execute(c)?==1
+        assert std.sys.Fs.read_text(c.resume)?==saved
+        let after=std.sys.Fs.read_text(report)?.trim().split("\n")
+        before.sort()
+        after.sort()
+        assert after==before
+    }
+}

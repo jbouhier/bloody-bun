@@ -1,0 +1,130 @@
+namespace integration
+
+fn publish(mut files:Vec<Resource>, url:str, name:str, versions:Vec<str>, deps:str="{}", bad:bool=false)
+    needs { Host, std.r#test.Asserts } fails { std.sys.IoError } {
+    let tmp=std.r#test.TempDir.new()?
+    let dir=tmp.path()
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let folder=if name.starts_with("@") {"scoped"} else {"package"}
+    std.sys.Fs.make_dir_all("$dir/$folder")?
+    let entries:Vec<str>=[]
+    let base=name.split("/").get_cloned(1) ?? name.clone()
+    for version in versions {
+        let fields="\"name\":\"$name\",\"version\":\"$version\",\"dependencies\":$deps,\"main\":\"index.js\""
+        save("$dir/$folder/package.json","{$fields}")?
+        save("$dir/$folder/index.js","module.exports=\"$version\"")?
+        let tar=launch("tar",["-czf","pkg.tgz",folder.clone()],5000,dir,["COPYFILE_DISABLE=1"])?
+        assert code(tar)? == 0
+        let bytes=std.sys.Fs.read("$dir/pkg.tgz")?
+        let digest=if bad {std.crypto.sha512("invalid")} else {std.crypto.sha512(bytes)}
+        let hash=std.enc.base64_str(digest,.Standard)
+        let path="/$name/-/$base-$version.tgz"
+        files.push(Resource {path:path.clone(),body:move bytes})
+        entries.push("\"$version\":{$fields,\"dist\":{\"integrity\":\"sha512-$hash\",\"tarball\":\"$url$path\"}}")
+    }
+    let latest=versions[versions.len()-1]
+    let info="{\"name\":\"$name\",\"dist-tags\":{\"latest\":\"$latest\"},\"versions\":{${std.text.join(entries,",")}}}"
+    files.push(Resource {path:"/$name",body:std.bytes.of_str(info)})
+}
+
+fn install(listener:std.os.Fd, dir:str, files:Vec<Resource>, args:Vec<str>, success:bool=true) -> u64
+    needs { Host, std.sys.Net, std.tasks.Tasks, std.r#test.Asserts } fails { std.sys.IoError } {
+    let port=std.sys.Net.local_port(listener)?
+    let url="http://127.0.0.1:$port"
+    let (p,count)=served(listener,port,files,bbun()?,args,dir,["HOME=$dir","LOCALAPPDATA=$dir","BBUN_REGISTRY=$url"])?
+    if success {
+        assert p.stderr == ""
+        assert code(p)? == 0
+    } else {assert code(p)? != 0}
+    count
+}
+
+fn field(path:str, key:str, sub:str="") -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let text=std.sys.Fs.read_text(path)?
+    let item=std.json.Cursor.new(text).field(key)?
+    if sub.is_empty() {return item.as_str()?}
+    item.field(sub)?.as_str()?
+}
+
+test "packages: locked installs, update, scoped dev deps, conflict nesting and rollback" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let listener=std.sys.Net.listen(loopback(0),std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let url="http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        let files:Vec<Resource>=[]
+        publish(mut files,url,"leaf",["1.0.0","2.0.0"])?
+        publish(mut files,url,"@test/tool",["2.0.0"])?
+        let deps=r#"{"leaf":"^1.0.0"}"#
+        let initial=files.clone()
+        publish(mut initial,url,"parent",["1.0.0"],deps)?
+        let manifest="$dir/package.json"
+        let lock="$dir/bbun.lock"
+        save(manifest,r#"{"private":true,"scripts":{"test":"echo ok"}}"#)?
+        let _=install(listener,dir,initial,["add","parent","leaf@2.0.0"])?
+        let _=install(listener,dir,initial,["add","-D","@test/tool"])?
+        assert field(manifest,"scripts","test")?=="echo ok"
+        assert field(manifest,"devDependencies","@test/tool")?=="^2.0.0"
+        assert field("$dir/node_modules/parent/node_modules/leaf/package.json","version")?=="1.0.0"
+        let id=std.sys.Fs.stat(lock)?.file_id()
+        publish(mut files,url,"parent",["1.0.0","1.1.0"],deps)?
+        assert install(listener,dir,files,["install"])?==0
+        assert std.sys.Fs.stat(lock)?.file_id()==id
+        assert field(lock,"parent","version")?=="1.0.0"
+        let _=install(listener,dir,files,["update","parent"])?
+        assert field(lock,"parent","version")?=="1.1.0"
+        let before=std.sys.Fs.read_text(lock)?
+        publish(mut files,url,"broken",["1.0.0"],"{}",true)?
+        for bad in ["broken","missing","../escape","@a/..","parent@9.0.0"] {
+            let _=install(listener,dir,files,["add",bad.clone()],false)?
+            assert std.sys.Fs.read_text(lock)?==before
+            assert field(manifest,"dependencies","parent")?=="^1.0.0"
+            assert field("$dir/node_modules/parent/package.json","version")?=="1.1.0"
+        }
+        let _=install(listener,dir,files,["remove","parent","@test/tool"])?
+        assert !std.sys.Fs.exists("$dir/node_modules/parent")?
+        let pins=std.json.decode<Map<str,std.json.Value>>(std.sys.Fs.read_text(lock)?)?
+        assert pins.len()==1 && pins.contains("leaf")
+        assert !std.sys.Fs.exists("$dir/.bbun-stage")?
+    }
+}
+
+test "packages: unmanaged dependencies survive the first install" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all("$dir/node_modules")?
+        save("$dir/node_modules/user-file","kept")?
+        save("$dir/package.json","{}")?
+        let p=launch(bbun()?,["install"],5000,dir,["HOME=$dir","LOCALAPPDATA=$dir"])?
+        assert code(p)?==0
+        let words=p.stderr.trim().split(" ")
+        let backup=words[words.len()-1]
+        assert std.sys.Fs.read_text("$dir/$backup/user-file")?=="kept"
+    }
+}
+
+test "packages: a corrupt cache entry is fetched again from the registry and verified" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let listener=std.sys.Net.listen(loopback(0),std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let url="http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        let files:Vec<Resource>=[]
+        publish(mut files,url,"leaf",["1.0.0"])?
+        let _=install(listener,dir,files,["add","leaf"])?
+        let integrity=field("$dir/bbun.lock","leaf","integrity")?
+        let key=std.text.to_hex(std.enc.base64_decode_vec(integrity[7..integrity.len()],.Standard) ?? [])
+        let base=match std.os.target() {.Windows=>"bbun",.MacOs=>"Library/Caches/bbun",_=>".cache/bbun"}
+        let cache="$dir/$base/$key"
+        let original=std.sys.Fs.read(cache)?
+        save(cache,"corrupt")?
+        assert install(listener,dir,files,["install"])?==1
+        assert std.sys.Fs.read(cache)?==original
+    }
+}

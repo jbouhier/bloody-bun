@@ -1,0 +1,220 @@
+namespace integration
+
+test "regexp-legacy: legacy RegExp accessors retain the last successful match" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    /(a)(b)/.test("🐈abc"); /z/.exec("x");
+    console.log(RegExp.$1,RegExp.$2,RegExp.lastParen,RegExp["$&"],RegExp.leftContext,RegExp.rightContext);
+    console.log(RegExp.input);RegExp.$_=42;console.log(typeof RegExp.input,RegExp.input);
+    class R extends RegExp {}
+    try{R.input}catch(e){console.log(e.name)}
+  "#)?.trim()) == "a b b ab 🐈 c\n🐈abc\nstring 42\nTypeError"
+    }
+}
+
+test "regexp-legacy: compile resets the cursor, copies internal flags, and enforces legacy receiver checks" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    const r=/x/g,s=/y/i;r.lastIndex=5;Object.defineProperty(s,"flags",{value:"m"});
+    console.log(r.compile(s)===r,r.flags,r.source,r.lastIndex);
+    class R extends RegExp {}
+    for(const f of [()=>r.compile(s,""),()=>new R().compile("x"),()=>r.compile("[")]){
+      try{f()}catch(e){console.log(e.name)}
+    }
+    Object.freeze(r);try{r.compile("abc")}catch(e){console.log(e.name,r.source)}
+  "#)?.trim()) == "true i y 0\nTypeError\nTypeError\nSyntaxError\nTypeError abc"
+    }
+}
+
+test "regexp-legacy: non-Unicode patterns handle identity, octal and surrogate escapes" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    console.log(/\A\a\8/.test("Aa8"),/\141/.test("a"),/(a)\1/.test("aa"));
+    console.log(/[\uD800-\uDBFF][\uDC00-\uDFFF]/.test("🐈"),/\uD83D/.test("🐈"));
+    console.log(/\c!/.test("\\c!"),/\xZ\uQ/.test("xZuQ"));
+  "#)?.trim()) == "true true true\ntrue true\ntrue true"
+    }
+}
+
+test "regexp-legacy: a backslash cannot escape Unicode line terminators in regex literals" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"for(const n of [8232,8233])for(const p of ["","a"]){
+    try{eval("/"+p+String.fromCharCode(92,n)+"/")}catch(e){console.log(e.name)}
+  }"#, 5000)?.trim()) == "SyntaxError\nSyntaxError\nSyntaxError\nSyntaxError"
+    }
+}
+
+test "regexp-legacy: string separators skip symbol hooks while boxed strings dispatch them" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    for(const k of ["match","matchAll","split","replace","search"]){
+      Object.defineProperty(String.prototype,Symbol[k],{get(){throw 17}});
+    }
+    const text="a,b,c";
+    console.log(text.match(",").index,[...text.matchAll(",")].length,text.split(",").length,text.search(","));
+    console.log(text.replace(",",""),text.replaceAll(",",""));
+    try{text.match(new String(","))}catch(e){console.log(e)}
+  "#)?.trim()) == "1 2 3 1\nab,c abc\n17"
+    }
+}
+
+test "regexp-legacy: empty classes, forward references and line terminators match ECMAScript semantics" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    console.log(/[]a/.test("a"),/[^]a/.test("\na"),/[]*/.exec("a")[0].length);
+    console.log(/\1(A)(B)\2/.exec("ABB")[0],/\1(A)/u.test("A"));
+    for(const t of ["\r","\n","\u2028","\u2029"])console.log(/./.test(t),/./s.test(t),/^b/m.test("a"+t+"b"),/a$/m.test("a"+t));
+  "#)?.trim()) == r#"false true 0
+ABB true
+false true true true
+false true true true
+false true true true
+false true true true"#
+    }
+}
+
+test "regexp-legacy: Unicode buffer boundaries are independent of multiline mode" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    console.log(/\Ax/mu.test("\nx"),/x\z/mu.test("x\n"),/x\Z/u.test("x\r\n"),/x\Z/u.test("x\n\n"));
+    console.log(/\A/.test("A"),/\z/.test("z"),/\Z/.test("Z"));
+  "#)?.trim()) == "false false true false\ntrue true true"
+    }
+}
+
+test "regexp-legacy: duplicate capture names expose the participating branch and its indices" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    const pattern=/(?:(?<x>a)|(?<x>b))\k<x>/d;
+    for(const text of ["aa","bb"]){
+      const m=pattern.exec(text);
+      console.log(m.groups.x,m.indices.groups.x.join(","),m[1],m[2]);
+    }
+    console.log(pattern.test("ab"),"a".replace(/(?<x>a)|(?<x>b)/,"<$<x>>"));
+    console.log(/(?<\u03c0>.)/u.exec("x").groups.π,/(?<x\uD801\uDCA4>.)/.exec("a").groups.x𐒤);
+  "#)?.trim()) == "a 0,1 a undefined\nb 0,1 undefined b\nfalse <a>\nx a"
+    }
+}
+
+test "regexp-legacy: nested regular expression modifiers restore the surrounding line mode" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    console.log(/(?-m:^a$)|^b$/m.test("x\na\ny"),/(?-m:^a$)|^b$/m.test("x\u2028b\ry"));
+    console.log(/(?s:.)(?-s:.)/.test("\n\r"),/(?s:.)(?-s:.)/.test("\na"));
+  "#)?.trim()) == "false true\nfalse true"
+    }
+}
+
+test "regexp-legacy: modifier groups allow an empty removal list after enabled flags" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"console.log(/(?s-:^.$)/.test("\n"),/(?i-:a)/.test("A"),/(?m-:^x)/.test("\rx"))"#)?.trim()) == "true true true"
+    }
+}
+
+test "regexp-legacy: Unicode regexes distinguish lone surrogate escapes from complete pairs" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    console.log(/\uD83D\uDE00/u.test("😀"),/\uDE00/u.test("😀"),/\uDE00/u.test("\uDE00"));
+    console.log(/[\uD800-\uDBFF]/u.test("\uD801"),/[\uD800-\uDBFF]/u.test("😀"));
+    console.log(/k/iu.test("K"),/ſ/iu.test("S"),/\u{10400}/iu.test("𐐨"));
+  "#)?.trim()) == "true false true\ntrue false\ntrue true true"
+    }
+}
+
+test "regexp-legacy: unicode escapes distinguish syntax, class backspace and decimal escapes" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    for(const p of ["\\!", "[\\1]", "[\\B]", "\\01", "\\é"]){
+      try{new RegExp(p,"u");console.log("accepted")}catch(e){console.log(e.name)}
+    }
+    console.log(/[\b]/u.test("\b"),/[\-]/u.test("-"),/\$/u.test("$"));
+  "#)?.trim()) == r#"SyntaxError
+SyntaxError
+SyntaxError
+SyntaxError
+SyntaxError
+true true true"#
+    }
+}
+
+test "regexp-legacy: empty global replacements coerce lastIndex through ToLength" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    const r=/a/g;let seen=0;
+    r.exec=()=>{if(seen++)return null;r.lastIndex={valueOf(){return Infinity}};return {0:"",index:0,length:1}};
+    r[Symbol.replace]("","");console.log(r.lastIndex);
+  "#)?.trim()) == "9007199254740992"
+    }
+}
+
+test "regexp-legacy: unicode case modifiers keep decimal and word classes within ECMAScript ranges" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    console.log(/\d/iu.test("٣"),/\w/iu.test("π"),/\w/iu.test("K"));
+    console.log(/(?i:\w)/u.test("ſ"),/(?i:\W)/u.test("K"),/(?i:\bſ)/u.test("ſ"));
+    console.log(/(?i:\P{Lu})/u.test("A"),/\P{Lu}/iv.test("A"));
+    console.log(/a$/.test("a\n"),/(?m:a$)/.test("a\n"));
+  "#)?.trim()) == "false false true\ntrue false true\ntrue false\nfalse true"
+    }
+}
+
+test "regexp-legacy: scoped removal of ignoreCase restores ASCII boundaries" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    console.log(/(?-i:\w)/iu.test("ſ"),/(?-i:\W)/iu.test("ſ"),/(?-i:Z\bſ)/iu.test("Zſ"));
+  "#)?.trim()) == "false true true"
+    }
+}
+
+test "regexp-legacy: eval, RegExp and compile retain raw lone surrogates" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    for(const c of ["\ud800","\udfff"]){
+      const r=eval("/"+c+"/u");
+      console.log(r.source===c,r.test(c),r.test("\ufffd"),eval("'"+c+"'")===c);
+      const q=new RegExp(c);
+      console.log(q.source===c,q.test(c),/x/.compile(q).source===c,eval("/\\"+c+"/").source==="\\"+c);
+    }
+  "#)?.trim()) == r#"true true false true
+true true true true
+true true false true
+true true true true"#
+    }
+}
+
+test "regexp-legacy: RegExp reads slots before prototype and reloads them after lastIndex coercion" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    let p=/a/,c=function(){}.bind(null);
+    Object.defineProperty(c,"prototype",{get(){p.compile("b");return RegExp.prototype}});
+    console.log(Reflect.construct(RegExp,[p],c).source);
+    p.lastIndex={valueOf(){p.compile("a","y");return 1}};
+    console.log(p.test("ba"),p.lastIndex);
+    console.log(/^[^\S]+$/u.test("\ufeff "),/[\S]/.test("\ufeff"));
+  "#)?.trim()) == "a\ntrue 2\ntrue false"
+    }
+}
+
+test "regexp-legacy: legacy canonicalization uses common uppercase mappings and Unicode control escapes" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    console.log(/µ/i.test("μ"),/(\u039c)+/i.test("µ"),/[\xb5]/i.test("Μ"),/K/i.test("k"),/ß/i.test("ẞ"));
+    console.log(/\cA/u.test("\x01"),/[\cz]/u.test("\x1a"),/\0A/u.test("\0A"));
+  "#)?.trim()) == "true true true false false\ntrue true true"
+    }
+}
+
+test "regexp-legacy: an unmatched opening parenthesis reports SyntaxError without reading past the pattern" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"for(const f of ["","u","v"])try{new RegExp("(",f)}catch(e){console.log(e.name)}"#)?.trim()) == "SyntaxError\nSyntaxError\nSyntaxError"
+    }
+}
+
+test "regexp-legacy: legacy astral quantifiers apply to one code unit even on empty input" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    console.log(/🐸?/.test(""),/🐸?/u.test(""),/🐸?/.test("\ud83d"));
+    console.log(Object.getOwnPropertyDescriptor(RegExp,"input").get.toString());
+  "#)?.trim()) == "false true true\nfunction get input() { [native code] }"
+    }
+}

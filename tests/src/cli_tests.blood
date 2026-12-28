@@ -1,0 +1,758 @@
+namespace integration
+
+test "cli: 1+2" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-p", "1+2"])?
+        assert code(p1)? == 0
+        let p2 = launch("bun", ["-p", "1+2"])?
+        assert p1.stdout == p2.stdout
+    }
+}
+
+test "cli: Bun.escapeHTML(\"😅<>&'\\\"\")" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-p", "Bun.escapeHTML(\"😅<>&'\\\"\")"])?
+        assert code(p1)? == 0
+        let p2 = launch("bun", ["-p", "Bun.escapeHTML(\"😅<>&'\\\"\")"])?
+        assert p1.stdout == p2.stdout
+    }
+}
+
+test "cli: Bun.escapeHTML('')" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-p", "Bun.escapeHTML('')"])?
+        assert code(p1)? == 0
+        let p2 = launch("bun", ["-p", "Bun.escapeHTML('')"])?
+        assert p1.stdout == p2.stdout
+    }
+}
+
+test "cli: Bun.nanoseconds() >= 0" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-p", "Bun.nanoseconds() >= 0"])?
+        assert code(p1)? == 0
+        let p2 = launch("bun", ["-p", "Bun.nanoseconds() >= 0"])?
+        assert p1.stdout == p2.stdout
+    }
+}
+
+test "cli: Bun.sleepSync(1)" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-p", "Bun.sleepSync(1)"])?
+        assert code(p1)? == 0
+        let p2 = launch("bun", ["-p", "Bun.sleepSync(1)"])?
+        assert p1.stdout == p2.stdout
+    }
+}
+
+test "cli: JSON.stringify([1,2])" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-p", "JSON.stringify([1,2])"])?
+        assert code(p1)? == 0
+        let p2 = launch("bun", ["-p", "JSON.stringify([1,2])"])?
+        assert p1.stdout == p2.stdout
+    }
+}
+
+test "cli: status and diagnostics" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", "process.exitCode=7"])?
+        assert code(p1)? == 7
+        let p2 = launch(bbun()?, ["-p"])?
+        assert code(p2)? == 2
+        let p3 = launch(bbun()?, ["missing.js"])?
+        assert code(p3)? == 1
+        let p4 = launch(bbun()?, ["-e", "throw Error('oops')"])?
+        assert p4.stderr.contains("oops")
+        let p5 = launch(bbun()?, ["-e", "Bun.sleepSync(-1)"])?
+        assert code(p5)? == 1
+    }
+}
+
+test "cli: file execution" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["bench/fixtures/example.js", "hello"])?
+        assert p1.stdout == "hello\n"
+        let p2 = launch(bbun()?, ["run", "bench/fixtures/example.js", "hello"])?
+        assert p2.stdout == "hello\n"
+    }
+}
+
+test "cli: CommonJS, files and test command" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["test", "bench/fixtures/check.cjs"])?
+        assert code(p1)? == 0
+        assert p1.stdout.contains("pass read JSON")
+        let p2 = launch(bbun()?, ["test", "bench/fixtures/example.js"])?
+        assert code(p2)? == 1
+    }
+}
+
+test "cli: ES modules preserve live bindings through re-exports" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["bench/fixtures/esm.mjs"])?
+        assert code(p1)? == 0
+        assert p1.stdout == "42 2 true\n"
+    }
+}
+
+test "cli: TypeScript entry and dependencies" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["run", "bench/fixtures/typescript.ts"])?
+        assert code(p1)? == 0
+        let p2 = launch("bun", ["bench/fixtures/typescript.ts"])?
+        assert p1.stdout == p2.stdout
+        let p3 = launch(bbun()?, ["test", "bench/fixtures/suite.ts"])?
+        assert p3.stdout.contains("pass typed lookup")
+    }
+}
+
+test "cli: dynamic import, entry await and errors" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"const {add}=await import("./bench/fixtures/math.mjs"); console.log(add(20,22))"#])?
+        assert p1.stdout == "42\n"
+        let p2 = launch(bbun()?, ["-e", "await import(\"./missing.mjs\")"])?
+        assert code(p2)? == 1
+        let p3 = launch(bbun()?, ["-e", r#"import {missing} from "./bench/fixtures/math.mjs""#])?
+        assert code(p3)? == 1
+    }
+}
+
+test "cli: unsettled entry fails" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", "await new Promise(()=>{})"])?
+        assert code(p1)? == 1
+    }
+}
+
+test "cli: resolve scoped installed packages through exports" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        std.sys.Fs.make_dir_all("$dir1/node_modules/@demo/lib")?
+        std.sys.Fs.make_dir_all("$dir1/src")?
+        save("$dir1/node_modules/@demo/lib/package.json", r#"{"exports":{".":{"import":"./a.ts","require":"./b.cjs"},"./x":"./x.js"}}"#)?
+        save("$dir1/node_modules/@demo/lib/a.ts", "export const version: number=1")?
+        save("$dir1/node_modules/@demo/lib/b.cjs", "module.exports=2")?
+        save("$dir1/node_modules/@demo/lib/x.js", "export default 3")?
+        save("$dir1/src/index.ts", r#"import {version} from "@demo/lib"; import x from "@demo/lib/x";console.log(version,require("@demo/lib"),x)"#)?
+        let p1 = launch(bbun()?, ["$dir1/src/index.ts"])?
+        assert p1.stderr == ""
+        assert p1.stdout == "1 2 3\n"
+        save("$dir1/src/index.ts", "import \"@demo/lib/b.cjs\"")?
+        let p2 = launch(bbun()?, ["$dir1/src/index.ts"])?
+        assert code(p2)? == 1
+    }
+}
+
+test "cli: bbun executable name" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["--help"])?
+        assert p1.stdout.starts_with("bbun ")
+        let p2 = launch(bbun()?, ["-p", "Bun.argv[0]"])?
+        assert p2.stdout == "bbun\n"
+    }
+}
+
+test "cli: escapeHTML preserves UTF-16 and coerces values before the unchanged-string path" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"
+    const text = "a\0\ud800🙂".repeat(1024);
+    if (Bun.escapeHTML(text) !== text) throw Error("text changed");
+    if (Bun.escapeHTML(42) !== "42") throw Error("coercion");
+    if (Bun.escapeHTML(text+"<&") !== text+"&lt;&amp;") throw Error("suffix");
+  "#])?
+        assert p1.stderr == ""
+        assert code(p1)? == 0
+    }
+}
+
+test "cli: timers drain promises in order, support cancellation and pass arguments" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"
+    const cancel=setTimeout(()=>console.log("wrong"),1);
+    clearTimeout(+cancel);
+    const skipped=setTimeout(()=>console.log("unref"),60000).unref();
+    console.log(skipped.hasRef());
+    setTimeout(x=>{console.log(x);queueMicrotask(()=>console.log("job"))},1,"first");
+    setTimeout(()=>console.log("second"),1);
+    let count=0;
+    const interval=setInterval(()=>{
+      console.log(++count);
+      if(count===2)clearInterval(interval)
+    },4);
+  "#])?
+        assert code(p1)? == 0
+        assert p1.stdout == "false\nfirst\njob\nsecond\n1\n2\n"
+    }
+}
+
+test "cli: await sleep and callback failures affect script completion" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", "await Bun.sleep(2);console.log(\"awake\")"])?
+        assert p1.stdout == "awake\n"
+        let p2 = launch(bbun()?, ["-e", r#"setTimeout(()=>{throw Error("timer failed")},0)"#])?
+        assert code(p2)? == 1
+        assert p2.stderr.contains("timer failed")
+        let p3 = launch(bbun()?, ["-e", "setTimeout(()=>process.exitCode=8,0)"])?
+        assert code(p3)? == 8
+    }
+}
+
+test "cli: timer heap handles many cancelled and rescheduled callbacks" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"
+    let count=0;
+    for(let i=0;i<1000;i++){
+      const timer=setTimeout(()=>{if(++count===500)console.log(count)},i%7);
+      if(i%2===0)clearTimeout(timer);
+    }
+  "#])?
+        assert p1.stdout == "500\n"
+    }
+}
+
+test "cli: POSIX path functions match Bun for relative, absolute, trailing and dotted paths" {
+    provide { std.sys.Host } {
+        let p1 = launch("bun", ["-e", r#"
+    const p=require('node:path');
+    for (const input of ["","/","//","///a","//a","/a/b/","a//b","../a/./b","a/../",".","..","...","a.",".env",".env.local","🙂/index.ts"]) {
+      const {root,dir,base,ext,name}=p.parse(input);
+      console.log(JSON.stringify([input,p.normalize(input),p.resolve(input),p.dirname(input),p.basename(input),p.extname(input),root,dir,base,ext,name,p.join('p',input),p.relative('a',input)]));
+    }
+  "#])?
+        assert code(p1)? == 0
+        let p2 = launch(bbun()?, ["-e", r#"
+    const p=require('node:path');
+    for (const input of ["","/","//","///a","//a","/a/b/","a//b","../a/./b","a/../",".","..","...","a.",".env",".env.local","🙂/index.ts"]) {
+      const {root,dir,base,ext,name}=p.parse(input);
+      console.log(JSON.stringify([input,p.normalize(input),p.resolve(input),p.dirname(input),p.basename(input),p.extname(input),root,dir,base,ext,name,p.join('p',input),p.relative('a',input)]));
+    }
+  "#])?
+        assert p2.stdout == p1.stdout
+    }
+}
+
+test "cli: built-ins work in ESM, dynamic imports and CommonJS" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"
+    import path,{join} from "node:path";
+    import {readFileSync,existsSync} from "fs";
+    import {setTimeout as pause} from "node:timers/promises";
+    const {readFile}=await import("node:fs/promises");
+    const f=join(process.cwd(),"bench","fixtures","data.json");
+    console.log(path===require("path"),existsSync(f),readFileSync(f,"utf8")===await readFile(f,"utf-8"));
+    console.log(await pause(1,42));
+  "#])?
+        assert p1.stderr == ""
+        assert p1.stdout == "true true true\n42\n"
+    }
+}
+
+test "cli: environment access uses the child process and supports local overrides" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"
+    console.log(process.env.BBUN_TEST_VALUE,Bun.env===process.env);
+    Bun.env.BBUN_TEST_VALUE=12;
+    console.log(process.env.BBUN_TEST_VALUE=== '12');
+    delete process.env.BBUN_TEST_VALUE;
+    console.log(process.env.BBUN_TEST_VALUE);
+  "#], 5000, "", ["BBUN_TEST_VALUE=example"])?
+        assert p1.stdout == "example true\ntrue\nundefined\n"
+    }
+}
+
+test "cli: TSX and JSX compose local components, fragments, spreads and nested expressions" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["bench/fixtures/view-test.tsx"])?
+        assert p1.stderr == ""
+        assert code(p1)? == 0
+        assert json(p1.stdout)? == json(r#"{"tag":"fragment","props":null,"children":[{"tag":"section","props":{"title":"A > B","hidden":true,"data-num":2},"children":[{"tag":"span","props":{"data-id":"label"},"children":["Hello & welcome, ","Ada","!"]},{"tag":"b","props":null,"children":["Ada"]}]}]}"#)?
+    }
+}
+
+test "cli: test discovery isolates suites and continues after a failure" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        std.sys.Fs.make_dir_all("$dir1/nested")?
+        std.sys.Fs.make_dir_all("$dir1/node_modules")?
+        save("$dir1/node_modules/ignored.test.js", "throw Error('unexpected')")?
+        save("$dir1/helper.js", "throw Error('unexpected')")?
+        save("$dir1/a.test.ts", r#"
+      import {describe,it,test,expect,beforeAll,afterAll,beforeEach,afterEach} from "bun:test";
+      globalThis.suiteMarker=true;
+      const calls: string[]=[];
+      beforeAll(()=>calls.push("start"));
+      beforeEach(()=>calls.push("before"));
+      afterEach(()=>calls.push("after"));
+      afterAll(()=>console.log(calls.join(",")));
+      describe("group",()=>{
+        beforeEach(async()=>{await Bun.sleep(1);calls.push("inner")});
+        afterEach(()=>calls.push("done"));
+        test.skip("unused",()=>{throw Error("unexpected")});
+        it("first",()=>{
+          expect({value:[1,2]}).toEqual({value:[1,2]});
+          expect("text").not.toMatch(/absent/);
+          expect(()=>{throw TypeError("oops")}).toThrow(TypeError);
+          calls.push("one");
+        });
+        test("second",()=>expect(1).toBe(2));
+      });
+    "#)?
+        save("$dir1/nested/b_spec.cjs", r#"
+      const {test,expect}=require("bun:test");
+      test("ignored",()=>{throw Error("unexpected")});
+      test.only("independent",()=>expect(globalThis.suiteMarker).toBeUndefined());
+    "#)?
+        let p1 = launch(bbun()?, ["test"], 5000, "$dir1")?
+        assert code(p1)? == 1
+        assert p1.stdout.contains("pass group > first")
+        assert p1.stdout.contains("start,before,inner,one,done,after,before,inner,done,after")
+        assert p1.stdout.contains("pass independent")
+        assert p1.stderr.contains("fail group > second")
+        assert !p1.stderr.contains("unexpected")
+        let p2 = launch(bbun()?, ["test", "$dir1/nested", "$dir1/nested/b_spec.cjs"])?
+        assert code(p2)? == 0
+        assert p2.stdout == "pass independent\n"
+    }
+}
+
+test "cli: lazy API groups preserve user overrides and initialize once" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"
+    const stub=()=>42;
+    globalThis.fetch=stub;
+    const original=Response;
+    console.log(fetch===stub,Response===original,new Headers().has("a"));
+    console.log(require("node:timers").setTimeout===setTimeout);
+    Bun.sleep(1).then(()=>console.log("done"));
+  "#])?
+        assert p1.stderr == ""
+        assert p1.stdout == "true true false\ntrue\ndone\n"
+    }
+}
+
+test "cli: test name selection matches nested suite names across files and skips unrelated hooks" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        save("$dir1/a.test.js", r#"
+      const {describe,test,beforeAll}=require("bun:test");
+      beforeAll(()=>{throw Error("unselected")});
+      test("other",()=>{});
+    "#)?
+        save("$dir1/b.test.ts", r#"
+      import {describe,test,beforeAll} from "bun:test";
+      describe("math",()=>{
+        describe("integer",()=>{
+          test("adds 2",()=>console.log("matched"));
+          test("subtracts 1",()=>{throw Error("unselected")});
+        });
+      });
+    "#)?
+        let p1 = launch("bun", ["test", "-t", r#"^math integer adds [0-9]$"#, "$dir1"])?
+        let p2 = launch(bbun()?, ["test", "-t", r#"^math integer adds [0-9]$"#, "$dir1"])?
+        assert code(p1)? == 0
+        assert code(p2)? == code(p1)?
+        assert p2.stdout.contains("pass math > integer > adds 2")
+        assert !p2.stderr.contains("unselected")
+        let p3 = launch("bun", ["test", "$dir1", "--test-name-pattern=adds 2"])?
+        let p4 = launch(bbun()?, ["test", "$dir1", "--test-name-pattern=adds 2"])?
+        assert code(p3)? == 0
+        assert code(p4)? == code(p3)?
+        assert p4.stdout.contains("pass math > integer > adds 2")
+        assert !p4.stderr.contains("unselected")
+        let p5 = launch(bbun()?, ["test", "$dir1", "-t", "absent"])?
+        assert code(p5)? == 1
+        let p6 = launch(bbun()?, ["test", "$dir1", "--test-name-pattern", "absent", "--pass-with-no-tests"])?
+        assert code(p6)? == 0
+        let p7 = launch(bbun()?, ["test", "$dir1", "-t", "["])?
+        assert code(p7)? == 1
+        let p8 = launch(bbun()?, ["test", "$dir1", "-t"])?
+        assert code(p8)? == 2
+    }
+}
+
+test "cli: table cases, async assertions and property paths match Bun" {
+    provide { std.sys.Host } {
+        let p1 = launch("bun", ["test", "./bench/fixtures/parameterized.ts", "-t", "."])?
+        let p2 = launch(bbun()?, ["test", "./bench/fixtures/parameterized.ts", "-t", "."])?
+        assert code(p1)? == 0
+        assert p1.stderr.contains("9 pass")
+        assert p2.stderr == ""
+        assert code(p2)? == 0
+        assert count_lines(p2.stdout, "pass ") == 9
+        let p3 = launch("bun", ["test", "./bench/fixtures/parameterized.ts", "-t", "^multiply by 5 row 2"])?
+        let p4 = launch(bbun()?, ["test", "./bench/fixtures/parameterized.ts", "-t", "^multiply by 5 row 2"])?
+        assert code(p3)? == 0
+        assert p3.stderr.contains("1 pass")
+        assert p4.stderr == ""
+        assert code(p4)? == 0
+        assert count_lines(p4.stdout, "pass ") == 1
+        let p5 = launch("bun", ["test", "./bench/fixtures/parameterized.ts", "-t", r#"^lookup Ada$"#])?
+        let p6 = launch(bbun()?, ["test", "./bench/fixtures/parameterized.ts", "-t", r#"^lookup Ada$"#])?
+        assert code(p5)? == 0
+        assert p5.stderr.contains("1 pass")
+        assert p6.stderr == ""
+        assert code(p6)? == 0
+        assert count_lines(p6.stdout, "pass ") == 1
+    }
+}
+
+test "cli: negation and wrong promise outcomes fail cases and allow the suite to continue" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        save("$dir1/errors.test.js", r#"
+      const {test,expect}=require('bun:test');
+      test('resolved',()=>expect(Promise.resolve(1)).rejects.not.toBe(2));
+      test('rejected',()=>expect(Promise.reject(1)).resolves.not.toBe(2));
+      test('missing',()=>expect({}).toHaveProperty('missing',undefined));
+      test('subset',()=>expect({x:{a:1}}).toMatchObject({x:{a:2}}));
+      test('negated',()=>expect([{a:1}]).not.toContainEqual({a:1}));
+      test('last',()=>expect(3).toBeLessThanOrEqual(3));
+    "#)?
+        let p1 = launch(bbun()?, ["test", "$dir1/errors.test.js"])?
+        assert code(p1)? == 1
+        assert count_lines(p1.stderr, "fail ") == 5
+        assert p1.stdout == "pass last\n"
+    }
+}
+
+test "cli: Bun.write and Bun.file round-trip UTF-8, binary views, copies and empty files like Bun" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        std.sys.Fs.make_dir_all("$dir1/0")?
+        let p1 = launch("bun", ["-e", r#"
+      const file=Bun.file("nested/a.bin");
+      console.log(await file.exists());
+      console.log(await Bun.write(file,"hi🙂\0"),JSON.stringify(await file.text()));
+      console.log(file.name,Bun.file(file.name).size);
+      const bytes=new Uint8Array([99,0,255,12,77]);
+      console.log(await file.write(bytes.subarray(1,4)),[...await file.bytes()].join(","));
+      console.log(await Bun.write("copy.bin",file),[...new Uint8Array(await Bun.file("copy.bin").arrayBuffer())].join(","));
+      console.log(await Bun.write("empty",new ArrayBuffer(0)),(await Bun.file("empty").bytes()).length);
+      console.log(await file.write(new DataView(bytes.buffer,2,2)),[...await file.bytes()].join(","));
+      console.log(await file.write(bytes.buffer),[...await file.bytes()].join(","));
+    "#], 5000, "$dir1/0")?
+        assert p1.stderr == ""
+        assert code(p1)? == 0
+        std.sys.Fs.make_dir_all("$dir1/1")?
+        let p2 = launch(bbun()?, ["-e", r#"
+      const file=Bun.file("nested/a.bin");
+      console.log(await file.exists());
+      console.log(await Bun.write(file,"hi🙂\0"),JSON.stringify(await file.text()));
+      console.log(file.name,Bun.file(file.name).size);
+      const bytes=new Uint8Array([99,0,255,12,77]);
+      console.log(await file.write(bytes.subarray(1,4)),[...await file.bytes()].join(","));
+      console.log(await Bun.write("copy.bin",file),[...new Uint8Array(await Bun.file("copy.bin").arrayBuffer())].join(","));
+      console.log(await Bun.write("empty",new ArrayBuffer(0)),(await Bun.file("empty").bytes()).length);
+      console.log(await file.write(new DataView(bytes.buffer,2,2)),[...await file.bytes()].join(","));
+      console.log(await file.write(bytes.buffer),[...await file.bytes()].join(","));
+    "#], 5000, "$dir1/1")?
+        assert p2.stderr == ""
+        assert code(p2)? == 0
+        assert p2.stdout == p1.stdout
+    }
+}
+
+test "cli: Node file writes respect append and exclusive flags and reject invalid data before truncating" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        let p1 = launch(bbun()?, ["-e", r#"
+      import {writeFileSync,readFileSync,appendFileSync} from "node:fs";
+      import {writeFile,readFile,appendFile} from "fs/promises";
+      writeFileSync("msg","🙂",{flag:"wx"});
+      appendFileSync("msg","!");
+      await appendFile("msg"," ok","utf8");
+      console.log(await readFile("msg","utf-8"));
+      for(const fail of [
+        ()=>writeFile("msg","bad",{flag:"wx"}),
+        ()=>writeFile("msg","bad",{flag:"invalid"}),
+        ()=>Bun.write("msg",{}),
+        ()=>Bun.write("msg\0bad","bad"),
+        ()=>Bun.write("other/msg","bad",{createPath:false}),
+        ()=>writeFile("other/msg","bad"),
+        ()=>Bun.write("msg",Bun.file("missing"))
+      ]){
+        try{await fail();throw Error("unexpected success")}catch(e){
+          if(e.message==="unexpected success")throw e;
+        }
+      }
+      console.log(readFileSync("msg","utf8"),await Bun.file("other/msg").exists());
+      await writeFile("msg",new Uint8Array([0,128,255]));
+      console.log([...readFileSync("msg")].join(","));
+      const first=await readFile("msg");
+      first[0]=33;
+      console.log((await readFile("msg"))[0]);
+    "#], 5000, "$dir1")?
+        assert p1.stderr == ""
+        assert code(p1)? == 0
+        assert p1.stdout == "🙂! ok\n🙂! ok false\n0,128,255\n0\n"
+    }
+}
+
+test "cli: HTML escaping matches a scalar reference for every UTF-16 unit and SIMD boundary" {
+    provide { std.sys.Host } {
+        assert evaluate(r#"
+    const entities=new Map([[38,"&amp;"],[60,"&lt;"],[62,"&gt;"],[34,"&quot;"],[39,"&#x27;"]]);
+    function check(x){
+      let expected="";
+      for(let i=0;i<x.length;i++)expected+=entities.get(x.charCodeAt(i))??x[i];
+      if(Bun.escapeHTML(x)!==expected)throw Error("escape mismatch at length "+x.length);
+    }
+    let all="";
+    for(let c=0;c<65536;c++)all+=String.fromCharCode(c);
+    check(all);
+    check(all.slice(128));
+    // Test the short scanner independently, including all low-bit aliases.
+    for(let c=0;c<65536;c++){
+      const unit=String.fromCharCode(c);
+      check(unit);
+      check("abc"+unit+"東");
+    }
+    // Exercise each possible match and false positive after clean SIMD blocks.
+    for(const c of [33,34,35,38,39,40,48,60,61,62,63,0x122,0x13c,0xd800]){
+      for(let lane=0;lane<64;lane++){
+        check("a".repeat(64+lane)+String.fromCharCode(c)+"東".repeat(65-lane)+"&");
+      }
+    }
+    // Digits and equals signs trigger the range filter without escaping.
+    for(const start of [0,16,32,48,63,64,127]){
+      const prefix="a".repeat(start)+"7"+"東".repeat(127-start);
+      for(const suffix of ["","=","=".repeat(64),"0".repeat(129)]){
+        check(prefix+suffix);
+        for(const c of entities.keys())check(prefix+suffix+String.fromCharCode(c));
+      }
+    }
+    // Compare the fixed buffer and growing vector paths across both cutoffs.
+    for(const size of [15,16,17,31,32,33]){
+      for(let pos=0;pos<size;pos++){
+        for(const unit of entities.keys()){
+          const prefix="東".repeat(pos);
+          const suffix=String.fromCharCode(0xd800).repeat(size-pos-1);
+          check(prefix+String.fromCharCode(unit)+suffix);
+        }
+      }
+      check('"'.repeat(size));
+    }
+    for(const span of [1023,1024,1025,131073]){
+      check("東".repeat(span)+"&".repeat(span));
+      check("x".repeat(31)+"'".repeat(span));
+      check("<>&"+"x".repeat(span)+"'".repeat(span));
+      check("&"+"x".repeat(span)+"<".repeat(span));
+    }
+    for(let i=0;i<=129;i++){
+      const prefix="x".repeat(i);
+      check(prefix);
+      for(const c of entities.keys()){
+        const ch=String.fromCharCode(c);
+        check(prefix+ch);
+        check(prefix+ch+"東".repeat(129-i));
+        check(ch.repeat(i));
+      }
+    }
+    console.log("ok");
+  "#, 60000)? == "ok\n"
+    }
+}
+
+test "cli: HTML coercion and short scans match Bun across the native boundary" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"
+    const escape=Bun.escapeHTML;
+    const values=[undefined,null,0,-0,NaN,Infinity,123n,true,false,Symbol("x"),Object(Symbol("y")),
+      {toString(){return "<&>"}},{[Symbol.toPrimitive](hint){return hint+"'" }},
+      {toString(){throw new RangeError("custom")}}];
+    for(const x of values){
+      try {const y=escape(x);console.log(typeof y,y)}
+      catch(e){console.log(e.name)}
+    }
+    const original=String.prototype.charCodeAt;
+    let result;
+    try {
+      String.prototype.charCodeAt=()=>0;
+      result=escape("x&");
+    } finally {String.prototype.charCodeAt=original}
+    console.log(result);
+    try {
+      Object.defineProperty(original,"call",{get(){throw Error("hook")},configurable:true});
+      console.log(escape("\ud800<&") === "\ud800&lt;&amp;");
+    } finally {delete original.call}
+  "#], 30000)?
+        let p2 = launch("bun", ["-e", r#"
+    const escape=Bun.escapeHTML;
+    const values=[undefined,null,0,-0,NaN,Infinity,123n,true,false,Symbol("x"),Object(Symbol("y")),
+      {toString(){return "<&>"}},{[Symbol.toPrimitive](hint){return hint+"'" }},
+      {toString(){throw new RangeError("custom")}}];
+    for(const x of values){
+      try {const y=escape(x);console.log(typeof y,y)}
+      catch(e){console.log(e.name)}
+    }
+    const original=String.prototype.charCodeAt;
+    let result;
+    try {
+      String.prototype.charCodeAt=()=>0;
+      result=escape("x&");
+    } finally {String.prototype.charCodeAt=original}
+    console.log(result);
+    try {
+      Object.defineProperty(original,"call",{get(){throw Error("hook")},configurable:true});
+      console.log(escape("\ud800<&") === "\ud800&lt;&amp;");
+    } finally {delete original.call}
+  "#])?
+        assert code(p2)? == 0
+        assert code(p1)? == 0
+        assert p1.stdout == p2.stdout
+    }
+}
+
+test "cli: resolution cache respects parents, cycles, reassigned exports and failed loads" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        std.sys.Fs.make_dir_all("$dir1/one")?
+        save("$dir1/one/entry.cjs", "module.exports=()=>require(\"./value\")")?
+        save("$dir1/one/value.js", "module.exports=\"one\"")?
+        std.sys.Fs.make_dir_all("$dir1/two")?
+        save("$dir1/two/entry.cjs", "module.exports=()=>require(\"./value\")")?
+        save("$dir1/two/value.js", "module.exports=\"two\"")?
+        save("$dir1/cycle.cjs", r#"
+      exports.state="partial";
+      const peer=require("./peer.cjs");
+      if(peer.seen!=="partial")throw Error("cycle");
+      module.exports={state:"ready",replace(){module.exports=0}};
+    "#)?
+        save("$dir1/peer.cjs", r#"
+      exports.read=()=>require("./cycle.cjs");
+      exports.seen=exports.read().state;
+    "#)?
+        save("$dir1/retry.cjs", r#"
+      if(!globalThis.retried){globalThis.retried=true;throw Error("first")}
+      module.exports=42;
+    "#)?
+        save("$dir1/main.cjs", r#"
+      const one=require("./one/entry.cjs"),two=require("./two/entry.cjs");
+      console.log(one(),two(),one(),two());
+      const cycle=require("./cycle.cjs"),peer=require("./peer.cjs");
+      console.log(peer.seen,peer.read().state,cycle===peer.read());
+      cycle.replace();
+      console.log(peer.read(),require("./cycle.cjs"));
+      try { require("./retry.cjs"); } catch(e) { console.log(e.message) }
+      console.log(require("./retry.cjs"));
+      try { require("./created.cjs"); } catch(e) {}
+      require("node:fs").writeFileSync(__dirname+"/created.cjs","module.exports=7");
+      console.log(require("./created.cjs"));
+    "#)?
+        let p1 = launch(bbun()?, ["$dir1/main.cjs"])?
+        assert p1.stderr == ""
+        assert p1.stdout == "one two one two\npartial ready true\n0 0\nfirst\n42\n7\n"
+    }
+}
+
+test "cli: dynamic imports reuse live exports on repeated requests" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"
+    const path="./bench/fixtures/math.mjs";
+    const a=await import(path);
+    a.default();
+    const b=await import(path);
+    console.log(a===b,b.count);
+  "#])?
+        assert p1.stderr == ""
+        assert p1.stdout == "true 1\n"
+    }
+}
+
+test "cli: POSIX dirname handles slash runs, embedded NULs and UTF-16 like Bun" {
+    provide { std.sys.Host } {
+        let p1 = launch("bun", ["-e", r#"
+    const {dirname}=require("node:path/posix");
+    const out=[];
+    for(const prefix of ["","/","//","///","////","./","../","a/","a//","a///","東京/","🙂/","a\0/","\ud800/","\udfff/"]){
+      for(const file of ["",".","..",".env","a.ts","a/b","東","\0"]){
+        for(const end of ["","/","///"])out.push(dirname(prefix+file+end));
+      }
+    }
+    for(const invalid of [undefined,null,0,false,{},[],Symbol(),new String("file"),
+        new String("a/b"),new Proxy(new String("a/b"),{}),
+        Object.assign(new String("a/b"),{toString(){return "z/q"}})]){
+      try {out.push(dirname(invalid))} catch(e) {out.push([e.name,e.code])}
+    }
+    console.log(JSON.stringify(out));
+  "#])?
+        let p2 = launch(bbun()?, ["-e", r#"
+    const {dirname}=require("node:path/posix");
+    const out=[];
+    for(const prefix of ["","/","//","///","////","./","../","a/","a//","a///","東京/","🙂/","a\0/","\ud800/","\udfff/"]){
+      for(const file of ["",".","..",".env","a.ts","a/b","東","\0"]){
+        for(const end of ["","/","///"])out.push(dirname(prefix+file+end));
+      }
+    }
+    for(const invalid of [undefined,null,0,false,{},[],Symbol(),new String("file"),
+        new String("a/b"),new Proxy(new String("a/b"),{}),
+        Object.assign(new String("a/b"),{toString(){return "z/q"}})]){
+      try {out.push(dirname(invalid))} catch(e) {out.push([e.name,e.code])}
+    }
+    console.log(JSON.stringify(out));
+  "#])?
+        assert code(p1)? == 0
+        assert code(p2)? == 0
+        assert json(p2.stdout)? == json(p1.stdout)?
+    }
+}
+
+test "cli: suite waits for async test rejection and cleanup before the next case" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        save("$dir1/async.test.js", r#"
+      import {test,afterEach,expect} from "bun:test";
+      let phase=0;
+      afterEach(async()=>{await 0;phase++});
+      test("delayed",async()=>{await Bun.sleep(1);phase=3;throw new Error("late error")});
+      test("next",()=>expect(phase).toBe(4));
+    "#)?
+        let p1 = launch(bbun()?, ["test", "$dir1/async.test.js"])?
+        assert code(p1)? == 1
+        assert p1.stderr.contains("fail delayed")
+        assert p1.stdout.contains("pass next")
+    }
+}
+
+test "cli: queued imports keep separate promises and resolve relative to their callers" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        std.sys.Fs.make_dir_all("$dir1/left")?
+        save("$dir1/left/entry.mjs", r#"export function load(){return import("./dep.mjs")}"#)?
+        save("$dir1/left/dep.mjs", "export const side=\"left\"")?
+        std.sys.Fs.make_dir_all("$dir1/right")?
+        save("$dir1/right/entry.mjs", r#"export function load(){return import("./dep.mjs")}"#)?
+        save("$dir1/right/dep.mjs", "export const side=\"right\"")?
+        save("$dir1/then.mjs", "export function then(resolve){resolve(42)}")?
+        save("$dir1/index.mjs", r#"
+      import {load as left} from "./left/entry.mjs";
+      import {load as right} from "./right/entry.mjs";
+      const a=left(), b=left(), c=right();
+      const first=await a;
+      console.log(await import("./then.mjs"),await import("./then.mjs"));
+      console.log(a!==b,first===await b,first.side,(await c).side,first===await left());
+    "#)?
+        let p1 = launch(bbun()?, ["$dir1/index.mjs"])?
+        assert p1.stderr == ""
+        assert p1.stdout == "42 42\ntrue true left right true\n"
+    }
+}

@@ -1,0 +1,65 @@
+namespace integration
+
+test "math: Math constants, methods and tag have standard descriptors" {
+    provide { std.sys.Host } {
+        assert evaluate(r#"const pi=Object.getOwnPropertyDescriptor(Math,"PI");
+    console.log(pi.writable,pi.enumerable,pi.configurable,Object.keys(Math).length,Math[Symbol.toStringTag])"#, 5000)?.trim() == "false false false 0 Math"
+    }
+}
+
+test "math: powers with a unit base and nonfinite exponent" {
+    provide { std.sys.Host } {
+        assert evaluate("console.log(Math.pow(1,NaN),(-1)**Infinity,Math.pow(-1,-Infinity),NaN**0)")?.trim() == "NaN NaN NaN 1"
+    }
+}
+
+test "math: half precision rounds ties to even, including subnormals" {
+    provide { std.sys.Host } {
+        assert evaluate(r#"console.log(Math.f16round(1.00048828125),Math.f16round(1.00146484375),
+    1/Math.f16round(-(2**-25)),Math.f16round(65520))"#, 5000)?.trim() == "1 1.001953125 -Infinity Infinity"
+    }
+}
+
+test "math: inverse hyperbolic boundaries and random range" {
+    provide { std.sys.Host } {
+        assert evaluate(r#"const r=Math.random();
+    console.log(Math.acosh(1),1/Math.asinh(-0),Math.atanh(-1),r>=0 && r<1,Math.random.length)"#, 5000)?.trim() == "0 -Infinity -Infinity true 0"
+    }
+}
+
+test "math: precise sum preserves low bits through overflow and cancellation" {
+    provide { std.sys.Host } {
+        assert evaluate(r#"const x=Number.MAX_VALUE;
+    console.log(Math.sumPrecise([x,x,1,-x,-x]),1/Math.sumPrecise([]),
+      Math.sumPrecise([Infinity,-Infinity]),Math.sumPrecise([1,2**-53,2**-54])>1)"#, 5000)?.trim() == "1 -Infinity NaN true"
+    }
+}
+
+test "math: deleting a configurable global removes the binding" {
+    provide { std.sys.Host } {
+        assert evaluate(r#"console.log(delete globalThis.Math,typeof Math,Object.hasOwn(globalThis,"Math"))"#)?.trim() == "true undefined false"
+    }
+}
+
+test "math: namespace and user-defined string tags are read dynamically" {
+    provide { std.sys.Host } {
+        assert evaluate(r#"const show=Object.prototype.toString;
+    const obj={get [Symbol.toStringTag](){return "Example"}};
+    console.log(show.call(Math),show.call(JSON),show.call(Reflect),show.call(obj))"#, 5000)?.trim() == "[object Math] [object JSON] [object Reflect] [object Example]"
+    }
+}
+
+test "math: globals distinguish constants from replaceable built-ins" {
+    provide { std.sys.Host } {
+        assert evaluate(r#"const d=Object.getOwnPropertyDescriptor(globalThis,"Infinity");
+    console.log(d.writable,d.configurable,d.enumerable,Reflect.deleteProperty(globalThis,"NaN"),
+      Object.getOwnPropertyDescriptor(globalThis,"Array").enumerable)"#, 5000)?.trim() == "false false false false false"
+    }
+}
+
+test "math: native functions inherit Object methods through Function.prototype" {
+    provide { std.sys.Host } {
+        assert evaluate(r#"console.log(JSON.parse.hasOwnProperty("prototype"),Math.sin.hasOwnProperty("name"),
+    Array.propertyIsEnumerable("length"),JSON.stringify.hasOwnProperty===Object.prototype.hasOwnProperty)"#, 5000)?.trim() == "false true false true"
+    }
+}

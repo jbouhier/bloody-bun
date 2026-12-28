@@ -1,0 +1,43 @@
+namespace integration
+
+test "unicode-sets: Unicode sets combine strings and code points with longest match first" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const r=/[\q{a|abc|ab}0-9]/gv;
+    console.log("abcab1".match(r).join("|"));
+    console.log(/[\q{ab|c}&&\q{ab|d}]/v.test("ab"),/[\q{ab|c}--\q{ab|d}]/v.test("ab"));
+    console.log(/[\p{Emoji_Keycap_Sequence}&&\q{1️⃣|x}]/v.test("1️⃣"),/\p{RGI_Emoji_Flag_Sequence}/v.test("🇫🇷"));"#, 5000)?.trim()) == "abc|ab|1\ntrue false\ntrue true"
+    }
+}
+
+test "unicode-sets: v classes enforce reserved punctuation, ranges and string negation" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"for(const s of ["[!!]","[-]","[a&&]","[a&&b--c]","[^\\q{xy}]","[a-z&&b]"]){
+      try{new RegExp(s,"v")}catch(e){console.log(e.name)}
+    }
+    console.log(/[\-\!]/v.test("-"),/[[a-z]--[bc]]/v.test("b"));"#, 5000)?.trim()) == r#"SyntaxError
+SyntaxError
+SyntaxError
+SyntaxError
+SyntaxError
+SyntaxError
+true false"#
+    }
+}
+
+test "unicode-sets: Unicode simple case folding precedes set subtraction and string intersections" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    console.log(/\p{ASCII}/iv.test("ſ"),/\P{ASCII}/iv.test("K"));
+    console.log(/[\q{SK}&&\q{ſK}]/iv.test("sk"),/[\q{sk}--\q{ſK}]/iv.test("sk"));
+    console.log(/[\q{ss}&&\q{ß}]/iv.test("ss"),/[\q{ss}&&\q{SS}]/v.test("ss"));
+  "#)?.trim()) == "true false\ntrue false\nfalse false"
+    }
+}
+
+test "unicode-sets: emoji string properties match long runs without exhausting the backtracking budget" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const re=/^\p{RGI_Emoji}+$/v;
+    const symbols="👨🏽‍🚀🇫🇷💡👍🏿".repeat(1024);
+    console.log(re.test(symbols),re.test(symbols+"X"))"#, 5000)?.trim()) == "true false"
+    }
+}

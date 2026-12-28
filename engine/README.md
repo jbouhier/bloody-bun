@@ -16,7 +16,7 @@ blood build -o bbun
 
 ## Commands
 
-On Windows use `blood build -o bbun.exe`. Run `bun test ./tests` from the repository root to exercise the built executable.
+On Windows use `blood build -o bbun.exe`. Run `(cd tests && blood test)` from the repository root to exercise the built executable.
 
 | Command | Behavior |
 | --- | --- |
@@ -38,7 +38,7 @@ The CLI also supports `build`, `test`, `install`, `add`, `update` and `remove`. 
 
 ## Checking compatibility
 
-Run `blood test engine` for native tests. After rebuilding, run `bun test tests/ecmascript.test.ts` to compare script output with Bun, execute the same cases as a bundle in both runtimes and check that selected syntax errors fail before execution.
+Run `blood test engine` for native tests. After rebuilding, run `(cd tests && blood test -k ecmascript:)` to compare script output with Bun, execute the same cases as a bundle in both runtimes and check that selected syntax errors fail before execution.
 
 See [ECMAScript coverage](../docs/runtime.md#ecmascript) and [known gaps](../docs/runtime.md#boundaries). The heap retains objects until script exit. Call depth is bounded. Use trusted, short-lived scripts.
 
@@ -51,14 +51,15 @@ Use a trusted checkout of the [TC39 suite](https://github.com/tc39/test262). The
 ```sh
 git clone https://github.com/tc39/test262.git .blood/test262
 git -C .blood/test262 checkout 3bdf15a6e251c469fea90cc613486b84272785a7
-JOBS=3 TIMEOUT=120000 bun tools/test262.ts
-REPORT=.blood/iterators.jsonl bun tools/test262.ts built-ins/Iterator/ language/expressions/yield/
-bun tools/test262-report.ts .blood/test262-results.jsonl > .blood/test262-summary.md
+(cd tests && blood build -o ../.blood/test262-runner)
+JOBS=3 TIMEOUT=120000 ./.blood/test262-runner
+REPORT=.blood/iterators.jsonl ./.blood/test262-runner built-ins/Iterator/ language/expressions/yield/
+./.blood/test262-runner --report .blood/test262-results.jsonl > .blood/test262-summary.md
 ```
 
 Only one Test262 run can use a checkout at a time. A second run exits with code 2 and leaves reports untouched.
 
-[The runner](../tools/test262.ts) reads Test262 metadata and starts a fresh Blood process per scenario. [The host](src/conformance.blood) parses the test, executes the harness and runs the script or module. Strict and sloppy scenarios are counted separately. Parse negatives skip execution. Async tests require the harness completion signal. A failing scenario makes the runner exit with status 1.
+[The runner](../tests/src/test262.blood) reads Test262 metadata and starts a fresh Blood process per scenario. [The host](src/conformance.blood) parses the test, executes the harness and runs the script or module. Strict and sloppy scenarios are counted separately. Parse negatives skip execution. Async tests require the harness completion signal. A failing scenario makes the runner exit with status 1.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -72,9 +73,9 @@ Only one Test262 run can use a checkout at a time. A second run exits with code 
 For an interrupted run, keep the original report and write to a new path. The runner retries timeouts and host failures, ignores a partial final record, and counts previously completed scenarios in the new report.
 
 ```sh
-RESUME=.blood/test262-results.jsonl REPORT=.blood/resumed.jsonl bun tools/test262.ts
+RESUME=.blood/test262-results.jsonl REPORT=.blood/resumed.jsonl ./.blood/test262-runner
 ```
 
-The [report tool](../tools/test262-report.ts) groups results by area and failure category. Supply an earlier JSONL file as a second argument to compare scenarios by path and mode. Added and removed scenarios are counted separately. Use the same suite revision, binary build settings, job count and timeout for comparisons.
+The [report tool](../tests/src/report.blood) groups results by area and failure category. Supply an earlier JSONL file as a second argument to compare scenarios by path and mode. Added and removed scenarios are counted separately. Use the same suite revision, binary build settings, job count and timeout for comparisons.
 
 Reports include the file, mode, status and diagnostic. Counts include staging and Intl tests. Interpret results as regression data. A parser that rejects valid constructs can pass a negative syntax test for the wrong reason. Module resolution errors are not classified separately. The host provides `$262.global` but lacks independent realms, agents and buffer detachment. Timeouts can reflect machine load or slow loops.

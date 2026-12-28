@@ -1,0 +1,60 @@
+namespace integration
+
+struct Metadata {
+    flags:Vec<str>=[], includes:Vec<str>=[], phase:str="", kind:str=""
+}
+
+fn unquote(value:str) -> str {
+    let s=value.trim()
+    if s.len()>=2 && ((s.starts_with("\"") && s.ends_with("\"")) || (s.starts_with("'") && s.ends_with("'"))) {
+        return s[1..s.len()-1].clone()
+    }
+    s
+}
+
+// Test262 uses flow lists and indented sequences for flags/includes,
+// and either a flow or block mapping for negative expectations.
+fn metadata(source:str) -> Metadata fails { Error } {
+    let missing=Error {message:"Missing frontmatter"}
+    let rest=std.text.split_once(source,"/*---") ?? {fail missing}
+    let block=std.text.split_once(rest.after,"---*/") ?? {fail missing}
+    let meta=Metadata {}
+    let section=""
+    // Normalize only the frontmatter. Test source can depend on exact line endings.
+    for line in block.before.replace("\r\n","\n").replace("\r","\n").split("\n") {
+        let value=line.split("#")[0].trim().clone()
+        if value.is_empty() {continue}
+        if !line.starts_with(" ") && !line.starts_with("\t") && !value.starts_with("- ") {
+            let pair=std.text.split_once(value,":") ?? {fail Error {message:"Invalid metadata: $value"}}
+            section=pair.before.trim()
+            value=pair.after.trim().clone()
+        }
+        if value.is_empty() {continue}
+        if section=="negative" {
+            for part in value.replace("{","").replace("}","").split(",") {
+                let pair=std.text.split_once(part,":") ?? {fail Error {message:"Invalid negative metadata"}}
+                if pair.before.trim()=="phase" {meta.phase=unquote(pair.after)}
+                if pair.before.trim()=="type" {meta.kind=unquote(pair.after)}
+            }
+        } else if section=="flags" || section=="includes" {
+            if value.starts_with("- ") {value=value[2..value.len()].clone()}
+            else if value.starts_with("[") && value.ends_with("]") {value=value[1..value.len()-1].clone()}
+            else {fail Error {message:"Invalid $section list"}}
+            for part in value.split(",") {
+                let item=unquote(part)
+                if item.is_empty() {continue}
+                if section=="flags" {meta.flags.push(move item)} else {meta.includes.push(move item)}
+            }
+        }
+    }
+    if meta.phase.is_empty()!=meta.kind.is_empty() {fail Error {message:"Incomplete negative metadata"}}
+    meta
+}
+
+fn modes(flags:Vec<str>) -> Vec<str> {
+    if flags.contains("module") {return ["module"]}
+    if flags.contains("raw") {return ["raw"]}
+    if flags.contains("onlyStrict") {return ["strict"]}
+    if flags.contains("noStrict") {return ["sloppy"]}
+    ["sloppy","strict"]
+}

@@ -1,0 +1,19 @@
+namespace integration
+
+test "destructuring: destructuring uses ordinary assignment and detects lexical conflicts" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"[created]=[42];console.log(globalThis.created);
+    const box={x:0};with(box){[x]=[3]}console.log(box.x);
+    try{[z]=[1];let z}catch(e){console.log(e.name)}
+    try{(function(){"use strict";[other]=[2]})()}catch(e){console.log(e.name)}"#, 5000)?.trim()) == "42\n3\nReferenceError\nReferenceError"
+    }
+}
+
+test "destructuring: array destructuring respects deleted and shadowed iterator methods" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const a=[1];a[Symbol.iterator]=null;
+    try{const [x]=a}catch(e){console.log(e.name)}
+    delete Array.prototype[Symbol.iterator];
+    try{(async function*([x]=[1]){})()}catch(e){console.log(e.name)}"#, 5000)?.trim()) == "TypeError\nTypeError"
+    }
+}

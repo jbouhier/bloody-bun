@@ -1,0 +1,354 @@
+namespace integration
+
+test "module-grammar: named default exports retain their binding, quoted exports and anonymous generators work" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"import fn,{"an alias" as aliased} from "./dep.mjs" with {};
+    import gen from "./anon.mjs";console.log(fn===aliased,fn.name,await fn(),gen.name,gen().next().value);"#)?
+        assert p1.stderr == ""
+        assert p1.stdout.trim() == "true named 5 default 8"
+    }
+}
+
+test "module-grammar: module declarations are top-level and import attributes have unique keys and string values" {
+    provide { std.sys.Host } {
+        for source in [
+            "if(false){export const x=1}",
+            "function f(){import \"./dep.mjs\"}",
+            r#"import "./dep.mjs" with {type:"json", "type":"json"}"#,
+            "import \"./dep.mjs\" with {type:42}",
+        ] {
+            assert code(run_module(source)?)? != 0
+        }
+    }
+}
+
+test "module-grammar: import.meta is a per-module ordinary object and eval cannot access it" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"
+    const m=import.meta;m.x=4;
+    console.log(typeof m,m===import.meta,Object.getPrototypeOf(m)===null,import.meta.x);
+    try{new import.meta()}catch(e){console.log(e.name)}
+    try{eval("import.meta")}catch(e){console.log(e.name)}
+  "#)?
+        assert p1.stderr == ""
+        assert lines(p1.stdout.trim()) == "object true true 4\nTypeError\nSyntaxError"
+    }
+}
+
+test "module-grammar: import.meta cannot be the target of a destructuring assignment or update" {
+    provide { std.sys.Host } {
+        for source in [
+            "[import.meta]=[1]",
+            "import.meta++",
+            "import.meta=1",
+        ] {
+            assert code(run_module(source)?)? != 0
+        }
+    }
+}
+
+test "module-grammar: each exported binding stays live across patterns and declaration lists" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"import * as ns from "./entry.mjs";
+    export let {a,b:[c]}={a:1,b:[2]},d=3;
+    export var e=4,f=5;
+    a++;c++;d++;e++;f++;
+    console.log(ns.a,ns.c,ns.d,ns.e,ns.f,Object.keys(ns).join(","));"#)?
+        assert p1.stderr == ""
+        assert p1.stdout.trim() == "2 3 4 5 6 a,c,d,e,f"
+        let p2 = run_module("export var a,b; export {b};")?
+        assert code(p2)? != 0
+    }
+}
+
+test "module-grammar: only well-formed string export names are allowed and local bindings must be identifiers" {
+    provide { std.sys.Host } {
+        for source in [
+            "const a=1;export {a as \"\\uD800\"}",
+            "const a=1;export {\"a\" as x}",
+            "import {\"\\uDFFF\" as x} from \"./dep.mjs\"",
+        ] {
+            assert code(run_module(source)?)? != 0
+        }
+        let p4 = run_module("const a=1;export {a as \"\\uD83D\\uDE00\"}")?
+        assert code(p4)? == 0
+    }
+}
+
+test "module-grammar: text, JSON and immutable byte imports cache each type separately" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"
+    import text from "./data.json" with {type:"text"};
+    import * as data from "./data.json" with {type:"json"};
+    import bytes from "./raw.bin" with {type:"bytes"};
+    const again=await import("./data.json",{with:{type:"json"}});
+    console.log(text,Object.keys(data).join(","),data===again,data.default===again.default);
+    console.log(bytes.join(","),bytes.buffer.immutable,bytes instanceof Uint8Array);
+    try{bytes.buffer.transfer()}catch(e){console.log(e.name)}
+  "#)?
+        assert p1.stderr == ""
+        assert p1.stdout.trim() == r#"{"key":1} default true true
+0,255,128,7 true true
+TypeError"#
+        let p2 = run_module(r#"import {key} from "./data.json" with {type:"json"};"#)?
+        assert code(p2)? != 0
+    }
+}
+
+test "module-grammar: scripts honor Unicode comment terminators and modules reject HTML comments" {
+    provide { std.sys.Host } {
+        let p1 = run_module("let x=1;// comment\nx++/*\n*/console.log(x)")?
+        assert p1.stdout.trim() == "2"
+        let p2 = run_module("let x=1;// comment\rx++/*\r*/console.log(x)")?
+        assert p2.stdout.trim() == "2"
+        let p3 = run_module("let x=1;// comment x++/* */console.log(x)")?
+        assert p3.stdout.trim() == "2"
+        let p4 = run_module("let x=1;// comment x++/* */console.log(x)")?
+        assert p4.stdout.trim() == "2"
+        let p5 = run_module(r#"console.log(eval("1;<!-- ignore\n2;\n --> skip\n3")); "#)?
+        assert p5.stdout.trim() == "3"
+        for source in [
+            "<!--ignore\nexport const x=1",
+            "--> skip\nexport const x=1",
+            "const x={this}",
+            "const x={case}",
+        ] {
+            assert code(run_module(source)?)? != 0
+        }
+    }
+}
+
+test "module-grammar: reserved words are property names but cannot be assignment identifiers" {
+    provide { std.sys.Host } {
+        let p1 = run_module("case=1")?
+        assert code(p1)? != 0
+        let p2 = run_module("const o={case:1};o.case=2")?
+        assert code(p2)? == 0
+        let p3 = run_module("catch=1")?
+        assert code(p3)? != 0
+        let p4 = run_module("const o={catch:1};o.catch=2")?
+        assert code(p4)? == 0
+        let p5 = run_module("default=1")?
+        assert code(p5)? != 0
+        let p6 = run_module("const o={default:1};o.default=2")?
+        assert code(p6)? == 0
+        let p7 = run_module("else=1")?
+        assert code(p7)? != 0
+        let p8 = run_module("const o={else:1};o.else=2")?
+        assert code(p8)? == 0
+        let p9 = run_module("finally=1")?
+        assert code(p9)? != 0
+        let p10 = run_module("const o={finally:1};o.finally=2")?
+        assert code(p10)? == 0
+        let p11 = run_module("in=1")?
+        assert code(p11)? != 0
+        let p12 = run_module("const o={in:1};o.in=2")?
+        assert code(p12)? == 0
+        let p13 = run_module("instanceof=1")?
+        assert code(p13)? != 0
+        let p14 = run_module("const o={instanceof:1};o.instanceof=2")?
+        assert code(p14)? == 0
+    }
+}
+
+test "module-grammar: await starts a regexp operand and cannot cross a synchronous function boundary" {
+    provide { std.sys.Host } {
+        let p1 = run_module("console.log((await /ok/).test(\"ok\"))")?
+        assert p1.stdout.trim() == "true"
+        for source in [
+            "function f(){await 1}",
+            "function f(x=await 1){}",
+            "import * a\\u0073 x from \"./dep.mjs\"",
+            "import x fr\\u006fm \"./dep.mjs\"",
+        ] {
+            assert code(run_module(source)?)? != 0
+        }
+    }
+}
+
+test "module-grammar: deferred namespaces reject reentry while the target module evaluates" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"import defer * as self from "./entry.mjs";export const x=3;try{console.log(self.x)}catch(e){console.log(e.name)}"#)?
+        assert p1.stdout.trim() == "TypeError"
+    }
+}
+
+test "module-grammar: deferred namespace access through const o={getValue(){return super.x}};Object.setPrototypeOf(o,ns);console.log(o.getValue())" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"import defer * as ns from "./lazy.mjs";globalThis.count=0;const o={getValue(){return super.x}};Object.setPrototypeOf(o,ns);console.log(o.getValue());console.log(count)"#)?
+        assert p1.stderr == ""
+        assert p1.stdout.trim() == "1\n1"
+    }
+}
+
+test "module-grammar: deferred namespace access through class A{constructor(){return ns}}class B extends A{x=3}try{new B()}catch(e){console.log(count)}" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"import defer * as ns from "./lazy.mjs";globalThis.count=0;class A{constructor(){return ns}}class B extends A{x=3}try{new B()}catch(e){console.log(count)};console.log(count)"#)?
+        assert p1.stderr == ""
+        assert p1.stdout.trim() == "1\n1"
+    }
+}
+
+test "module-grammar: deferred namespace access through class A{constructor(){return ns}}class B extends A{constructor(){super();super.x=3}}try{new B()}catch(e){console.log(count)}" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"import defer * as ns from "./lazy.mjs";globalThis.count=0;class A{constructor(){return ns}}class B extends A{constructor(){super();super.x=3}}try{new B()}catch(e){console.log(count)};console.log(count)"#)?
+        assert p1.stderr == ""
+        assert p1.stdout.trim() == "1\n1"
+    }
+}
+
+test "module-grammar: namespace reads and descriptor queries respect uninitialized live bindings" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"
+    import * as ns from "./entry.mjs";
+    console.log("value" in ns,Reflect.ownKeys(ns).includes("value"));
+    for(const read of [()=>ns.value,()=>Object.keys(ns),()=>Object.hasOwn(ns,"value"),()=>Object.getOwnPropertyDescriptor(ns,"value"),()=>{for(const key in ns){}}]){
+      try{read()}catch(e){console.log(e.name)}
+    }
+    export let value=1;
+    console.log(ns.value);
+    try{Object.freeze(ns)}catch(e){console.log(e.name)}
+  "#)?
+        assert p1.stderr == ""
+        assert lines(p1.stdout.trim()) == r#"true true
+ReferenceError
+ReferenceError
+ReferenceError
+ReferenceError
+ReferenceError
+1
+TypeError"#
+    }
+}
+
+test "module-grammar: direct assignment to a deferred namespace fails without evaluation" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"import defer * as ns from "./lazy.mjs";globalThis.count=0;try{ns.x=3}catch(e){console.log(e.name,count)}"#)?
+        assert p1.stdout.trim() == "TypeError 0"
+    }
+}
+
+test "module-grammar: star cycles resolve live bindings and multiple paths to one export stay unambiguous" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"
+    export * from "./a.mjs";
+    export * from "./c.mjs";
+    import {x,inc} from "./entry.mjs";
+    console.log(x);inc();console.log(x)
+  "#)?
+        assert p1.stderr == ""
+        assert p1.stdout.trim() == "7\n8"
+    }
+}
+
+test "module-grammar: anonymous default declarations are hoisted without replacing their identity" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"
+    import f from "./entry.mjs";
+    const saved=f; console.log(f.name,f());
+    export default function(){return 42}
+    console.log(saved===f)
+  "#)?
+        assert p1.stderr == ""
+        assert p1.stdout.trim() == "default 42\ntrue"
+    }
+}
+
+test "module-grammar: dynamic import filters absent and nonenumerable proxy attributes" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"
+    const attrs=new Proxy({},{ownKeys(){return ["hidden","missing"]},getOwnPropertyDescriptor(t,k){return k==="hidden"?{configurable:true}:undefined},get(){throw Error("unexpected read")}});
+    import("./dep.mjs",{with:attrs}).then(m=>console.log(m.default.name),e=>console.log(e.name))
+  "#)?
+        assert p1.stdout.trim() == "named"
+    }
+}
+
+test "module-grammar: source-phase imports parse independently of module source availability" {
+    provide { std.sys.Host } {
+        let p1 = run_module("import source mod from \"./dep.mjs\"")?
+        assert code(p1)? != 0
+        assert p1.stderr.contains("No source representation")
+    }
+}
+
+test "module-grammar: a quoted star names one export" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"var x="named";export {x as "*"};import {"*" as y} from "./entry.mjs";console.log(y)"#)?
+        assert p1.stdout.trim() == "named"
+    }
+}
+
+test "module-grammar: top-level await suspends one module while sibling dependencies run" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"import {n} from "./slow.mjs";import "./sibling.mjs";
+    console.log(trace.join(),n);
+    Promise.resolve().then(()=>console.log("a")).then(()=>console.log("c"));
+    await 1;console.log("b");await 2;console.log("d")"#)?
+        assert p1.stderr == ""
+        assert p1.stdout.trim() == "start,sibling,resume 8\na\nb\nc\nd"
+    }
+}
+
+test "module-grammar: dynamic imports share pending evaluation and preserve rejection identity" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"const first=import("./wait.mjs");await 0;
+    const second=import("./wait.mjs");await 0;finish();
+    console.log((await first)===(await second),(await second).done);
+    let err;try{await import("./reject.mjs")}catch(e){err=e}
+    try{await import("./reject.mjs")}catch(e){console.log(err===e,e.name)}"#)?
+        assert p1.stderr == ""
+        assert p1.stdout.trim() == "true true\ntrue RangeError"
+    }
+}
+
+test "module-grammar: a circular star export resolves through a later sibling" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"import {value} from "./stars.mjs";console.log(value)"#)?
+        assert p1.stderr == ""
+        assert p1.stdout.trim() == "17"
+    }
+}
+
+test "module-grammar: deferred import waits for async descendants and delays its own effects" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"import defer * as ns from "./deferred.mjs"; console.log(trace.join(),ns.x,trace.join())"#)?
+        assert p1.stderr == ""
+        assert p1.stdout.trim() == "start,resume 3 start,resume,read"
+    }
+}
+
+test "module-grammar: deferred evaluation checks every dependency before running side effects" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"import defer * as ns from "./blocked.mjs";try{ns.x}catch(e){console.log(e.name,globalThis.touched)}"#)?
+        assert p1.stderr == ""
+        assert p1.stdout.trim() == "TypeError undefined"
+    }
+}
+
+test "module-grammar: dynamic imports of a completed cycle member reject with the cycle root" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"globalThis.failure=new Error("root");
+    for(const name of ["root","member"]){
+      try{await import("./"+name+".mjs")}catch(e){console.log(e===failure)}
+    }"#)?
+        assert p1.stderr == ""
+        assert p1.stdout.trim() == "true\ntrue"
+    }
+}
+
+test "module-grammar: nested deferred imports can read already completed async dependencies synchronously" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"import defer * as ns from "./nested.mjs";console.log(ns.n)"#)?
+        assert p1.stderr == ""
+        assert p1.stdout.trim() == "8"
+    }
+}
+
+test "module-grammar: a static consumer waits for the cycle root even when importing a finished leaf" {
+    provide { std.sys.Host } {
+        let p1 = run_module(r#"import "./top.mjs";import "./consumer.mjs";console.log(trace.join())"#)?
+        assert p1.stderr == ""
+        assert p1.stdout.trim() == "bottom,top,consumer"
+    }
+}

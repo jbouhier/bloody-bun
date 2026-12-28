@@ -1,0 +1,163 @@
+namespace integration
+
+@derive(std.Json)
+struct Scenario { file:str, mode:str, status:str, detail:str="" }
+
+struct Job {
+    row:Scenario, cmd:std.sys.Command, phase:str, kind:str, asynchronous:bool
+}
+
+fn read(path:str) -> str needs { std.sys.Fs } fails { Error } {
+    std.sys.Fs.read_text(path) ?? {fail Error {message:"Cannot read $path"}}
+}
+
+fn scan(root:str, prefix:str, filters:Vec<str>, mut files:Vec<str>) needs { std.sys.Fs } fails { Error } {
+    let dir="$root/test/$prefix"
+    let entries=std.sys.Fs.list(dir) ?? {fail Error {message:"Cannot list $dir"}}
+    for entry in entries {
+        let file="$prefix${entry.name}"
+        if entry.kind is .Dir {scan(root,"$file/",filters,mut files)?;continue}
+        if !file.ends_with(".js") || file.contains("_FIXTURE") {continue}
+        let keep=for filter in filters {if file.starts_with(filter) {break true}} else {filters.is_empty()}
+        if keep {files.push(move file)}
+    }
+}
+
+fn harness(root:str, dir:str, meta:Metadata, parse:bool, mut cache:Map<str,str>) -> str needs { std.sys.Fs } fails { Error } {
+    let names:Vec<str>=[]
+    if !parse && !meta.flags.contains("raw") {
+        names=["sta.js","assert.js"]
+        if meta.flags.contains("async") {names.push("doneprintHandle.js")}
+        for name in meta.includes {names.push(name.clone())}
+    }
+    let key=std.json.encode(names)
+    if cache.get_cloned(key) is .Some(path) {return path}
+    let parts:Vec<str>=[]
+    for name in names {parts.push(read("$root/harness/$name")?)}
+    let path="$dir/${cache.len()}.js"
+    std.sys.Fs.write_atomic(path,std.bytes.of_str(std.text.join(parts,"\n;\n"))) ?? {fail Error {message:"Cannot write $path"}}
+    cache.insert(move key,path.clone())
+    path
+}
+
+fn outcome(row:Scenario, status:str, detail:str="") -> Scenario {
+    let text=detail.clone()
+    if text.len()>500 {
+        let end=500u64
+        let bytes:[u8]=detail
+        while (bytes[end]&192)==128 {end-=1}
+        text=detail[0..end].clone()
+    }
+    Scenario {file:row.file.clone(),mode:row.mode.clone(),status:status.clone(),detail:move text}
+}
+
+fn scenario(job:Job) -> Scenario needs { std.sys.Process } {
+    let row=job.row.clone()
+    let p=std.sys.Process.run_status(job.cmd) catch {
+        std.sys.IoError {kind,path}=>{
+            if kind is .TimedOut {return outcome(row,"timeout")}
+            return outcome(row,"host",path)
+        }
+    }
+    if p.timed_out {return outcome(row,"timeout")}
+    if p.status is .Signal(n) {return outcome(row,"crash","signal $n ${p.stderr}")}
+    if p.status!=.Code(0) {
+        let words=p.stderr.trim().split(" ")
+        let phase=words.get_cloned(0) ?? ""
+        let kind=(words.get_cloned(1) ?? "").split("\n")[0]
+        if p.status==.Code(1) && !job.phase.is_empty() && phase==job.phase && kind==job.kind {return outcome(row,"pass")}
+        let stages:Vec<str>=["parse","resolution","runtime","harness"]
+        return outcome(row,if stages.contains(phase) {phase.clone()} else {"host"},p.stderr)
+    }
+    if !job.phase.is_empty() {return outcome(row,"missing-error","${job.phase} ${job.kind}")}
+    if job.asynchronous && (!p.stdout.contains("Test262:AsyncTestComplete") || p.stdout.contains("Test262:AsyncTestFailure")) {
+        return outcome(row,"async",p.stdout)
+    }
+    outcome(row,"pass")
+}
+
+struct Totals { total:u64=0, passed:u64=0, counts:Map<str,u64>=Map.new() }
+
+fn record(fd:std.os.Fd, mut totals:Totals, row:Scenario) needs { std.sys.Fs, std.sys.Stdio } fails { Error } {
+    std.sys.Fs.write_all(fd,"${std.json.encode(row)}\n") ?? {fail Error {message:"Cannot write report"}}
+    totals.total+=1
+    if row.status=="pass" {totals.passed+=1}
+    increment(mut totals.counts,row.status)
+    if totals.total%5000==0 {say("${totals.passed}/${totals.total} ${row.file}")}
+}
+
+fn batch(fd:std.os.Fd, mut totals:Totals, jobs:Vec<Job>) needs { System } fails { Error } {
+    if jobs.is_empty() {return}
+    if jobs.len()==1 {record(fd,mut totals,scenario(jobs[0]))?;return}
+    scope {
+        let a=fork {scenario(jobs[0])}
+        let b=fork {scenario(jobs[1])}
+        let last:Option<Scenario>=if jobs.len()==3 {.Some(scenario(jobs[2]))} else {.None}
+        let first=std.tasks.Task.join_ok(move a)
+        let second=std.tasks.Task.join_ok(move b)
+        record(fd,mut totals,first)?
+        record(fd,mut totals,second)?
+        if last is .Some(row) {record(fd,mut totals,row)?}
+    }
+}
+
+fn execute(c:Config) -> u8 needs { System } fails { Error } {
+    std.sys.Fs.make_dir_all(c.lock_dir) ?? {fail Error {message:"Cannot create lock directory"}}
+    let lock=std.sys.Fs.open("${c.lock_dir}/test262-run.lock",.ReadWriteCreate) ?? {fail Error {message:"Cannot open lock"}}
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock,.ExclusiveNonBlocking) catch {
+        std.sys.IoError {kind,..}=>{
+            if kind is .WouldBlock {std.sys.Stdio.eprintln("Test262 is already running in this checkout.");return 2}
+            fail Error {message:"Cannot lock Test262"}
+        }
+    }
+    let files:Vec<str>=[]
+    scan(c.root,"",c.prefixes,mut files)?
+    files.sort()
+    if files.is_empty() || !(std.sys.Fs.exists(c.bin) ?? false) {fail Error {message:"Missing executable or no matching tests"}}
+    let prior:Map<str,Scenario>=Map.new()
+    if !c.resume.is_empty() {
+        let input=std.sys.Fs.stat(c.resume) ?? {fail Error {message:"Missing resume file"}}
+        if std.sys.Fs.exists(c.report) ?? false {
+            let dest=std.sys.Fs.stat(c.report) ?? {fail Error {message:"Cannot stat report"}}
+            if input.file_id()==dest.file_id() {fail Error {message:"RESUME and REPORT must be distinct paths"}}
+        }
+        prior=load_rows(c.resume,true)?
+    }
+    let tmp=std.r#test.TempDir.new() ?? {fail Error {message:"Cannot create harness directory"}}
+    let dir=tmp.path()
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    std.sys.Fs.make_dir_all(std.path.parent(c.report) ?? ".") ?? {fail Error {message:"Cannot create report directory"}}
+    std.sys.Fs.write_atomic(c.report,[]) ?? {fail Error {message:"Cannot initialize report"}}
+    let fd=std.sys.Fs.open(c.report,.Append) ?? {fail Error {message:"Cannot open report"}}
+    defer std.sys.Fs.close_quiet(move fd)
+    let cache:Map<str,str>=Map.new()
+    let totals=Totals {}
+    let jobs:Vec<Job>=[]
+    say("files: ${files.len()}, jobs: ${c.jobs}, timeout: ${c.timeout}, report: ${c.report}")
+    for file in files {
+        let path="${c.root}/test/$file"
+        let meta=metadata(read(path)?) catch {
+            Error {message}=>{record(fd,mut totals,Scenario {file:file.clone(),mode:"unknown",status:"metadata",detail:move message})?;continue}
+        }
+        let parse=meta.phase=="parse" || meta.phase=="early"
+        let action=if parse {"parse"} else if meta.flags.contains("CanBlockIsFalse") {"nonblocking"} else {"run"}
+        for mode in modes(meta.flags) {
+            if prior.get_view("$file\0$mode") is .Some(prev) {
+                if prev.status!="timeout" && prev.status!="host" {record(fd,mut totals,prev)?;continue}
+            }
+            let row=Scenario {file:file.clone(),mode:mode.clone(),status:""}
+            let helper=harness(c.root,dir,meta,parse,mut cache) catch {
+                Error {message}=>{record(fd,mut totals,outcome(row,"host",message))?;continue}
+            }
+            let cmd=std.sys.command(c.bin)
+            cmd.args=["--test262",path.clone(),mode.clone(),move helper,action.clone()]
+            cmd.timeout_ns=c.timeout*1000000
+            jobs.push(Job {row:move row,cmd:move cmd,phase:if parse {"parse"} else {meta.phase.clone()},kind:meta.kind.clone(),asynchronous:meta.flags.contains("async")})
+            if jobs.len()==c.jobs {batch(fd,mut totals,jobs)?;jobs.clear()}
+        }
+    }
+    batch(fd,mut totals,jobs)?
+    say("${totals.passed}/${totals.total} ${std.json.encode(totals.counts)}")
+    if totals.passed==totals.total {0} else {1}
+}

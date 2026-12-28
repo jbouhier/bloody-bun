@@ -1,0 +1,179 @@
+namespace integration
+
+test "runtime-guards: cyclic default imports remain live during module initialization" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        save("$dir1/main.js", r#"export default 4+3;import v from "./main.js";console.log(v)"#)?
+        let p1 = launch(bbun()?, ["$dir1/main.js"], 1500)?
+        assert code(p1)? == 0
+        assert p1.stdout.trim() == "7"
+        save("$dir1/main.js", r#"export default class C{};import v from "./main.js";console.log(new v() instanceof C)"#)?
+        let p2 = launch(bbun()?, ["$dir1/main.js"], 1500)?
+        assert code(p2)? == 0
+        assert p2.stdout.trim() == "true"
+    }
+}
+
+test "runtime-guards: stack exhaustion is a catchable RangeError" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", "function f(){return f()}try{f()}catch(e){console.log(e.name)}"], 1500)?
+        assert code(p1)? == 0
+        assert p1.stdout.trim() == "RangeError"
+    }
+}
+
+test "runtime-guards: slice rejects invalid array length before reading elements" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", "try{Array.prototype.slice.call({length:2**32,get 0(){throw 1}})}catch(e){console.log(e.name)}"], 1500)?
+        assert code(p1)? == 0
+        assert p1.stdout.trim() == "RangeError"
+    }
+}
+
+test "runtime-guards: dynamic import returns promises, converts specifiers and rejects loading errors" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        save("$dir1/dep.js", "console.log(\"loaded\");export const x=7;")?
+        save("$dir1/entry.js", r#"
+      const p=import({toString(){console.log("convert");return "./dep.js"}});
+      console.log(p instanceof Promise);
+      console.log((await p).x,(await import("./dep.js")).x);
+      const err=import({toString(){throw 42}});
+      try{await err}catch(e){console.log(e)}
+      const missing=import("./missing.js");
+      try{await missing}catch(e){console.log("missing")}
+    "#)?
+        let p1 = launch(bbun()?, ["$dir1/entry.js"], 1500)?
+        assert code(p1)? == 0
+        assert lines(p1.stdout.trim()) == "convert\ntrue\nloaded\n7 7\n42\nmissing"
+    }
+}
+
+test "runtime-guards: module namespaces expose sorted live local and indirect exports" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        save("$dir1/dep.js", r#"
+      let x=2;export {x as z};export function bump(){x++}
+      export {z as a} from "./dep.js";
+      export default 3;
+    "#)?
+        save("$dir1/entry.js", r#"
+      const m=await import("./dep.js");
+      console.log(Object.keys(m).join(),Object.getPrototypeOf(m)===null,Object.isExtensible(m));
+      m.bump();console.log(m.a,m.z,m.default,Reflect.set(m,"z",5),Object.prototype.toString.call(m));
+    "#)?
+        let p1 = launch(bbun()?, ["$dir1/entry.js"], 1500)?
+        assert code(p1)? == 0
+        assert lines(p1.stdout.trim()) == "a,bump,default,z true false\n3 3 3 false [object Module]"
+    }
+}
+
+test "runtime-guards: source phase rejects JavaScript without running it" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        save("$dir1/dep.js", "console.log(\"evaluated\")")?
+        save("$dir1/entry.js", r#"try{await import.source("./dep.js")}catch(e){console.log(e.name)}"#)?
+        let p1 = launch(bbun()?, ["$dir1/entry.js"], 1500)?
+        assert code(p1)? == 0
+        assert p1.stdout.trim() == "SyntaxError"
+    }
+}
+
+test "runtime-guards: rejects duplicate or unresolved module exports before evaluation" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"console.log("started");let a; export {a}; export {a}"#], 1500)?
+        assert code(p1)? == 1
+        assert p1.stdout == ""
+        let p2 = launch(bbun()?, ["-e", "console.log(\"started\");export {missing}"], 1500)?
+        assert code(p2)? == 1
+        assert p2.stdout == ""
+        let p3 = launch(bbun()?, ["-e", "console.log(\"started\");export {} null"], 1500)?
+        assert code(p3)? == 1
+        assert p3.stdout == ""
+    }
+}
+
+test "runtime-guards: star exports omit conflicting names and bad module syntax rejects with SyntaxError" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        save("$dir1/a.js", "export var x=1;")?
+        save("$dir1/b.js", "export var x=1;")?
+        save("$dir1/both.js", r#"export * from "./a.js";export * from "./b.js""#)?
+        save("$dir1/bad.js", "export {x} from \"./both.js\"")?
+        save("$dir1/syntax.js", "let a;let a;")?
+        save("$dir1/entry.js", r#"
+      const m=await import("./both.js");console.log("x" in m);
+      for(const path of ["./bad.js","./syntax.js"]){
+        try{await import(path)}catch(e){console.log(e.name)}
+      }
+    "#)?
+        let p1 = launch(bbun()?, ["$dir1/entry.js"], 1500)?
+        assert code(p1)? == 0
+        assert lines(p1.stdout.trim()) == "false\nSyntaxError\nSyntaxError"
+    }
+}
+
+test "runtime-guards: deferred imports evaluate once on first string access and share namespace identity" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        save("$dir1/dep.js", "console.log(\"module\"); export const x=3;")?
+        save("$dir1/entry.js", r#"
+      import defer * as m from "./dep.js";
+      const other=await import.defer("./dep.js");
+      console.log(m===other,Object.prototype.toString.call(m),typeof m.then);
+      console.log(m.x,other.x);
+    "#)?
+        let p1 = launch(bbun()?, ["$dir1/entry.js"], 1500)?
+        assert code(p1)? == 0
+        assert lines(p1.stdout.trim()) == "true [object Deferred Module] undefined\nmodule\n3 3"
+    }
+}
+
+test "runtime-guards: deferred imports resolve transitive dependencies before running any body" {
+    provide { std.sys.Host } {
+        let tmp1 = std.r#test.TempDir.new()?
+        let dir1 = tmp1.path()
+        defer std.r#test.TempDir.close_quiet(move tmp1)
+        save("$dir1/dep.js", "import \"./missing.js\";console.log(\"dep\")")?
+        save("$dir1/parent.js", r#"import defer * as m from "./dep.js";console.log("parent")"#)?
+        save("$dir1/entry.js", r#"try{await import("./parent.js")}catch(e){console.log("missing")}"#)?
+        let p1 = launch(bbun()?, ["$dir1/entry.js"], 1500)?
+        assert code(p1)? == 0
+        assert p1.stdout.trim() == "missing"
+    }
+}
+
+test "runtime-guards: strict compound assignments recheck global bindings after getter side effects" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"
+    Object.defineProperty(globalThis,"testSlot",{configurable:true,get(){delete this.testSlot;return 2}});
+    function assign(){"use strict";testSlot+=2}
+    try{assign()}catch(e){console.log(e.name)}
+    console.log("testSlot" in globalThis)
+  "#], 1500)?
+        assert code(p1)? == 0
+        assert p1.stdout.trim() == "ReferenceError\nfalse"
+    }
+}
+
+test "runtime-guards: deep constructor forwarding initializes every class in base-to-derived order" {
+    provide { std.sys.Host } {
+        let p1 = launch(bbun()?, ["-e", r#"let n=0;class Base{value=++n}let C=Base;
+    for(let j=0;j<150;j++) C=class extends C { constructor(){super()} top=++n };
+    const instance=new C();console.log(instance.value,instance.top,instance instanceof Base)"#], 1500)?
+        assert code(p1)? == 0
+        assert p1.stdout.trim() == "1 151 true"
+    }
+}

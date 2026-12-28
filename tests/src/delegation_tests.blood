@@ -1,0 +1,51 @@
+namespace integration
+
+test "delegation: yield* forwards next arguments, preserves step identity and passes final value to the outer body" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"let step={value:1,done:false},calls=0;
+    const source={[Symbol.iterator](){return this},next(v){console.log(arguments.length,v);return ++calls===1?step:{done:true,value:2*v}}};
+    function* g(){const result=yield* source;return result+1}
+    const it=g();console.log(it.next(4)===step);console.log(it.next(3).value)"#, 5000)?.trim()) == "1 undefined\ntrue\n1 3\n7"
+    }
+}
+
+test "delegation: yield* delegates throw, handles recovery and closes when throw is absent" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const iter={[Symbol.iterator](){return this},next(){return {value:1}},throw(v){return {value:v+2,done:true}},return(){console.log("close");return {}}};
+    function* g(){return yield* iter}
+    const a=g();a.next();console.log(a.throw(4).value);
+    delete iter.throw;const b=g();b.next();try{b.throw(1)}catch(e){console.log(e.name,b.next().done)}"#, 5000)?.trim()) == "6\nclose\nTypeError true"
+    }
+}
+
+test "delegation: delegating to an inner generator returns its completion value" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"function* inner(){const n=yield 1;return n+1}function* outer(){return yield* inner()}
+    const it=outer();console.log(it.next().value,it.next(9).value)"#, 5000)?.trim()) == "1 10"
+    }
+}
+
+test "delegation: async delegation preserves manual async iterator promise values" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const p=Promise.resolve(5);
+    const src={[Symbol.asyncIterator](){return this},next(){return {value:p,done:false}}};
+    async function* g(){yield* src}
+    g().next().then(r=>console.log(r.value===p))"#, 5000)?.trim()) == "true"
+    }
+}
+
+test "delegation: direct eval during parameter initialization shares the parameter environment" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"var x=0;
+    function f(read=()=>x,b=eval("var x=3")){var x=5;return read()}
+    function* g(read=()=>x){var x=9;yield read()}
+    console.log(f(),g().next().value)"#, 5000)?.trim()) == "3 0"
+    }
+}
+
+test "delegation: lexical arguments in generator bodies stay separate from parameter defaults" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"function* g(x=arguments){let arguments=5;yield x.length+arguments}
+    console.log(g().next().value)"#, 5000)?.trim()) == "5"
+    }
+}

@@ -1,0 +1,127 @@
+namespace integration
+
+test "web: text requests, headers and one-shot JSON bodies" {
+    provide { std.sys.Host } {
+        assert evaluate(r#"
+    const r=Response.json({n:42},{status:201,headers:{"X-Tag":"a"}});
+    const copy=r.clone();
+    console.log(r.status,r.ok,r.headers.get("x-TAG"),(await copy.json()).n);
+    console.log(await r.text(),r.bodyUsed);
+    try{await r.text()}catch(e){console.log(e.name)}
+    try{new Headers({"x":"a\r\nb"})}catch(e){console.log(e.name)}
+  "#, 4000)? == r#"201 true a 42
+{"n":42} true
+TypeError
+TypeError
+"#
+    }
+}
+
+test "web: fetch overlaps timers and other requests, supports POST and HTTP errors" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(loopback(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let source = r#"
+      const base="@PORT";
+      const slow=fetch(base+"slow").then(r=>r.text());
+      setTimeout(()=>console.log("timer"),1);
+      const r=await fetch(base+"echo",{method:"POST",body:"hi🙂",headers:{"X-example":"a"}});
+      const data=await r.json();
+      const bad=await fetch(base+"missing");
+      const last=await slow;
+      console.log(data.method,data.h,data.body,bad.ok,bad.status,await bad.text(),last);
+    "#.replace("@PORT", "http://127.0.0.1:$port/")
+        let (result, _) = served(listener, port, [], bbun()?, ["-e", source.clone()], project()?, [])?
+        assert code(result)? == 0
+        assert result.stderr == ""
+        assert result.stdout == "timer\nPOST a hi🙂 false 404 missing slow\n"
+    }
+}
+
+test "web: fetch rejects unsupported protocols and closed ports" {
+    provide { std.sys.Host } {
+        let listener = std.sys.Net.listen(loopback(0), std.sys.ListenOptions {})?
+        let port = std.sys.Net.local_port(listener) ?? {std.sys.Net.close_quiet(move listener);fail std.sys.IoError {kind:.Invalid,path:"port"}}
+        std.sys.Net.close_quiet(move listener)
+        assert evaluate(r#"
+    for(const url of ["file:///tmp/no","@PORT"]){
+      try{await fetch(url)}catch(e){console.log(e.name)}
+    }
+  "#.replace("@PORT", "http://127.0.0.1:$port/"), 4000)? == "TypeError\nTypeError\n"
+    }
+}
+
+test "web: Bun.serve dispatches concurrent requests with async handlers and graceful stop" {
+    provide { std.sys.Host } {
+        assert evaluate(r#"
+    const server=Bun.serve({port:0,async fetch(req,s){
+      if(req.url.endsWith('/echo')){
+        await Bun.sleep(10);
+        return Response.json({method:req.method,body:await req.text(),tag:req.headers.get('x-tag')},{status:201});
+      }
+      return new Response("hello",{headers:{"X-Reply":"ok"}});
+    }});
+    try{
+      const [a,b]=await Promise.all([
+        fetch(server.url+'echo',{method:"POST",body:"🙂",headers:{"X-Tag":"test"}}),
+        fetch(server.url)
+      ]);
+      console.log(a.status,await a.text(),b.headers.get('x-reply'),await b.text());
+      const head=await fetch(server.url,{method:"HEAD"});
+      console.log(head.status,head.headers.get("content-length"),(await head.text()).length);
+    }finally{server.stop()}
+  "#, 4000)? == r#"201 {"method":"POST","body":"🙂","tag":"test"} ok hello
+200 5 0
+"#
+    }
+}
+
+test "web: server.stop called in the handler finishes the response" {
+    provide { std.sys.Host } {
+        assert evaluate(r#"
+    Bun.sleep=()=>42;
+    const s=Bun.serve({port:0,fetch(req,server){
+      server.stop();
+      return new Response("bye");
+    }});
+    console.log(await (await fetch(s.url)).text(),Bun.sleep());
+  "#, 4000)? == "bye 42\n"
+    }
+}
+
+test "web: external client reaches a standalone TypeScript HTTP server" {
+    provide { std.sys.Host } {
+        let cmd = std.sys.command(bbun()?)
+        cmd.args = ["bench/fixtures/server.ts"]
+        cmd.cwd = project()?
+        cmd.timeout_ns = 4000000000
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+            stdin:.Null, stdout:.Capture, stderr:.Capture, own_group:true, reset_sigpipe:true
+        })?
+        probe(mut child) catch {e => {std.sys.IoChild.abort(move child);fail e}}
+        assert std.sys.IoChild.wait(move child)? == .Code(0)
+    }
+}
+
+fn probe(mut child:std.sys.IoChild) needs { std.sys.Net, std.r#test.Asserts } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let data = std.bytes.Bytes.new()
+    while !data.to_str()?.contains("\n") {
+        if std.sys.IoChild.read_stdout_some(mut child,mut data)? == 0 {break}
+    }
+    let url = data.to_str()?.trim()
+    let number = std.num.parse_u64(url.replace("http://127.0.0.1:","").replace("/","")) ?? 0
+    assert url == "http://127.0.0.1:$number/"
+    assert number>0 && number<=65535
+    let peer = std.sys.Net.connect(loopback(number.to_u16()),.None)?
+    defer std.sys.Net.close_quiet(move peer)
+    std.sys.Net.send(peer,"GET /health?ready=yes HTTP/1.1\r\nHost: 127.0.0.1:$number\r\nConnection: close\r\n\r\n")?
+    let reply = std.bytes.Bytes.new()
+    while std.sys.Net.recv_upto(peer,mut reply,8192)? > 0 {}
+    let text = reply.to_str()?
+    assert text.starts_with("HTTP/1.1 200 ")
+    assert json(text.split("\r\n\r\n")[1])? == json(r#"{"path":"/health?ready=yes","ready":true}"#)?
+    let errors = std.bytes.Bytes.new()
+    while std.sys.IoChild.read_stderr_some(mut child,mut errors)? > 0 {}
+    assert errors.len() == 0
+}

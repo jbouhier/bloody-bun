@@ -1,0 +1,134 @@
+namespace integration
+
+test "iterator-close: iterator cleanup rejects reentry and wrappers look up return on each call" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const src={next(){return {value:1}},return(){try{h.next()}catch(e){console.log(e.name)}return {}}};
+    const h=Iterator.from(src).take(2);h.next();h.return();
+    const wrap=Iterator.from(src);wrap.return();src.return=()=>({done:true,value:42});
+    console.log(wrap.return().value)"#, 5000)?.trim()) == "TypeError\n42"
+    }
+}
+
+test "iterator-close: includes skips a validated number of values and closes on invalid arguments" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"console.log([1,2,3].values().includes(1,1),[1,2,3].values().includes(2,1));
+    for (const n of [-1,1.2,"1",-Infinity]) {
+      const it={return(){console.log("closed");return {}}};
+      try{Iterator.prototype.includes.call(it,1,n)}catch(e){console.log(e.name)}
+    }"#, 5000)?.trim()) == r#"false true
+closed
+RangeError
+closed
+TypeError
+closed
+TypeError
+closed
+RangeError"#
+    }
+}
+
+test "iterator-close: closing a fresh helper marks it complete before calling return" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const src={next(){throw 7},return(){console.log(h.next().done,h.return().done);return {}}};
+    const h=Iterator.prototype.map.call(src,x=>x);
+    console.log(h.return().done);
+    const it=[1,2].values().take(1);
+    console.log(Object.getPrototypeOf(it).next===it.next, it[Symbol.toStringTag]);
+    console.log(Iterator.from("ab").toArray().join());
+  "#)?.trim()) == "true true\ntrue\ntrue Iterator Helper\na,b"
+    }
+}
+
+test "iterator-close: iterator disposal ignores return values and accessors allow shadowing on descendants" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const base=Iterator.prototype,o=Object.create(base);
+    o.return=()=>{console.log("close");return 1};
+    console.log(o[Symbol.dispose]());
+    o.constructor=4;o[Symbol.toStringTag]="Custom";
+    console.log(o.constructor,o[Symbol.toStringTag],base.constructor===Iterator);
+    try{base.constructor=3}catch(e){console.log(e.name)}
+  "#)?.trim()) == "close\nundefined\n4 Custom true\nTypeError"
+    }
+}
+
+test "iterator-close: drop skips values without invoking getters" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"let n=0;const i={next(){return ++n===1?{get value(){throw 1}}:{value:n}}};
+    console.log(Iterator.prototype.drop.call(i,1).next().value);
+    try{Iterator.prototype.take.call(i,2**53)}catch(e){console.log(e.name)}
+  "#)?.trim()) == "2\nRangeError"
+    }
+}
+
+test "iterator-close: iterator methods check size first, respect primitive getters and reject new" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    try{Iterator.prototype.windows.call({},0,"bad")}catch(e){console.log(e.name)}
+    try{new class extends Iterator {}.drop(0)}catch(e){console.log(e.name)}
+    const orig=String.prototype[Symbol.iterator];
+    Object.defineProperty(String.prototype,Symbol.iterator,{get(){"use strict";console.log(typeof this);return orig}});
+    Iterator.from("");
+  "#)?.trim()) == "RangeError\nTypeError\nstring"
+    }
+}
+
+test "iterator-close: async iterator disposal awaits return and turns abrupt completion into rejection" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const proto=Object.getPrototypeOf(Object.getPrototypeOf(async function*(){}.prototype));
+    const dispose=proto[Symbol.asyncDispose];
+    console.log(dispose.name,dispose.length,proto[Symbol.asyncIterator].name);
+    console.log(await dispose.call({return(){return Promise.resolve(42)}}));
+    for(const obj of [{get return(){throw 1}},{return(){throw 2}},{return(){return Promise.reject(3)}}]){
+      const p=dispose.call(obj);try{await p}catch(e){console.log(e)}
+    }"#, 5000)?.trim()) == "[Symbol.asyncDispose] 0 [Symbol.asyncIterator]\nundefined\n1\n2\n3"
+    }
+}
+
+test "iterator-close: dynamic constructors coerce parameters and bodies in order" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"for(const C of [Function,(function*(){}).constructor,(async function(){}).constructor]){
+    const log=[];
+    try{new C({toString(){log.push("param");return "a"}},{toString(){log.push("body");throw 7}})}catch(e){console.log(log.join(","),e)}
+  }"#, 5000)?.trim()) == "param,body 7\nparam,body 7\nparam,body 7"
+    }
+}
+
+test "iterator-close: sloppy calls box primitive receivers and strict functions preserve them" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"const f=Function("this.flag=true;return this");
+    for(const x of [1,false,"a",1n,Symbol()]){
+      const o=f.call(x);console.log(typeof o,o.flag,o.valueOf()===x);
+    }
+    console.log(Function("'use strict';return this").call(1)===1)"#, 5000)?.trim()) == r#"object true true
+object true true
+object true true
+object true true
+object true true
+true"#
+    }
+}
+
+test "iterator-close: iterator helpers and wrappers enforce separate receiver brands" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+    const h=[1].values().map(x=>x), w=Iterator.from({next(){return {done:true}}});
+    for(const [proto,other] of [[h,w],[w,h]]){
+      for(const key of ["next","return"]){
+        for(const obj of [other,(function*(){})(),[].values()]){
+          try{proto[key].call(obj)}catch(e){console.log(e.name)}
+        }
+      }
+    }"#, 5000)?.trim()) == r#"TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError"#
+    }
+}

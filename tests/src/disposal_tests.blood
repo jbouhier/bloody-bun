@@ -1,0 +1,169 @@
+namespace integration
+
+test "disposal: moving a stack transfers captured methods and preserves reverse order" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+  const a=new DisposableStack(),o={x:2,[Symbol.dispose](){console.log(this.x)}};
+  console.log(a.use(o)===o,a.adopt(4,x=>console.log(x)));
+  o[Symbol.dispose]=null;
+  a.defer(()=>console.log("last"));
+  const b=a.move();console.log(a.disposed,b.disposed);
+  a.dispose();b[Symbol.dispose]();b.dispose();
+  try{a.use(null)}catch(e){console.log(e.name)}
+"#)?.trim()) == "true 4\ntrue false\nlast\n4\n2\nReferenceError"
+    }
+}
+
+test "disposal: cleanup continues through failures and preserves thrown values" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+  const a=new DisposableStack();
+  a.defer(()=>{throw 1});a.defer(()=>{throw 2});a.defer(()=>{throw undefined});
+  try{a.dispose()}catch(e){
+    console.log(e instanceof SuppressedError,e.error,e.suppressed.error,e.suppressed.suppressed);
+  }
+"#)?.trim()) == "true 1 2 undefined"
+    }
+}
+
+test "disposal: async cleanup waits between callbacks and falls back to synchronous dispose" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+  let finish;
+  const a=new AsyncDisposableStack();
+  a.use({[Symbol.dispose](){console.log("sync")}});
+  a.defer(()=>new Promise(r=>{finish=r}));
+  const p=a.disposeAsync();console.log(a.disposed,typeof finish);
+  finish();await p;console.log("done");
+"#)?.trim()) == "true function\nsync\ndone"
+    }
+}
+
+test "disposal: async cleanup chains rejections and rejects invalid receivers" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+  const a=new AsyncDisposableStack();
+  a.defer(()=>Promise.reject(1));a.defer(()=>Promise.reject(2));
+  try{await a.disposeAsync()}catch(e){console.log(e instanceof SuppressedError,e.error,e.suppressed)}
+  const p=a.disposeAsync.call({});
+  try{await p}catch(e){console.log(e.name)}
+"#)?.trim()) == "true 1 2\nTypeError"
+    }
+}
+
+test "disposal: using disposes block resources on return before finally" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+  function f(){
+    try {
+      using x={[Symbol.dispose](){console.log("first")}},y={[Symbol.dispose](){console.log("second")}};
+      return 42;
+    } finally {console.log("finally")}
+  }
+  console.log(f());
+"#)?.trim()) == "second\nfirst\nfinally\n42"
+    }
+}
+
+test "disposal: using suppresses the original error and cleans up after failed registration" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+  try {
+    using a={[Symbol.dispose](){throw "cleanup"}};
+    using b={};
+  }catch(e){console.log(e instanceof SuppressedError,e.error,e.suppressed instanceof TypeError)}
+"#)?.trim()) == "true cleanup true"
+    }
+}
+
+test "disposal: await using waits for asynchronous disposal in mixed blocks" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+  async function f(){
+    using x={[Symbol.dispose](){console.log("first")}};
+    await using y={[Symbol.asyncDispose](){return Promise.resolve().then(()=>console.log("second"))}};
+    console.log("body");
+  }
+  await f();console.log("done");
+"#)?.trim()) == "body\nsecond\nfirst\ndone"
+    }
+}
+
+test "disposal: subclasses move resources to a base stack and respect newTarget" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+  class Child extends DisposableStack {}
+  const c=new Child();c.defer(()=>console.log("done"));
+  const moved=c.move();
+  console.log(moved instanceof Child,moved instanceof DisposableStack);
+  moved.dispose();
+  function Other(){}
+  console.log(Reflect.construct(AsyncDisposableStack,[],Other) instanceof Other);
+"#)?.trim()) == "false true\ndone\ntrue"
+    }
+}
+
+test "disposal: async expressions and arrows parse await using in their own scope" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+  const f=async function(){await using x={[Symbol.dispose](){console.log("function")}}};
+  const g=async ()=>{await using x={[Symbol.asyncDispose](){console.log("arrow")}}};
+  await f();await g();
+"#)?.trim()) == "function\narrow"
+    }
+}
+
+test "disposal: for-of disposes per iteration before continuing or closing the iterator" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+  const log=[];
+  function* items(){try{for(let i=1;i<=3;i++){yield {i,[Symbol.dispose](){log.push("d"+i)}}}}finally{log.push("closed")}}
+  for(using item of items()){log.push(item.i);if(item.i===1)continue;break}
+  console.log(log.join())"#, 5000)?.trim()) == "1,d1,2,d2,closed"
+    }
+}
+
+test "disposal: await using waits between iterations" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+  async function f(){
+    let done=0;
+    const item={async [Symbol.asyncDispose](){await 0;done++}};
+    for(await using x of [item,item]){console.log(done)}
+    console.log(done)
+  } f()"#, 5000)?.trim()) == "0\n1\n2"
+    }
+}
+
+test "disposal: loop bindings shadow the outer environment while evaluating the source" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+  const x=[1];try{for(let x of x){}}catch(e){console.log(e.name)}
+  try{for(let [a=b,b] of [[undefined,1]]){}}catch(e){console.log(e.name)}"#, 5000)?.trim()) == "ReferenceError\nReferenceError"
+    }
+}
+
+test "disposal: for head resources survive iterations and dispose on break, return and failed initialization" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+  const r={ [Symbol.dispose](){console.log("closed")} };
+  for(using x=r;;){console.log("body");break}
+  function f(){for(using y=r;;)return 3}console.log(f());
+  try{for(using a=r,b=1;;){}}catch(e){console.log(e.name)}
+  for(using of=null;;)break;
+"#)?.trim()) == "body\nclosed\nclosed\n3\nclosed\nTypeError"
+    }
+}
+
+test "disposal: async loops dispose head bindings after break and failed initialization" {
+    provide { std.sys.Host } {
+        assert lines(evaluate(r#"
+  const r={[Symbol.asyncDispose](){console.log("closed")}};
+  async function f(){
+    for(await using x=r;;){await 0;break}
+    try{for(await using x=r,y=1;;){}}catch(e){console.log(e.name)}
+  }
+  f().then(()=>console.log("done"))
+"#)?.trim()) == "closed\nclosed\nTypeError\ndone"
+    }
+}
