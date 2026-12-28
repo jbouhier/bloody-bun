@@ -109,9 +109,11 @@ test "sqlite: persistent databases interoperate with Bun and read-only handles r
     }
 }
 
-test "sqlite: SQLite images round-trip snapshots, subarrays and read-only copies" {
+test "sqlite: clock and empty database image" {
     provide {std.sys.Host} {
-        compare(r#"
+        // Bun uses the platform SQLite library on macOS. Empty images
+        // vary across versions, so assert the bbun contract directly.
+        assert lines(evaluate(r#"
             import {Database} from "bun:sqlite";
             const d=new Database();
             const now=d.query("SELECT unixepoch('now') AS seconds").get().seconds;
@@ -119,6 +121,16 @@ test "sqlite: SQLite images round-trip snapshots, subarrays and read-only copies
             const blank=Database.deserialize(d.serialize());
             console.log(blank.query("SELECT 1 AS n").get().n);
             blank.close();
+            d.close();
+        "#)?)=="true\n1\n"
+    }
+}
+
+test "sqlite: SQLite images round-trip snapshots, subarrays and read-only copies" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import {Database} from "bun:sqlite";
+            const d=new Database();
             d.exec("CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes(body) VALUES ('before'); BEGIN; INSERT INTO notes(body) VALUES ('during')");
             const bytes=d.serialize("main");
             console.log(bytes instanceof Uint8Array,bytes[0],bytes[15]);
