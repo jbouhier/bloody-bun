@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict'
 import { unzipSync } from 'fflate'
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 
 const dist = '../build/pages'
 const base = '/bloody-bun/'
 const command = `curl -fsSL https://jbouhier.github.io${base}install | bash`
 const read = path => readFileSync(path, 'utf8')
 
-assert.equal(read(dist + '/install'), read('public/install'))
 for (const file of ['../README.md', dist + '/index.html', dist + '/docs/index.html']) {
   const text = read(file).replace(/<[^>]*>/g, '')
   if (file !== dist + '/index.html') assert.ok(text.includes(command), file)
@@ -15,10 +14,16 @@ for (const file of ['../README.md', dist + '/index.html', dist + '/docs/index.ht
     assert.ok(text.includes(target), file + ' should list ' + target)
   }
 }
-for (const path of ['install-dev','install.ps1']) assert.equal(read(dist+'/'+path),read('public/'+path))
+for (const path of ['install','install.ps1']) {
+  const installer = read(dist+'/'+path)
+  assert.equal(installer,read('public/'+path))
+  assert.ok(installer.includes('https://github.com/jbouhier/bloody-bun/releases/latest/download'))
+}
+assert.ok(!existsSync(dist+'/install-dev'))
+assert.ok(!existsSync(dist+'/downloads'))
+assert.ok(read(dist+'/index.html').includes('/releases/latest/download/SHA256SUMS.txt'))
 for (const name of ['bbun-windows-x86_64.zip','bbun-linux-x86_64.tar.gz','bbun-macos-arm64.tar.gz']) {
   assert.ok(read(dist+'/index.html').includes('data-archive="'+name+'"'))
-  if (process.env.CI) assert.ok(statSync(dist+'/downloads/'+name).size > 0)
 }
 const kit = unzipSync(readFileSync(dist + '/bloody-bun-media.zip'))
 const assets = ['trailer.mp4','trailer.vtt','preview.gif','bun.svg','logo.png','favicon.png','horizontal.png','vertical.png']

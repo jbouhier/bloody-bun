@@ -7,9 +7,9 @@ description: Install or update the bbun CLI from jbouhier/bloody-bun, run JavaSc
 
 The project is bloody-bun. The executable is `bbun`. Source builds support Windows x64, Linux x64 and macOS ARM64. Check the OS and CPU first. Follow `docs/getting-started.md` for platform-specific setup. From a checkout with Blood 0.0.22 and a native linker, run `blood pkg fetch`. In PowerShell use `New-Item -ItemType Directory -Force build/bin` and `blood build -o build/bin/bbun.exe`. On Linux and macOS use `mkdir -p build/bin` and `blood build -o build/bin/bbun`. Check the local binary with `./build/bin/bbun --version` or `.\build\bin\bbun.exe --version`.
 
-## Optional macOS installer
+## Install the latest stable release
 
-The published installer targets macOS 15+ on Apple Silicon. Inspect the installer before running it. In a checkout use `site/public/install`. Otherwise fetch the same file from GitHub Pages.
+Inspect the installer before running it. On Windows x64 use [install.ps1](https://jbouhier.github.io/bloody-bun/install.ps1) in PowerShell. The executable goes in `%LOCALAPPDATA%\bbun\bin`. On Linux x64 and macOS 15+ on Apple Silicon, use the Bash installer below.
 
 ```sh
 installer=$(mktemp)
@@ -25,7 +25,7 @@ bbun --version
 bbun -p '6 * 7'
 ```
 
-Expect `42`. The installer verifies the SHA-256 checksum and places the ad hoc signed executable in `~/.local/bin`. Use an absolute `BBUN_BIN_DIR` for an alternate destination. If access fails, identify the missing repository permission or authentication. Keep tokens out of command arguments and logs.
+Expect `42`. The installer verifies the SHA-256 checksum and places the executable in `~/.local/bin`. Use an absolute `BBUN_BIN_DIR` for an alternate destination. If access fails, identify the missing repository permission or authentication. Keep tokens out of command arguments and logs.
 
 ## Run a project
 

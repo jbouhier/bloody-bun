@@ -201,7 +201,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Runtime } {
         print_line("bbun install | add [-D] packages... | update [packages...] | remove packages...")
         return 0
     }
-    if cmd == "-v" || cmd == "--version" { print_line("0.7.0-dev"); return 0 }
+    if cmd == "-v" || cmd == "--version" { print_line("0.7.0"); return 0 }
     let print = cmd == "-p" || cmd == "--print"
     let inline_code = print || cmd == "-e" || cmd == "--eval"
     let i: u64 = if inline_code || cmd == "run" { 1 } else { 0 }

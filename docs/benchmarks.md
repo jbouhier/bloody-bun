@@ -1,7 +1,7 @@
 # Reproduce the benchmarks
 
 The [Blood harness](../bench/src/main.blood) compares Bun 1.5.0 with the
-bbun 0.7.0-dev interpreter built from the [engine source](../engine/src/main.blood).
+bbun 0.7.0 interpreter built from the [engine source](../engine/src/main.blood).
 Each Pages deployment runs all twelve suites on three native GitHub runners with Blood 0.0.22. Choose Windows x64, Linux x64, or macOS ARM64 on the [results page](https://jbouhier.github.io/bloody-bun/results/). Each platform has its own CPU, timestamp, and raw samples. Compare bbun with Bun on the same runner. Hardware and operating systems vary across runners.
 
 CI validates all three datasets from the same workflow run before deployment. The README and historical profiles below use the saved Apple M3 Pro measurements.

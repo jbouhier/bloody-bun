@@ -8,4 +8,3 @@ dist/
 # Additional Pages datasets assembled from native CI artifacts
 /site/public/linux/
 /site/public/windows/
-/site/public/downloads/

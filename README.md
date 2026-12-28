@@ -6,13 +6,30 @@
 
 Bloody Bun (`bbun`) is an experimental [Bun](https://github.com/oven-sh/bun) port written in [Blood](https://blood-lang.org/) for **Windows, Linux, and macOS**. Run JavaScript and TypeScript, install npm packages, run tests, and bundle code.
 
-[Install a prebuilt development CLI](https://jbouhier.github.io/bloody-bun/#install) or [check the installation guide](docs/getting-started.md#install-bbun) for your platform. Build from source if the release has no matching archive.
+## Install the latest stable release
+
+[Choose your platform](https://jbouhier.github.io/bloody-bun/#install) or use the commands below. Both installers verify the archive against the release’s SHA-256 checksums.
+
+### Windows x64
+
+```powershell
+Invoke-RestMethod https://jbouhier.github.io/bloody-bun/install.ps1 | Invoke-Expression
+bbun --version
+```
+
+### Linux x64 and macOS 15+ on Apple Silicon
+
+```sh
+curl -fsSL https://jbouhier.github.io/bloody-bun/install | bash
+export PATH="$HOME/.local/bin:$PATH"
+bbun --version
+```
 
 ## Build from source
 
 Build from a checkout with [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and a native linker. Run these commands from the repository root.
 
-### Windows x64
+### Build on Windows x64
 
 ```powershell
 blood pkg fetch
@@ -34,21 +51,12 @@ bbun -p '6 * 7'
 # 42
 ```
 
-### Prebuilt installer for macOS 15+ on Apple Silicon
-
-```sh
-curl -fsSL https://jbouhier.github.io/bloody-bun/install | bash
-export PATH="$HOME/.local/bin:$PATH"
-bbun -p '6 * 7'
-# 42
-```
-
 Run trusted scripts only. TypeScript support is partial and skips type checking. See [compatibility](https://jbouhier.github.io/bloody-bun/docs/compatibility/).
 
 ## Startup benchmark
 
 <!-- startup -->
-**2.30 ms to start** with bbun 0.7.0-dev vs 7.40 ms with Bun 1.5.0. Median of [100 runs on Apple M3 Pro](https://jbouhier.github.io/bloody-bun/results/methodology/).
+**2.76 ms to start** with bbun 0.7.0 vs 9.30 ms with Bun 1.5.0. Median of [100 runs on Apple M3 Pro](https://jbouhier.github.io/bloody-bun/results/methodology/).
 <!-- /startup -->
 
 [Development](docs/development.md) · [Test262 results](docs/runtime.md#ecmascript) · [Agent skill](skills/bbun/SKILL.md)
