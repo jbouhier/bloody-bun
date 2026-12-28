@@ -318,12 +318,18 @@ fn Vm.run_loop(mut vm:Vm,tree:Vec<Node>,node:Node,index:u64) -> Value needs {Run
     }
     let last=Value.Undefined
     let first = op == "do"
-    while first || truth(vm.eval(tree,node.kids[index])?) {
+    let cond=tree[node.kids[index]]
+    let less=cond.op=="binary" && cond.text=="<" && tree[cond.kids[0]].op=="id"
+    loop {
+        if !first {
+            let known:Option<bool>=if less {vm.local_less(tree,cond)} else {.None}
+            if !(known ?? truth(vm.eval(tree,node.kids[index])?)) {break}
+        }
         first = false
         let result = vm.loop_body(tree,node.kids[node.kids.len()-1])?
         if vm.flow == "return" { return result }
         last=statement_result(last,move result,tree[node.kids[node.kids.len()-1]].op)
-        if vm.consume_loop_control(node) { break }
+        if !vm.flow.is_empty() && vm.consume_loop_control(node) { break }
         if index == 1 {
             if vm.frames[vm.scope].captured {
                 let frame = vm.frames[vm.scope].clone()
@@ -335,4 +341,20 @@ fn Vm.run_loop(mut vm:Vm,tree:Vec<Node>,node:Node,index:u64) -> Value needs {Run
         }
     }
     last
+}
+
+// Re-read both operands after each iteration. A callback can replace
+// the array, change its length or assign to the counter.
+priv fn Vm.local_less(vm:Vm,tree:Vec<Node>,cond:Node) -> Option<bool> {
+    if vm.has_with || vm.depth>=118 || !vm.frames[vm.scope].operands.is_empty() {return .None}
+    let name=tree[cond.kids[0]].text
+    let scope=vm.loop_local(name) ?? {return .None}
+    let .Some(.Num(x))=vm.frames[scope].vars.get_view(name) else {return .None}
+    let rhs=tree[cond.kids[1]]
+    if rhs.op=="get" && vm.local_array_read(tree,rhs) is .Some(.Num(y)) {return .Some(x<y)}
+    if rhs.op=="id" {
+        let frame=vm.loop_local(rhs.text) ?? {return .None}
+        if vm.frames[frame].vars.get_view(rhs.text) is .Some(.Num(y)) {return .Some(x<y)}
+    }
+    .None
 }

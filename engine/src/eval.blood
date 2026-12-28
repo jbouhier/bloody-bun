@@ -683,6 +683,22 @@ priv fn Vm.call(mut vm: Vm, tree: Vec<Node>, kids: Vec<u64>, optional: bool, tai
     vm.invoke_with(tree,callee,args,receiver)?
 }
 
+// The destination is already known to contain a hole. Plain inherited
+// writable data permits an own store. Only descriptors and exotic
+// prototypes can change the outcome, even after a side-effecting RHS.
+priv fn Vm.can_fill_hole(vm:Vm,a:u64,index:u64) -> bool {
+    let key="$index"
+    let i=a
+    while vm.heap[i].prototype is .Ref(parent) {
+        i=parent
+        if vm.heap[i].realm!=vm.realm || vm.heap[i].record!=0 || vm.heap[i].code!=0 ||
+            (vm.heap[i].kind!="array" && vm.heap[i].kind!="object" && vm.heap[i].kind!="bare") ||
+            vm.details(i).attrs.contains(key) || vm.details(i).getters.contains(key) ||
+            vm.details(i).setters.contains(key) {return false}
+    }
+    vm.heap[i].prototype is .Null
+}
+
 fn Vm.assign(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value
     needs { Runtime } fails { Fault } {
     let lhs = node.kids[0]
@@ -773,7 +789,7 @@ fn Vm.assign(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value
                 vm.details(a).attrs.is_empty() && vm.details(a).getters.is_empty() &&
                 vm.details(a).setters.is_empty() && vm.details(a).fields.is_empty() {
                 let j=n.to_u64()
-                if !(vm.heap[a].items[j] is .Hole) || vm.heap[a].extensible && vm.property_owner(a,"$j")==a {
+                if !(vm.heap[a].items[j] is .Hole) || vm.heap[a].extensible && vm.can_fill_hole(a,j) {
                     vm.heap[a].items[j]=value.clone()
                     return value
                 }
@@ -829,7 +845,7 @@ fn Vm.named_eval(mut vm:Vm,tree:Vec<Node>,id:u64,name:str) -> Value needs {Runti
 
 // Probe only local data bindings. A computed getter, missing element,
 // suspended expression or unusual receiver still uses ordinary Get.
-priv fn Vm.local_array_read(vm:Vm,tree:Vec<Node>,node:Node) -> Option<Value> {
+fn Vm.local_array_read(vm:Vm,tree:Vec<Node>,node:Node) -> Option<Value> {
     let base=tree[node.kids[0]]
     let key=tree[node.kids[1]]
     if base.op!="id" || base.text=="super" || (key.op!="str" && key.op!="id") {return .None}
