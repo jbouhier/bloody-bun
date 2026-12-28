@@ -3,6 +3,7 @@ namespace bbun
 // Only protocol data crosses the worker boundary. JS objects, callback
 // execution and promise settlement stay on the interpreter thread.
 struct DbRequest {
+    password:Option<PasswordWork>=.None
     client:u64
     lane:u64=0
     promise:u64=0
@@ -17,6 +18,8 @@ struct DbRequest {
 }
 
 enum DbResult {
+    Encoded(str)
+    Verified(bool)
     Rows(pg.QueryResult)
     Reply(redis.Value)
     Done
@@ -37,6 +40,7 @@ struct WorkerQueue {
 }
 
 linear struct DbIo {
+    password_slot:u64=std.u64.MAX
     workers:Vec<WorkerQueue>=[]
     requests:Vec<std.sync.Sink<DbRequest>>=Vec.new_linear<std.sync.Sink<DbRequest>>()
     replies:std.sync.Channel<DbCompletion>=std.sync.Channel.unbounded<DbCompletion>()
@@ -121,6 +125,7 @@ fn ClientSlot.connected(slot:ClientSlot) -> bool {
 }
 
 fn ClientSlot.execute_request(mut slot:ClientSlot,req:DbRequest) -> DbResult needs {std.sys.Fs,std.sys.Net,std.sys.Dns,std.sys.Poll,std.sys.Clock,std.sys.TlsRoots,std.sys.Random} fails {Fault} {
+    if req.password is .Some(work) {return work.run()?}
     if req.method=="close" {slot.shutdown();return .Done}
     // Replace a broken transport on the next request. Never replay a write.
     if !slot.connected() {slot.shutdown()}
@@ -299,6 +304,8 @@ fn Vm.complete_io(mut vm:Vm,tree:Vec<Node>,reply:DbCompletion) needs {Runtime} {
 
 fn Vm.decode_reply(mut vm:Vm,tree:Vec<Node>,reply:DbResult,done:Value) -> Value needs {Runtime} fails {Fault} {
     match reply {
+        .Encoded(s)=>.Text(s.clone())
+        .Verified(b)=>.Bool(b)
         .Rows(rows)=>vm.pg_rows(tree,rows)?
         .Reply(v)=>vm.redis_value(v,0)?
         .Done=>done.clone()

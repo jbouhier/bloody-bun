@@ -1,0 +1,27 @@
+namespace integration
+
+test "hash: Bun hash variants, seeds and byte views" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import {hash} from "bun";
+            for (const n of [0,1,2,3,4,7,8,15,16,17,32,48,49,64,96,123]) {
+                const s="z".repeat(n);
+                console.log(String(hash(s)),String(Bun.hash.wyhash(s,7)),String(hash.xxHash64(s,5)),hash.crc32(s),hash.adler32(s));
+            }
+            console.log(String(hash(new Uint8Array([99,1,2,255]).subarray(1))));
+        "#)?
+    }
+}
+
+test "password: Argon2 PHC interoperability, salts and cost bounds" {
+    provide {std.sys.Host} {
+        assert lines(evaluate(r#"
+            const old="$argon2id$v=19$m=64,t=2,p=1$TYzEA44dYIBlUrgLzWoY684GpjwZnLf7qmnGdGdvIrA$w9GPis8po9WRMxkivAPvw3Y3vI8P7Zs54aNhvM1aaUg";
+            const opts={algorithm:"argon2id",memoryCost:64,timeCost:2};
+            const h=await Bun.password.hash("fixture",opts);
+            console.log(await Bun.password.verify("fixture",old),Bun.password.verifySync("wrong",old));
+            console.log(Bun.password.verifySync("fixture",h),h!==Bun.password.hashSync("fixture",opts));
+            try {await Bun.password.verify("x",old.replace("m=64","m=9999999"))}catch(e){console.log(e.name)}
+        "#)?)=="true false\ntrue true\nTypeError\n"
+    }
+}
