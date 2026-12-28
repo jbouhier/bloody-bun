@@ -170,7 +170,7 @@ To rebuild the optional 3D mascot, run `task site:install` and `task media:model
 
 ## Preview the platform switcher
 
-A fresh checkout contains one saved dataset. To preview all three platforms, download the measurement artifacts from a single successful [CI run](https://github.com/notacatco/bloody-bun/actions/workflows/ci.yml). Use a clean checkout because assembly replaces the local benchmark reports. Replace `RUN_ID` with the run ID from the URL.
+A fresh checkout contains one saved dataset. To preview all three platforms, download the measurement artifacts from a single successful [nightly run](https://github.com/notacatco/bloody-bun/actions/workflows/ci.yml). Use a clean checkout because assembly replaces the local benchmark reports. Replace `RUN_ID` with the run ID from the URL.
 
 ```sh
 gh run download RUN_ID --pattern 'measurements-*' --dir build/reports
@@ -180,7 +180,9 @@ task site:build
 
 ## Releases
 
-Pull requests and pushes to main run [CI and releases](https://github.com/notacatco/bloody-bun/actions/workflows/ci.yml). This workflow and manual runs of [Blood engine](https://github.com/notacatco/bloody-bun/actions/workflows/engine.yml) build the three desktop archives. Each runner tests its extracted CLI with `--version`, an expression, and a TypeScript file. The final job verifies all three SHA-256 hashes and uploads a single `desktop-release` artifact.
+Pull requests and pushes to main run [CI and releases](https://github.com/notacatco/bloody-bun/actions/workflows/ci.yml) on Linux x64 and Windows x64. Each runner tests its extracted CLI with `--version`, an expression, and a TypeScript file. Linux also checks the saved benchmark reports. The site pairs these two builds with the latest verified macOS ARM64 archive and all three measurement datasets from one successful main run. The Mac download can therefore be older than the Linux and Windows downloads.
+
+At 03:23 UTC each night, CI rebuilds all three platforms and runs all twelve benchmark suites on each. Mac archives and benchmark datasets are retained for 30 days. If a nightly fails, regular builds keep using the last complete set. If none remains, run **CI and releases** manually on `main` with **benchmarks** enabled to refresh the artifacts. The archive job logs the source run and commit and checks all three SHA-256 hashes before uploading `desktop-release`.
 
 To download a test build, replace `RUN_ID` with the workflow run ID from the URL.
 
