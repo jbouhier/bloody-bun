@@ -13,8 +13,11 @@ For site work alone, run `task site:install` followed by `task dev`.
 | `task test` | Run engine tests, rebuild bbun and run integration tests. |
 | `task integration -- -k cli:` | Run matching Blood integration tests against the existing build. |
 | `task test262 -- built-ins/Iterator/` | Run selected [Test262 scenarios](../engine/README.md#test262). |
-| `task bench:check` | Validate saved benchmark data and README numbers. |
-| `task bench` | Rerun benchmarks and replace site data and README numbers. |
+| `task bench:build` | Compile the Blood benchmark runner as `./build-bench`. |
+| `task bench:report` | Regenerate site statistics and README startup times from saved samples. |
+| `task bench:check` | Test the runner, validate saved samples and check that site statistics and README startup times are current. |
+| `task bench` | Rerun all benchmarks, replace saved samples and regenerate the report. |
+| `task site:build` | Build the site into `site/dist/` using the saved statistics. Requires only the site dependencies. |
 | `task site:check` | Build and validate the GitHub Pages output. |
 | `task site:test` | Run browser checks against the running site in a second terminal. |
 | `task verify` | Run the local CI checks, including benchmark validation and Pages. |
@@ -34,7 +37,8 @@ The [root package](../package.blood) builds one executable from [engine.main](..
 
 - `tests/` is a standalone Blood package. It runs the compiled CLI against command, bundle, package and HTTP cases. Portable evaluator tests live in [engine/src/eval_tests.blood](../engine/src/eval_tests.blood).
 - `bench/` holds [benchmark runners](benchmarks.md). Both runners and integration tests use `bench/fixtures/`. The benchmarks use a [Blood registry](../bench/src/registry.blood). Integration tests use a [Blood registry](../tests/src/packages_tests.blood).
-- `bench/results/` stores raw profiling samples. `bench/patches/` holds experimental changes used in those profiles. Published chart data lives in `site/public/`. Run `./build-bench --check` after [building the runner](benchmarks.md) to validate the published samples and README startup numbers.
+- `bench/results/` stores raw profiling samples. `bench/patches/` holds experimental changes used in those profiles.
+- `site/public/` holds the raw samples for the published benchmarks. After updating samples or running one suite (for example, `task bench -- runtime`), run `task bench:report` to refresh `site/src/benchmark-data.json` and the README. Run `task site:build` to rebuild the pages.
 
 ### Documentation and site
 

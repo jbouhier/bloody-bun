@@ -27,11 +27,11 @@ fn Vm.array_callback(mut vm:Vm,tree:Vec<Node>,receiver:Value,name:str,args:Vec<V
             // Species lookup may run JS. Inspect the source only afterwards.
             // Each primitive string still goes through the full escaper.
             if name=="map" && fnc==Value.Native("Bun.escapeHTML") && obj is .Ref(src) {
-                if vm.heap[src].kind=="array" && vm.heap[src].code==0 && vm.heap[src].realm==vm.realm &&
+                let dense=vm.heap[src].kind=="array" && vm.heap[src].code==0 && vm.heap[src].realm==vm.realm &&
                     vm.heap[src].series==0 && vm.heap[src].items.len()==len &&
                     vm.details(src).getters.is_empty() && vm.details(src).setters.is_empty() &&
-                    vm.details(src).attrs.is_empty() && vm.details(src).fields.is_empty() &&
-                    map_html(vm.heap[src].items) is .Some(items) {
+                    vm.details(src).attrs.is_empty() && vm.details(src).fields.is_empty()
+                if dense && map_html(vm.heap[src].items) is .Some(items) {
                     return vm.alloc(Object {kind:"array",items:move items})
                 }
             }
