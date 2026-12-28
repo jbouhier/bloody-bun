@@ -85,6 +85,14 @@ Call `cancel()` on the promise returned by a query or Redis command. Cancellatio
 
 ### PostgreSQL
 
+Tagged queries reuse prepared statements on each PostgreSQL connection. Set `prepare: false` to disable caching. For bulk inserts, pass an array of objects.
+
+```js
+await db`insert into people ${db(rows, "name", "age")} returning id`;
+```
+
+The helper quotes column names and binds each value. Omit the column list to use the first row’s keys.
+
 Template values bind as parameters. Pass scalar values, null, or typed arrays for `bytea`. For SQL text or a file with placeholders, use `await db.unsafe("select $1::int as n", [42])` or `await db.file("query.sql", [42])`. Files resolve from the working directory. Send one statement per query.
 
 Results are arrays of named rows with `command` and `count`. Booleans, 16-bit and 32-bit integers, floats, JSON and JSONB decode to JavaScript values. Binary columns return `Uint8Array`. Other non-null types arrive as strings, including bigint and numeric.

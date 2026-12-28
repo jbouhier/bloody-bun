@@ -9,6 +9,7 @@ struct DbRequest {
     url:str=""
     timeout:u64=0
     method:str
+    prepare:bool=false
     query:str=""
     params:Vec<pg.Param>=[]
     command:Vec<str>=[]
@@ -105,6 +106,7 @@ struct DbLane {
 struct ClientHandle {
     url:str
     lanes:Vec<DbLane>=[]
+    prepare:bool=true
     tx:Value=.Undefined
     timeout:u64=30000
     max_pending:u64=256
@@ -165,7 +167,9 @@ fn ClientSlot.execute_request(mut slot:ClientSlot,req:DbRequest) -> DbResult nee
         let _=slot.postgres[0].simple_query(req.query) catch {e=>fail pg_fault(e)}
         return .Done
     }
-    let rows=slot.postgres[0].query(query,req.params.view_of(),0,.None) catch {e=>fail pg_fault(e)}
+    // pg verifies SQL text and types on cache hits, even for hash collisions.
+    let statement=if req.prepare {std.hash.xxh64(query,0) | 1u64} else {0u64}
+    let rows=slot.postgres[0].query(query,req.params.view_of(),statement,if req.prepare {.Auto} else {.None}) catch {e=>fail pg_fault(e)}
     .Rows(move rows)
 }
 

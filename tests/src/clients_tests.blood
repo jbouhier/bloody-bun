@@ -245,3 +245,28 @@ test "clients: queue pressure, cancellation, timeouts and connection recovery" {
         }
     }
 }
+
+test "clients: PostgreSQL reuses prepared statements and binds bulk inserts" {
+    provide {std.sys.Host} {
+        assert lines(evaluate(r#"
+            const db=new Bun.SQL("invalid://localhost");
+            try {await db`insert into demo ${db([])}`} catch(e){console.log(e.message)}
+        "#)?)=="Cannot insert an empty array\n"
+        if std.sys.Env.var("BBUN_TEST_POSTGRES_URL") is .Some(_) {
+            assert lines(evaluate(r#"
+                const db=new Bun.SQL(process.env.BBUN_TEST_POSTGRES_URL,{max:1});
+                await db.unsafe('create temp table demo (n int, "a""b" text)');
+                const rows=[{n:1,'a"b':"O'Brien"},{n:2,'a"b':null}];
+                const result=await db`insert into demo ${db(rows,'n','a"b')} returning n`;
+                console.log(result.count);
+                for (const n of [1,2]) {
+                    const [row]=await db`select "a""b" as value from demo where n=${n}`;
+                    console.log(row.value);
+                }
+                const [p]=await db.unsafe("select count(*)::int as n from pg_prepared_statements where statement like 'select %as value from demo%'");
+                console.log(p.n);
+                await db.close();
+            "#)?)=="2\nO'Brien\nnull\n1\n"
+        }
+    }
+}

@@ -63,8 +63,9 @@ fn Vm.new_client(mut vm:Vm,name:str,input:Value,options:Value) -> Value needs {R
     }
     let timeout=db_limit(vm.option(config,"timeout"),30000,2147483647,"timeout")?
     let max_pending=db_limit(vm.option(config,"maxPending"),256,4096,"maxPending")?
+    let prepare=vm.option(config,"prepare")!=Value.Bool(false)
     let slot=vm.clients.len()
-    vm.clients.push(ClientHandle {url:move url,lanes:move lanes,timeout,max_pending})
+    vm.clients.push(ClientHandle {url:move url,lanes:move lanes,timeout,max_pending,prepare})
     let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
     let obj=vm.alloc(Object {kind:if sql {"bound"} else {"redis"},typed:name.clone(),prototype:move proto,code:slot})
     if sql && obj is .Ref(i) {vm.heap[i].items=[.Native("SQL.prototype.tag"),obj.clone()]}
@@ -111,9 +112,20 @@ fn Vm.pg_call(mut vm:Vm,tree:Vec<Node>,id:u64,method:str,args:Vec<Value>,receive
     let values:Vec<Value>=[]
     if method=="tag" {
         let .Ref(t)=input else {fail Fault {kind:"TypeError",message:"Use a tagged template or sql.unsafe()"}}
+        if vm.option(input,"raw") is .Undefined {
+            return vm.alloc(Object {kind:"sqlInsert",items:args.clone()})
+        }
         if vm.heap[t].kind!="array" || vm.heap[t].items.len()!=args.len() {fail Fault {kind:"TypeError",message:"Invalid SQL template"}}
         for j in 0..args.len() {
-            if j>0 {query.push("$$$j");values.push(args[j].clone())}
+            if j>0 {
+                if args[j] is .Ref(f) && vm.heap[f].kind=="sqlInsert" {
+                    query.push(vm.insert_fragment(f,mut values)?)
+                } else {
+                    if values.len()>=65535 {fail web_error("Too many SQL parameters")}
+                    values.push(args[j].clone())
+                    query.push("$$${values.len()}")
+                }
+            }
             let .Text(chunk)=vm.heap[t].items[j] else {fail Fault {kind:"TypeError",message:"Invalid SQL template"}}
             query.push(chunk)
         }
@@ -138,7 +150,7 @@ fn Vm.pg_call(mut vm:Vm,tree:Vec<Node>,id:u64,method:str,args:Vec<Value>,receive
         let result=vm.pg_begin(tree,id,input)?
         return vm.alloc(Object {kind:"promise",items:[move result]})
     }
-    vm.submit(DbRequest {client:id,method:method.clone(),query:move query,params:move params},receiver)?
+    vm.submit(DbRequest {client:id,method:method.clone(),query:move query,params:move params,prepare:vm.clients[id].prepare && method=="tag"},receiver)?
 }
 
 fn Vm.pg_rows(mut vm:Vm,tree:Vec<Node>,res:pg.QueryResult) -> Value needs {Runtime} fails {Fault} {
@@ -268,4 +280,43 @@ fn db_limit(value:Value,fallback:u64,limit:u64,name:str) -> u64 fails {Fault} {
     if value is .Undefined {return fallback}
     if value is .Num(n) && n>=1.0 && n<=limit.to_f64() && n.trunc()==n {return n.to_u64()}
     fail Fault {kind:"RangeError",message:"$name must be an integer from 1 to $limit"}
+}
+
+// Only the helper creates this internal object. Column names are quoted as
+// identifiers and values always go through the driver's parameter encoder.
+fn Vm.insert_fragment(vm:Vm,id:u64,mut values:Vec<Value>) -> str fails {Fault} {
+    let args=vm.heap[id].items
+    let rows:Vec<Value>=[]
+    if args[0] is .Ref(r) && vm.heap[r].kind=="array" {rows=vm.heap[r].items.clone()}
+    else {rows.push(args[0].clone())}
+    if rows.is_empty() {fail web_error("Cannot insert an empty array")}
+    let .Ref(first)=rows[0] else {fail web_error("Expected a row object")}
+    let columns:Vec<str>=[]
+    if args.len()==1 {columns=vm.field_keys(first)}
+    else {
+        for i in 1..args.len() {
+            let .Text(key)=args[i] else {fail web_error("Expected column names")}
+            columns.push(key.clone())
+        }
+    }
+    if columns.is_empty() || rows.len()>(65535-values.len())/columns.len() {fail web_error("Invalid insert size")}
+    let names:Vec<str>=[]
+    for key in columns {
+        if key.is_empty() || key.contains("\0") {fail web_error("Invalid column name")}
+        let escaped=key.replace("\"","\"\"")
+        names.push("\"$escaped\"")
+    }
+    let sql="(${std.text.join(names,",")}) VALUES "
+    for i in 0..rows.len() {
+        if i>0 {sql.push(",")}
+        sql.push("(")
+        for j in 0..columns.len() {
+            if !vm.own(rows[i],columns[j]) {fail web_error("Missing insert column")}
+            values.push(vm.get(rows[i],columns[j])?)
+            if j>0 {sql.push(",")}
+            sql.push("$$${values.len()}")
+        }
+        sql.push(")")
+    }
+    move sql
 }
