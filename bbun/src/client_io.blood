@@ -1,0 +1,158 @@
+namespace bbun
+
+// Only protocol data crosses the worker boundary. JS objects, callback
+// execution and promise settlement stay on the interpreter thread.
+struct DbRequest {
+    client:u64
+    promise:u64=0
+    url:str=""
+    method:str
+    query:str=""
+    params:Vec<pg.Param>=[]
+    command:Vec<str>=[]
+}
+
+enum DbResult {
+    Rows(pg.QueryResult)
+    Reply(redis.Value)
+    Done
+    Error(str,str)
+}
+
+struct DbCompletion {
+    client:u64
+    promise:u64=0
+    result:DbResult
+    connected:bool
+}
+
+linear struct DbIo {
+    requests:Vec<std.sync.Sink<DbRequest>>=Vec.new_linear<std.sync.Sink<DbRequest>>()
+    replies:std.sync.Channel<DbCompletion>=std.sync.Channel.unbounded<DbCompletion>()
+    active:u64=0
+}
+
+fn DbIo.release(move io:DbIo) {
+    let DbIo {requests,replies,..}=move io
+    Vec.drain_with(move requests) {move s=>std.sync.Sink.release(move s)}
+    std.sync.Channel.release(move replies)
+}
+
+fn db_worker(queue:std.sync.Channel<DbRequest>,output:std.sync.Sink<DbCompletion>) needs {std.sys.Net,std.sys.Dns,std.sys.Poll,std.sys.Clock,std.sys.TlsRoots,std.sys.Random} {
+    let slots=Vec.new_linear<ClientSlot>()
+    defer {Vec.drain_with(move slots) {move slot=>ClientSlot.dispose(move slot)}}
+    loop {
+        let req=queue.recv() ?? {break}
+        while slots.len()<=req.client {slots.push_linear(ClientSlot {})}
+        let result=slots[req.client].execute_request(req) catch {e=>DbResult.Error(e.kind.clone(),e.message.clone())}
+        let connected=slots[req.client].connected()
+        let _=output.send(DbCompletion {client:req.client,promise:req.promise,result:move result,connected})
+    }
+}
+
+fn Vm.run_with_io(mut vm:Vm,tree:Vec<Node>,root:u64,record:Value,pattern:Option<str>) -> (Value,u64,bool) needs {Runtime} fails {Fault} {
+    let queue=std.sync.Channel.unbounded<DbRequest>()
+    defer std.sync.Channel.release(move queue)
+    let output=vm.io.replies.sink()
+    defer std.sync.Sink.release(move output)
+    vm.io.requests.push_linear(queue.sink())
+    scope {
+        let worker=fork {db_worker(queue,output)}
+        let outcome:Result<(Value,u64,bool),Fault>=try {Result.Ok(vm.run_body(tree,root,record,pattern)?)} catch {e=>Result.Err(e.clone())}
+        queue.close()
+        std.tasks.Task.join_ok(move worker)
+        match outcome {
+            .Ok(v)=>v.clone()
+            .Err(e)=>fail e.clone()
+        }
+    }
+}
+
+fn Vm.run_body(mut vm:Vm,tree:Vec<Node>,root:u64,record:Value,pattern:Option<str>) -> (Value,u64,bool) needs {Runtime} fails {Fault} {
+    let result=vm.eval(tree,root)?
+    if pattern is .Some(filter) {
+        let (count,failed)=vm.run_suite(tree,filter)?
+        return (.Undefined,count,failed)
+    }
+    if record is .Ref(r) {vm.heap[r].code=0}
+    vm.drain(tree)?
+    vm.serve_pending(tree)?
+    (move result,0,false)
+}
+
+struct ClientHandle {
+    url:str=""
+    connected:bool=false
+    closed:bool=false
+}
+
+fn ClientSlot.connected(slot:ClientSlot) -> bool {
+    (!slot.cache.is_empty() && !slot.cache[0].is_closed()) ||
+    (!slot.postgres.is_empty() && !slot.postgres[0].is_closed())
+}
+
+fn ClientSlot.execute_request(mut slot:ClientSlot,req:DbRequest) -> DbResult needs {std.sys.Net,std.sys.Dns,std.sys.Poll,std.sys.Clock,std.sys.TlsRoots,std.sys.Random} fails {Fault} {
+    if req.method=="close" {slot.shutdown();return .Done}
+    if !req.command.is_empty() {
+        if slot.cache.is_empty() {
+            let conn=redis.Client.connect_url(req.url) catch {e=>fail redis_fault(e)}
+            slot.cache.push_linear(move conn)
+        }
+        let reply=slot.cache[0].cmd_strs(req.command.view_of()) catch {e=>fail redis_fault(e)}
+        if req.method=="exists" && reply is .Int(n) {return .Reply(.Bool(n>0))}
+        return .Reply(move reply)
+    }
+    if slot.postgres.is_empty() {
+        let cfg=pg.Config.from_url(req.url) catch {e=>fail pg_fault(e)}
+        let conn=pg.connect(cfg) catch {e=>fail pg_fault(e)}
+        slot.postgres.push_linear(move conn)
+    }
+    if req.method=="connect" {return .Done}
+    if req.method=="control" {
+        let status=slot.postgres[0].tx_status()
+        if req.query=="BEGIN" && !(status is .Idle) {fail Fault {kind:"PostgresError",message:"Transaction already active"}}
+        if req.query=="COMMIT" && !(status is .InTx) {fail Fault {kind:"PostgresError",message:"Transaction aborted"}}
+        let _=slot.postgres[0].simple_query(req.query) catch {e=>fail pg_fault(e)}
+        return .Done
+    }
+    let rows=slot.postgres[0].query(req.query,req.params.view_of(),0,.None) catch {e=>fail pg_fault(e)}
+    .Rows(move rows)
+}
+
+fn Vm.submit(mut vm:Vm,move req:DbRequest,done:Value) -> Value fails {Fault} {
+    if vm.io.requests.is_empty() {fail Fault {message:"Database workers unavailable"}}
+    let id=vm.heap.len()
+    req.promise=id
+    req.url=vm.clients[req.client].url.clone()
+    if vm.io.requests[0].send(move req) is .Err(_) {fail Fault {message:"Database worker stopped"}}
+    vm.io.active+=1
+    vm.alloc(Object {kind:"pending",items:[done.clone()]})
+}
+
+fn Vm.complete_io(mut vm:Vm,tree:Vec<Node>,reply:DbCompletion) needs {Runtime} {
+    vm.io.active-=1
+    let id=reply.promise
+    vm.clients[reply.client].connected=reply.connected && !vm.clients[reply.client].closed
+    let done=vm.heap[id].items.pop() ?? Value.Undefined
+    let value=vm.decode_reply(tree,reply.result,done) catch {e=>{
+        let reason=vm.exception_value(e)
+        vm.settle(id,true,move reason)
+        return
+    }}
+    vm.settle(id,false,move value)
+}
+
+fn Vm.decode_reply(mut vm:Vm,tree:Vec<Node>,reply:DbResult,done:Value) -> Value needs {Runtime} fails {Fault} {
+    match reply {
+        .Rows(rows)=>vm.pg_rows(tree,rows)?
+        .Reply(v)=>vm.redis_value(v,0)?
+        .Done=>done.clone()
+        .Error(kind,msg)=>fail Fault {kind:kind.clone(),message:msg.clone()}
+    }
+}
+
+fn Vm.pg_control(mut vm:Vm,tree:Vec<Node>,id:u64,sql:str) needs {Runtime} fails {Fault} {
+    if vm.clients[id].closed {fail Fault {message:"Client is closed"}}
+    let promise=vm.submit(DbRequest {client:id,method:"control",query:sql.clone()},.Undefined)?
+    let _=vm.await_value(tree,promise)?
+}

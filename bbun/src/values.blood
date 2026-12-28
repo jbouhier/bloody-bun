@@ -86,7 +86,8 @@ struct Frame {
 }
 
 linear struct Vm {
-    clients:Vec<ClientSlot>=Vec.new_linear<ClientSlot>()
+    clients:Vec<ClientHandle>=[]
+    io:DbIo=DbIo {}
     series:Vec<RecordSeries>=[]
     records:Vec<Records>=[]
     tail_call:Option<TailCall>=.None

@@ -87,3 +87,32 @@ test "clients: Redis RESP replies and error recovery" {
         }
     }
 }
+
+test "clients: timers advance during PostgreSQL and Redis socket waits" {
+    provide {std.sys.Host} {
+        if std.sys.Env.var("BBUN_TEST_POSTGRES_URL") is .Some(_) && std.sys.Env.var("BBUN_TEST_REDIS_URL") is .Some(_) {
+            assert lines(evaluate(r#"
+                const db=new Bun.SQL(process.env.BBUN_TEST_POSTGRES_URL);
+                const r=new Bun.RedisClient(process.env.BBUN_TEST_REDIS_URL);
+                const events=[];
+                const query=db.unsafe("select pg_sleep(0.12)");
+                setTimeout(()=>events.push("timer"),10);
+                await query;
+                events.push("pg");
+                const pop=r.send("BLPOP",["bbun:test:"+Math.random(),"0.12"]);
+                setTimeout(()=>events.push("timer"),10);
+                await pop;
+                events.push("redis");
+                console.log(events.join(","));
+                r.close();
+                await db.close();
+            "#,10000)?)=="timer,pg,timer,redis\n"
+        } else {
+            assert lines(evaluate(r#"
+                const db=new Bun.SQL("invalid://localhost");
+                db.connect().catch(e=>console.log(e.name));
+                console.log("queued");
+            "#)?)=="queued\nPostgresError\n"
+        }
+    }
+}

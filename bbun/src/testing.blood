@@ -84,8 +84,7 @@ fn run_tests(args: Vec<str>) -> u8 needs { Runtime }
         vm.paths.push(file.clone())
         vm.register_tree(parser)
         let _ = vm.module_frame(file)?
-        let _ = vm.eval(parser.nodes,root)?
-        let (count,failed) = vm.run_suite(parser.nodes,pattern)?
+        let (_,count,failed)=vm.run_with_io(parser.nodes,root,.Undefined,.Some(pattern.clone()))?
         if count>0 { matched=true }
         if failed { status=1 }
     }

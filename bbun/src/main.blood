@@ -1,6 +1,6 @@
 namespace bbun
 
-bundle Runtime = { std.sys.Dns, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Net, http.Client, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs }
+bundle Runtime = { std.tasks.Tasks, std.sys.Dns, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Net, http.Client, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs }
 
 fn Vm.builtin(mut vm: Vm, name: str, args: Vec<Value>) -> Value
     needs { Runtime } fails { Fault } {
@@ -168,10 +168,7 @@ fn evaluate(source: str, argv: Vec<str>) -> (str,u8)
     vm.paths.push(path.clone())
     vm.register_tree(parser)
     let record = vm.module_frame(path)?
-    let result = vm.eval(parser.nodes,root)?
-    if record is .Ref(r) {vm.heap[r].code=0}
-    vm.drain(parser.nodes)?
-    vm.serve_pending(parser.nodes)?
+    let (result,_,_)=vm.run_with_io(parser.nodes,root,record,.None)?
     if !vm.flow.is_empty() { fail Fault { message: "Illegal control flow outside function or loop" } }
     let proc = vm.frames[0].vars.get_cloned("process") ?? Value.Undefined
     let code = number(vm.get(proc,"exitCode")?)

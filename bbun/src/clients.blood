@@ -2,8 +2,6 @@ namespace bbun
 
 // JS handles keep a stable slot. A slot owns at most one live transport.
 linear struct ClientSlot {
-    url:str
-    closed:bool=false
     postgres:Vec<pg.Conn>=Vec.new_linear<pg.Conn>()
     cache:Vec<redis.Client>=Vec.new_linear<redis.Client>()
 }
@@ -15,7 +13,6 @@ fn ClientSlot.dispose(move slot:ClientSlot) needs {std.sys.Net,std.sys.Poll} {
 }
 
 fn ClientSlot.shutdown(mut slot:ClientSlot) needs {std.sys.Net,std.sys.Poll} {
-    slot.closed=true
     if !slot.postgres.is_empty() {
         let conn=slot.postgres.pop_linear() ?? {return}
         pg.Conn.close(move conn)
@@ -50,7 +47,7 @@ fn Vm.new_client(mut vm:Vm,name:str,input:Value) -> Value needs {Runtime} fails 
         _=>{fail Fault {kind:"TypeError",message:"Expected a connection URL"}}
     }
     let slot=vm.clients.len()
-    vm.clients.push_linear(ClientSlot {url:move url})
+    vm.clients.push(ClientHandle {url:move url})
     let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
     let obj=vm.alloc(Object {kind:if sql {"bound"} else {"redis"},typed:name.clone(),prototype:move proto,code:slot})
     if sql && obj is .Ref(i) {vm.heap[i].items=[.Native("SQL.prototype.tag"),obj.clone()]}
@@ -64,17 +61,20 @@ fn Vm.client_call(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Valu
     if vm.heap[i].typed!=prefix || vm.heap[i].code>=vm.clients.len() {fail Fault {kind:"TypeError",message:"Invalid client"}}
     let id=vm.heap[i].code
     let method=name[prefix.len()+11..name.len()]
-    if method=="connected" {return .Bool(!vm.clients[id].cache.is_empty() && !vm.clients[id].cache[0].is_closed())}
-    let result=Value.Undefined
+    if method=="connected" {return .Bool(vm.clients[id].connected)}
     if method=="close" || method=="end" {
-        vm.clients[id].shutdown()
+        if !vm.clients[id].closed {
+            vm.clients[id].closed=true
+            vm.clients[id].connected=false
+            let pending=vm.submit(DbRequest {client:id,method:"close"},.Undefined)?
+            if sql {return pending}
+        }
         if !sql {return .Undefined}
-    } else {
-        if vm.clients[id].closed {fail Fault {message:"Client is closed"}}
-        if sql {result=vm.pg_call(tree,id,method,args,receiver)?}
-        else {result=vm.redis_call(id,method,args)?}
+        return vm.alloc(Object {kind:"promise",items:[.Undefined]})
     }
-    vm.alloc(Object {kind:"promise",items:[move result]})
+    if vm.clients[id].closed {fail Fault {message:"Client is closed"}}
+    if sql {return vm.pg_call(tree,id,method,args,receiver)?}
+    vm.redis_call(id,method,args)?
 }
 
 priv fn pg_fault(e:pg.Error) -> Fault {
@@ -112,14 +112,14 @@ fn Vm.pg_call(mut vm:Vm,tree:Vec<Node>,id:u64,method:str,args:Vec<Value>,receive
         else if v is .Text(_) | .Units(_) | .Num(_) | .Bool(_) | .Big(_) {params.push(pg.Param.text(vm.text(v)?))}
         else {fail Fault {kind:"TypeError",message:"Expected a scalar SQL parameter"}}
     }
-    if vm.clients[id].postgres.is_empty() {
-        let cfg=pg.Config.from_url(vm.clients[id].url) catch {e=>fail pg_fault(e)}
-        let conn=pg.connect(cfg) catch {e=>fail pg_fault(e)}
-        vm.clients[id].postgres.push_linear(move conn)
+    if method=="begin" {
+        let result=vm.pg_begin(tree,id,input,receiver)?
+        return vm.alloc(Object {kind:"promise",items:[move result]})
     }
-    if method=="connect" {return receiver.clone()}
-    if method=="begin" {return vm.pg_begin(tree,id,input,receiver)?}
-    let res=vm.clients[id].postgres[0].query(query,params.view_of(),0,.None) catch {e=>fail pg_fault(e)}
+    vm.submit(DbRequest {client:id,method:method.clone(),query:move query,params:move params},receiver)?
+}
+
+fn Vm.pg_rows(mut vm:Vm,tree:Vec<Node>,res:pg.QueryResult) -> Value needs {Runtime} fails {Fault} {
     let items:Vec<Value>=[]
     for row in res.rows {
         let obj=vm.alloc(Object {kind:"object"})
@@ -146,24 +146,13 @@ fn Vm.pg_call(mut vm:Vm,tree:Vec<Node>,id:u64,method:str,args:Vec<Value>,receive
 
 // Callbacks can close the handle or allocate more clients. Reacquire the slot
 // after each call into JS and preserve the original error on rollback.
-priv fn ClientSlot.control(mut slot:ClientSlot,sql:str) needs {std.sys.Net,std.sys.Poll} fails {Fault} {
-    if slot.postgres.is_empty() {fail Fault {kind:"PostgresError",message:"Client is closed"}}
-    let _=slot.postgres[0].simple_query(sql) catch {e=>fail pg_fault(e)}
-}
-
 fn Vm.pg_begin(mut vm:Vm,tree:Vec<Node>,id:u64,callback:Value,client:Value) -> Value needs {Runtime} fails {Fault} {
     if !vm.callable(callback) {fail Fault {kind:"TypeError",message:"Expected a transaction callback"}}
-    if !(vm.clients[id].postgres[0].tx_status() is .Idle) {
-        fail Fault {kind:"PostgresError",message:"Transaction already active"}
-    }
-    vm.clients[id].control("BEGIN")?
-    errdefer vm.clients[id].control("ROLLBACK") ?? ()
+    vm.pg_control(tree,id,"BEGIN")?
+    errdefer vm.pg_control(tree,id,"ROLLBACK") ?? ()
     let pending=vm.invoke(tree,callback,[client.clone()])?
     let result=vm.await_value(tree,pending)?
-    if vm.clients[id].closed || !(vm.clients[id].postgres[0].tx_status() is .InTx) {
-        fail Fault {kind:"PostgresError",message:"Transaction aborted"}
-    }
-    vm.clients[id].control("COMMIT")?
+    vm.pg_control(tree,id,"COMMIT")?
     move result
 }
 
@@ -188,14 +177,8 @@ fn Vm.redis_call(mut vm:Vm,id:u64,method:str,args:Vec<Value>) -> Value needs {Ru
         cmd.push(method.clone())
         for v in args {cmd.push(vm.text(v)?)}
     }
-    if vm.clients[id].cache.is_empty() {
-        let conn=redis.Client.connect_url(vm.clients[id].url) catch {e=>fail redis_fault(e)}
-        vm.clients[id].cache.push_linear(move conn)
-    }
     if method=="connect" {cmd=["HELLO"]}
-    let reply=vm.clients[id].cache[0].cmd_strs(cmd.view_of()) catch {e=>fail redis_fault(e)}
-    if method=="exists" && reply is .Int(n) {return .Bool(n>0)}
-    vm.redis_value(reply,0)?
+    vm.submit(DbRequest {client:id,method:method.clone(),command:move cmd},.Undefined)?
 }
 
 fn Vm.redis_value(mut vm:Vm,v:redis.Value,depth:u64) -> Value fails {Fault} {
@@ -229,6 +212,6 @@ fn Vm.redis_value(mut vm:Vm,v:redis.Value,depth:u64) -> Value fails {Fault} {
 }
 
 fn Vm.close_clients(move vm:Vm) needs {std.sys.Net,std.sys.Poll} {
-    let Vm {clients,..}=move vm
-    Vec.drain_with(move clients) {move slot=>ClientSlot.dispose(move slot)}
+    let Vm {io,..}=move vm
+    DbIo.release(move io)
 }
