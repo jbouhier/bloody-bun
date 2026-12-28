@@ -1,4 +1,5 @@
 ---
+import SiteFooter from '../components/SiteFooter.astro'
 import '../styles/layout.css'
 import SoundToggle from '../components/SoundToggle.astro'
 import Playground from '../components/Playground.astro'
@@ -24,6 +25,7 @@ import '../scripts/blood'
 <p id="scope">Single-file JS and TS with a Bun.escapeHTML shim.</p></div></div>
 <Playground/>
 </main>
+<SiteFooter />
 <script>
 import {soundControls} from '../scripts/sound'
 soundControls()

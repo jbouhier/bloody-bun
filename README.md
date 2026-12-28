@@ -60,3 +60,5 @@ Run trusted scripts only. TypeScript support is partial and skips type checking.
 <!-- /startup -->
 
 [Development](docs/development.md) · [Test262 results](docs/runtime.md#ecmascript) · [Agent skill](skills/bbun/SKILL.md)
+
+Created and maintained by [JB Bouhier](https://github.com/jbouhier).

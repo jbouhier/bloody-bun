@@ -1,4 +1,5 @@
 ---
+import SiteFooter from '../components/SiteFooter.astro'
 import BenchmarkDefault from '../components/BenchmarkDefault.astro'
 import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
@@ -124,6 +125,7 @@ import '../scripts/blood'
 </div>)}
 </div></section>
 </main>
+<SiteFooter />
 <script>
 const orders=document.querySelectorAll<HTMLButtonElement>('[data-order]')
 orders.forEach(button=>button.onclick=()=>{
