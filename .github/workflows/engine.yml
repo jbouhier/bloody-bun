@@ -4,6 +4,7 @@ on:
   push:
     branches: [main, 'test/pure-blood-port-*']
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -64,3 +65,36 @@ jobs:
           blood check
           blood lint
           blood test
+
+      - name: Package and smoke-test the extracted CLI
+        run: python tools/package-release.py ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.target }}
+          path: build/release/
+          if-no-files-found: error
+          retention-days: 7
+
+  archives:
+    needs: engine
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          merge-multiple: true
+      - name: Verify all three archives and assemble the release
+        run: |
+          cat bbun-linux-x86_64.tar.gz.sha256 bbun-macos-arm64.tar.gz.sha256 bbun-windows-x86_64.zip.sha256 > SHA256SUMS.txt
+          sha256sum --strict -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-release
+          path: |
+            bbun-linux-x86_64.tar.gz
+            bbun-macos-arm64.tar.gz
+            bbun-windows-x86_64.zip
+            SHA256SUMS.txt
+          if-no-files-found: error

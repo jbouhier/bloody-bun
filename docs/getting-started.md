@@ -6,6 +6,10 @@ To try a snippet without installing anything, open the [playground](https://jbou
 
 ## Install bbun
 
+Check [Releases](https://github.com/jbouhier/bloody-bun/releases/latest) for your platform. Download the archive and `SHA256SUMS.txt`, [verify the checksum](development.md#releases), and extract the archive. Run `.\bbun.exe --version` in PowerShell or `./bbun --version` on Linux and macOS. Add the extracted directory to your PATH to use `bbun` from any project.
+
+If your platform is missing from the release, use the source build below.
+
 Build from a [source checkout](https://github.com/jbouhier/bloody-bun) with [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and a native linker. Run these commands from the repository root.
 
 ### Windows x64

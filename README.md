@@ -6,6 +6,8 @@
 
 Bloody Bun (`bbun`) is an experimental [Bun](https://github.com/oven-sh/bun) port written in [Blood](https://blood-lang.org/) for **Windows, Linux, and macOS**. Run JavaScript and TypeScript, install npm packages, run tests, and bundle code.
 
+[Download a prebuilt CLI](https://github.com/jbouhier/bloody-bun/releases/latest) or [check the installation guide](docs/getting-started.md#install-bbun) for your platform. Build from source if the release has no matching archive.
+
 ## Build from source
 
 Build from a checkout with [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and a native linker. Run these commands from the repository root.

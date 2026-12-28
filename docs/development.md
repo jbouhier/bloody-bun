@@ -113,4 +113,20 @@ With the preview running at http://127.0.0.1:4321, run `node tests/verify.mjs` i
 
 ## Releases
 
-GitHub Actions tests the engine on Windows x64, Linux x64, and macOS ARM64 for pull requests and pushes to main. To cut a release, align the package and CLI versions, commit and push, then push a matching tag such as `v0.3.0`. The workflow tests the tagged source on macOS, packages the arm64 executable and publishes a [GitHub release](https://github.com/jbouhier/bloody-bun/releases/latest). Verify the downloaded archive with `shasum -a 256 -c SHA256SUMS.txt`.
+Pull requests, pushes to main, and manual runs of [Blood engine](https://github.com/jbouhier/bloody-bun/actions/workflows/engine.yml) build the three desktop archives. Each runner tests its extracted CLI with `--version`, an expression, and a TypeScript file. The final job verifies all three SHA-256 hashes and uploads a single `desktop-release` artifact.
+
+To download a test build, replace `RUN_ID` with the workflow run ID from the URL.
+
+```sh
+gh run download RUN_ID --name desktop-release --dir build/download
+```
+
+To publish, align the version in `package.blood` and the CLI, then push a matching tag such as `v0.7.0`. The release workflow rebuilds the tagged commit and publishes the three archives and `SHA256SUMS.txt` after the platform tests and Pages build pass.
+
+| Target | Archive |
+| --- | --- |
+| Windows x64 | `bbun-windows-x86_64.zip` |
+| Linux x64 | `bbun-linux-x86_64.tar.gz` |
+| macOS ARM64 | `bbun-macos-arm64.tar.gz` |
+
+Verify the archive against `SHA256SUMS.txt` before extracting it. Use `Get-FileHash -Algorithm SHA256` on Windows, `sha256sum` on Linux, or `shasum -a 256` on macOS.

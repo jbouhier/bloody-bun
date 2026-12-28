@@ -57,39 +57,30 @@ jobs:
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           path: build/pages
-      - name: Package macOS arm64
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          test "v$(./build/bin/bbun --version)" = "$GITHUB_REF_NAME"
-          cp "$HOME/.blood/default/LICENSE" BLOOD-LICENSE
-          cp "$HOME/.blood/default/THIRD-PARTY-NOTICES.md" .
-          cp "$HOME/.blood/default/UNICODE-LICENSE.txt" .
-          COPYFILE_DISABLE=1 tar -czf bbun-macos-arm64.tar.gz README.md docs engine/README.md bench/fixtures skills/bbun BLOOD-LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt -C build/bin bbun
-          shasum -a 256 bbun-macos-arm64.tar.gz > SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/v')
-        with:
-          name: release
-          path: |
-            bbun-macos-arm64.tar.gz
-            SHA256SUMS.txt
-          if-no-files-found: error
+
+  prebuilds:
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/engine.yml
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: verify
+    needs: [verify, prebuilds]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: release
-      - name: Publish verified archive
+          name: desktop-release
+      - name: Publish verified desktop archives
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum -c SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "bloody-bun $GITHUB_REF_NAME" --notes "bbun is an experimental JavaScript and TypeScript CLI for Windows, Linux, and macOS. This archive is for macOS 15+ on Apple Silicon. See README.md for Windows and Linux build instructions. See the compatibility table in docs/runtime.md." bbun-macos-arm64.tar.gz SHA256SUMS.txt
+          sha256sum --strict -c SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "bloody-bun $GITHUB_REF_NAME" \
+            --notes "Download the archive for Windows x64, Linux x64, or macOS ARM64. Verify it against SHA256SUMS.txt and extract it. Run bbun --version to check the CLI." \
+            bbun-linux-x86_64.tar.gz bbun-macos-arm64.tar.gz bbun-windows-x86_64.zip SHA256SUMS.txt
 
   pages:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
