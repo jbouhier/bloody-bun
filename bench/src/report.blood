@@ -37,26 +37,18 @@ fn millis(ms:f64) -> str {
     "${n/100}.${n/10%10}${n%10}"
 }
 
-fn phase_ms(ns:f64) -> str {
-    let n=(ns/1000.0).round().to_u64()
-    "${n/1000}.${n/100%10}${n/10%10}${n%10}"
-}
-
-fn phase_table(runtime:Report) -> str needs {Host} fails {Error} {
+fn validate_phases(runtime:Report) needs {Host} fails {Error} {
     let phases=load_report("json-phases")?
     let names=phase_names()
     validate(phases,runtime,"json-phases",names.len())?
     let code=read("bench/fixtures/json-phases.js")?
-    let text="\n\n**Full JSON materialization without startup, 25,000 nested records with random names and shuffled IDs**. Each run reads all 75,000 leaf fields and verifies the checksum of 3,898,291,333,121 inside the timer. Medians from [${phases.runs} pairs](site/public/json-phases.json).\n\n| Phase | bbun | Bun | bbun wins |\n| --- | ---: | ---: | ---: |"
     for i in 0..names.len() {
         let row=phases.results[i]
         if row.expected!="3898291333121" || phases.unit!="ns" || row.file!="bench/fixtures/json-phases.js" || row.code!=code || row.name!=names[i] || row.iterations!=1 {
             fail Error {message:"Stale JSON phase measurements"}
         }
-        let wins=0u64
-        for j in 0..phases.runs {
-            if row.samples[1][j]<row.samples[0][j] {wins+=1}
-            if i+1==names.len() {
+        if i+1==names.len() {
+            for j in 0..phases.runs {
                 for k in 0..2 {
                     let total=0.0
                     for n in 0..i {total+=phases.results[n].samples[k][j]}
@@ -64,15 +56,12 @@ fn phase_table(runtime:Report) -> str needs {Host} fails {Error} {
                 }
             }
         }
-        text.push("\n| ${row.name} | ${phase_ms(median(row.samples[1]))} ms | ${phase_ms(median(row.samples[0]))} ms | $wins/${phases.runs} |")
     }
-    text
 }
 
 fn summary(check:bool) needs { Host } fails { Error } {
     let runtime=load_report("results")?
     let html=load_report("escape-isolated")?
-    let scores:Vec<str>=[]
     for (name,count) in [("results",8u64),("packages",5u64),("modules",4u64),("bundles",4u64),
                          ("escape-isolated",8u64),("escape",8u64),("escape-reverse",8u64),("escape-boundary",14u64)] {
         let data=load_report(name)?
@@ -90,15 +79,6 @@ fn summary(check:bool) needs { Host } fails { Error } {
         for row in data.results {
             if median(row.samples[1])<median(row.samples[0]) {wins+=1}
         }
-        let label=match name {
-            "results"=>"runtime cases"
-            "packages"=>"package operations"
-            "bundles"=>"builds"
-            "modules"=>"cached imports"
-            "escape-isolated"=>"isolated HTML inputs"
-            _=>""
-        }
-        if !label.is_empty() {scores.push("$wins/$count $label")}
         std.sys.Stdio.eprintln("$name: bbun faster in $wins/$count")
     }
     let cases=inputs()?
@@ -116,28 +96,7 @@ fn summary(check:bool) needs { Host } fails { Error } {
     let base=millis(median(startup.samples[0]))
     let port=millis(median(startup.samples[1]))
     let text="**$port ms to start** with bbun ${runtime.versions[1]} vs $base ms with Bun ${runtime.versions[0]}. Median of [${runtime.runs} runs on ${runtime.cpu}](https://jbouhier.github.io/bloody-bun/results/methodology/)."
-    let breakdown=std.text.join(scores,", ")
-    text.push("\n\nbbun had a lower median in $breakdown.")
-    for row in runtime.results {
-        let label=match row.name {
-            "JSON round trip"=>"[JSON round trip (25,000 objects)](docs/benchmarks.md#json-profile)"
-            "Numeric sort"=>"[Numeric sort (50,000 elements)](docs/benchmarks.md#numeric-sort-profile)"
-            "Regular expressions"=>"[Regex (50,000 repetitions)](docs/benchmarks.md#regex-profile)"
-            "Map lookups"=>"[Map (100,000 entries)](docs/benchmarks.md#map-profile)"
-            _=>""
-        }
-        if !label.is_empty() {
-            text.push("\n\n$label took **${millis(median(row.samples[1]))} ms** on bbun and ${millis(median(row.samples[0]))} ms on Bun.")
-            if row.name=="JSON round trip" {
-                let faster=0u64
-                for i in 0..runtime.runs {
-                    if row.samples[1][i]<row.samples[0][i] {faster+=1}
-                }
-                text.push(" bbun finished first in $faster of ${runtime.runs} [pairs](site/public/results.json), including startup and exit.")
-                text.push(phase_table(runtime)?)
-            }
-        }
-    }
+    validate_phases(runtime)?
     let current=read("README.md")?
     let before=current.split("<!-- startup -->")
     let after=current.split("<!-- /startup -->")
@@ -152,8 +111,6 @@ fn summary(check:bool) needs { Host } fails { Error } {
 test "median averages both central values before rounding" {
     assert millis(median([8.0,1.0,3.125,2.0]))=="2.56"
     assert millis(median([2.0,1.0,3.0]))=="2.00"
-    assert phase_ms(133500.0)=="0.134"
-    assert phase_ms(89813.0)=="0.090"
 }
 
 test "require 100 positive pairs and matching runtime versions" {
