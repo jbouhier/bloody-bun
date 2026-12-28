@@ -318,6 +318,10 @@ fn Vm.run_loop(mut vm:Vm,tree:Vec<Node>,node:Node,index:u64) -> Value needs {Run
     }
     let last=Value.Undefined
     let first = op == "do"
+    let body=node.kids[node.kids.len()-1]
+    let block=tree[body]
+    let transparent=block.op=="block" && !block.body && !block.eval_root && block.kids.len()==1 &&
+        tree[block.kids[0]].op=="assign" && simple_expression(tree,block.kids[0],0)
     let cond=tree[node.kids[index]]
     let less=cond.op=="binary" && cond.text=="<" && tree[cond.kids[0]].op=="id"
     loop {
@@ -326,9 +330,17 @@ fn Vm.run_loop(mut vm:Vm,tree:Vec<Node>,node:Node,index:u64) -> Value needs {Run
             if !(known ?? truth(vm.eval(tree,node.kids[index])?)) {break}
         }
         first = false
-        let result = vm.loop_body(tree,node.kids[node.kids.len()-1])?
+        // A block containing just an expression has no local declarations.
+        // Preserve its evaluation depth and the original completion value.
+        let result=if transparent && vm.depth<120 && !vm.frames[vm.scope].split_body &&
+            vm.frames[vm.scope].operands.is_empty() && !vm.frames[vm.scope].vars.contains("module") {
+            vm.depth+=1
+            let value=vm.eval(tree,block.kids[0]) catch {e=>{vm.depth-=1;fail e}}
+            vm.depth-=1
+            move value
+        } else {vm.loop_body(tree,body)?}
         if vm.flow == "return" { return result }
-        last=statement_result(last,move result,tree[node.kids[node.kids.len()-1]].op)
+        last=statement_result(last,move result,block.op)
         if !vm.flow.is_empty() && vm.consume_loop_control(node) { break }
         if index == 1 {
             if vm.frames[vm.scope].captured {
@@ -357,4 +369,22 @@ priv fn Vm.local_less(vm:Vm,tree:Vec<Node>,cond:Node) -> Option<bool> {
         if vm.frames[frame].vars.get_view(rhs.text) is .Some(.Num(y)) {return .Some(x<y)}
     }
     .None
+}
+
+// Check once per loop. Keep a real frame for direct eval, nested functions,
+// suspended expressions and any syntax outside this small expression set.
+priv fn simple_expression(tree:Vec<Node>,id:u64,depth:u64) -> bool {
+    if depth>=16 {return false}
+    let node=tree[id]
+    match node.op {
+        "id"=>node.text!="eval" && node.text!="super"
+        "str" | "num" | "quoted"=>true
+        "assign" | "binary" | "get" | "call" | "update" | "prefix"=>{
+            for child in node.kids {
+                if !simple_expression(tree,child,depth+1) {return false}
+            }
+            true
+        }
+        _=>false
+    }
 }

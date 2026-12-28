@@ -105,6 +105,7 @@ for (const [i,{name,units,iterations,code}] of forCases.entries()) {
   assert.ok(!code.includes('.map('))
 }
 for (const [suite,anchor,baseline=suite+'-before'] of [
+  ['block','wrapper-block-results','loop-after'],
   ['loop','wrapper-loop-results','return-after'],
   ['return','wrapper-call-results'],
   ['escape-wrapper','fresh-html-wrapper'],
