@@ -405,7 +405,7 @@ function escapeOne(value) {
 
 The timer includes function calls, array reads, escapes and output allocation.
 The interpreter resolves the JavaScript function on each iteration and
-executes its body through ordinary call frames. Neither the native mapping
+executes its body on the JavaScript call stack. Neither the native mapping
 path nor direct indexed string stores apply. Both batches check each
 returned string. The timed inputs are distinct from the warmup inputs.
 
@@ -435,6 +435,31 @@ the shortest cases.
 | UTF-16 plain | 108987.0 | 18240.5 | 22262.1 | 95/100 |
 | UTF-16 sparse | 123104.2 | 42849.0 | 52190.1 | 95/100 |
 | UTF-16 dense | 127547.9 | 75852.1 | 101477.1 | 99/100 |
+
+### Wrapper call results
+
+The slowest case relative to Bun was short plain text. A function with
+one parameter and a simple return can now read its argument directly
+from the call vector. This saves building a local scope. The runtime
+keeps the call stack and argument snapshot, resolves the receiver and
+checks the method every time. Accessors and JavaScript methods use
+the full frame.
+
+Median ns per string on Apple M3 Pro, 100 pairs per case.
+The [baseline](../bench/results/return-before.json) uses `f83f3b8`.
+Bun medians and wins use the [new run](../bench/results/return-after.json).
+Short plain and markup times fell by 41% and 39%. UTF-16 plain rose 3%.
+
+| Input | bbun before | bbun after | Bun | bbun wins |
+| --- | ---: | ---: | ---: | ---: |
+| short plain | 1220.4 | 714.1 | 208.2 | 0/100 |
+| short markup | 1274.6 | 773.8 | 244.3 | 0/100 |
+| Latin-1 plain | 13057.3 | 11393.2 | 8624.1 | 0/100 |
+| Latin-1 sparse | 15734.4 | 14832.0 | 35363.3 | 100/100 |
+| Latin-1 dense | 60622.9 | 60733.3 | 57964.6 | 19/100 |
+| UTF-16 plain | 16286.5 | 16821.2 | 21471.3 | 99/100 |
+| UTF-16 sparse | 40285.2 | 38740.9 | 50191.4 | 100/100 |
+| UTF-16 dense | 78627.1 | 71222.9 | 97160.4 | 100/100 |
 
 ### Fresh HTML for loop
 

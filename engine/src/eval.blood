@@ -424,6 +424,8 @@ priv fn Vm.call_frame(mut vm:Vm,tree:Vec<Node>,i:u64,callee:Value,move args:Vec<
 
 priv fn Vm.invoke_body(mut vm:Vm,tree:Vec<Node>,i:u64,callee:Value,move args:Vec<Value>,receiver:Value,new_target:Value) -> Value needs {Runtime} fails {Fault} {
     let code = vm.heap[i].code
+    if new_target is .Undefined && receiver is .Undefined && !vm.details(i).is_class &&
+        vm.simple_return(tree,i,args)? is .Some(result) {return move result}
     let params = tree[code].kids.len()-1
     let frame = Frame { parent: vm.details(i).scope }
     if tree[code].text != "=>" {
