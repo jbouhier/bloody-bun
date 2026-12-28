@@ -1,6 +1,6 @@
 namespace bbun
 
-bundle Runtime = { std.tasks.Tasks, std.sys.Dns, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Net, http.Client, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs }
+bundle Runtime = { std.sys.Process, std.tasks.Tasks, std.sys.Dns, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Net, http.Client, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs }
 
 fn Vm.builtin(mut vm: Vm, name: str, args: Vec<Value>) -> Value
     needs { Runtime } fails { Fault } {

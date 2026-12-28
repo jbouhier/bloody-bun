@@ -49,6 +49,8 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     vm.global("ReadableStream",.Native("ReadableStream"))
     vm.install_clients(bun)?
     vm.install_hash(bun)?
+    vm.put(bun,"spawn",.Native("Bun.spawn"))?
+    vm.put(bun,"spawnSync",.Native("Bun.spawnSync"))?
     vm.put(bun,"randomUUIDv7",.Native("Bun.randomUUIDv7"))?
     let crypto=vm.namespace_object("crypto",["randomUUID"])?
     vm.core.insert("crypto",move crypto)

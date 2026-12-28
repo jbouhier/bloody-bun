@@ -336,3 +336,17 @@ TypeScript annotations are erased without type checking. Use explicit type-only 
 `Bun.password.hash()` and `verify()` run Argon2 work on the worker pool. The synchronous variants are `hashSync()` and `verifySync()`. The default is Argon2id v19 with 65536 KiB of memory, two passes and one lane. Options include `algorithm` (argon2id, argon2i or argon2d), `memoryCost` and `timeCost`. Verification accepts PHC records up to 128 MiB, 10 passes and 16 lanes. Blood labels its cryptography early pre-alpha and unaudited. Use this implementation only in development.
 
 `Bun.hash(data, seed)` and `Bun.hash.wyhash` use Wyhash. The other available noncryptographic hashes are `xxHash64`, `crc32` and `adler32`. They accept strings and byte views. The 64-bit results are BigInts.
+
+## Subprocesses
+
+Pass an argument array to `Bun.spawn(cmd, options)` or use `Bun.spawn({cmd, ...options})`. Options include `cwd`, a replacement `env`, and `pipe`, `inherit` or `ignore` for each standard stream. By default stdout is piped, stderr inherited and stdin ignored.
+
+```js
+const child = Bun.spawn(["bun", "--version"]);
+console.log(await new Response(child.stdout).text());
+console.log(await child.exited);
+```
+
+Piped stdin supports synchronous `write` and `end`. Children expose `pid`, `exitCode`, `killed`, and `kill()`. Forced termination reaps the process group and reports code 137. An optional `onExit` callback receives the process and exit code. Signal selection and detached processes are unsupported.
+
+`Bun.spawnSync` returns `success`, `exitCode`, and byte arrays for stdout and stderr. It ignores stdin and limits captured output to 16 MiB.

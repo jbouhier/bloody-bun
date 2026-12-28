@@ -128,6 +128,7 @@ struct Vm {
     depth: u64 = 0
     suite: Suite = Suite {}
     web: Web = Web {}
+    children:Vec<ChildSlot>=Vec.new_linear<ChildSlot>()
     timers: Vec<Timer> = []
     started: u64 = 0
     program: u64 = 0

@@ -143,6 +143,8 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
             return vm.new_websocket(url)?
         }
         if name=="ReadableStream" {return vm.new_stream(tree,arg_at(args,0))?}
+        if name=="Bun.spawn" || name=="Bun.spawnSync" {return vm.spawn_child(tree,args,name=="Bun.spawnSync")?}
+        if name.starts_with("child.") {return vm.child_action(tree,name,receiver,args)?}
         if name=="Bun.hash" || name.starts_with("Bun.hash.") {return vm.hash_call(name,args)?}
         if name.starts_with("Bun.password.") {
             if name.ends_with("Sync") {return vm.password_call(name,args)?}

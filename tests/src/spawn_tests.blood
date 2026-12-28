@@ -1,0 +1,26 @@
+namespace integration
+
+test "spawn: capture output and exit status synchronously" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const p=Bun.spawnSync(["bun","-e","console.log(process.env.MESSAGE);console.error(123);process.exit(7)"],{env:{...process.env,MESSAGE:"hello"}});
+            console.log(p.success,p.exitCode,p.stdout[0],p.stderr[0]);
+        "#)?
+    }
+}
+
+test "spawn: stream stdin and stdout, wait for exit and reap killed children" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const p=Bun.spawn({cmd:["bun","-e","console.log(await Bun.stdin.text());console.error('ok')"],stdin:"pipe",stderr:"pipe"});
+            p.stdin.write("hello");
+            p.stdin.end();
+            console.log((await new Response(p.stdout).text()).trim(),(await new Response(p.stderr).text()).trim());
+            console.log(await p.exited,p.exitCode,p.pid>0);
+            const q=Bun.spawn(["bun","-e","setInterval(()=>{},1000)"]);
+            q.kill();
+            await q.exited;
+            console.log(q.killed);
+        "#)?
+    }
+}

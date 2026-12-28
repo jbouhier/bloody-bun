@@ -1,0 +1,137 @@
+namespace bbun
+
+linear struct ChildSlot {
+    handles:Vec<std.sys.IoChild>=Vec.new_linear<std.sys.IoChild>()
+}
+
+fn ChildSlot.release(move slot:ChildSlot) needs {std.sys.Process} {
+    let ChildSlot {handles}=move slot
+    Vec.drain_with(move handles) {move child=>std.sys.IoChild.abort(move child)}
+}
+
+priv fn child_code(status:std.sys.Exit) -> f64 {
+    match status {
+        .Code(n)=>n.to_f64()
+        .Signal(n)=>128.0+n.to_f64()
+        .Unknown=>1.0
+    }
+}
+
+priv fn child_output(mode:Value,fallback:std.sys.Stream) -> std.sys.Stream fails {Fault} {
+    if mode is .Undefined {return fallback.clone()}
+    if mode==Value.Text("pipe") {return .Capture}
+    if mode==Value.Text("inherit") {return .Inherit}
+    if mode==Value.Text("ignore") || mode is .Null {return .Null}
+    fail web_error("Invalid subprocess output mode")
+}
+
+fn Vm.spawn_child(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>,sync:bool) -> Value needs {Runtime} fails {Fault} {
+    let first=arg_at(args,0)
+    let array=first is .Ref(a) && vm.heap[a].kind=="array"
+    let opts=if array {arg_at(args,1)} else {first.clone()}
+    let argv=if array {first.clone()} else {vm.option(opts,"cmd")}
+    let .Ref(i)=argv else {fail web_error("Expected a command array")}
+    if vm.heap[i].kind!="array" || vm.heap[i].items.len()==0 {fail web_error("Empty command")}
+    let cmd=std.sys.command(vm.text(vm.heap[i].items[0])?)
+    for j in 1..vm.heap[i].items.len() {cmd.args.push(vm.text(vm.heap[i].items[j])?)}
+    if vm.option(opts,"cwd") is .Text(dir) {cmd.cwd=dir.clone()}
+    let env=vm.option(opts,"env")
+    if env is .Ref(_) {
+        let entries:Vec<str>=[]
+        for k in vm.own_keys(env)? {
+            let value=vm.get(env,k)?
+            if !(value is .Undefined) {entries.push("${k}=${vm.text(value)?}")}
+        }
+        cmd.env=.Some(move entries)
+    }
+    cmd.stdout=child_output(vm.option(opts,"stdout"),.Capture)?
+    cmd.stderr=child_output(vm.option(opts,"stderr"),if sync {.Capture} else {.Inherit})?
+    let input=vm.option(opts,"stdin")
+    let pipe=input==Value.Text("pipe")
+    let inherit=input==Value.Text("inherit")
+    if !pipe && !inherit && !(input is .Undefined) && !(input is .Null) && input!=Value.Text("ignore") {fail web_error("Invalid subprocess stdin")}
+    if sync {
+        if pipe || inherit {fail web_error("spawnSync requires ignored stdin")}
+        let out=std.sys.run_bytes(cmd,16777216) catch {e=>{fail web_error("${e}")}}
+        if out.truncated {fail web_error("Subprocess output exceeded limit")}
+        let result=vm.alloc(Object {kind:"object"})
+        let code=child_code(out.status)
+        vm.put(result,"exitCode",.Num(code))?
+        vm.put(result,"success",.Bool(code==0.0))?
+        let stdout=vm.bytes(out.stdout.view_of())
+        let stderr=vm.bytes(out.stderr.view_of())
+        vm.put(result,"stdout",stdout)?
+        vm.put(result,"stderr",stderr)?
+        return move result
+    }
+    let child=std.sys.spawn_io(cmd,std.sys.SpawnOptions {stdin:if pipe {.Pipe} else if inherit {.Inherit} else {.Null},stdout:cmd.stdout.clone(),stderr:cmd.stderr.clone(),own_group:true,reset_sigpipe:true}) catch {e=>{fail web_error("${e}")}}
+    let pid=child.pid()
+    let slot=ChildSlot {}
+    slot.handles.push_linear(move child)
+    let id=vm.children.len()
+    vm.children.push_linear(move slot)
+    let proc=vm.alloc(Object {kind:"subprocess",code:id,items:[vm.option(opts,"onExit")]})
+    let promise=vm.alloc(Object {kind:"pending"})
+    vm.put(proc,"exited",promise)?
+    vm.put(proc,"pid",.Num(pid.to_f64()))?
+    vm.put(proc,"exitCode",.Null)?
+    vm.put(proc,"killed",.Bool(false))?
+    vm.put(proc,"kill",.Native("child.kill"))?
+    if pipe {
+        let sink=vm.alloc(Object {kind:"childInput",code:id})
+        vm.put(sink,"write",.Native("child.write"))?
+        vm.put(sink,"end",.Native("child.end"))?
+        vm.put(proc,"stdin",sink)?
+    }
+    if cmd.stdout is .Capture {let stream=vm.new_stream(tree,.Undefined)?;vm.put(proc,"stdout",stream)?}
+    if cmd.stderr is .Capture {let stream=vm.new_stream(tree,.Undefined)?;vm.put(proc,"stderr",stream)?}
+    vm.poll_child(proc)
+    move proc
+}
+
+fn Vm.poll_child(mut vm:Vm,proc:Value) needs {std.sys.Clock} {
+    vm.timers.push(Timer {callback:.Native("child.poll"),args:[proc.clone()],due:std.sys.Clock.now()+3000000})
+}
+
+fn Vm.child_action(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let proc=if name=="child.poll" {arg_at(args,0)} else {receiver.clone()}
+    let .Ref(i)=proc else {fail web_error("Invalid subprocess")}
+    let input=name=="child.write" || name=="child.end"
+    if vm.heap[i].kind!=(if input {"childInput"} else {"subprocess"}) {fail web_error("Invalid subprocess receiver")}
+    let id=vm.heap[i].code
+    if vm.children[id].handles.len()==0 {return .Undefined}
+    if input {
+        let n=0
+        if args.len()>0 {
+            let bytes=vm.bytes_of(args[0])?
+            vm.children[id].handles[0].write_all(bytes.view_of()) catch {e=>{fail web_error("${e}")}}
+            n=bytes.len()
+        }
+        if name=="child.end" {vm.children[id].handles[0].close_stdin()}
+        return .Num(n.to_f64())
+    }
+    let kill=name=="child.kill"
+    let done=kill || (vm.children[id].handles[0].try_wait() catch {e=>{fail web_error("${e}")}}) is .Some(_)
+    for key in ["stdout","stderr"] {
+        if vm.option(proc,key) is .Ref(s) && vm.heap[s].kind=="stream" && vm.heap[s].items[1] is .Ref(c) {
+            let data=std.bytes.Bytes.new()
+            while data.len()<16777216 {
+                let n=if key=="stdout" {vm.children[id].handles[0].read_stdout_within(mut data,1000) ?? 0} else {vm.children[id].handles[0].read_stderr_within(mut data,1000) ?? 0}
+                if n==0 || !done {break}
+            }
+            if vm.heap[s].typed=="open" {
+                if data.len()>0 {let chunk=vm.bytes(data.view_of());let _=vm.stream_action(tree,c,"enqueue",[move chunk])?}
+                if done {let _=vm.stream_action(tree,c,"close",[])?}
+            }
+        }
+    }
+    if !done {vm.poll_child(proc);return .Undefined}
+    let child=vm.children[id].handles.pop_linear() ?? {return .Undefined}
+    let code=if kill {std.sys.IoChild.abort(move child);137.0} else {child_code(std.sys.IoChild.close_exit(move child) ?? .Unknown)}
+    vm.put(proc,"killed",.Bool(kill))?
+    vm.put(proc,"exitCode",.Num(code))?
+    if vm.option(proc,"exited") is .Ref(p) {vm.settle(p,false,.Num(code))}
+    let callback=vm.heap[i].items[0].clone()
+    if vm.callable(callback) {let _=vm.invoke(tree,callback,[proc.clone(),.Num(code),.Null,.Null])?}
+    .Undefined
+}

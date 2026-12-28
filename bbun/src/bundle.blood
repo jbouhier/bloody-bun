@@ -9,7 +9,7 @@ struct Graph {
     imports:Map<str,str> = Map.new()
 }
 
-fn Graph.edge(mut g:Graph,name:str,esm:bool) -> str needs {http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
+fn Graph.edge(mut g:Graph,name:str,esm:bool) -> str needs {std.sys.Process,http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
     if name=="bun" || name=="bun:sqlite" || name.starts_with("node:") || name=="path" || name=="fs" {
         return "require(${std.json.encode(name)})"
     }
@@ -24,7 +24,7 @@ fn Graph.edge(mut g:Graph,name:str,esm:bool) -> str needs {http.Client,std.sys.N
     "$loader($i)"
 }
 
-fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
+fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Process,http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
     if depth>256 { fail Fault {message:"Bundle expression too deep"} }
     let op=t[id].op.clone()
     let s=t[id].text.clone()
@@ -259,7 +259,7 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {http.Clien
     }
 }
 
-fn bundle_graph(path:str,output:str) -> str needs {http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,std.Malformed,Fault} {
+fn bundle_graph(path:str,output:str) -> str needs {std.sys.Process,http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,std.Malformed,Fault} {
     let graph=Graph {paths:[path.clone()],sources:[std.sys.Fs.read_text(path)?]}
     let factories:Vec<str>=[]
     while graph.cursor<graph.paths.len() {
@@ -326,7 +326,7 @@ fn bundle_graph(path:str,output:str) -> str needs {http.Client,std.sys.Net,std.s
     result
 }
 
-fn build_bundle(args: Vec<str>) -> u8 needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Stdio }
+fn build_bundle(args: Vec<str>) -> u8 needs {std.sys.Process,http.Client, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, Fault } {
     let input = ""
     let output = ""
@@ -364,7 +364,7 @@ fn build_bundle(args: Vec<str>) -> u8 needs { http.Client, std.sys.Net, std.sys.
     0
 }
 
-fn Graph.function_tail(mut g: Graph, t: Vec<Node>, id: u64, depth: u64) -> str needs {http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
+fn Graph.function_tail(mut g: Graph, t: Vec<Node>, id: u64, depth: u64) -> str needs {std.sys.Process,http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
     let last=t[id].kids.len()-1
     let params:Vec<str>=[]
     for i in 0..last {params.push(g.emit(t,t[id].kids[i],depth)?)}
@@ -384,7 +384,7 @@ priv fn data_literal(v:Value) -> str {
     }
 }
 
-priv fn bundle_yaml(source:str,path:str) -> str needs {http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
+priv fn bundle_yaml(source:str,path:str) -> str needs {std.sys.Process,http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
     let vm=Vm {started:0}
     defer Vm.close_sql(move vm)
     let root=vm.parse_yaml(source,path)?
