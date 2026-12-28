@@ -10,6 +10,7 @@ struct DbRequest {
     url:str=""
     timeout:u64=0
     method:str
+    in_tx:bool=false
     prepare:bool=false
     query:str=""
     params:Vec<pg.Param>=[]
@@ -120,6 +121,7 @@ struct ClientHandle {
 }
 
 fn ClientSlot.connected(slot:ClientSlot) -> bool {
+    (!slot.mysql.is_empty() && slot.mysql[0].ready) ||
     (!slot.cache.is_empty() && !slot.cache[0].is_closed()) ||
     (!slot.postgres.is_empty() && !slot.postgres[0].is_closed())
 }
@@ -183,6 +185,7 @@ fn ClientSlot.execute_request(mut slot:ClientSlot,req:DbRequest) -> DbResult nee
     let query=if req.method=="file" {
         std.sys.Fs.read_text(req.query) ?? {fail Fault {message:"Cannot read SQL file"}}
     } else {req.query.clone()}
+    if req.url.starts_with("mysql://") {return slot.mysql_request(req,query)?}
     if slot.postgres.is_empty() {
         let cfg=pg.Config.from_url(req.url) catch {e=>fail pg_fault(e)}
         cfg.connect_timeout_ms=bounded_timeout(cfg.connect_timeout_ms,req.timeout)
@@ -218,6 +221,7 @@ fn Vm.submit(mut vm:Vm,move req:DbRequest,done:Value) -> Value needs {std.sys.Cl
         fail Fault {kind:"QueueFullError",message:"Database queue is full"}
     }
     let pinned=req.method=="subscribe" || req.method=="unsubscribe" || req.method=="poll" || req.method=="control" || done==vm.clients[client].tx && !(done is .Undefined)
+    req.in_tx=pinned && !(vm.clients[client].tx is .Undefined)
     let first=if pinned || vm.clients[client].tx is .Undefined {0u64} else {1u64}
     if first>=vm.clients[client].lanes.len() {fail Fault {message:"Connection reserved by transaction"}}
     let lane=first

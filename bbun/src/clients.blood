@@ -2,17 +2,23 @@ namespace bbun
 
 // JS handles keep a stable slot. A slot owns at most one live transport.
 linear struct ClientSlot {
+    mysql:Vec<MyConn>=Vec.new_linear<MyConn>()
     postgres:Vec<pg.Conn>=Vec.new_linear<pg.Conn>()
     cache:Vec<redis.Client>=Vec.new_linear<redis.Client>()
 }
 
 fn ClientSlot.dispose(move slot:ClientSlot) needs {std.sys.Net,std.sys.Poll} {
-    let ClientSlot {postgres,cache,..}=move slot
+    let ClientSlot {postgres,cache,mysql,..}=move slot
+    Vec.drain_with(move mysql) {move conn=>MyConn.close(move conn)}
     Vec.drain_with(move postgres) {move conn=>pg.Conn.close(move conn)}
     Vec.drain_with(move cache) {move conn=>redis.Client.close(move conn)}
 }
 
 fn ClientSlot.shutdown(mut slot:ClientSlot) needs {std.sys.Net,std.sys.Poll} {
+    if !slot.mysql.is_empty() {
+        let conn=slot.mysql.pop_linear() ?? {return}
+        MyConn.close(move conn)
+    }
     if !slot.postgres.is_empty() {
         let conn=slot.postgres.pop_linear() ?? {return}
         pg.Conn.close(move conn)
@@ -108,6 +114,7 @@ priv fn pg_fault(e:pg.Error) -> Fault {
 
 fn Vm.pg_call(mut vm:Vm,tree:Vec<Node>,id:u64,method:str,args:Vec<Value>,receiver:Value) -> Value needs {Runtime} fails {Fault} {
     let query=""
+    let mysql=vm.clients[id].url.starts_with("mysql://")
     let params:Vec<pg.Param>=[]
     let input=arg_at(args,0)
     let values:Vec<Value>=[]
@@ -120,11 +127,11 @@ fn Vm.pg_call(mut vm:Vm,tree:Vec<Node>,id:u64,method:str,args:Vec<Value>,receive
         for j in 0..args.len() {
             if j>0 {
                 if args[j] is .Ref(f) && vm.heap[f].kind=="sqlInsert" {
-                    query.push(vm.insert_fragment(f,mut values)?)
+                    query.push(vm.insert_fragment(f,mut values,mysql)?)
                 } else {
                     if values.len()>=65535 {fail web_error("Too many SQL parameters")}
                     values.push(args[j].clone())
-                    query.push("$$${values.len()}")
+                    query.push(if mysql {"?"} else {"$$${values.len()}"})
                 }
             }
             let .Text(chunk)=vm.heap[t].items[j] else {fail Fault {kind:"TypeError",message:"Invalid SQL template"}}
@@ -142,7 +149,13 @@ fn Vm.pg_call(mut vm:Vm,tree:Vec<Node>,id:u64,method:str,args:Vec<Value>,receive
         if v is .Null {params.push(pg.Param.null())}
         else if v is .Ref(i) && vm.details(i).store!=0 {
             let data=vm.bytes_of(v)?
-            params.push(pg.Param.text(pg.encode_bytea_hex(data.view_of())))
+            if mysql {params.push(pg.Param {oid:pg.BYTEA,binary:true,bytes:.Some(move data)})}
+            else {params.push(pg.Param.text(pg.encode_bytea_hex(data.view_of())))}
+        }
+        else if mysql && (v is .Num(_) || v is .Bool(_)) {
+            let param=pg.Param.text(if v is .Bool(b) {if b {"1"} else {"0"}} else {vm.text(v)?})
+            param.oid=pg.FLOAT8
+            params.push(move param)
         }
         else if v is .Text(_) | .Units(_) | .Num(_) | .Bool(_) | .Big(_) {params.push(pg.Param.text(vm.text(v)?))}
         else {fail Fault {kind:"TypeError",message:"Expected a scalar or binary SQL parameter"}}
@@ -292,7 +305,7 @@ fn db_limit(value:Value,fallback:u64,limit:u64,name:str) -> u64 fails {Fault} {
 
 // Only the helper creates this internal object. Column names are quoted as
 // identifiers and values always go through the driver's parameter encoder.
-fn Vm.insert_fragment(vm:Vm,id:u64,mut values:Vec<Value>) -> str fails {Fault} {
+fn Vm.insert_fragment(vm:Vm,id:u64,mut values:Vec<Value>,mysql:bool) -> str fails {Fault} {
     let args=vm.heap[id].items
     let rows:Vec<Value>=[]
     if args[0] is .Ref(r) && vm.heap[r].kind=="array" {rows=vm.heap[r].items.clone()}
@@ -311,6 +324,7 @@ fn Vm.insert_fragment(vm:Vm,id:u64,mut values:Vec<Value>) -> str fails {Fault} {
     let names:Vec<str>=[]
     for key in columns {
         if key.is_empty() || key.contains("\0") {fail web_error("Invalid column name")}
+        if mysql {let escaped=key.replace("`","``");names.push("`$escaped`");continue}
         let escaped=key.replace("\"","\"\"")
         names.push("\"$escaped\"")
     }
@@ -322,7 +336,7 @@ fn Vm.insert_fragment(vm:Vm,id:u64,mut values:Vec<Value>) -> str fails {Fault} {
             if !vm.own(rows[i],columns[j]) {fail web_error("Missing insert column")}
             values.push(vm.get(rows[i],columns[j])?)
             if j>0 {sql.push(",")}
-            sql.push("$$${values.len()}")
+            sql.push(if mysql {"?"} else {"$$${values.len()}"})
         }
         sql.push(")")
     }

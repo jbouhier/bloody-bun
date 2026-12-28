@@ -53,7 +53,7 @@ After building, run `(cd tests && blood test -k ecmascript: && blood test -k con
 | `console.log`, `console.error` | Space-separated string conversion |
 | `process.exitCode` | Integer exit codes from 0 to 255 |
 
-## PostgreSQL and Redis
+## PostgreSQL, MySQL and Redis
 
 Import `sql`, `SQL`, `redis` and `RedisClient` from `"bun"` or access them on `Bun`. The defaults read `DATABASE_URL` (falling back to `POSTGRES_URL`) and `REDIS_URL`. Without configuration they use local PostgreSQL on port 5432 and Redis on port 6379.
 
@@ -98,6 +98,20 @@ Template values bind as parameters. Pass scalar values, null, or typed arrays fo
 Results are arrays of named rows with `command` and `count`. Booleans, 16-bit and 32-bit integers, floats, JSON and JSONB decode to JavaScript values. Binary columns return `Uint8Array`. Other non-null types arrive as strings, including bigint and numeric.
 
 `await db.begin(async tx => { ... })` pins the callback to one connection. It commits on success and rolls back on failure. Use the supplied `tx` for every query in the transaction. A second transaction on the same client is rejected while the first is active. Queries outside the callback need a spare connection.
+
+### MySQL
+
+Use a `mysql://user:password@host:3306/database` URL with `Bun.SQL`. The MySQL 8 adapter shares the worker pool, queue limits and transaction callbacks. Template values use server-side prepared statements. Use `?` placeholders in `unsafe` and `file`. Bulk inserts accept the same row objects as PostgreSQL.
+
+```js
+const db = new Bun.SQL(process.env.MYSQL_URL, { max: 2 });
+const rows = await db`SELECT name FROM users WHERE id = ${42}`;
+await db.close();
+```
+
+Use a trusted local connection or an encrypted tunnel. The driver supports empty passwords and cached `caching_sha2_password` authentication. A cold authentication cache, TLS negotiation and URL query options are unsupported. A failed connection never falls back to sending the password in cleartext. Statements and individual result packets must be smaller than 16,777,215 bytes. Use one statement per call. BIGINT and DECIMAL columns return strings to preserve precision.
+
+Set `BBUN_TEST_MYSQL_URL` to a disposable MySQL 8 database with permission to create temporary tables and run `cd tests && blood test -k mysql:`.
 
 ### Redis
 

@@ -1,0 +1,266 @@
+namespace bbun
+
+// Each worker owns one connection per pool lane. Incomplete replies invalidate
+// the connection so a subsequent request can never read the previous result.
+linear struct MyConn {
+    fd:std.os.Fd
+    seq:u8=0
+    ready:bool=false
+    deadline:u64
+}
+
+fn MyConn.close(move conn:MyConn) needs {std.sys.Net} {
+    let MyConn {fd,..}=move conn
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv fn my_error(message:str) -> Fault {Fault {kind:"MySQLError",message:message.clone()}}
+
+priv fn my_le(bytes:[u8],at:u64,n:u64) -> u64 fails {Fault} {
+    if at>bytes.len() || n>bytes.len()-at {fail my_error("Truncated MySQL packet")}
+    let value=0u64
+    for j in 0..n {value=value*256+bytes[at+n-j-1].to_u64()}
+    value
+}
+
+priv fn my_len(bytes:[u8],mut pos:u64) -> u64 fails {Fault} {
+    let tag=my_le(bytes,pos,1)?
+    pos+=1
+    if tag<251 {return tag}
+    let n=if tag==252 {2u64} else if tag==253 {3u64} else if tag==254 {8u64} else {fail my_error("Invalid MySQL length")}
+    let value=my_le(bytes,pos,n)?
+    pos+=n
+    value
+}
+
+priv fn my_bytes(bytes:[u8],mut pos:u64) -> Vec<u8> fails {Fault} {
+    let n=my_len(bytes,mut pos)?
+    if n>bytes.len()-pos {fail my_error("Invalid MySQL value")}
+    let data:Vec<u8>=[]
+    for j in pos..pos+n {data.push(bytes[j])}
+    pos+=n
+    move data
+}
+
+fn MyConn.read_exact(conn:MyConn,n:u64) -> std.bytes.Bytes needs {MyIo} fails {Fault} {
+    let buf=std.bytes.Bytes.new()
+    while buf.len()<n {
+        let got=std.sys.Net.recv_upto(conn.fd,mut buf,n-buf.len()) catch {e=>{
+            if !(e.kind is .WouldBlock) {fail my_error("MySQL read failed")}
+            conn.wait_ready(std.sys.Interest.of(.Readable))?
+            continue
+        }}
+        if got==0 {fail my_error("MySQL connection closed")}
+    }
+    move buf
+}
+
+fn MyConn.packet(mut conn:MyConn) -> std.bytes.Bytes needs {MyIo} fails {Fault} {
+    let header=conn.read_exact(4)?
+    let n=my_le(header.view_of(),0,3)?
+    if n==0 || n==16777215 || header.view_of()[3]!=conn.seq {fail my_error("Unexpected MySQL packet")}
+    conn.seq=if conn.seq==255 {0} else {conn.seq+1}
+    let data=conn.read_exact(n)?
+    if data.view_of()[0]==255 && n>=9 {
+        conn.ready=true
+        fail my_error(std.text.from_utf8_lossy(data.view_of()[9..n]))
+    }
+    move data
+}
+
+fn MyConn.send_packet(mut conn:MyConn,data:[u8]) needs {MyIo} fails {Fault} {
+    let n=data.len()
+    if n>=16777215 {fail my_error("MySQL packet too large")}
+    let buf=std.bytes.Bytes.new()
+    buf.push_bytes([(n%256).to_u8(),(n/256%256).to_u8(),(n/65536).to_u8(),conn.seq])
+    conn.seq=if conn.seq==255 {0} else {conn.seq+1}
+    buf.push_bytes(data)
+    let at=0u64
+    let empty:[u8;0]=[]
+    while at<buf.len() {
+        let sent=std.sys.Net.send_vectored2(conn.fd,buf.view_of()[at..],empty) catch {e=>{
+            if !(e.kind is .WouldBlock) {fail my_error("MySQL send failed")}
+            conn.wait_ready(std.sys.Interest.of(.Writable))?
+            continue
+        }}
+        if sent==0 {fail my_error("MySQL socket closed")}
+        at+=sent
+    }
+}
+
+bundle MyIo = {std.sys.Net,std.sys.Poll,std.sys.Clock}
+
+fn MyConn.wait_ready(conn:MyConn,want:std.sys.Interest) needs {MyIo} fails {Fault} {
+    let poll=std.sys.Poll.open() ?? {fail my_error("MySQL poll failed")}
+    defer {std.sys.Poll.close(mut poll) ?? ()}
+    std.sys.Poll.register_fd(mut poll,conn.fd.borrow(),std.sys.Token {raw:1},want) ?? {fail my_error("MySQL poll failed")}
+    let events:Vec<std.sys.PollEvent>=[]
+    let now=std.sys.Clock.now()
+    if now>=conn.deadline {fail my_error("MySQL timeout")}
+    let _=std.sys.Poll.wait(mut poll,mut events,.Some(conn.deadline-now)) ?? {fail my_error("MySQL poll failed")}
+    if events.is_empty() {fail my_error("MySQL timeout")}
+}
+
+priv fn my_decode(raw:str) -> str fails {Fault} {
+    let out=""
+    std.enc.push_percent_decode(mut out,raw) ?? {fail my_error("Invalid MySQL URL escape")}
+    if out.contains("\0") {fail my_error("Invalid MySQL URL")}
+    move out
+}
+
+priv fn my_open(url:str,timeout:u64,deadline:u64) -> MyConn needs {MyIo,std.sys.Dns} fails {Fault} {
+    let parsed=std.url.parse_view(url) ?? {fail my_error("Invalid MySQL URL")}
+    if parsed.host.is_empty() || parsed.query is .Some(_) {fail my_error("Expected mysql://user@host/database without query options")}
+    let host="${parsed.host}"
+    let info="${parsed.userinfo}"
+    let path="${parsed.path}"
+    let database=if path.len()>1 {my_decode(path[1..])?} else {""}
+    let parts=info.split(":")
+    let user=if info.is_empty() {"root"} else {my_decode(parts[0])?}
+    let password=if parts.len()>1 {my_decode(info[parts[0].len()+1..])?} else {""}
+    let ip=std.sys.IpAddr.parse(host) ?? {
+        let names=std.sys.Dns.resolve(host) ?? {fail my_error("MySQL DNS failed")}
+        if names.is_empty() {fail my_error("MySQL DNS failed")}
+        std.sys.IpAddr.parse(names[0]) ?? {fail my_error("Invalid MySQL address")}
+    }
+    let fd=std.sys.Net.connect(std.sys.SocketAddr.from_ip(ip,parsed.port ?? 3306u16),.Some(std.os.Timespec {sec:(timeout/1000).to_i64(),nsec:(timeout%1000*1000000).to_i64()})) ?? {fail my_error("MySQL connect failed")}
+    let conn=MyConn {fd:move fd,deadline}
+    errdefer MyConn.close(move conn)
+    std.sys.Net.set_nonblocking(conn.fd,true) ?? {fail my_error("MySQL socket setup failed")}
+    let hello=conn.packet()?
+    let bytes=hello.view_of()
+    let at=1u64
+    while at<bytes.len() && bytes[at]!=0 {at+=1}
+    at+=5
+    if bytes[0]!=10 || bytes.len()<at+41 {fail my_error("Expected MySQL protocol 10")}
+    let nonce=std.bytes.Bytes.new()
+    nonce.push_bytes(bytes[at..at+8])
+    nonce.push_bytes(bytes[at+27..at+39])
+    let plugin=std.text.from_utf8_lossy(bytes[at+40..bytes.len()-1])
+    let response=std.bytes.Bytes.new()
+    response.push_u32_le(if database.is_empty() {0x0008a205} else {0x0008a20d})
+    response.push_u32_le(16777215)
+    response.push_byte(45)
+    for _ in 0..23 {response.push_byte(0)}
+    response.push_str(user)
+    response.push_byte(0)
+    if password.is_empty() {response.push_byte(0)}
+    else if plugin=="caching_sha2_password" {
+        let first=std.crypto.sha256(std.bytes.of_str(password))
+        let input=std.bytes.Bytes.new()
+        input.push_bytes(std.crypto.sha256(first))
+        input.push_bytes(nonce.view_of())
+        let mask=std.crypto.sha256(input.view_of())
+        response.push_byte(32)
+        for i in 0..32 {response.push_byte(first[i]^mask[i])}
+    } else {fail my_error("Unsupported MySQL password plugin")}
+    if !database.is_empty() {response.push_str(database);response.push_byte(0)}
+    response.push_str(plugin)
+    response.push_byte(0)
+    conn.send_packet(response.view_of())?
+    let auth=conn.packet()?
+    if auth.len()==2 && auth.view_of()[0]==1 && auth.view_of()[1]==3 {auth=conn.packet()?}
+    if auth.view_of()[0]!=0 {fail my_error("MySQL full authentication requires a secure transport")}
+    conn.ready=true
+    move conn
+}
+
+// COM_QUERY with the 4.1 text result format. We deliberately leave
+// CLIENT_LOCAL_FILES, CLIENT_MULTI_STATEMENTS and CLIENT_DEPRECATE_EOF off.
+fn MyConn.query(mut conn:MyConn,sql:str) -> pg.QueryResult needs {MyIo} fails {Fault} {
+    conn.seq=0
+    conn.ready=false
+    let cmd=std.bytes.Bytes.new()
+    cmd.push_byte(3)
+    cmd.push_str(sql)
+    conn.send_packet(cmd.view_of())?
+    let head=conn.packet()?
+    let result=pg.QueryResult {fields:[],rows:[],rows_affected:0,command_tag:sql.split(" ")[0].clone()}
+    let pos=0u64
+    if head.view_of()[0]==0 {
+        pos=1
+        result.rows_affected=my_len(head.view_of(),mut pos)?.to_i64()
+        conn.ready=true
+        return move result
+    }
+    let count=my_len(head.view_of(),mut pos)?
+    if count>4096 {fail my_error("Too many MySQL columns")}
+    for _ in 0..count {
+        let field=conn.packet()?
+        pos=0
+        let name=""
+        for k in 0..6 {
+            let part=my_bytes(field.view_of(),mut pos)?
+            if k==4 {name=std.text.from_utf8_lossy(part.view_of())}
+        }
+        let kind=my_le(field.view_of(),pos+7,1)?
+        let charset=my_le(field.view_of(),pos+1,2)?
+        let oid=if kind==1 || kind==2 || kind==3 || kind==9 || kind==13 {pg.INT4}
+            else if kind==4 || kind==5 {pg.FLOAT8}
+            else if kind==245 {pg.JSON}
+            else if charset==63 && kind>=249 && kind<=254 {pg.BYTEA}
+            else {pg.TEXT}
+        result.fields.push(pg.FieldDesc {name:move name,table_oid:0,col_attr:0,type_oid:oid,type_size:0,type_mod:0,format:0})
+    }
+    let eof=conn.packet()?
+    if eof.view_of()[0]!=254 {fail my_error("Missing MySQL metadata terminator")}
+    while true {
+        let data=conn.packet()?
+        if data.len()<9 && data.view_of()[0]==254 {break}
+        let row:Vec<Option<Vec<u8>>>=[]
+        pos=0
+        for i in 0..count {
+            if pos<data.len() && data.view_of()[pos]==251 {pos+=1;row.push(.None)}
+            else {
+                let value=my_bytes(data.view_of(),mut pos)?
+                if result.fields[i].type_oid==pg.BYTEA {
+                    let raw=pg.Param.text(pg.encode_bytea_hex(value.view_of()))
+                    row.push(raw.bytes.clone())
+                } else {row.push(.Some(move value))}
+            }
+        }
+        result.rows.push(move row)
+    }
+    result.rows_affected=result.rows.len().to_i64()
+    conn.ready=true
+    move result
+}
+
+// Server-side PREPARE parses placeholders, including quoted question marks.
+// Only hex literals and internally generated names enter the SET statement.
+fn MyConn.bound_query(mut conn:MyConn,sql:str,params:Vec<pg.Param>) -> pg.QueryResult needs {MyIo} fails {Fault} {
+    if params.is_empty() {return conn.query(sql)?}
+    let setup="SET @bbun_sql=CONVERT(X'${std.text.to_hex(std.bytes.of_str(sql))}' USING utf8mb4)"
+    let execute="EXECUTE bbun_stmt USING "
+    for i in 0..params.len() {
+        if i>0 {execute.push(",")}
+        execute.push("@bbun_${i}")
+        setup.push(",@bbun_${i}=")
+        if params[i].bytes is .Some(data) {
+            let hex=std.text.to_hex(data)
+            if params[i].binary {setup.push("X'$hex'")}
+            else if params[i].oid==pg.FLOAT8 {setup.push("CAST(CONVERT(X'$hex' USING utf8mb4) AS DOUBLE)")}
+            else {setup.push("CONVERT(X'$hex' USING utf8mb4)")}
+        } else {setup.push("NULL")}
+    }
+    let _=conn.query(setup)?
+    let _=conn.query("PREPARE bbun_stmt FROM @bbun_sql")?
+    let result=conn.query(execute)?
+    result.command_tag=sql.split(" ")[0].clone()
+    let _=conn.query("DEALLOCATE PREPARE bbun_stmt")?
+    move result
+}
+
+fn ClientSlot.mysql_request(mut slot:ClientSlot,req:DbRequest,sql:str) -> DbResult needs {MyIo,std.sys.Dns} fails {Fault} {
+    let deadline=std.sys.Clock.now()+req.timeout*1000000
+    if slot.mysql.is_empty() {
+        if req.in_tx && sql!="BEGIN" {fail my_error("Lost MySQL transaction")}
+        let conn=my_open(req.url,req.timeout,deadline)?
+        slot.mysql.push_linear(move conn)
+    }
+    if req.method=="connect" {return .Done}
+    slot.mysql[0].deadline=deadline
+    let rows=slot.mysql[0].bound_query(sql,req.params)?
+    if req.method=="control" {return .Done}
+    .Rows(move rows)
+}

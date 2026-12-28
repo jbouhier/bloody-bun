@@ -1,0 +1,38 @@
+namespace integration
+
+test "mysql: bound parameters, binary columns, bulk insert and transaction rollback" {
+    provide {std.sys.Host} {
+        if std.sys.Env.var("BBUN_TEST_MYSQL_URL") is .Some(_) {
+            assert lines(evaluate(r#"
+                const db=new Bun.SQL(process.env.BBUN_TEST_MYSQL_URL,{max:1});
+                await db.unsafe("CREATE TEMPORARY TABLE demo (id INT PRIMARY KEY, name TEXT, data BLOB)");
+                const text="O'Brien ?; DROP TABLE demo";
+                await db`INSERT INTO demo VALUES (${1}, ${text}, ${new Uint8Array([0,255])})`;
+                await db`INSERT INTO demo ${db([{id:2,name:"ok"},{id:3,name:null}],"id","name")}`;
+                try {
+                    await db.begin(async tx=>{await tx.unsafe("DELETE FROM demo WHERE id=?",[1]);throw Error("rollback")});
+                } catch(e){console.log(e.message)}
+                await db.begin(async tx=>{await tx.unsafe("UPDATE demo SET name=? WHERE id=?",["updated",2])});
+                const rows=await db`SELECT * FROM demo ORDER BY id`;
+                console.log(rows.length,rows[0].id===1,rows[0].name===text,rows[0].data[1],rows[1].name,rows[2].name===null);
+                try {await db.unsafe("SELECT unknown_column FROM demo")} catch(e){console.log(e.name)}
+                console.log((await db.unsafe("SELECT '?' AS q, ? AS v",["✓"]))[0].v);
+                await db.close();
+            "#)?)=="rollback\n3 true true 255 updated true\nMySQLError\n✓\n"
+        }
+    }
+}
+
+test "mysql: concurrent queries use separate pooled connections" {
+    provide {std.sys.Host} {
+        if std.sys.Env.var("BBUN_TEST_MYSQL_URL") is .Some(_) {
+            assert lines(evaluate(r#"
+                const db=new Bun.SQL(process.env.BBUN_TEST_MYSQL_URL,{max:2});
+                const a=db`SELECT CONNECTION_ID() AS id, SLEEP(0.05) AS waited`;
+                const b=db`SELECT CONNECTION_ID() AS id`;
+                console.log((await a)[0].id!==(await b)[0].id);
+                await db.close();
+            "#)?)=="true\n"
+        }
+    }
+}
