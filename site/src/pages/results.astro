@@ -76,7 +76,7 @@ import '../scripts/blood'
 <p>Repeated HTML strings on an Apple M3 Pro.</p>
 <a href={base+'results/html-imports/'}>All comparisons →</a></aside>
 <div class="results">
-<p>With inputs in reverse order, short plain text fell from 22.0 to <mark>1.5 ns</mark> per iteration. Bun took 6.9 ns. With four changing inputs, bbun took 59.1 ns and Bun took 38.5 ns.</p>
+<p>With inputs in reverse order, short plain text fell from 22.0 to <mark>1.5 ns</mark> per iteration. Bun took 6.9 ns. Rotating four strings fell from 59.0 to 28.6 ns with per-slot reuse. Bun took 37.3 ns.</p>
 <p class="note">Each fixed input ran for 100 pairs per build. The changing-input control rotated all three binaries across 100 trials.</p>
 </div></section>
 {comparisons.map(item=><section class="compare warm" id={item.id+'-bench'}>

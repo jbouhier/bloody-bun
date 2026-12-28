@@ -177,3 +177,20 @@ test("sequential and wrapping string sums preserve JS arithmetic and bounds", ()
       for(const n of [0,1,2.5,17])scan(x,n,n===17?9007199254740990:0.125);
   `);
 });
+
+test("indexed string reads cross cache limits and refresh on reentry", () => {
+  compare(String.raw`
+    function read(a,n) {
+      let total=0,len=0,head=0;
+      for(let i=0;i<n;i++){const s=Bun.escapeHTML(a[i%35]);total+=s.length+s.charCodeAt(i%s.length)}
+      for(let i=0;i<n;i++){const s=Bun.escapeHTML(a[i%35]);len+=s.length}
+      for(let i=0;i<n;i++){const s=a[i%35];head+=s.charCodeAt(0)}
+      console.log(total,len,head);
+    }
+    const a=Array.from({length:35},(_,i)=>i%3?"東🙂&"+i:"'".repeat(257));
+    read(a,150);
+    a[1]="x";a[31]="<".repeat(256);a[32]="𐀀";
+    read(a,150);
+    a[2]="";read(a,150);
+  `);
+});

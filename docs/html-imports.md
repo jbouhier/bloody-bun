@@ -4,7 +4,13 @@
 
 On December 28, 2026, bbun had a lower median than Bun in all 38 fixed-input measurements. The [loop planner](../engine/src/numeric_loops.blood) now escapes an immutable local string once per nonempty batch. It streams sequential and wrapping character sums for short strings, preserving UTF-16 indexing and addition order. These numbers measure time per loop iteration with reuse. They do not estimate the cost of escaping fresh text.
 
-The four-input control still escaped each value on every iteration. It measured 59.5 ns before and 59.1 ns after, versus 38.5 ns for Bun. That gap motivates a separate pass.
+## Rotating four strings
+
+A second pass cut the rotating-input median from **59.0 to 28.6 ns** per iteration. Bun took 37.3 ns. The planner checks the selected array element on every iteration and reuses the prepared UTF-16 result for up to 32 slots with inputs up to 256 bytes each. The cache lasts one loop. New values on the next call get fresh results. This measures repeated selection from a small array.
+
+The [raw baseline](../bench/results/loop-baseline.json) contains bbun samples by suite and input. The varied array lists Bun, bbun at `76c4406` and bbun with per-slot reuse, in that order.
+
+## Fixed-input measurements
 
 Medians in ns per iteration on Apple M3 Pro. Each suite ran 100 pairs after five warmups on revision `0ee62a0`, then another 100 pairs with the change. Bun 1.5.0 is from the second run. The control rotated all three binaries for 100 trials each.
 

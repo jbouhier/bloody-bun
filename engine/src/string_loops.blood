@@ -78,8 +78,42 @@ fn code_at(text:str,pos:f64) -> f64 {
     std.f64.NAN
 }
 
+// The plan cannot call JS or write array elements. Cache only small
+// primitive values, by slot, until the first bailout or end of this loop.
+struct PreparedString {
+    ready:bool=false
+    length:f64=0.0
+    units:Vec<u16>=[]
+}
+
+fn NumericPlan.prepare_indexed(mut p:NumericPlan,s:str,i:u64) {
+    p.active_slot=0
+    if i<32 && s.len()<=256 {
+        while p.prepared.len()<=i {p.prepared.push(PreparedString {})}
+        if !p.prepared[i].ready {
+            let text=if p.escape {html_escape(s.clone())} else {s.clone()}
+            if p.uses_code {
+                p.prepared[i].units=std.utf16.utf8_to_utf16(text)
+                p.prepared[i].length=p.prepared[i].units.len().to_f64()
+            } else {p.prepared[i].length=text_units_len(text).to_f64()}
+            p.prepared[i].ready=true
+        }
+        p.active_slot=i+1
+        if p.length_slot!=0 {p.registers[p.length_slot]=p.prepared[i].length}
+        return
+    }
+    p.text=if p.escape {html_escape(s.clone())} else {s.clone()}
+    if p.length_slot!=0 {p.registers[p.length_slot]=text_units_len(p.text).to_f64()}
+}
+
 @inline(always)
 fn NumericPlan.loop_code_at(p:NumericPlan,pos:f64) -> f64 {
+    if p.active_slot!=0 {
+        let slot=p.active_slot-1
+        let n=if pos.is_nan() {0.0} else {pos.trunc()}
+        if n>=0.0 && n<p.prepared[slot].length {return p.prepared[slot].units[n.to_u64()].to_f64()}
+        return std.f64.NAN
+    }
     if p.string_array is .Some(_) || p.text.len()>1024 {return code_at(p.text,pos)}
     let n=if pos.is_nan() {0.0} else {pos.trunc()}
     if p.code_units.is_empty() {

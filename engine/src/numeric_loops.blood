@@ -26,6 +26,8 @@ struct NumericPlan {
     string_name:str=""
     string_array:Option<u64>=.None
     string_index:u64=0
+    prepared:Vec<PreparedString>=[]
+    active_slot:u64=0
     input:str=""
     escape:bool=false
     text:str=""
@@ -428,13 +430,13 @@ fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop}
                 let i=p.registers[p.string_index]
                 if !(i>=0.0 && i<vm.heap[a].items.len().to_f64() && i.trunc()==i) {break}
                 let .Text(s)=vm.heap[a].items[i.to_u64()] else {break}
-                p.input=s.clone()
-            }
-            p.text=if p.escape {html_escape(p.input.clone())} else {p.input.clone()}
-            if p.length_slot!=0 {p.registers[p.length_slot]=text_units_len(p.text).to_f64()}
-            // Cache short, immutable wide strings for random access only.
-            if p.uses_code && p.string_array is .None && p.text.len()<=1024 && !std.text.is_ascii(p.text) {
-                p.code_units=std.utf16.utf8_to_utf16(p.text)
+                p.prepare_indexed(s,i.to_u64())
+            } else {
+                p.text=if p.escape {html_escape(p.input.clone())} else {p.input.clone()}
+                if p.length_slot!=0 {p.registers[p.length_slot]=text_units_len(p.text).to_f64()}
+                if p.uses_code && p.text.len()<=1024 && !std.text.is_ascii(p.text) {
+                    p.code_units=std.utf16.utf8_to_utf16(p.text)
+                }
             }
             if p.uses_code && p.string_array is .None && first==0.0 && delta==1.0 &&
                 p.sum_units(split) is .Some(total) {

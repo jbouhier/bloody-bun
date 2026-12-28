@@ -348,7 +348,7 @@ sum and checks repeated bbun builds for byte equality.
 
 ## HTML and import improvements
 
-In a separate [before and after comparison](html-imports.md), bbun improved
+In an earlier [before and after comparison](html-imports.md), bbun improved
 on all 27 cases and finished ahead of Bun on 14. Short plain HTML fell from
 2,488 to 22.6 ns per call. Rotating four different strings took 56.2 ns,
 down from 2,881.1 ns. Bun took 36.0 ns on that workload.
@@ -386,7 +386,7 @@ prepared result directly. The reported cost per iteration includes reuse.
 See [before and after measurements](html-imports.md#repeated-strings).
 The [changing-input control](../bench/fixtures/escape-varied.js) rotates
 plain text, markup, Unicode and an apostrophe and checks the result against
-independently escaped strings.
+independently escaped strings. The planner can reuse short strings by array slot within one loop. See the [rotating-input results](html-imports.md#rotating-four-strings).
 
 [Isolated](../site/public/escape-isolated.json) runs each input in a fresh
 process. [Original](../site/public/escape.json) and [reversed](../site/public/escape-reverse.json)
