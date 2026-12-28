@@ -7,7 +7,7 @@ import '@fontsource/space-mono/latin-400.css'
 import '../styles/base.css'
 
 export function getStaticPaths() {
-  return pages.map(([file, route]) => ({
+  return pages.filter(([file]) => file !== 'docs/media.md').map(([file, route]) => ({
     params: { manual: route.slice(0, -1) },
     props: { file },
   }))
@@ -50,14 +50,6 @@ const base = import.meta.env.BASE_URL
     </nav>
   </details>}
   <script>
-    const trailer=document.querySelector<HTMLVideoElement>('.trailer video')
-    const play=document.querySelector<HTMLButtonElement>('.trailer button')
-    if(trailer && play){
-      play.hidden=false
-      play.onclick=()=>trailer.play()
-      trailer.onplay=()=>{play.hidden=true}
-      trailer.onended=()=>{play.hidden=false}
-    }
     const menu = document.querySelector('aside details')!
     const desktop = matchMedia('(min-width:861px)')
     const update = () => menu.toggleAttribute('open', desktop.matches)
@@ -125,14 +117,6 @@ summary{cursor:pointer;font:32px Anton;margin-bottom:16px}
 }
 article{font:var(--body-size)/1.7 system-ui,sans-serif;color:#d8d1d2;overflow-wrap:anywhere;min-width:0}
 article :global(:is(p,ul,ol)){max-width:76ch}
-article :global(.trailer){display:block;position:relative}
-article :global(.trailer video){display:block;width:100%;height:auto}
-article :global(.trailer button){
-  position:absolute;inset:0;margin:auto;width:fit-content;height:fit-content;
-  background:#100c0ded;border:2px solid #fff1df;color:#fff1df;border-radius:5px;
-  padding:.5em 1em;font:bold 16px 'Space Mono',monospace
-}
-article :global(.trailer button:hover){background:#d80924}
 article :global(h1){display:block;font:clamp(46px,5.1vw,80px)/1.12 Anton;margin:0 0 .5em;color:#fff5e7}
 article :global(h2){font-size:var(--section-size);margin:1.6em 0 .55em;color:#fff5e7;scroll-margin-top:24px}
 article :global(h3){margin-top:2em}

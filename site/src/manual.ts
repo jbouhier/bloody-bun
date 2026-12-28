@@ -22,16 +22,6 @@ export const source = 'https://github.com/jbouhier/bloody-bun/blob/main/'
 
 // Keep repository-relative Markdown usable on GitHub and in release archives.
 export function siteLinks(html: string, file: string) {
-  if (file === 'docs/media.md') {
-    html = html.replace(/<a data-trailer[^>]*>.*?<\/a>/, `<span class="trailer">
-    <video controls playsinline preload="none"
-      aria-label="The Factory trailer" poster="${base}preview.gif" src="${base}trailer.mp4"
-      width="1920" height="1080">
-      <track kind="captions" srclang="en" label="English" src="${base}trailer.vtt">
-    </video>
-    <button type="button" hidden>▶ Play trailer</button>
-    </span>`).replace('href="assets/preview.gif"', `href="${base}preview.gif"`)
-  }
   return html.replace(/href="([^"]+)"/g, (attr, href: string) => {
     if (href.startsWith('https://jbouhier.github.io/bloody-bun/')) {
       return `href="${base}${href.slice('https://jbouhier.github.io/bloody-bun/'.length)}"`
