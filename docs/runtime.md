@@ -103,6 +103,10 @@ Results are arrays of named rows with `command` and `count`. Booleans, 16-bit an
 
 Use string, counter, expiry, hash, list, set and sorted set methods or `await cache.send("PING", [])` for a single reply. Bulk strings decode as UTF-8. The bbun extension `await cache.pipeline([["SET", "visits", "0"], ["INCR", "visits"]])` sends a batch on one connection and returns replies in command order. A server error rejects the batch after replies drain. Later commands in the batch can still execute. Pipelines provide no transaction guarantees.
 
+Use `await cache.transaction([["SET", "visits", "0"], ["INCR", "visits"]])` for a MULTI/EXEC batch on one connection. A command rejected while queueing discards the batch. Runtime command failures inside EXEC can still leave other writes applied.
+
+Use `await cache.subscribe("events", (message, channel) => console.log(channel, message))` and `await cache.unsubscribe("events")`. Subscriptions use RESP3 and check for messages every 25 ms while idle. Close or unsubscribe to let the interpreter exit.
+
 The pinned Blood [pg](https://github.com/anomalyco/blood/tree/v0.0.22/pkg/pg) and [redis](https://github.com/anomalyco/blood/tree/v0.0.22/pkg/redis) packages flag TLS and cryptography as early pre-alpha and unaudited. This includes PostgreSQL SCRAM authentication. Use development services only.
 
 Set `BBUN_TEST_POSTGRES_URL` and `BBUN_TEST_REDIS_URL` to disposable test services and run `blood test -k clients:` inside `tests/` for live integration tests.

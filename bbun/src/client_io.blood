@@ -107,6 +107,8 @@ struct ClientHandle {
     url:str
     lanes:Vec<DbLane>=[]
     prepare:bool=true
+    subscriptions:Map<str,Value>=Map.new()
+    polling:bool=false
     tx:Value=.Undefined
     timeout:u64=30000
     max_pending:u64=256
@@ -131,9 +133,33 @@ fn ClientSlot.execute_request(mut slot:ClientSlot,req:DbRequest) -> DbResult nee
             let conn=redis.Client.connect(cfg) catch {e=>fail redis_fault(e)}
             slot.cache.push_linear(move conn)
         }
+        if req.method=="subscribe" || req.method=="unsubscribe" {
+            if req.method=="subscribe" {
+                let _=slot.cache[0].subscribe(req.command.view_of()) catch {e=>fail redis_fault(e)}
+            } else {
+                let _=slot.cache[0].unsubscribe(req.command.view_of()) catch {e=>fail redis_fault(e)}
+            }
+            return .Done
+        }
+        if req.method=="poll" {
+            let _=slot.cache[0].cmd_strs(["PING"]) catch {e=>fail redis_fault(e)}
+            let pushes:Vec<redis.Value>=[]
+            while slot.cache[0].pop_push() is .Some(push) {pushes.push(.Array(move push))}
+            return .Reply(.Array(move pushes))
+        }
         if !req.batch.is_empty() {
+            if req.method=="transaction" {slot.cache[0].multi() catch {e=>fail redis_fault(e)}}
             let pipeline=redis.Pipeline.new()
             for command in req.batch {pipeline.cmd_strs(command.view_of())}
+            if req.method=="transaction" {
+                slot.cache[0].exec_pipeline_ok(move pipeline) catch {e=>{
+                    slot.cache[0].discard_tx() ?? {slot.shutdown()}
+                    fail redis_fault(e)
+                }}
+                let replies=slot.cache[0].exec() catch {e=>fail redis_fault(e)}
+                if replies is .Some(items) {return .Reply(.Array(move items))}
+                return .Reply(.Null)
+            }
             let replies=slot.cache[0].exec_pipeline(move pipeline) catch {e=>fail redis_fault(e)}
             // The driver drains the entire batch, including replies after an error.
             let values:Vec<redis.Value>=[]
@@ -186,7 +212,7 @@ fn Vm.submit(mut vm:Vm,move req:DbRequest,done:Value) -> Value needs {std.sys.Cl
     if !control && (used>=vm.clients[client].max_pending || vm.io.active>=4096) {
         fail Fault {kind:"QueueFullError",message:"Database queue is full"}
     }
-    let pinned=req.method=="control" || done==vm.clients[client].tx && !(done is .Undefined)
+    let pinned=req.method=="subscribe" || req.method=="unsubscribe" || req.method=="poll" || req.method=="control" || done==vm.clients[client].tx && !(done is .Undefined)
     let first=if pinned || vm.clients[client].tx is .Undefined {0u64} else {1u64}
     if first>=vm.clients[client].lanes.len() {fail Fault {message:"Connection reserved by transaction"}}
     let lane=first

@@ -1,0 +1,48 @@
+namespace bbun
+
+// RESP3 push messages can arrive while the driver reads an ordinary reply.
+// A periodic PING gives the driver a bounded read even on an idle connection.
+fn Vm.schedule_subscription(mut vm:Vm,id:u64) needs {std.sys.Clock} {
+    if vm.clients[id].polling || vm.clients[id].closed || vm.clients[id].subscriptions.len()==0 {return}
+    vm.clients[id].polling=true
+    vm.timers.push(Timer {callback:.Native("redis.poll"),args:[.Num(id.to_f64())],due:std.sys.Clock.now()+25000000})
+}
+
+fn Vm.redis_subscription(mut vm:Vm,tree:Vec<Node>,id:u64,method:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let .Text(channel)=arg_at(args,0) else {fail web_error("Expected a Redis channel")}
+    let listener=arg_at(args,1)
+    if method=="subscribe" && !vm.callable(listener) {fail web_error("Expected a message listener")}
+    let pending=vm.submit(DbRequest {client:id,method:method.clone(),command:[channel.clone()]},.Undefined)?
+    let _=vm.await_value(tree,pending)?
+    if method=="subscribe" {
+        vm.clients[id].subscriptions.insert(channel.clone(),listener.clone())
+        vm.schedule_subscription(id)
+    } else {
+        let _=vm.clients[id].subscriptions.remove(channel)
+    }
+    move pending
+}
+
+fn Vm.redis_poll(mut vm:Vm,tree:Vec<Node>,id:u64) -> Value needs {Runtime} fails {Fault} {
+    if id>=vm.clients.len() {return .Undefined}
+    vm.clients[id].polling=false
+    if vm.clients[id].closed || vm.clients[id].subscriptions.len()==0 {return .Undefined}
+    if vm.clients[id].lanes[0].queued>0 {vm.schedule_subscription(id);return .Undefined}
+    let pending=vm.submit(DbRequest {client:id,method:"poll",command:["PING"]},.Undefined)?
+    let response=vm.await_value(tree,pending)?
+    if response is .Ref(r) {
+        let pushes=vm.heap[r].items.clone()
+        for push in pushes {
+            if vm.clients[id].closed {break}
+            if push is .Ref(i) && vm.heap[i].items.len()==3 && vm.heap[i].items[0]==Value.Text("message") {
+                let channel=vm.text(vm.heap[i].items[1])?
+                if vm.clients[id].subscriptions.get_cloned(channel) is .Some(handler) {
+                    let message=vm.heap[i].items[2].clone()
+                    let _=vm.invoke(tree,handler,[move message,.Text(channel.clone())])?
+                }
+            }
+        }
+    }
+    vm.schedule_subscription(id)
+    .Undefined
+}

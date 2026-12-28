@@ -27,7 +27,7 @@ fn Vm.install_clients(mut vm:Vm,bun:Value) needs {Runtime} fails {Fault} {
     vm.install_prototype("SQL",["connect","unsafe","file","begin","close","end"])?
     let proto=vm.core.get_cloned("SQL.prototype") ?? Value.Null
     if proto is .Ref(i) {vm.heap[i].prototype=vm.core.get_cloned("Function.prototype") ?? Value.Null}
-    vm.install_prototype("RedisClient",["connect","close","send","pipeline","ping","get","set","del","exists","incr","decr","incrby","decrby","mget","mset","expire","ttl","persist","hget","hset","hdel","hgetall","lpush","rpush","lpop","rpop","lrange","sadd","srem","smembers","publish",
+    vm.install_prototype("RedisClient",["connect","close","send","pipeline","transaction","subscribe","unsubscribe","ping","get","set","del","exists","incr","decr","incrby","decrby","mget","mset","expire","ttl","persist","hget","hset","hdel","hgetall","lpush","rpush","lpop","rpop","lrange","sadd","srem","smembers","publish",
         "setex","psetex","setnx","getdel","getex","append","strlen","type","unlink","rename","pttl","pexpire",
         "hexists","hlen","hkeys","hvals","hmget","hincrby","llen","lindex","ltrim","scard","sismember",
         "zadd","zrem","zrange","zcard","zscore","zincrby"])?
@@ -93,6 +93,7 @@ fn Vm.client_call(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Valu
     }
     if vm.clients[id].closed {fail Fault {message:"Client is closed"}}
     if sql {return vm.pg_call(tree,id,method,args,receiver)?}
+    if method=="subscribe" || method=="unsubscribe" {return vm.redis_subscription(tree,id,method,args)?}
     vm.redis_call(id,method,args)?
 }
 
@@ -214,7 +215,7 @@ priv fn redis_fault(e:redis.Error) -> Fault {
 }
 
 fn Vm.redis_call(mut vm:Vm,id:u64,method:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
-    if method=="pipeline" {
+    if method=="pipeline" || method=="transaction" {
         let .Ref(p)=arg_at(args,0) else {fail Fault {kind:"TypeError",message:"Expected an array of commands"}}
         if vm.heap[p].kind!="array" {fail Fault {kind:"TypeError",message:"Expected an array of commands"}}
         let batch:Vec<Vec<str>>=[]
@@ -222,6 +223,13 @@ fn Vm.redis_call(mut vm:Vm,id:u64,method:str,args:Vec<Value>) -> Value needs {Ru
             if entry is .Ref(j) && vm.heap[j].kind=="array" && !vm.heap[j].items.is_empty() {
                 let words:Vec<str>=[]
                 for item in vm.heap[j].items {words.push(vm.text(item)?)}
+                if method=="transaction" {
+                    let op=words[0].lower()
+                    let blocked:Vec<str>=["multi","exec","discard","watch","unwatch","subscribe","unsubscribe","psubscribe","punsubscribe","quit","reset"]
+                    if blocked.contains(op) {
+                        fail web_error("Invalid transaction command")
+                    }
+                }
                 batch.push(move words)
             } else {fail Fault {kind:"TypeError",message:"Expected a nonempty command array"}}
         }
@@ -229,7 +237,7 @@ fn Vm.redis_call(mut vm:Vm,id:u64,method:str,args:Vec<Value>) -> Value needs {Ru
             let empty=vm.alloc(Object {kind:"array"})
             return vm.alloc(Object {kind:"promise",items:[move empty]})
         }
-        return vm.submit(DbRequest {client:id,method:"pipeline",batch:move batch},.Undefined)?
+        return vm.submit(DbRequest {client:id,method:method.clone(),batch:move batch},.Undefined)?
     }
     let cmd:Vec<str>=[]
     if method=="send" {

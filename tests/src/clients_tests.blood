@@ -270,3 +270,32 @@ test "clients: PostgreSQL reuses prepared statements and binds bulk inserts" {
         }
     }
 }
+
+test "clients: Redis atomic batches and subscription callbacks" {
+    provide {std.sys.Host} {
+        assert lines(evaluate(r#"
+            const client=new Bun.RedisClient("invalid://localhost");
+            try {await client.transaction([["EXEC"]])}catch(e){console.log(e.message)}
+            try {await client.subscribe("a",42)}catch(e){console.log(e.message)}
+        "#)?)=="Invalid transaction command\nExpected a message listener\n"
+        if std.sys.Env.var("BBUN_TEST_REDIS_URL") is .Some(_) {
+            assert lines(evaluate(r#"
+                const url=process.env.BBUN_TEST_REDIS_URL;
+                const sub=new Bun.RedisClient(url),pub=new Bun.RedisClient(url);
+                const key="bbun:test:"+Math.random();
+                try {
+                    console.log(JSON.stringify(await pub.transaction([["SET",key,"1"],["INCR",key],["GET",key]])));
+                    try {await pub.transaction([["SET",key,"3"],["BADCOMMAND"]])}catch(e){console.log(e.name)}
+                    console.log(await pub.get(key));
+                    let resolve;
+                    const got=new Promise(ok=>resolve=ok);
+                    await sub.subscribe(key,(message,channel)=>resolve([message,channel===key]));
+                    await pub.publish(key,"hello");
+                    console.log(JSON.stringify(await got));
+                    await sub.unsubscribe(key);
+                    console.log(await pub.publish(key,"again"));
+                } finally {await pub.del(key);pub.close();sub.close()}
+            "#)?)=="[\"OK\",2,\"2\"]\nRedisError\n2\n[\"hello\",true]\n0\n"
+        }
+    }
+}
