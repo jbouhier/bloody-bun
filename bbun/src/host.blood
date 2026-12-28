@@ -43,6 +43,9 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     vm.install_web(bun)?
     vm.intrinsics()?
     vm.install_clients(bun)?
+    vm.put(bun,"randomUUIDv7",.Native("Bun.randomUUIDv7"))?
+    let crypto=vm.namespace_object("crypto",["randomUUID"])?
+    vm.core.insert("crypto",move crypto)
     vm.install_typed_arrays()?
     for key in ["Symbol","new String","Proxy","new Proxy"] {vm.global(key,.Native(key.clone()))}
     let api = vm.alloc(Object {kind:"object"})

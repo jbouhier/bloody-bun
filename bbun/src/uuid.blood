@@ -1,0 +1,33 @@
+namespace bbun
+
+fn Vm.uuid_v7(mut vm:Vm,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let format=match arg_at(args,0) {
+        .Undefined=>"hex"
+        .Text(s)=>s.clone()
+        _=>fail Fault {kind:"TypeError",message:"Expected a UUID encoding"}
+    }
+    let time=arg_at(args,1)
+    let id=if time is .Undefined {
+        vm.uuid_sequence.next() ?? {fail Fault {message:"Random source unavailable"}}
+    } else {
+        let ms=number(time)
+        if !(time is .Num(_)) || !ms.is_finite() || ms<0.0 || ms>=281474976710656.0 || ms.trunc()!=ms {
+            fail Fault {kind:"RangeError",message:"Expected a 48-bit Unix timestamp in milliseconds"}
+        }
+        let random=std.Uuid.v7() ?? {fail Fault {message:"Random source unavailable"}}
+        std.Uuid.v7_from(ms.to_u64(),random.hi & 4095,random.lo & std.uuid.LOW_BITS)
+    }
+    if format=="hex" {return .Text(id.text())}
+    let data:[u8;16]=[0;16]
+    std.bytes.store_u64_be_slice(mut data,0,id.hi)
+    std.bytes.store_u64_be_slice(mut data,8,id.lo)
+    if format=="buffer" {return vm.bytes(data)}
+    if format=="base64" || format=="base64url" {
+        let encoded:[u8;24]=[0;24]
+        let _=std.enc.base64_encode_into(data,.Standard,mut encoded)
+        let s=std.text.from_utf8_lossy(encoded)
+        if format=="base64url" {return .Text(s.replace("=","").replace("+","-").replace("/","_"))}
+        return .Text(move s)
+    }
+    fail Fault {kind:"TypeError",message:"Unknown UUID encoding"}
+}

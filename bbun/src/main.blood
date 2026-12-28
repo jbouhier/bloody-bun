@@ -57,6 +57,8 @@ fn Vm.builtin(mut vm: Vm, name: str, args: Vec<Value>) -> Value
         "Math.ceil" => .Num(number(arg).ceil())
         "Math.abs" => .Num(number(arg).abs())
         "Math.sqrt" => .Num(number(arg).sqrt())
+        "crypto.randomUUID"=>.Text((std.Uuid.v4() ?? {fail Fault {message:"Random source unavailable"}}).text())
+        "Bun.randomUUIDv7"=>vm.uuid_v7(args)?
         "Bun.nanoseconds" => .Num((std.sys.Clock.now()-vm.started).to_f64())
         "Bun.sleepSync" => {
             let ms = number(arg)

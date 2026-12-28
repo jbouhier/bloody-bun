@@ -1,0 +1,19 @@
+namespace integration
+
+test "uuid: Web Crypto, node crypto and Bun UUIDv7 formats" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import {randomUUID} from "node:crypto";
+            import {randomUUIDv7} from "bun";
+            const valid=id=>/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
+            console.log(valid(crypto.randomUUID()),valid(randomUUID()));
+            const first=Bun.randomUUIDv7();
+            const second=randomUUIDv7();
+            console.log(first.length,first[14],first<second);
+            const id=randomUUIDv7("hex",1234567890);
+            console.log(id.slice(0,15),randomUUIDv7("buffer").length);
+            console.log(randomUUIDv7("base64").length,randomUUIDv7("base64url").length);
+            try {randomUUIDv7("invalid")}catch(e){console.log(e.name)}
+        "#)?
+    }
+}

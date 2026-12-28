@@ -7,10 +7,10 @@ fn shadow_error() -> Fault {
 fn Vm.new_shadow(mut vm:Vm,receiver:Value) -> Value needs {Runtime} fails {Fault} {
     let saved=vm.start_realm()?
     let id=vm.realm
-    for name in ["process","Bun","console","require","setTimeout","setInterval","clearTimeout","clearInterval","queueMicrotask","fetch","Response","Request","Headers","URL"] {
+    for name in ["process","Bun","crypto","console","require","setTimeout","setInterval","clearTimeout","clearInterval","queueMicrotask","fetch","Response","Request","Headers","URL"] {
         let _=vm.frames[0].vars.remove(name)
     }
-    for name in ["fs","fs/promises","path","path/posix","bun:test","bun","timers","timers/promises"] {let _=vm.core.remove(name)}
+    for name in ["fs","fs/promises","path","path/posix","bun:test","bun","crypto","timers","timers/promises"] {let _=vm.core.remove(name)}
     vm.select_realm(saved)
     let obj=if receiver is .Undefined {vm.alloc(Object {kind:"object",prototype:vm.core.get_cloned("ShadowRealm.prototype") ?? Value.Null})} else {receiver.clone()}
     if obj is .Ref(i) {vm.heap[i].kind="ShadowRealm";vm.heap[i].code=id}

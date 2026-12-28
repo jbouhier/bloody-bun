@@ -86,6 +86,7 @@ struct Frame {
 }
 
 linear struct Vm {
+    uuid_sequence:std.uuid.Sequence=std.uuid.Sequence {}
     clients:Vec<ClientHandle>=[]
     io:DbIo=DbIo {}
     series:Vec<RecordSeries>=[]
