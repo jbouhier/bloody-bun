@@ -115,7 +115,7 @@ With the preview running at http://127.0.0.1:4321, run `node tests/verify.mjs` i
 
 ## Preview the platform switcher
 
-A fresh checkout contains one saved dataset. To preview all three platforms, download the measurement artifacts from a single successful [CI run](https://github.com/jbouhier/bloody-bun/actions/workflows/ci.yml). Use a clean checkout because assembly replaces the local benchmark reports. Replace `RUN_ID` with the run ID from the URL.
+A fresh checkout contains one saved dataset. To preview all three platforms, download the measurement artifacts from a single successful [CI run](https://github.com/notacatco/bloody-bun/actions/workflows/ci.yml). Use a clean checkout because assembly replaces the local benchmark reports. Replace `RUN_ID` with the run ID from the URL.
 
 ```sh
 gh run download RUN_ID --pattern 'measurements-*' --dir build/reports
@@ -125,7 +125,7 @@ task site:build
 
 ## Releases
 
-Pull requests and pushes to main run [CI and releases](https://github.com/jbouhier/bloody-bun/actions/workflows/ci.yml). This workflow and manual runs of [Blood engine](https://github.com/jbouhier/bloody-bun/actions/workflows/engine.yml) build the three desktop archives. Each runner tests its extracted CLI with `--version`, an expression, and a TypeScript file. The installer tests check that a bad checksum stops installation. Only version tags upload binary archives. Pages links directly to the latest stable GitHub release.
+Pull requests and pushes to main run [CI and releases](https://github.com/notacatco/bloody-bun/actions/workflows/ci.yml). This workflow and manual runs of [Blood engine](https://github.com/notacatco/bloody-bun/actions/workflows/engine.yml) build the three desktop archives. Each runner tests its extracted CLI with `--version`, an expression, and a TypeScript file. The installer tests check that a bad checksum stops installation. Only version tags upload binary archives. Pages links directly to the latest stable GitHub release.
 
 To publish, align the version in `package.blood` and the CLI, then push a matching tag such as `v0.7.0`. The release workflow rebuilds the tagged commit and publishes the three archives and `SHA256SUMS.txt` after the platform tests and Pages build pass.
 

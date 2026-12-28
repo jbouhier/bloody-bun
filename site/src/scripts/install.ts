@@ -3,7 +3,7 @@ const choices = [...section.querySelectorAll<HTMLButtonElement>('[data-target]')
 const message = section.querySelector<HTMLElement>('#install-status')!
 const panels = section.querySelector<HTMLElement>('#install-options')!
 const key = import.meta.env.BASE_URL + 'install-target'
-const release = 'https://github.com/jbouhier/bloody-bun/releases/latest/download/'
+const release = 'https://github.com/notacatco/bloody-bun/releases/latest/download/'
 let manual = false
 
 function choose(button: HTMLButtonElement, status: string) {

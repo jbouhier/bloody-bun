@@ -97,7 +97,7 @@ fn endcard(t:f64)->str {
  }
  r.push(oval(1002.0,492.0,199.0,27.0,"#9a001f"))
  r.push(bun(1000.0,342.0+8.0*sin(t*5.0)-501.0*(1.0-sat(enter)),0.697,-8.0,t,"logo","wink"))
- r.push(type("jbouhier.github.io/bloody-bun",640.0,562.0,29.0))
+ r.push(type("notacatco.github.io/bloody-bun",640.0,562.0,29.0))
  r.push(text("Experimental  /  Windows  /  Linux  /  macOS",640.0,623.0,17.0,"#ff7272",true))
  if t>56.48 {
   r.push(rect(0.0,0.0,1280.0,720.0,"#0d0b0f"))

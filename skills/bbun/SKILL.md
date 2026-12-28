@@ -1,6 +1,6 @@
 ---
 name: bbun
-description: Install or update the bbun CLI from jbouhier/bloody-bun, run JavaScript and TypeScript with bbun, manage npm dependencies in projects using bbun.lock, or work on the Blood implementation. Use when bbun or bloody-bun is requested or the project already uses bbun.
+description: Install or update the bbun CLI from notacatco/bloody-bun, run JavaScript and TypeScript with bbun, manage npm dependencies in projects using bbun.lock, or work on the Blood implementation. Use when bbun or bloody-bun is requested or the project already uses bbun.
 ---
 
 # bbun
@@ -9,11 +9,11 @@ The project is bloody-bun. The executable is `bbun`. Source builds support Windo
 
 ## Install the latest stable release
 
-Inspect the installer before running it. On Windows x64 use [install.ps1](https://jbouhier.github.io/bloody-bun/install.ps1) in PowerShell. The executable goes in `%LOCALAPPDATA%\bbun\bin`. On Linux x64 and macOS 15+ on Apple Silicon, use the Bash installer below.
+Inspect the installer before running it. On Windows x64 use [install.ps1](https://notacatco.github.io/bloody-bun/install.ps1) in PowerShell. The executable goes in `%LOCALAPPDATA%\bbun\bin`. On Linux x64 and macOS 15+ on Apple Silicon, use the Bash installer below.
 
 ```sh
 installer=$(mktemp)
-curl -fsSL https://jbouhier.github.io/bloody-bun/install > "$installer" && cat "$installer"
+curl -fsSL https://notacatco.github.io/bloody-bun/install > "$installer" && cat "$installer"
 ```
 
 After reviewing the downloaded file, run these commands in the same shell.
@@ -51,4 +51,4 @@ Run trusted code only. The runtime has filesystem access. TypeScript uses type e
 
 ## Change the runtime
 
-In the bloody-bun checkout, read [runtime coverage](https://jbouhier.github.io/bloody-bun/docs/compatibility/) and the Blood skill from anomalyco/blood. Run `blood pkg fetch`. Use Blood 0.0.22. Run `blood test` during development, then `blood check`, `blood lint` and `bash tools/build.sh`. Run `(cd tests && blood test)` against the build. The package tests use an ephemeral loopback registry.
+In the bloody-bun checkout, read [runtime coverage](https://notacatco.github.io/bloody-bun/docs/compatibility/) and the Blood skill from anomalyco/blood. Run `blood pkg fetch`. Use Blood 0.0.22. Run `blood test` during development, then `blood check`, `blood lint` and `bash tools/build.sh`. Run `(cd tests && blood test)` against the build. The package tests use an ephemeral loopback registry.

@@ -70,7 +70,7 @@ jobs:
           sha256sum --strict -c SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "bloody-bun $GITHUB_REF_NAME" \
-            --notes "Run JavaScript and TypeScript, install packages, bundle code and run tests on Windows x64, Linux x64 and macOS ARM64. Use the [installer](https://jbouhier.github.io/bloody-bun/#install) or download the matching archive, verify SHA256SUMS.txt and extract it. Run bbun --version to confirm the installation." \
+            --notes "Run JavaScript and TypeScript, install packages, bundle code and run tests on Windows x64, Linux x64 and macOS ARM64. Use the [installer](https://notacatco.github.io/bloody-bun/#install) or download the matching archive, verify SHA256SUMS.txt and extract it. Run bbun --version to confirm the installation." \
             bbun-linux-x86_64.tar.gz bbun-macos-arm64.tar.gz bbun-windows-x86_64.zip SHA256SUMS.txt
 
   pages:

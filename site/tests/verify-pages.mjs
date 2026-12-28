@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 
 const dist = '../build/pages'
 const base = '/bloody-bun/'
-const command = `curl -fsSL https://jbouhier.github.io${base}install | bash`
+const command = `curl -fsSL https://notacatco.github.io${base}install | bash`
 const read = path => readFileSync(path, 'utf8')
 
 for (const file of ['../README.md', dist + '/index.html', dist + '/docs/index.html']) {
@@ -17,7 +17,7 @@ for (const file of ['../README.md', dist + '/index.html', dist + '/docs/index.ht
 for (const path of ['install','install.ps1']) {
   const installer = read(dist+'/'+path)
   assert.equal(installer,read('public/'+path))
-  assert.ok(installer.includes('https://github.com/jbouhier/bloody-bun/releases/latest/download'))
+  assert.ok(installer.includes('https://github.com/notacatco/bloody-bun/releases/latest/download'))
 }
 assert.ok(!existsSync(dist+'/install-dev'))
 assert.ok(!existsSync(dist+'/downloads'))
@@ -36,7 +36,7 @@ const pages = readdirSync(dist, {recursive:true}).filter(file => file.endsWith('
 for (const page of pages) {
   const html = read(dist + '/' + page)
   for (const [, url] of html.matchAll(/(?:href|src)="([^"]+)"/g)) {
-    const repo = 'https://github.com/jbouhier/bloody-bun/blob/main/'
+    const repo = 'https://github.com/notacatco/bloody-bun/blob/main/'
     if (url.startsWith(repo)) {
       const file = url.slice(repo.length).split(/[?#]/)[0]
       assert.ok(statSync('../' + file).isFile(), url)

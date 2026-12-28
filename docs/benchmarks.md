@@ -2,7 +2,7 @@
 
 The [Blood harness](../bench/src/main.blood) compares Bun 1.5.0 with the
 bbun 0.7.0 interpreter built from the [engine source](../bbun/src/main.blood).
-Each Pages deployment runs all twelve suites on three native GitHub runners with Blood 0.0.22. Choose Windows x64, Linux x64, or macOS ARM64 on the [results page](https://jbouhier.github.io/bloody-bun/results/). Each platform has its own CPU, timestamp, and raw samples. Compare bbun with Bun on the same runner. Hardware and operating systems vary across runners.
+Each Pages deployment runs all twelve suites on three native GitHub runners with Blood 0.0.22. Choose Windows x64, Linux x64, or macOS ARM64 on the [results page](https://notacatco.github.io/bloody-bun/results/). Each platform has its own CPU, timestamp, and raw samples. Compare bbun with Bun on the same runner. Hardware and operating systems vary across runners.
 
 CI validates all three datasets from the same workflow run before deployment. The README and historical profiles below use the saved Apple M3 Pro measurements.
 
@@ -67,7 +67,7 @@ serialization, the closest phase.
 
 ### What the timer covers
 
-Run `./build/bin/bench json-phases` to repeat the [100 pairs](https://github.com/jbouhier/bloody-bun/blob/eb1db72/site/public/json-phases.json).
+Run `./build/bin/bench json-phases` to repeat the [100 pairs](https://github.com/notacatco/bloody-bun/blob/eb1db72/site/public/json-phases.json).
 Both CLIs run the same [JavaScript file](../bench/fixtures/json-phases.js).
 Five calls to `Bun.nanoseconds()` mark the boundaries. Total is the median
 elapsed time from the first timestamp to the last on each run.
@@ -123,7 +123,7 @@ including fixture loading. To reproduce the profile, run
 
 ### Full process
 
-The [CLI benchmark](https://github.com/jbouhier/bloody-bun/blob/eb1db72/site/public/results.json) includes startup, loading
+The [CLI benchmark](https://github.com/notacatco/bloody-bun/blob/eb1db72/site/public/results.json) includes startup, loading
 the input columns, all four phases, printing the checksum and exit.
 bbun won 100 of 100 pairs.
 
@@ -134,19 +134,19 @@ bbun won 100 of 100 pairs.
 
 ### Earlier flat fixture
 
-The [previous workload](https://github.com/jbouhier/bloody-bun/blob/1ad9737/bench/fixtures/json-phases.js)
+The [previous workload](https://github.com/notacatco/bloody-bun/blob/1ad9737/bench/fixtures/json-phases.js)
 used indexed names and a single object per row. The
-[previous results](https://github.com/jbouhier/bloody-bun/blob/1ad9737/site/public/json-phases.json)
+[previous results](https://github.com/notacatco/bloody-bun/blob/1ad9737/site/public/json-phases.json)
 cover a smaller payload and a different verification loop.
 
 ### Earlier fixture with a constant name
 
-The [previous workload](https://github.com/jbouhier/bloody-bun/blob/3fb0872/bench/fixtures/json-phases.js)
+The [previous workload](https://github.com/notacatco/bloody-bun/blob/3fb0872/bench/fixtures/json-phases.js)
 used sequential IDs and the same name for every row. Its
-[0.632 ms total](https://github.com/jbouhier/bloody-bun/blob/3fb0872/site/public/json-phases.json)
+[0.632 ms total](https://github.com/notacatco/bloody-bun/blob/3fb0872/site/public/json-phases.json)
 covers a different amount of work. The profiles below refer to that fixture.
 
-The [previous full traversal](https://github.com/jbouhier/bloody-bun/blob/2ef2459/site/public/json-phases.json)
+The [previous full traversal](https://github.com/notacatco/bloody-bun/blob/2ef2459/site/public/json-phases.json)
 took 0.684 ms for this phase. We instrumented the same revision with
 Blood’s monotonic clock and ran the same fixture in 105 fresh processes.
 The [100 samples](../bench/results/json-read-profile.csv) after five warmups
@@ -411,9 +411,9 @@ path nor direct indexed string stores apply. Both batches check each
 returned string. The timed inputs are distinct from the warmup inputs.
 
 Short plain strings started at 2,716.5 ns on bbun versus 230.7 ns
-on Bun. The [first pass](https://github.com/jbouhier/bloody-bun/blob/47bab86/site/public/escape-wrapper.json)
+on Bun. The [first pass](https://github.com/notacatco/bloody-bun/blob/47bab86/site/public/escape-wrapper.json)
 deferred UTF-16 decoding of string parameters until needed. That helped
-wide plain strings most. The [second pass](https://github.com/jbouhier/bloody-bun/blob/950edc5/site/public/escape-wrapper.json)
+wide plain strings most. The [second pass](https://github.com/notacatco/bloody-bun/blob/950edc5/site/public/escape-wrapper.json)
 reduced work on local reads, array writes, numeric updates and native
 argument dispatch. Direct JavaScript calls now transfer their argument
 vector into parameter binding. The runtime still checks the method on
@@ -539,7 +539,7 @@ observable writes go through the interpreter. This path uses neither
 `Array.map` nor a cache of escaped values.
 
 Short plain text had the largest initial gap at 1,722.1 ns per string
-against Bun’s 174.9 ns. The [first pass](https://github.com/jbouhier/bloody-bun/blob/5e46b64/site/public/escape-for.json)
+against Bun’s 174.9 ns. The [first pass](https://github.com/notacatco/bloody-bun/blob/5e46b64/site/public/escape-for.json)
 brought it to 28.1 ns. Dense Latin-1 was then closest at 60,352.1 ns
 against Bun’s 62,418.7 ns. Borrowing the source string until the scan
 finishes and checking the maximum expansion before the dense loop cut
@@ -564,7 +564,7 @@ the [final run](../bench/results/escape-for-after.json).
 ### Fresh-string results on Apple M3 Pro
 
 The largest initial gap was plain Latin-1 at 2.04× Bun’s time. Direct
-mapping cut it to 4,948.8 ns in the [first pass](https://github.com/jbouhier/bloody-bun/blob/5f816d5/site/public/escape-fresh.json).
+mapping cut it to 4,948.8 ns in the [first pass](https://github.com/notacatco/bloody-bun/blob/5f816d5/site/public/escape-fresh.json).
 The engine checks array species and dense primitive elements first. Holes,
 accessors and coercion use the general callback path. Each string goes
 through the escaper independently.
@@ -611,5 +611,5 @@ process. [Original](../site/public/escape.json) and [reversed](../site/public/es
 share one process across eight inputs. [Short](../site/public/escape-boundary.json)
 runs 14 additional cases separately, with 5,000 calls per batch.
 
-The [previous benchmark directory](https://github.com/jbouhier/bloody-bun/tree/c549645/bench)
+The [previous benchmark directory](https://github.com/notacatco/bloody-bun/tree/c549645/bench)
 contains the JavaScriptCore harness, instrumentation and earlier workloads.

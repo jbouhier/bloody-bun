@@ -12,7 +12,7 @@ From the site directory, run `bun run film` with Blood 0.0.22, Git, Bash, FFmpeg
 
 - `scenes.blood` cuts between shots. Times are seconds from the first frame.
 - `cast.blood` draws the mascot, props and particle effects. `plant.blood` builds the corridor, machinery and lighting.
-- `production.blood`, `safety.blood` and `management.blood` stage the three acts. The [linear-chain benchmark](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/bench/bundle-graphs.ts) and [100-run results](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/site/public/bundles.json) supply the 33-file example and 4.98 ms median.
+- `production.blood`, `safety.blood` and `management.blood` stage the three acts. The [linear-chain benchmark](https://github.com/notacatco/bloody-bun/blob/v0.6.9/bench/bundle-graphs.ts) and [100-run results](https://github.com/notacatco/bloody-bun/blob/v0.6.9/site/public/bundles.json) supply the 33-file example and 4.98 ms median.
 - `main.blood` builds a vector drawing for each frame and rasterizes it with Blood's SVG package. `stock.blood` adds highlight scatter and grain. The paths in `letters.blood` come from the site's Anton and Space Mono fonts, licensed under the included OFL licenses.
 - `audio.blood` synthesizes mechanical effects, places individual cues and mixes the stereo track. Sound generated the original narration, orchestral score and industrial effects stored as FLAC. The mix also uses three existing site WAVs.
 - Bash coordinates four parallel renders. FFmpeg decodes the audio assets, encodes H.264 and AAC, joins the reels and creates the preview. The optional WebVTT captions live alongside the video.

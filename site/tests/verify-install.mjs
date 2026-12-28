@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {launch} from '../browser.mjs'
 
 const base = process.env.SITE_URL || 'http://127.0.0.1:4321/'
-const url = 'https://jbouhier.github.io/bloody-bun/'
+const url = 'https://notacatco.github.io/bloody-bun/'
 const builds = {
   windows:['bbun-windows-x86_64.zip',`Invoke-RestMethod ${url}install.ps1 | Invoke-Expression`],
   linux:['bbun-linux-x86_64.tar.gz',`curl -fsSL ${url}install | bash -s -- linux-x86_64`],
@@ -12,8 +12,8 @@ const browser = await launch()
 async function check(page,target) {
   const [archive,command] = builds[target]
   await page.locator(`[data-target="${target}"][aria-pressed=true]`).waitFor()
-  assert.equal(await page.locator('#binary').getAttribute('href'),'https://github.com/jbouhier/bloody-bun/releases/latest/download/'+archive)
-  assert.equal(await page.locator('.binaries a').last().getAttribute('href'),'https://github.com/jbouhier/bloody-bun/releases/latest/download/SHA256SUMS.txt')
+  assert.equal(await page.locator('#binary').getAttribute('href'),'https://github.com/notacatco/bloody-bun/releases/latest/download/'+archive)
+  assert.equal(await page.locator('.binaries a').last().getAttribute('href'),'https://github.com/notacatco/bloody-bun/releases/latest/download/SHA256SUMS.txt')
   assert.equal(await page.locator('#installer').innerText(),command)
   assert.ok((await page.locator('#prompt').textContent()).includes(archive))
   assert.equal(await page.locator('#install-source').getAttribute('href'),new URL(target==='windows'?'install.ps1':'install',base).pathname)

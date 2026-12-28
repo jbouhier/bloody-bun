@@ -14,7 +14,7 @@ import '../styles/poster.css'
 import {repo,benchmarkPlatform} from '../benchmarks'
 const platform=benchmarkPlatform(Astro.params.platform)
 import Benchmarks from '../components/Benchmarks.astro'
-const site='https://jbouhier.github.io/bloody-bun/'
+const site='https://notacatco.github.io/bloody-bun/'
 const targets=[
   {id:'windows',label:'Windows x64',archive:'bbun-windows-x86_64.zip',script:'install.ps1',command:`Invoke-RestMethod ${site}install.ps1 | Invoke-Expression`},
   {id:'linux',label:'Linux x64',archive:'bbun-linux-x86_64.tar.gz',script:'install',command:`curl -fsSL ${site}install | bash -s -- linux-x86_64`},
@@ -37,7 +37,7 @@ const base=import.meta.env.BASE_URL
 <title>Bloody Bun • JavaScript and TypeScript in Blood</title>
 <meta name="description" content="Run JavaScript and TypeScript on Windows, Linux, and macOS. Install npm packages, run tests, and bundle code with bbun."/>
 <link rel="icon" href={base+'favicon.png'}/>
-<meta property="og:image" content="https://jbouhier.github.io/bloody-bun/horizontal.png"/>
+<meta property="og:image" content="https://notacatco.github.io/bloody-bun/horizontal.png"/>
 </head>
 <body>
 <script>

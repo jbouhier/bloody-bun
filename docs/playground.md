@@ -1,6 +1,6 @@
 # Playground
 
-Open the [playground](https://jbouhier.github.io/bloody-bun/play/). Choose an example or enter a single JS or TS
+Open the [playground](https://notacatco.github.io/bloody-bun/play/). Choose an example or enter a single JS or TS
 file. Use `console.log` for output. Press Run or ⌘/Ctrl + Enter. Stop
 cancels the current run. The meter includes setup and IPC, so use the
 [benchmarks](benchmarks.md) for performance comparisons.

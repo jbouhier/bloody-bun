@@ -17,7 +17,7 @@ if windows:
     command = ["pwsh", "-NoProfile", "-NonInteractive", "-Command", """
 $ErrorActionPreference = 'Stop'
 function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) {
-    if ($Uri -notlike "https://github.com/jbouhier/bloody-bun/releases/latest/download/*") { throw "Wrong release URL" }
+    if ($Uri -notlike "https://github.com/notacatco/bloody-bun/releases/latest/download/*") { throw "Wrong release URL" }
     Copy-Item -LiteralPath (Join-Path $env:FIXTURES ([IO.Path]::GetFileName($Uri))) -Destination $OutFile
 }
 Get-Content -Raw site/public/install.ps1 | Invoke-Expression
@@ -25,7 +25,7 @@ Get-Content -Raw site/public/install.ps1 | Invoke-Expression
 else:
     command = ["bash", "-c", """
 curl() {
-  [[ "$7" == "https://github.com/jbouhier/bloody-bun/releases/latest/download/${!#}" ]] || return 1
+  [[ "$7" == "https://github.com/notacatco/bloody-bun/releases/latest/download/${!#}" ]] || return 1
   cp "$FIXTURES/${!#}" "${!#}"
 }
 export -f curl

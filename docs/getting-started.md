@@ -2,34 +2,34 @@
 
 Bloody Bun runs JavaScript and TypeScript on Windows, Linux, and macOS. The same CLI installs npm packages, runs tests, and bundles code.
 
-To try a snippet without installing anything, open the [playground](https://jbouhier.github.io/bloody-bun/play/). The browser runs [QuickJS](playground.md#engines).
+To try a snippet without installing anything, open the [playground](https://notacatco.github.io/bloody-bun/play/). The browser runs [QuickJS](playground.md#engines).
 
 ## Install bbun
 
-The [install selector](https://jbouhier.github.io/bloody-bun/#install) shows the latest stable release for Windows x64, Linux x64, or macOS ARM64. Check the OS and CPU before installing. Use the buttons to change the target independently of the benchmark selection.
+The [install selector](https://notacatco.github.io/bloody-bun/#install) shows the latest stable release for Windows x64, Linux x64, or macOS ARM64. Check the OS and CPU before installing. Use the buttons to change the target independently of the benchmark selection.
 
 The PowerShell installer places `bbun.exe` in `%LOCALAPPDATA%\bbun\bin`. The Bash installer places `bbun` in `~/.local/bin`. Both check SHA-256 and run `bbun --version`. Add the directory to your PATH for future sessions.
 
-For a manual installation, open [Releases](https://github.com/jbouhier/bloody-bun/releases/latest) for your platform. Download the archive and `SHA256SUMS.txt`, [verify the checksum](development.md#releases), and extract the archive. Run `.\bbun.exe --version` in PowerShell or `./bbun --version` on Linux and macOS. Add the extracted directory to your PATH to use `bbun` from any project.
+For a manual installation, open [Releases](https://github.com/notacatco/bloody-bun/releases/latest) for your platform. Download the archive and `SHA256SUMS.txt`, [verify the checksum](development.md#releases), and extract the archive. Run `.\bbun.exe --version` in PowerShell or `./bbun --version` on Linux and macOS. Add the extracted directory to your PATH to use `bbun` from any project.
 
 ### Install with PowerShell
 
 ```powershell
-Invoke-RestMethod https://jbouhier.github.io/bloody-bun/install.ps1 | Invoke-Expression
+Invoke-RestMethod https://notacatco.github.io/bloody-bun/install.ps1 | Invoke-Expression
 bbun --version
 ```
 
 ### Install with Bash on Linux x64 or macOS 15+ on Apple Silicon
 
 ```sh
-curl -fsSL https://jbouhier.github.io/bloody-bun/install | bash
+curl -fsSL https://notacatco.github.io/bloody-bun/install | bash
 export PATH="$HOME/.local/bin:$PATH"
 bbun --version
 ```
 
 ## Build from source
 
-Build from a [source checkout](https://github.com/jbouhier/bloody-bun) with [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and a native linker. Run these commands from the repository root.
+Build from a [source checkout](https://github.com/notacatco/bloody-bun) with [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and a native linker. Run these commands from the repository root.
 
 ### Windows x64
 

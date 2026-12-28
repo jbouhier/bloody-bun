@@ -4,7 +4,7 @@ import modulesDefault from '../public/modules.json'
 import runtimeDefault from '../public/results.json'
 import packagesDefault from '../public/packages.json'
 
-export const repo='https://github.com/jbouhier/bloody-bun'
+export const repo='https://github.com/notacatco/bloody-bun'
 const base=import.meta.env.BASE_URL
 
 function load(folder:string) {

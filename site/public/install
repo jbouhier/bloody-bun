@@ -18,7 +18,7 @@ install_bbun() (
   trap 'rm -rf "$tmp"' EXIT
   cd "$tmp"
   for file in "$archive" SHA256SUMS.txt; do
-    curl -q -fsSL --proto '=https' --retry 2 "https://github.com/jbouhier/bloody-bun/releases/latest/download/$file" -o "$file"
+    curl -q -fsSL --proto '=https' --retry 2 "https://github.com/notacatco/bloody-bun/releases/latest/download/$file" -o "$file"
   done
   awk -v name="$archive" 'length($1)==64 && $1 ~ /^[a-f0-9]+$/ && $2==name {print $1 "  " name; n++} END {exit n!=1}' SHA256SUMS.txt > sum
   if [[ "$target" == linux-x86_64 ]]; then

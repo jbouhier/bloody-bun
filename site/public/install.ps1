@@ -8,7 +8,7 @@
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
     New-Item -ItemType Directory -Path $tmp | Out-Null
     try {
-        $base = 'https://github.com/jbouhier/bloody-bun/releases/latest/download'
+        $base = 'https://github.com/notacatco/bloody-bun/releases/latest/download'
         $name = 'bbun-windows-x86_64.zip'
         $zip = Join-Path $tmp $name
         $sums = Join-Path $tmp 'SHA256SUMS.txt'
