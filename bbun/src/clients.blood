@@ -61,8 +61,10 @@ fn Vm.new_client(mut vm:Vm,name:str,input:Value,options:Value) -> Value needs {R
             else {std.sys.Env.var("REDIS_URL") ?? "redis://127.0.0.1:6379"}
         _=>{fail Fault {kind:"TypeError",message:"Expected a connection URL"}}
     }
+    let timeout=db_limit(vm.option(config,"timeout"),30000,2147483647,"timeout")?
+    let max_pending=db_limit(vm.option(config,"maxPending"),256,4096,"maxPending")?
     let slot=vm.clients.len()
-    vm.clients.push(ClientHandle {url:move url,lanes:move lanes})
+    vm.clients.push(ClientHandle {url:move url,lanes:move lanes,timeout,max_pending})
     let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
     let obj=vm.alloc(Object {kind:if sql {"bound"} else {"redis"},typed:name.clone(),prototype:move proto,code:slot})
     if sql && obj is .Ref(i) {vm.heap[i].items=[.Native("SQL.prototype.tag"),obj.clone()]}
@@ -260,4 +262,10 @@ fn Vm.redis_value(mut vm:Vm,v:redis.Value,depth:u64) -> Value fails {Fault} {
         }
         .SimpleError(err) | .BulkError(err)=>fail Fault {kind:"RedisError",message:err.raw.clone()}
     }
+}
+
+fn db_limit(value:Value,fallback:u64,limit:u64,name:str) -> u64 fails {Fault} {
+    if value is .Undefined {return fallback}
+    if value is .Num(n) && n>=1.0 && n<=limit.to_f64() && n.trunc()==n {return n.to_u64()}
+    fail Fault {kind:"RangeError",message:"$name must be an integer from 1 to $limit"}
 }

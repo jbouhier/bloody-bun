@@ -79,6 +79,10 @@ Four workers handle network I/O per interpreter run. A worker owns its sockets a
 
 Each client opens connections on demand and reuses them. Set `max` to an integer from 1 through 4, either alongside `url` in an options object or as the second argument above. PostgreSQL defaults to four. Redis defaults to one to preserve command order. Higher limits allow concurrent commands to finish out of order. Use one connection for session state, temporary tables and ordered Redis commands. Excess requests queue. Closing drains outstanding work. A blocking server command can delay shutdown.
 
+Both clients accept `timeout` in milliseconds (default 30000) and `maxPending` (default 256 per client, including active requests). The interpreter rejects excess submissions with `QueueFullError` and caps ordinary submissions at 4096 across clients. Deadlines include queue time. Redis uses read and write timeouts and PostgreSQL gets a startup statement timeout unless the URL sets one.
+
+Call `cancel()` on the promise returned by a query or Redis command. Cancellation rejects with `AbortError` and skips queued work. For a request already sent, cancellation or a local timeout stops the caller waiting. The server may still execute the request. Workers drain replies before reusing a socket. A stalled PostgreSQL transport can still delay shutdown.
+
 ### PostgreSQL
 
 Template values bind as parameters. Pass scalar values, null, or typed arrays for `bytea`. For SQL text or a file with placeholders, use `await db.unsafe("select $1::int as n", [42])` or `await db.file("query.sql", [42])`. Files resolve from the working directory. Send one statement per query.

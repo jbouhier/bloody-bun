@@ -87,7 +87,7 @@ fn Vm.pump(mut vm: Vm, tree: Vec<Node>, deadline: u64, pending: u64) needs { Run
         if pending!=std.u64.MAX && vm.heap[pending].kind!="pending" {break}
         let next = vm.timers.len()
         let due = deadline
-        let live = deadline != std.u64.MAX
+        let live = deadline != std.u64.MAX || vm.io.active>0
         // Timer handles are stable indices. Skip the inactive prefix so a
         // chain of promise jobs does not rescan every completed callback.
         while vm.first_timer<vm.timers.len() && !vm.timers[vm.first_timer].active {vm.first_timer+=1}

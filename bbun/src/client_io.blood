@@ -7,6 +7,7 @@ struct DbRequest {
     lane:u64=0
     promise:u64=0
     url:str=""
+    timeout:u64=0
     method:str
     query:str=""
     params:Vec<pg.Param>=[]
@@ -29,7 +30,13 @@ struct DbCompletion {
     connected:bool
 }
 
+struct WorkerQueue {
+    busy:bool=false
+    waiting:std.VecDeque<DbRequest>=std.VecDeque.new<DbRequest>()
+}
+
 linear struct DbIo {
+    workers:Vec<WorkerQueue>=[]
     requests:Vec<std.sync.Sink<DbRequest>>=Vec.new_linear<std.sync.Sink<DbRequest>>()
     replies:std.sync.Channel<DbCompletion>=std.sync.Channel.unbounded<DbCompletion>()
     active:u64=0
@@ -61,6 +68,7 @@ fn Vm.run_with_io(mut vm:Vm,tree:Vec<Node>,root:u64,record:Value,pattern:Option<
     defer std.sync.Channel.release(move queue)
     let output=vm.io.replies.sink()
     defer std.sync.Sink.release(move output)
+    vm.io.workers.push(WorkerQueue {})
     vm.io.requests.push_linear(queue.sink())
     scope {
         let worker=fork {db_worker(queue,output)}
@@ -98,6 +106,8 @@ struct ClientHandle {
     url:str
     lanes:Vec<DbLane>=[]
     tx:Value=.Undefined
+    timeout:u64=30000
+    max_pending:u64=256
     closed:bool=false
 }
 
@@ -112,7 +122,11 @@ fn ClientSlot.execute_request(mut slot:ClientSlot,req:DbRequest) -> DbResult nee
     if !slot.connected() {slot.shutdown()}
     if !req.command.is_empty() || !req.batch.is_empty() {
         if slot.cache.is_empty() {
-            let conn=redis.Client.connect_url(req.url) catch {e=>fail redis_fault(e)}
+            let cfg=redis.Config.from_url(req.url) catch {e=>fail redis_fault(e)}
+            cfg.connect_timeout_ms=bounded_timeout(cfg.connect_timeout_ms,req.timeout)
+            cfg.read_timeout_ms=bounded_timeout(cfg.read_timeout_ms,req.timeout)
+            cfg.write_timeout_ms=bounded_timeout(cfg.write_timeout_ms,req.timeout)
+            let conn=redis.Client.connect(cfg) catch {e=>fail redis_fault(e)}
             slot.cache.push_linear(move conn)
         }
         if !req.batch.is_empty() {
@@ -138,6 +152,8 @@ fn ClientSlot.execute_request(mut slot:ClientSlot,req:DbRequest) -> DbResult nee
     } else {req.query.clone()}
     if slot.postgres.is_empty() {
         let cfg=pg.Config.from_url(req.url) catch {e=>fail pg_fault(e)}
+        cfg.connect_timeout_ms=bounded_timeout(cfg.connect_timeout_ms,req.timeout)
+        if !cfg.options.contains("statement_timeout") {cfg.options.push(" -c statement_timeout=${req.timeout}")}
         let conn=pg.connect(cfg) catch {e=>fail pg_fault(e)}
         slot.postgres.push_linear(move conn)
     }
@@ -153,9 +169,19 @@ fn ClientSlot.execute_request(mut slot:ClientSlot,req:DbRequest) -> DbResult nee
     .Rows(move rows)
 }
 
-fn Vm.submit(mut vm:Vm,move req:DbRequest,done:Value) -> Value fails {Fault} {
+fn bounded_timeout(existing:u64,limit:u64) -> u64 {
+    if existing==0 {limit} else {std.num.min(existing,limit)}
+}
+
+fn Vm.submit(mut vm:Vm,move req:DbRequest,done:Value) -> Value needs {std.sys.Clock} fails {Fault} {
     if vm.io.requests.is_empty() {fail Fault {message:"Database workers unavailable"}}
     let client=req.client
+    let control=req.method=="control"
+    let used=0u64
+    for lane in vm.clients[client].lanes {used+=lane.queued}
+    if !control && (used>=vm.clients[client].max_pending || vm.io.active>=4096) {
+        fail Fault {kind:"QueueFullError",message:"Database queue is full"}
+    }
     let pinned=req.method=="control" || done==vm.clients[client].tx && !(done is .Undefined)
     let first=if pinned || vm.clients[client].tx is .Undefined {0u64} else {1u64}
     if first>=vm.clients[client].lanes.len() {fail Fault {message:"Connection reserved by transaction"}}
@@ -167,7 +193,15 @@ fn Vm.submit(mut vm:Vm,move req:DbRequest,done:Value) -> Value fails {Fault} {
     }
     let id=vm.heap.len()
     vm.dispatch_db(move req,id,lane)?
-    vm.alloc(Object {kind:"pending",code:1,items:[done.clone()]})
+    let promise=vm.alloc(Object {kind:"pending",code:1,items:[done.clone()]})
+    if !control {
+        vm.hidden(promise,"cancel",.Native("db.cancel"))?
+        let due=std.sys.Clock.now()+vm.clients[client].timeout*1000000
+        vm.heap[id].typed="db"
+        vm.heap[id].details[0].db_timer=vm.timers.len()
+        vm.timers.push(Timer {due,callback:.Native("db.timeout"),args:[promise.clone()],referenced:false})
+    }
+    move promise
 }
 
 fn Vm.dispatch_db(mut vm:Vm,move req:DbRequest,id:u64,lane:u64) fails {Fault} {
@@ -176,7 +210,13 @@ fn Vm.dispatch_db(mut vm:Vm,move req:DbRequest,id:u64,lane:u64) fails {Fault} {
     req.promise=id
     req.url=vm.clients[req.client].url.clone()
     let worker=(client+lane)%DB_WORKERS
-    if vm.io.requests[worker].send(move req) is .Err(_) {fail Fault {message:"Database worker stopped"}}
+    req.timeout=vm.clients[client].timeout
+    if vm.io.workers[worker].busy {
+        vm.io.workers[worker].waiting.push_back(move req)
+    } else {
+        if vm.io.requests[worker].send(move req) is .Err(_) {fail Fault {message:"Database worker stopped"}}
+        vm.io.workers[worker].busy=true
+    }
     vm.io.active+=1
     vm.clients[client].lanes[lane].queued+=1
 }
@@ -199,6 +239,23 @@ fn Vm.complete_io(mut vm:Vm,tree:Vec<Node>,reply:DbCompletion) needs {Runtime} {
     let id=reply.promise
     vm.clients[reply.client].lanes[reply.lane].queued-=1
     vm.clients[reply.client].lanes[reply.lane].connected=reply.connected
+    // Advance the FIFO even when a caller has stopped waiting for its reply.
+    let worker=(reply.client+reply.lane)%DB_WORKERS
+    vm.io.workers[worker].busy=false
+    while vm.io.workers[worker].waiting.pop_front() is .Some(next) {
+        if vm.heap[next.promise].typed=="db" && vm.timers[vm.heap[next.promise].details[0].db_timer].due<=std.sys.Clock.now() {
+            let _=vm.cancel_query(.Ref(next.promise),true)
+        }
+        if vm.heap[next.promise].kind=="pending" {
+            let _=vm.io.requests[worker].send(move next)
+            vm.io.workers[worker].busy=true
+            break
+        }
+        vm.io.active-=1
+        vm.clients[next.client].lanes[next.lane].queued-=1
+    }
+    if vm.heap[id].kind!="pending" {return}
+    if vm.heap[id].typed=="db" {vm.timers[vm.heap[id].details[0].db_timer].active=false}
     vm.heap[id].code-=1
     if vm.heap[id].code>0 {return}
     let done=vm.heap[id].items.pop() ?? Value.Undefined
@@ -223,4 +280,15 @@ fn Vm.pg_control(mut vm:Vm,tree:Vec<Node>,id:u64,sql:str) needs {Runtime} fails 
     if vm.clients[id].closed {fail Fault {message:"Client is closed"}}
     let promise=vm.submit(DbRequest {client:id,method:"control",query:sql.clone()},.Undefined)?
     let _=vm.await_value(tree,promise)?
+}
+
+fn Vm.cancel_query(mut vm:Vm,promise:Value,timeout:bool) -> Value {
+    if promise is .Ref(id) && vm.heap[id].typed=="db" && vm.heap[id].kind=="pending" {
+        vm.timers[vm.heap[id].details[0].db_timer].active=false
+        vm.heap[id].items=[]
+        let reason=vm.exception_value(if timeout {Fault {kind:"TimeoutError",message:"Database deadline exceeded"}}
+            else {Fault {kind:"AbortError",message:"Database request cancelled"}})
+        vm.settle(id,true,move reason)
+    }
+    .Undefined
 }

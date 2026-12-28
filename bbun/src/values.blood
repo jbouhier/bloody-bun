@@ -32,6 +32,7 @@ struct Object {
 }
 
 struct ObjectDetails {
+    db_timer:u64=0
     evaluation:u64=0
     order:Vec<str>=[]
     calendar:str="iso8601"

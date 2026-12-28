@@ -211,3 +211,37 @@ test "clients: SQL file parameters and binary round trips" {
         }
     }
 }
+
+test "clients: queue pressure, cancellation, timeouts and connection recovery" {
+    provide {std.sys.Host} {
+        assert lines(evaluate(r#"
+            const db=new Bun.SQL("invalid://localhost",{max:1,maxPending:2});
+            const first=db.connect().catch(e=>e.name);
+            const next=db.connect();
+            const overflow=db.connect();
+            next.cancel();
+            try {await next}catch(e){console.log(e.name)}
+            try {await overflow}catch(e){console.log(e.name)}
+            console.log(await first);
+            await db.close();
+        "#)?)=="AbortError\nQueueFullError\nPostgresError\n"
+        if std.sys.Env.var("BBUN_TEST_POSTGRES_URL") is .Some(_) && std.sys.Env.var("BBUN_TEST_REDIS_URL") is .Some(_) {
+            assert lines(evaluate(r#"
+                const db=new Bun.SQL(process.env.BBUN_TEST_POSTGRES_URL,{max:1,timeout:250});
+                const r=new Bun.RedisClient(process.env.BBUN_TEST_REDIS_URL,{timeout:250});
+                const key="bbun:cancel:"+Math.random();
+                const slow=r.send("BLPOP",[key,"1"]);
+                const write=r.set(key,"unwanted");
+                write.cancel();
+                try {await write}catch(e){console.log(e.name)}
+                try {await slow}catch(e){console.log("redis timeout")}
+                console.log(await r.get(key));
+                const sleep=db.unsafe("select pg_sleep(1)");
+                try {await sleep}catch(e){console.log("pg timeout")}
+                console.log((await db`select 1 as n`)[0].n);
+                r.close();
+                await db.close();
+            "#)?)=="AbortError\nredis timeout\nnull\npg timeout\n1\n"
+        }
+    }
+}
