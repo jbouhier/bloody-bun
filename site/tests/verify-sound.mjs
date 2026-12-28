@@ -26,7 +26,7 @@ try{
    return start.apply(this,args)
   }
  })
- await page.goto(process.env.SITE_URL||'http://127.0.0.1:4321/?skin=1')
+ await page.goto(new URL('?bun=1',process.env.SITE_URL||'http://127.0.0.1:4321/').href)
  assert.equal(await page.locator('#mascot img').evaluate(img=>img.src),new URL('buns/1.svg',page.url()).href)
  assert.equal(await page.evaluate(()=>performance.getEntriesByType('resource').some(r=>r.name.endsWith('/drips.wav'))),false)
  assert.equal(await page.locator('#sound').getAttribute('aria-pressed'),'true')

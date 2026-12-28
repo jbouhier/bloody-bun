@@ -15,7 +15,7 @@ try{
     return start.apply(this,args)
    }
   })
-  await page.goto(base+'?bun=17')
+  await page.goto(base)
   if(await page.locator('#sound').getAttribute('aria-pressed')==='false')await page.click('#sound')
   const canvas=page.locator('#mascot canvas[data-bun="17"]')
   const button=page.locator('#mascot')

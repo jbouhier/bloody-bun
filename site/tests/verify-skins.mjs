@@ -21,7 +21,7 @@ try{
   console.log(width,'checked')
  }
  await page.emulateMedia({reducedMotion:'no-preference'})
- await page.goto(base)
+ await page.goto(base+'?bun=1')
  assert.equal(await page.locator('#mascot img').evaluate(img=>img.src),new URL('buns/1.svg',page.url()).href)
  await page.locator('#mascot').click()
  assert.equal(await page.locator('.spray').count(),0)

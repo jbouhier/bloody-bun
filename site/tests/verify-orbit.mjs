@@ -6,7 +6,7 @@ try{
    const page=await browser.newPage({viewport:{width,height:850}})
    const errors=[]
    page.on('pageerror',e=>errors.push(e.message))
-   await page.goto(process.env.SITE_URL||'http://127.0.0.1:4321/')
+   await page.goto(new URL('?bun=1',process.env.SITE_URL||'http://127.0.0.1:4321/').href)
    await page.evaluate(()=>document.fonts.ready)
    const mascot=page.locator('#mascot')
    await mascot.scrollIntoViewIfNeeded()

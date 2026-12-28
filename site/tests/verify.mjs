@@ -38,7 +38,7 @@ for(const width of [1300,375]){
  await page.locator('#sound').click()
  assert.equal(await page.locator('#sound').getAttribute('aria-pressed'),'false')
  await page.locator('#mascot').click()
- assert.ok(await page.locator('#mascot img').evaluate(el=>matchMedia('(prefers-reduced-motion: reduce)').matches || el.getAnimations().length>0))
+ assert.equal(await page.locator('#mascot canvas').getAttribute('data-bun'),'17')
  await page.locator('#sound').click()
  await page.locator('[data-operation="1"]').click()
  assert.equal(await page.locator('#operation').innerText(),'bbun add is-odd@3.0.1')

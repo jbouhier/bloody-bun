@@ -50,9 +50,9 @@ import '../scripts/blood'
 <Scene/>
 <button id="mascot" aria-label="Animate the mascot"><span class="doll"><img src={base+'buns/1.svg'} width="636" height="470" alt=""/>
 <script is:inline>
- const params = new URLSearchParams(location.search)
- const bun = params.get('bun')
- if (bun && /^(?:[789]|1[0-7])$/.test(bun)){
+ const variant = new URLSearchParams(location.search).get('bun')
+ const bun = /^(?:[1-9]|1[0-7])$/.test(variant) ? variant : '17'
+ if (Number(bun)>=7){
    const img=document.currentScript.previousElementSibling
    const canvas=document.createElement('canvas')
    canvas.width=636
@@ -62,7 +62,7 @@ import '../scripts/blood'
    canvas.dataset.bun=bun
    canvas.setAttribute('aria-hidden','true')
    img.replaceWith(canvas)
- }else if (/^[1-6]$/.test(bun)) document.currentScript.previousElementSibling.src = new URL(bun+'.svg',document.currentScript.previousElementSibling.src).href
+ }else document.currentScript.previousElementSibling.src = new URL(bun+'.svg',document.currentScript.previousElementSibling.src).href
 </script><Costumes/></span></button>
 <div class="hint"><span>Chop me!</span><svg width="80" height="48" viewBox="0 0 80 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M74 3Q68 47 6 35m13-12L5 35l14 10"/></svg>
 <svg class="slice-arrow" viewBox="0 0 112 102" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M106 4C103 37 53 48 58 26C62 8 90 36 65 62Q46 82 7 96M16 77L7 96L29 98"/></svg></div>
