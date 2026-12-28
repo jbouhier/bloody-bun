@@ -37,7 +37,7 @@ for (const file of ['../docs/runtime.md', 'dist/index.html', 'dist/docs/compatib
 }
 
 for (const suite of ['results', 'packages', 'modules', 'bundles', 'json-phases',
-  'escape', 'escape-isolated', 'escape-reverse', 'escape-boundary']) {
+  'escape', 'escape-isolated', 'escape-reverse', 'escape-boundary', 'escape-fresh']) {
   assert.equal(read(`dist/${suite}.json`), read(`public/${suite}.json`), suite)
 }
 
@@ -74,6 +74,18 @@ const median100 = values => {
   assert.equal(values.length, 100)
   const sorted = [...values].sort((a,b) => a-b)
   return (sorted[49]+sorted[50])/2
+}
+const fresh = JSON.parse(read('dist/escape-fresh.json'))
+const freshTable = read('dist/results/index.html').split('id="escape-fresh"')[1].split('</table>')[0]
+const freshRows = rowsOf(freshTable)
+assert.equal(freshRows.length, 8)
+for (const [i,{name,units,samples}] of fresh.results.entries()) {
+  assert.ok(freshRows[i][1].includes('>'+name+'</th>'))
+  const cells = [...freshRows[i][1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(m=>m[1].replace(/<[^>]+>/g,''))
+  assert.deepEqual(cells,samples.map(series=>{
+    const ns=median100(series)
+    return ns.toFixed(1)+' ns'+(units/ns*1e9/1048576).toFixed(1)+' MiB/s'
+  }))
 }
 const profiles = read('dist/results/index.html').split('data-profile="').slice(1)
 assert.equal(profiles.length, 4)

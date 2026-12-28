@@ -1,0 +1,26 @@
+namespace timings
+
+fn fresh_rows() -> Vec<Row> needs {Host} fails {Error} {
+    let fixtures=std.json.decode<Vec<Html>>(read("bench/fixtures/html.json")?) ?? {fail Error {message:"Invalid HTML inputs"}}
+    let script=read("bench/fixtures/escape-fresh.js")?
+    let rows:Vec<Row>=[]
+    for input in fixtures {
+        let f=input.clone()
+        f.iterations=std.num.min(f.iterations,1024u64)
+        if f.iterations==0 {fail Error {message:"Empty HTML batch"}}
+        let code="const fixture=${std.json.encode(f)};\n$script"
+        rows.push(Row {name:f.name.clone(),iterations:f.iterations,units:f.chunk.len()*f.repeats+5,code:move code})
+    }
+    rows
+}
+
+fn fresh_html() needs {Host} fails {Error} {
+    let data=report("ns per string")?
+    for row in fresh_rows()? {
+        std.sys.Stdio.eprintln("escape-fresh: ${row.name}")
+        let index=data.results.len()
+        data.results.push(row.clone())
+        measure(mut data,row.code,index)?
+    }
+    publish("escape-fresh",data)?
+}
