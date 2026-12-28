@@ -9,14 +9,15 @@ Targets include Windows x64, macOS ARM64 and Linux x64. From the repository root
 ```sh
 blood pkg fetch
 blood test engine
-blood build -o bbun
-./bbun -p 'const prices: number[] = [18, 24]; prices.reduce((a, b) => a + b, 0)'
+mkdir -p build/bin
+blood build -o build/bin/bbun
+./build/bin/bbun -p 'const prices: number[] = [18, 24]; prices.reduce((a, b) => a + b, 0)'
 # 42
 ```
 
 ## Commands
 
-On Windows use `blood build -o bbun.exe`. Run `(cd tests && blood test)` from the repository root to exercise the built executable.
+On Windows use `blood build -o build/bin/bbun.exe`. Run `(cd tests && blood test)` from the repository root to exercise the built executable.
 
 | Command | Behavior |
 | --- | --- |
@@ -51,10 +52,10 @@ Use a trusted checkout of the [TC39 suite](https://github.com/tc39/test262). The
 ```sh
 git clone https://github.com/tc39/test262.git .blood/test262
 git -C .blood/test262 checkout 3bdf15a6e251c469fea90cc613486b84272785a7
-(cd tests && blood build -o ../.blood/test262-runner)
-JOBS=3 TIMEOUT=120000 ./.blood/test262-runner
-REPORT=.blood/iterators.jsonl ./.blood/test262-runner built-ins/Iterator/ language/expressions/yield/
-./.blood/test262-runner --report .blood/test262-results.jsonl > .blood/test262-summary.md
+(cd tests && blood build -o ../build/bin/test262)
+JOBS=3 TIMEOUT=120000 ./build/bin/test262
+REPORT=build/reports/iterators.jsonl ./build/bin/test262 built-ins/Iterator/ language/expressions/yield/
+./build/bin/test262 --report build/reports/test262-results.jsonl > build/reports/test262-summary.md
 ```
 
 Only one Test262 run can use a checkout at a time. A second run exits with code 2 and leaves reports untouched.
@@ -64,8 +65,8 @@ Only one Test262 run can use a checkout at a time. A second run exits with code 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `TEST262` | `.blood/test262` | Suite checkout |
-| `BBUN` | `./bbun` or `./bbun.exe` | Binary under test |
-| `REPORT` | `.blood/test262-results.jsonl` | One JSON record per scenario, replaced on each run |
+| `BBUN` | `./build/bin/bbun` or `./build/bin/bbun.exe` | Binary under test |
+| `REPORT` | `build/reports/test262-results.jsonl` | One JSON record per scenario, replaced on each run |
 | `JOBS` | 3 | Maximum of three workers. Set to 1 or 2 for lower CPU use. |
 | `TIMEOUT` | 120000 | Milliseconds per scenario |
 | `RESUME` | Unset | Read completed scenarios from an interrupted run with the same executable and checkout |
@@ -73,7 +74,7 @@ Only one Test262 run can use a checkout at a time. A second run exits with code 
 For an interrupted run, keep the original report and write to a new path. The runner retries timeouts and host failures, ignores a partial final record, and counts previously completed scenarios in the new report.
 
 ```sh
-RESUME=.blood/test262-results.jsonl REPORT=.blood/resumed.jsonl ./.blood/test262-runner
+RESUME=build/reports/test262-results.jsonl REPORT=build/reports/resumed.jsonl ./build/bin/test262
 ```
 
 The [report tool](../tests/src/report.blood) groups results by area and failure category. Supply an earlier JSONL file as a second argument to compare scenarios by path and mode. Added and removed scenarios are counted separately. Use the same suite revision, binary build settings, job count and timeout for comparisons.

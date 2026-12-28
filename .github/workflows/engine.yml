@@ -54,8 +54,9 @@ jobs:
         shell: python
         run: |
           import os, subprocess
+          os.makedirs("build/bin", exist_ok=True)
           exe = "bbun.exe" if os.name == "nt" else "bbun"
-          for args in [["pkg", "fetch"], ["check"], ["lint"], ["test"], ["build", "-o", exe]]:
+          for args in [["pkg", "fetch"], ["check"], ["lint"], ["test"], ["build", "-o", "build/bin/" + exe]]:
               subprocess.run(["blood", *args], check=True)
       - name: Run all integration suites
         working-directory: tests

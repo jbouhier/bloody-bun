@@ -27,10 +27,11 @@ macOS ARM64, Linux x64 and Windows x64 require Blood 0.0.22 and a native linker.
 
 ```sh
 blood pkg fetch
-blood build -o bbun
-./bbun -p '6 * 7'
+mkdir -p build/bin
+blood build -o build/bin/bbun
+./build/bin/bbun -p '6 * 7'
 ```
 
-On Windows, use `blood build -o bbun.exe` and `.\bbun.exe`.
+On Windows, use `blood build -o build/bin/bbun.exe` and `.\build\bin\bbun.exe`.
 
 [Development](docs/development.md) · [Test262 results](docs/runtime.md#ecmascript) · [Agent skill](skills/bbun/SKILL.md)

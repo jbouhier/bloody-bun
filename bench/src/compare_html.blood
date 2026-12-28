@@ -2,7 +2,7 @@ namespace timings
 
 // Rotate the reference and both candidate binaries so none always runs first.
 fn compare_html() needs { Host } fails { Error } {
-    let usage=Error {message:"Usage: ./build-bench compare-html BEFORE AFTER [runs] [variedRuns]"}
+    let usage=Error {message:"Usage: ./build/bin/bench compare-html BEFORE AFTER [runs] [variedRuns]"}
     let before=std.sys.Env.arg(1) ?? {fail usage}
     let after=std.sys.Env.arg(2) ?? {fail usage}
     let count=std.num.parse_u64(std.sys.Env.arg(3) ?? "30") ?? 0

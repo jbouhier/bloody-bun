@@ -1,78 +1,103 @@
 version: '3'
 
+silent: true
+
 tasks:
   default:
-    silent: true
     cmds:
-      - task --list
+      - |
+        task --list --sort none | while read -r marker name description; do
+          case "$name" in
+            setup:)       echo "Setup" ;;
+            build:)       printf '\nEngine and tests\n' ;;
+            bench:build:) printf '\nBenchmarks\n' ;;
+            site:install:) printf '\nSite\n' ;;
+            film:)        printf '\nMedia\n' ;;
+            verify:)      printf '\nVerification\n' ;;
+          esac
+          if [ "$marker" = '*' ]; then printf '  %-17s %s\n' "${name%:}" "$description"; fi
+        done
 
   setup:
     desc: Fetch Blood packages and install site dependencies
     cmds:
+      - &heading printf '\n[%s]\n' '{{.TASK}}' >&2
       - blood pkg fetch
       - task: site:install
 
   build:
-    desc: Compile bbun
+    desc: Compile bbun into build/bin
     cmds:
-      - bash tools/build.sh
+      - *heading
+      - bash tools/build.sh >&2
 
   check:
     desc: Type-check and lint the engine
     cmds:
+      - *heading
       - blood check
-      - blood lint
+      - bash tools/task-log.sh lint blood lint
 
   test:
     desc: Run engine tests, rebuild bbun and run integration tests
     cmds:
+      - *heading
       - blood test
       - task: build
       - task: integration
-      - ./bbun test bench/fixtures/check.cjs
+      - ./build/bin/bbun test bench/fixtures/check.cjs
 
   integration:
     desc: Run the Blood integration suite against the existing bbun build
     dir: tests
     cmds:
+      - *heading
       - blood test {{.CLI_ARGS}}
 
   test262:
     desc: Run Test262 against the existing bbun build (task test262 -- built-ins/Iterator/)
     cmds:
-      - (cd tests && blood build -o ../.blood/test262-runner)
-      - ./.blood/test262-runner {{.CLI_ARGS}}
+      - *heading
+      - mkdir -p build/bin build/reports
+      - (cd tests && blood build -o ../build/bin/test262) >&2
+      - ./build/bin/test262 {{.CLI_ARGS}}
 
   bench:build:
-    desc: Build the benchmark runner
+    desc: Build the benchmark runner in build/bin
     dir: bench
     cmds:
-      - blood build -o ../build-bench
+      - *heading
+      - mkdir -p ../build/bin
+      - blood build -o ../build/bin/bench >&2
 
   bench:
     desc: Run benchmarks and update results (task bench -- runtime for one suite)
     cmds:
+      - *heading
       - task: build
       - task: bench:build
-      - ./build-bench {{.CLI_ARGS}}
+      - ./build/bin/bench {{.CLI_ARGS}}
 
   bench:report:
     desc: Regenerate site statistics and README from saved samples
     cmds:
+      - *heading
       - task: bench:build
-      - ./build-bench report
+      - ./build/bin/bench report
 
   bench:check:
     desc: Test the benchmark runner and validate saved samples, site statistics and README
     cmds:
+      - *heading
       - (cd bench && blood test)
       - task: bench:build
-      - ./build-bench --check
+      - ./build/bin/bench --check
 
   site:install:
     desc: Install site dependencies from bun.lock
     dir: site
     cmds:
+      - *heading
       - bun install --frozen-lockfile
 
   dev:
@@ -80,42 +105,49 @@ tasks:
     desc: Start the local site (task dev -- --port 4322 to change port)
     dir: site
     cmds:
+      - *heading
       - bun run dev {{.CLI_ARGS}}
 
   site:build:
-    desc: Build the local site into site/dist
+    desc: Build the local site into build/site
     dir: site
     cmds:
-      - bun run build
+      - *heading
+      - bash ../tools/task-log.sh site bun run build
 
   site:check:
-    desc: Build and validate the GitHub Pages site
+    desc: Build and validate GitHub Pages in build/pages
     dir: site
     cmds:
-      - bun run build --base /bloody-bun/
+      - *heading
+      - bash ../tools/task-log.sh pages bun run build --base /bloody-bun/ --outDir ../build/pages
       - node tests/verify-pages.mjs
 
   site:test:
-    desc: Run browser tests against the running site (override SITE_URL as needed)
+    desc: Test the running site and save screenshots in build/screenshots
     dir: site
     cmds:
+      - *heading
       - node tests/verify.mjs
 
   film:
     desc: Render the trailer and preview GIF
     dir: site
     cmds:
+      - *heading
       - bun run film
 
   media:
     desc: Regenerate all site artwork, audio and film
     dir: site
     cmds:
+      - *heading
       - bun run media
 
   verify:
     desc: Run local CI checks after setup
     cmds:
+      - *heading
       - task: check
       - task: test
       - bash -n site/public/install
