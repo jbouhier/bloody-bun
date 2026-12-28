@@ -6,13 +6,13 @@ Blood 0.0.22 recommends 32-byte loads and a bitmask on x86-64-v3
 handles 32 bytes per vector. [Arm Neon](https://developer.arm.com/-/media/Arm%20Developer%20Community/PDF/Helium%20Programmers%20Guide/Introduction%20to%20Heliumpdf.pdf)
 handles 16. Blood lowers the same source to two halves on Arm64.
 
-[HTML scanning](../engine/src/html.blood) folds `<` and `>` with bit 1,
+[HTML scanning](../bbun/src/html.blood) folds `<` and `>` with bit 1,
 and `&` and `'` with bit 0. Double quotes take one more comparison.
 On x64 this gives three YMM `vpcmpeqb` instructions and one `vpmovmskb`.
 For inputs of at least 128 bytes, four or more hits in the first matching
 32-byte block select the dense writer.
 
-[String reads](../engine/src/string_scan.blood) count UTF-16 units by
+[String reads](../bbun/src/string_scan.blood) count UTF-16 units by
 subtracting continuation bytes and adding four-byte leaders. Charging
 both units to the leader makes each block independent. A 32-byte block
 can account for 33 units if it ends with a four-byte leader. Indexing
@@ -96,21 +96,21 @@ writer still emits two digits per store. A trial with a text builder and two
 separate byte writes cost 18% more over 30 pairs. The original writer stayed
 in place. The 2.6% slowdown above was observed with that unchanged path.
 
-The [pair parser](../engine/src/number_text.blood) uses a [32-byte scan](../engine/src/json_scan.blood)
+The [pair parser](../bbun/src/number_text.blood) uses a [32-byte scan](../bbun/src/json_scan.blood)
 for quotes, backslashes and controls. A little-endian word load checks four
 digits at once. Shift and multiply operations combine them into two pairs
 and then one integer. The scalar tail keeps the 15-digit limit and rejects
 leading zeroes. Applying this to the repeated-name reader slowed it down in
 the first trial, so that reader retains its scalar loop.
 
-The largest JSON savings came from [sharing key order](../engine/src/json.blood)
-for one level of nested objects and [reusing encoded labels](../engine/src/json_fields.blood).
+The largest JSON savings came from [sharing key order](../bbun/src/json.blood)
+for one level of nested objects and [reusing encoded labels](../bbun/src/json_fields.blood).
 The reader validates the entire document before publishing any records.
 Each child has its own heap identity. The writer falls back before invoking
 a getter or a custom serialization hook. The nested input still spends
 65.2 ms creating rows and 89.8 ms reading them back.
 
-The [regex scanner](../engine/src/regexp_runs.blood) handles global ASCII
+The [regex scanner](../bbun/src/regexp_runs.blood) handles global ASCII
 matches consisting of two greedy ranges separated by a literal outside
 both ranges. It also recognizes `\d+`. The scanner finds separators in
 32-byte blocks, expands both runs, and limits the left edge to the end of
@@ -190,7 +190,7 @@ checksum 3,898,291,333,121 and passed the identity checks.
 | Field reads and checksum | 0.369 | 0.108 | 70.7% | 100 |
 | Create through checksum | 2.162 | 1.676 | 22.5% | 99 |
 
-[Construction](../engine/src/nested_records.blood) borrows each input column
+[Construction](../bbun/src/nested_records.blood) borrows each input column
 once. Unsigned comparisons of the double bits exclude negative zero and
 out-of-range values. The integer check still rejects fractions. Two
 overlapping word loads check 8–16 byte strings. Strings of at least 32 bytes
@@ -212,7 +212,7 @@ Numeric-only sums bypass text dispatch and preserve JS addition order.
 | Ordinary object creation, 5,000 rows | 15.493 | 11.282 | 27.2% |
 | Ordinary object reads, 5,000 rows | 15.455 | 10.660 | 31.0% |
 
-The [ordinary evaluator](../engine/src/eval.blood) preallocates field
+The [ordinary evaluator](../bbun/src/eval.blood) preallocates field
 tables for static data literals. It handles own data properties and dense
 numeric indices directly. Inherited properties, getters, holes and proxies
 retain normal lookup. The ordinary control has a third child field and a

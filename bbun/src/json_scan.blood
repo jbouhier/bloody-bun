@@ -1,0 +1,40 @@
+namespace bbun
+
+// Four decimal digits in one unaligned word. XOR maps '0'..'9' to 0..9.
+// Adding 118 sets bit 7 on 10..127. Check the original high bits as well.
+@inline(always)
+@overflow(wrap)
+fn json_uint(src:[u8],start:u64,end:u64) -> Option<(u64,u64)> {
+    let pos=start
+    let n=0u64
+    if pos+4<=end {
+        let d=std.bytes.load_u32_le(src,pos) ^ 0x30303030u32
+        if ((d | (d+0x76767676u32)) & 0x80808080u32)==0 {
+            let pairs=(d*10+(d>>8)) & 0x00ff00ffu32
+            n=((pairs & 255)*100+(pairs>>16)).to_u64()
+            pos+=4
+        }
+    }
+    while pos<end && digit(src[pos]) {
+        if pos-start>=15 {return .None}
+        n=n*10+(src[pos]-48).to_u64()
+        pos+=1
+    }
+    if pos==start || pos-start>1 && src[start]==48 {return .None}
+    .Some((n,pos))
+}
+
+// Stop at a quote, escape or control byte. All other bytes, including
+// UTF-8 continuations, can be copied verbatim from the validated string.
+@inline(always)
+fn json_plain_end(src:[u8],start:u64) -> u64 {
+    let pos=start
+    while pos+32<=src.len() {
+        let x=std.simd.u8x32.load_slice(src,pos)
+        let mask=((x< std.simd.u8x32.splat(32)) | (x==std.simd.u8x32.splat(34)) | (x==std.simd.u8x32.splat(92))).bitmask()
+        if mask!=0 {return pos+mask.trailing_zeros().to_u64()}
+        pos+=32
+    }
+    while pos<src.len() && src[pos]>=32 && src[pos]!=34 && src[pos]!=92 {pos+=1}
+    pos
+}

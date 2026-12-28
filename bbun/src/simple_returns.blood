@@ -1,0 +1,57 @@
+namespace bbun
+
+// A single immutable argument can stay in the call vector. Only handle
+// expressions whose bindings are known before executing any user code.
+// The caller has already installed the JS call and its argument snapshot.
+fn Vm.simple_return(mut vm:Vm,tree:Vec<Node>,i:u64,args:Vec<Value>) -> Option<Value> needs {Runtime} fails {Fault} {
+    let fn_node=tree[vm.heap[i].code]
+    if args.len()!=1 || fn_node.kids.len()!=2 || fn_node.asynchronous || fn_node.generator ||
+        fn_node.needs_arguments || fn_node.initializer || vm.has_with || vm.depth>110 {return .None}
+    let param=tree[fn_node.kids[0]]
+    if param.op!="id" || param.text=="arguments" {return .None}
+    let body=fn_node.kids[1]
+    let depth=1u64
+    if tree[body].op=="block" {
+        if tree[body].kids.len()!=1 {return .None}
+        body=tree[body].kids[0]
+        depth+=1
+    }
+    if tree[body].op!="return" || tree[body].kids.len()!=1 {return .None}
+    let expr=tree[tree[body].kids[0]]
+    if expr.op=="id" && expr.text==param.text {return .Some(args[0].clone())}
+    if expr.op=="binary" && args[0] is .Num(x) {
+        let lhs=tree[expr.kids[0]]
+        let rhs=tree[expr.kids[1]]
+        if lhs.op!="id" || lhs.text!=param.text || rhs.op!="num" {return .None}
+        let n=std.num.parse_f64(rhs.text) ?? {return .None}
+        return match expr.text {
+            "+"=>.Some(.Num(x+n)), "-"=>.Some(.Num(x-n)), "*"=>.Some(.Num(x*n)),
+            "/"=>.Some(.Num(x/n)), "%"=>.Some(.Num(x%n)), _=>.None
+        }
+    }
+    if expr.op!="call" || expr.kids.len()!=2 {return .None}
+    let arg=tree[expr.kids[1]]
+    let target=tree[expr.kids[0]]
+    if arg.op!="id" || arg.text!=param.text || target.op!="get" {return .None}
+    let base=tree[target.kids[0]]
+    let key=tree[target.kids[1]]
+    if base.op!="id" || base.text==param.text || base.text=="this" || base.text=="super" ||
+        base.text=="arguments" || key.op!="str" || key.encoded_source || key.text.starts_with("\0") {return .None}
+    // Look up the receiver in the function's lexical environment on each
+    // call. Accessors, proxies and user-defined methods need the full frame.
+    let scope=vm.details(i).scope
+    while scope!=0 && !vm.frames[scope].vars.contains(base.text) {scope=vm.frames[scope].parent}
+    if scope==0 {
+        let .Some(.Ref(g))=vm.frames[0].vars.get_view("globalThis") else {return .None}
+        if vm.details(g).getters.contains(base.text) {return .None}
+    }
+    let .Some(.Ref(obj))=vm.frames[scope].vars.get_view(base.text) else {return .None}
+    if vm.heap[obj].kind!="object" || vm.heap[obj].realm!=vm.realm ||
+        vm.details(obj).getters.contains(key.text) {return .None}
+    let method=vm.field_value(obj,key.text) ?? {return .None}
+    if !(method is .Native(_)) {return .None}
+    vm.depth+=depth+1
+    let value=vm.invoke_with(tree,method,args,.Ref(obj)) catch {e=>{vm.depth-=depth+1;fail e}}
+    vm.depth-=depth+1
+    .Some(move value)
+}

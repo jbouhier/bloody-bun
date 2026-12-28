@@ -3,12 +3,12 @@ profile engine.main  cpu=apple-arm64  mode=hybrid  def=ab1d60ec  std=default (ok
 run (med of 6 +1w): wall 60.28ms  instrumentation rss 26.8MiB  text 5.3MiB  stripped 9.0MiB  load 26.31/12
 ALLOC: allocs 53.6K  bytes 43.2MiB (844.8 B/alloc)  buf-copies 41  runtime-sites=15  static-relocs=15
 RUNTIME ALLOC SITES (15):
-  32.9MiB  8x  elem=528B  engine:engine.Vm.load_row (engine/src/record_series.blood:37)  <- engine_engine.Vm.load_row
+  32.9MiB  8x  elem=528B  engine:engine.Vm.load_row (bbun/src/record_series.blood:37)  <- engine_engine.Vm.load_row
   5.0MiB  15x  elem=40B  std.Vec.push#a0159c4236ad5f4afab445f6dc6c28e47fda2fc0ff600990490c72f638438f3b (std/vec.blood:238)  <- std.Vec.push  [via engine_engine.Vm.load_row]
   2.2MiB  50222x  elem=1B  std.bytes.Bytes.with_capacity (std/bytes.blood:46)
-  1.9MiB  2x  elem=40B  engine:engine.Vm.series_items (engine/src/record_series.blood:18)  <- engine_engine.Vm.series_items
-  224.3KiB  1x  elem=8B  engine:engine.series_numbers (engine/src/record_series.blood:130)  <- engine_engine.series_numbers
-  130.9KiB  6x  elem=528B  engine:engine.Vm.alloc (engine/src/values.blood:146)  <- engine_engine.Vm.alloc
+  1.9MiB  2x  elem=40B  engine:engine.Vm.series_items (bbun/src/record_series.blood:18)  <- engine_engine.Vm.series_items
+  224.3KiB  1x  elem=8B  engine:engine.series_numbers (bbun/src/record_series.blood:130)  <- engine_engine.series_numbers
+  130.9KiB  6x  elem=528B  engine:engine.Vm.alloc (bbun/src/values.blood:146)  <- engine_engine.Vm.alloc
   109.9KiB  40x  elem=40B  std.buf.reserve#40d04244178de7bb6358ce83a7efe53b3baa4bbfccf67821ecbaf5d46ae01eb8 (std/vec.blood:42)  <- std.buf.reserve_40d04244178de7bb6358ce83a7efe53b3baa4bbfccf67821
   109.1KiB  144x  elem=40B  std.map_init_first#260751ebfa58eeb107de3d57d387eef61bd0d6cb778bd2c0b8ae4b824a97bec7 (std/map.blood:141)  <- std.map_init_first_260751ebfa58eeb107de3d57d387eef61bd0d6cb778bd
   67.1KiB  40x  elem=24B  std.buf.reserve#c1ae9a45ac31f51a6103fa4e2e3ef66fdd50a9e650952373b6d8603a100c3efd (std/vec.blood:42)  <- std.buf.reserve_c1ae9a45ac31f51a6103fa4e2e3ef66fdd50a9e650952373
@@ -16,8 +16,8 @@ RUNTIME ALLOC SITES (15):
   52.0KiB  36x  elem=24B  std.buf.reserve#c1ae9a45ac31f51a6103fa4e2e3ef66fdd50a9e650952373b6d8603a100c3efd (std/vec.blood:42)  <- std.buf.reserve
   45.1KiB  181x  elem=24B  std.Vec.push#1e8de6cc8b87d32716f0a6d3973cbc2537f2e36af2a030eb5bf9c017e12312c1 (std/vec.blood:238)  <- std.Vec.push  [via engine_engine.Vm.remember_key]
   34.8KiB  91x  elem=24B  std.map_init_first#61553fa976c68e544653980c415964d61edf68ed72e251c868e63bfcea93815e (std/map.blood:140)  <- std.map_init_first_61553fa976c68e544653980c415964d61edf68ed72e25
-  31.0KiB  3x  elem=200B  engine:engine.Parser.add (engine/src/parser.blood:279)  <- engine_engine.Parser.add
-  20.6KiB  347x  elem=1B  clone<Str> (engine/src/objects.blood:36)  <- engine_engine.Vm.hidden
+  31.0KiB  3x  elem=200B  engine:engine.Parser.add (bbun/src/parser.blood:279)  <- engine_engine.Parser.add
+  20.6KiB  347x  elem=1B  clone<Str> (bbun/src/objects.blood:36)  <- engine_engine.Vm.hidden
 
 Full traversal optimization
 profile engine.main  cpu=apple-arm64  mode=hybrid  def=ab1d60ec  std=default (ok)  ck=0x12a08ff4
@@ -25,17 +25,17 @@ run (med of 6 +1w): wall 5.44ms  instrumentation rss 17.3MiB  text 5.3MiB  strip
 ALLOC: allocs 3.7K  bytes 11.2MiB (3176.6 B/alloc)  buf-copies 40  runtime-sites=15  static-relocs=15
 RUNTIME ALLOC SITES (15):
   5.4MiB  1x  elem=224B  std.buf.reserve#39ed7a2442e8961a2144bc4aa4510740776e36d080f477f6c97fa4df0f2942a5 (std/vec.blood:42)  <- std.buf.reserve_39ed7a2442e8961a2144bc4aa4510740776e36d080f477f6  [via engine_engine.Vm.expand_fresh]
-  1.9MiB  2x  elem=40B  engine:engine.Vm.series_items (engine/src/record_series.blood:18)  <- engine_engine.Vm.series_items
-  1.9MiB  1x  elem=40B  engine:engine.Vm.expand_fresh (engine/src/record_series.blood:49)  <- engine_engine.Vm.expand_fresh
+  1.9MiB  2x  elem=40B  engine:engine.Vm.series_items (bbun/src/record_series.blood:18)  <- engine_engine.Vm.series_items
+  1.9MiB  1x  elem=40B  engine:engine.Vm.expand_fresh (bbun/src/record_series.blood:49)  <- engine_engine.Vm.expand_fresh
   724.0KiB  222x  elem=1B  std.bytes.Bytes.with_capacity (std/bytes.blood:46)
-  224.3KiB  1x  elem=8B  engine:engine.series_numbers (engine/src/record_series.blood:161)  <- engine_engine.series_numbers
+  224.3KiB  1x  elem=8B  engine:engine.series_numbers (bbun/src/record_series.blood:161)  <- engine_engine.series_numbers
   109.9KiB  40x  elem=40B  std.buf.reserve#40d04244178de7bb6358ce83a7efe53b3baa4bbfccf67821ecbaf5d46ae01eb8 (std/vec.blood:42)  <- std.buf.reserve_40d04244178de7bb6358ce83a7efe53b3baa4bbfccf67821
   109.1KiB  144x  elem=40B  std.map_init_first#260751ebfa58eeb107de3d57d387eef61bd0d6cb778bd2c0b8ae4b824a97bec7 (std/map.blood:141)  <- std.map_init_first_260751ebfa58eeb107de3d57d387eef61bd0d6cb778bd
   67.1KiB  40x  elem=24B  std.buf.reserve#c1ae9a45ac31f51a6103fa4e2e3ef66fdd50a9e650952373b6d8603a100c3efd (std/vec.blood:42)  <- std.buf.reserve_c1ae9a45ac31f51a6103fa4e2e3ef66fdd50a9e650952373
-  66.3KiB  44x  elem=336B  engine:engine.Vm.install_prototype (engine/src/intrinsics.blood:16)  <- engine_engine.Vm.install_prototype
-  56.0KiB  6x  elem=224B  engine:engine.Vm.alloc (engine/src/values.blood:157)  <- engine_engine.Vm.alloc
+  66.3KiB  44x  elem=336B  engine:engine.Vm.install_prototype (bbun/src/intrinsics.blood:16)  <- engine_engine.Vm.install_prototype
+  56.0KiB  6x  elem=224B  engine:engine.Vm.alloc (bbun/src/values.blood:157)  <- engine_engine.Vm.alloc
   55.1KiB  144x  elem=24B  std.map_init_first#260751ebfa58eeb107de3d57d387eef61bd0d6cb778bd2c0b8ae4b824a97bec7 (std/map.blood:140)  <- std.map_init_first_260751ebfa58eeb107de3d57d387eef61bd0d6cb778bd
   52.0KiB  36x  elem=24B  std.buf.reserve#c1ae9a45ac31f51a6103fa4e2e3ef66fdd50a9e650952373b6d8603a100c3efd (std/vec.blood:42)  <- std.buf.reserve
   45.1KiB  181x  elem=24B  std.Vec.push#1e8de6cc8b87d32716f0a6d3973cbc2537f2e36af2a030eb5bf9c017e12312c1 (std/vec.blood:238)  <- std.Vec.push  [via engine_engine.Vm.remember_key]
   34.8KiB  91x  elem=24B  std.map_init_first#61553fa976c68e544653980c415964d61edf68ed72e251c868e63bfcea93815e (std/map.blood:140)  <- std.map_init_first_61553fa976c68e544653980c415964d61edf68ed72e25
-  31.0KiB  3x  elem=200B  engine:engine.Parser.add (engine/src/parser.blood:279)  <- engine_engine.Parser.add
+  31.0KiB  3x  elem=200B  engine:engine.Parser.add (bbun/src/parser.blood:279)  <- engine_engine.Parser.add

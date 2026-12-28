@@ -31,6 +31,16 @@ tasks:
       - *heading
       - bash tools/build.sh >&2
 
+  fmt:
+    desc: Run blood fmt (manifest only on Blood 0.0.22)
+    cmds:
+      - bash tools/fmt.sh
+
+  fmt:check:
+    desc: Check formatting without writing files
+    cmds:
+      - bash tools/fmt.sh --check
+
   check:
     desc: Type-check and lint the engine
     cmds:
@@ -148,6 +158,7 @@ tasks:
     desc: Run local CI checks after setup
     cmds:
       - *heading
+      - task: fmt:check
       - task: check
       - task: test
       - bash -n site/public/install

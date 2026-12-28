@@ -1,6 +1,6 @@
 # Compatibility
 
-The [Blood interpreter](../engine/README.md) runs on Windows x64, Linux x64 and macOS ARM64. Use trusted scripts. They have access to local files and the network.
+The [Blood interpreter](../bbun/README.md) runs on Windows x64, Linux x64 and macOS ARM64. Use trusted scripts. They have access to local files and the network.
 
 See the [CLI](cli.md) for running files, bundling and tests. Use the [package manager](packages.md) to install dependencies.
 
@@ -17,7 +17,7 @@ The Blood interpreter passed **103,970 of 103,970 scenarios (100%)** from [Test2
 | Annex B | 1,353 |
 | Harness | 236 |
 
-The [full run](../engine/README.md#test262) used Blood 0.0.22 on macOS ARM64 and three workers. The result applies to this suite revision and platform. Test262 cannot cover every program or host behavior. See [runtime boundaries](#boundaries).
+The [full run](../bbun/README.md#test262) used Blood 0.0.22 on macOS ARM64 and three workers. The result applies to this suite revision and platform. Test262 cannot cover every program or host behavior. See [runtime boundaries](#boundaries).
 
 ### Comparisons with Bun
 
@@ -63,7 +63,7 @@ The `node:fs` adapter supports `writeFileSync`, `appendFileSync` and the matchin
 
 Run `bbun bench/fixtures/server.ts` and request the printed URL from another process. Use `port: 0` to select a free port. The default is 3000.
 
-The [HTTP implementation](../engine/src/web.blood) serves IPv4 loopback connections serially. A fetch to the same interpreter’s listener can dispatch directly to its handler. External fetches use Blood’s HTTP client. Use this server for local development.
+The [HTTP implementation](../bbun/src/web.blood) serves IPv4 loopback connections serially. A fetch to the same interpreter’s listener can dispatch directly to its handler. External fetches use Blood’s HTTP client. Use this server for local development.
 
 ## Boundaries
 

@@ -1,7 +1,7 @@
 # Reproduce the benchmarks
 
 The [Blood harness](../bench/src/main.blood) compares Bun 1.5.0 with the
-bbun 0.7.0 interpreter built from the [engine source](../engine/src/main.blood).
+bbun 0.7.0 interpreter built from the [engine source](../bbun/src/main.blood).
 Each Pages deployment runs all twelve suites on three native GitHub runners with Blood 0.0.22. Choose Windows x64, Linux x64, or macOS ARM64 on the [results page](https://jbouhier.github.io/bloody-bun/results/). Each platform has its own CPU, timestamp, and raw samples. Compare bbun with Bun on the same runner. Hardware and operating systems vary across runners.
 
 CI validates all three datasets from the same workflow run before deployment. The README and historical profiles below use the saved Apple M3 Pro measurements.
@@ -90,7 +90,7 @@ name. The script verifies **3,898,291,333,121** before the final timestamp.
 The runner checks the printed checksum again. Length and identity checks
 follow the timer.
 
-An [engine test](../engine/src/eval_tests.blood) inspects every reference
+An [engine test](../bbun/src/eval_tests.blood) inspects every reference
 and all 75,000 leaf fields before traversal. [Integration tests](../tests/src/json_tests.blood)
 cover mismatches, accessors, Unicode, independent edits, reordering and
 malformed JSON.
@@ -101,7 +101,7 @@ The [same workload on 1ad9737](../bench/results/json-nested-before.json)
 took 222.943 ms on bbun. Building the array took 65.127 ms and reading
 the result took 100.766 ms. The previous compact layout handled flat rows.
 
-The [nested layout](../engine/src/nested_records.blood) stores parents
+The [nested layout](../bbun/src/nested_records.blood) stores parents
 and children in separate arrays. Each parent holds its number and an
 index into the child array. Each child owns a string and a number.
 The mapper checks for dense input arrays with ordinary data properties.
@@ -109,7 +109,7 @@ The writer reuses encoded labels and writes four decimal digits at once
 for common integer widths. The parser checks every delimiter, string
 and integer before exposing the result.
 
-The [loop planner](../engine/src/numeric_loops.blood) resolves property
+The [loop planner](../bbun/src/numeric_loops.blood) resolves property
 paths once and preserves JavaScript addition order. General code can
 still mutate the objects and retain aliases. These results cover a
 uniform field order, unsigned integers and unescaped names. Other shapes,
@@ -119,7 +119,7 @@ The [allocation profile](../bench/results/json-nested-allocations.txt)
 shows 16-byte parent slots and 32-byte child slots, excluding the array
 references and string backing storage. The full process allocated 29.9 MiB
 including fixture loading. To reproduce the profile, run
-`blood profile engine.main --alloc --limit 15 -- bench/fixtures/json-nested.js`.
+`blood profile bbun.main --alloc --limit 15 -- bench/fixtures/json-nested.js`.
 
 ### Full process
 
@@ -162,12 +162,12 @@ the final checksum assertion and profiling output.
 
 The general headers alone cost more than Bun’s entire read phase.
 For fresh records with one number and one string, the
-[engine](../engine/src/record_series.blood) now allocates a contiguous
+[engine](../bbun/src/record_series.blood) now allocates a contiguous
 array of objects. Each object owns a number and a string slot. The objects
 share keys and a prototype. Each array entry points to a distinct object.
 The engine releases the input columns before the first read.
 
-The [loop](../engine/src/numeric_loops.blood) follows each reference,
+The [loop](../bbun/src/numeric_loops.blood) follows each reference,
 reads the stored number, compares the stored string and adds the terms
 in JavaScript order. When an object escapes to general code, the engine
 copies its fields into the general layout and caches the new reference.
@@ -185,15 +185,15 @@ took 56.006 ms on bbun. The loop alone took 55.508 ms. Each iteration
 resolved the same bindings and property names, converted indexes to
 strings and grew object and field storage as rows became visible.
 
-The [numeric loop planner](../engine/src/numeric_loops.blood) now resolves
+The [numeric loop planner](../bbun/src/numeric_loops.blood) now resolves
 field positions once for eligible counted loops over fresh, uniform
-records. The [engine](../engine/src/record_series.blood) reserves storage
+records. The [engine](../bbun/src/record_series.blood) reserves storage
 for the whole array, assigns each row its own heap identity and stores
 its values in consecutive slots. The loop reads those stored values in
 JavaScript addition order. Rows that have already escaped, accessors
 and unsupported expressions use ordinary evaluation.
 
-The [object layout](../engine/src/values.blood) keeps optional state such
+The [object layout](../bbun/src/values.blood) keeps optional state such
 as accessors, private fields and function metadata separate from the
 record header. The [allocation profile](../bench/results/json-materialized-allocations.txt)
 compares the earlier layouts at 0a22d2e and 2ef2459. These counts predate the compact number and string layout.
@@ -206,14 +206,14 @@ compares the earlier layouts at 0a22d2e and 2ef2459. These counts predate the co
 | Instrumented process RSS | 26.8 MiB | 17.3 MiB |
 
 To profile allocations, run the [full workload](../bench/fixtures/json-materialized.js)
-with `blood profile engine.main --alloc --limit 15 -- bench/fixtures/json-materialized.js`.
+with `blood profile bbun.main --alloc --limit 15 -- bench/fixtures/json-materialized.js`.
 Allocation counts are rounded.
 
-These results cover a repeated record shape. The [mapper](../engine/src/numeric_arrays.blood)
+These results cover a repeated record shape. The [mapper](../bbun/src/numeric_arrays.blood)
 stores one index column and constant fields. The writer reuses encoded
 text across rows. The compact parser validates each integer and checks
 every constant and delimiter. Other shapes and revivers use the
-[general JSON paths](../engine/src/json.blood).
+[general JSON paths](../bbun/src/json.blood).
 
 ## Regex profile
 
@@ -227,7 +227,7 @@ matching and 307 in character counting. The engine scanned the input
 to check UTF-16 offsets and scanned most of it again to save the
 context of the last match.
 
-The [global match loop](../engine/src/regexp_strings.blood) uses byte
+The [global match loop](../bbun/src/regexp_strings.blood) uses byte
 offsets for ASCII input. Simple greedy patterns can collect whole matches
 directly. Groups, alternatives and lazy quantifiers use the capture
 matcher. Custom exec methods still run for each attempt.
@@ -263,7 +263,7 @@ on this input. In a two-second macOS profile of the previous build,
 973 of 1,045 samples in sort were inside the comparison routine.
 Of those, 847 were in function invocation. These counts include callees.
 
-The [engine](../engine/src/numeric_arrays.blood) now sorts packed numbers
+The [engine](../bbun/src/numeric_arrays.blood) now sorts packed numbers
 with Blood’s stable sort when the comparator simply returns `a - b` or
 `b - a`. Equal values keep their order, including signed zeros. Arrays
 with holes, accessors or NaNs and custom comparator logic use the general
@@ -313,13 +313,13 @@ exclude startup and exit.
 | Read and sum, fixed bound | 109.89 | 84.67 | 0.83 |
 | Read and sum, Map size bound | 149.57 | 105.40 | 1.10 |
 
-The [Map implementation](../engine/src/collections.blood) uses an entry's
+The [Map implementation](../bbun/src/collections.blood) uses an entry's
 insertion slot directly when its numeric key equals its position. It checks
 the stored key on every read. Other keys use the hash index. Both paths
 share the same insertion order, including after deletion and reinsertion.
 
 The largest gain came from resolving local variables, arithmetic and
-built-in methods once per [eligible numeric loop](../engine/src/numeric_loops.blood).
+built-in methods once per [eligible numeric loop](../bbun/src/numeric_loops.blood).
 Each iteration still reads the current Map size and performs the requested
 operations. Custom methods, accessors and unsupported expressions use the
 general interpreter. Missing or nonnumeric values resume normal evaluation
@@ -374,7 +374,7 @@ request must return the original object. The per-request time includes the
 loop, identity comparison and any promise await.
 
 Exact local paths now hit the module cache before filesystem lookup.
-The [loader](../engine/src/modules.blood) reads the current exports from
+The [loader](../bbun/src/modules.blood) reads the current exports from
 the cached record. Extension searches and packages still use the resolver.
 
 ## Fresh HTML strings
@@ -531,7 +531,7 @@ for (let i = 0; i < strings.length; i++) {
 }
 ```
 
-The [loop planner](../engine/src/string_loops.blood) recognizes forward
+The [loop planner](../bbun/src/string_loops.blood) recognizes forward
 indexed string stores. It checks the native method, input elements and
 destination descriptors before writing. Each iteration escapes its own
 string directly. Accessors, holes in the source, custom methods and
@@ -597,7 +597,7 @@ matters most for the two closest results, Latin-1 plain and dense.
 The script checks the escaped string against the fixture, warms one batch,
 then times one batch with Bun.nanoseconds(). Both batches must produce the
 same checksum. Nanoseconds per call include the loop, length and a sampled
-character read. Startup is excluded. The [loop planner](../engine/src/string_loops.blood)
+character read. Startup is excluded. The [loop planner](../bbun/src/string_loops.blood)
 escapes a stable primitive string once per nonempty batch when the native
 method is intact. Short sequential and cyclic character sums read the
 prepared result directly. The reported cost per iteration includes reuse.

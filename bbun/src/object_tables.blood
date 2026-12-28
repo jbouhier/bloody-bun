@@ -1,0 +1,35 @@
+namespace bbun
+
+// Most objects never need accessors, descriptors, private slots or Map
+// storage. Keep at most one table, allocated on the first insertion.
+struct ObjectTable<K,V> { tables:Vec<Map<K,V>>=[] }
+
+fn ObjectTable.len<K,V>(t:ObjectTable<K,V>) -> u64 {
+    if t.tables.is_empty() {0} else {t.tables[0].len()}
+}
+fn ObjectTable.is_empty<K,V>(t:ObjectTable<K,V>) -> bool {t.len()==0}
+fn ObjectTable.keys<K:std.Clone,V>(t:ObjectTable<K,V>) -> Vec<K> {
+    if t.tables.is_empty() {[]} else {t.tables[0].keys()}
+}
+fn ObjectTable.contains<K:std.Eq+std.Hash,V>(t:ObjectTable<K,V>,key:K) -> bool {
+    !t.tables.is_empty() && t.tables[0].contains(key)
+}
+fn ObjectTable.get_cloned<K:std.Eq+std.Hash,V:std.Clone>(t:ObjectTable<K,V>,key:K) -> Option<V> {
+    if t.tables.is_empty() {.None} else {t.tables[0].get_cloned(key)}
+}
+fn ObjectTable.insert<K:std.Eq+std.Hash,V>(mut t:ObjectTable<K,V>,move key:K,move value:V) {
+    if t.tables.is_empty() {
+        t.tables=Vec.with_capacity<Map<K,V>>(1)
+        t.tables.push(Map.new())
+    }
+    t.tables[0].insert(move key,move value)
+}
+fn ObjectTable.remove<K:std.Eq+std.Hash,V>(mut t:ObjectTable<K,V>,key:K) -> Option<V> {
+    if t.tables.is_empty() {.None} else {t.tables[0].remove(key)}
+}
+fn ObjectTable.get_view<K:std.Eq+std.Hash,V>(t:ObjectTable<K,V>,key:K) -> Option<view V> {
+    if t.tables.is_empty() {.None} else {t.tables[0].get_view(key)}
+}
+fn ObjectTable.with_capacity<K:std.Eq+std.Hash,V>(capacity:u64) -> ObjectTable<K,V> {
+    ObjectTable {tables:[Map.with_capacity<K,V>(capacity)]}
+}
