@@ -11,6 +11,7 @@
     "@jitl/quickjs-singlefile-cjs-release-sync": "^0.32.0",
     "@lezer/highlight": "^1.2.5",
     "astro": "^7.5.3",
+    "fflate": "^0.8.4",
     "quickjs-emscripten-core": "^0.32.0",
     "sucrase": "^3.35.1"
   },

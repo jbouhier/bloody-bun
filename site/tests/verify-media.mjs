@@ -9,7 +9,19 @@ try{
  const video=page.locator('article video')
  await video.waitFor({timeout:4000})
  assert.equal(await page.locator('article a[href$="#trailer"]').count(),0)
- const gif=await page.getByText('Preview GIF',{exact:true}).evaluate(a=>a.href)
+ const links=page.locator('article a[download]')
+ assert.equal(await links.count(),9)
+ const gif=await page.getByRole('link',{name:/preview[.]gif/}).evaluate(a=>a.href)
+ const [archive]=await Promise.all([
+  page.waitForEvent('download'),
+  page.getByRole('link',{name:/Download all/}).click()
+ ])
+ assert.equal(archive.suggestedFilename(),'bloody-bun-media.zip')
+ assert.equal(await archive.failure(),null)
+ for(const width of [1440,1024,375,320]){
+  await page.setViewportSize({width,height:800})
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+ }
  assert.equal(await video.evaluate(v=>v.poster),gif)
  assert.equal(await page.evaluate(async src=>{
   const img=new Image()

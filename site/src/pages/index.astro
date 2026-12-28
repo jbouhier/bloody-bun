@@ -153,7 +153,25 @@ dialog.onclose=()=>{
 <style>
 .snippet{margin:1em 0;background:#1b1617;padding:1em;gap:.7em;justify-content:space-between}
 code{font:inherit;overflow-wrap:anywhere}.snippet button{color:var(--muted)}
-dialog{border:none;background:none;width:min(920px,96vw);padding:0;text-align:right}dialog::backdrop{background:#000d}video{aspect-ratio:16/9;width:100%;display:block;margin-top:10px}
+#trailer{
+  --player-width:92vw;
+  --player-height:92dvh;
+  --close-height:44px;
+  /* Fit the 16:9 frame below the close control, up to native resolution. */
+  width:min(1920px,var(--player-width),calc((var(--player-height) - var(--close-height)) * 16 / 9));
+  max-width:100%;max-height:100dvh;margin:auto;padding:0;border:0;background:none;
+}
+#trailer::backdrop{background:#000d}
+#trailer form{display:flex;justify-content:flex-end}
+#trailer button{height:var(--close-height);padding:0 12px;font-size:16px}
+#trailer button:focus-visible{outline-offset:-4px}
+#trailer video{display:block;width:100%;aspect-ratio:16/9;background:black;object-fit:contain}
+@media(max-width:1024px){
+  #trailer{--player-width:96vw;--player-height:96dvh}
+}
+@media(max-width:600px),(max-height:500px){
+  #trailer{--player-width:100vw;--player-height:100dvh}
+}
 #install{padding-top:3.6em}
 .guide{display:grid;grid-template-columns:30% minmax(0,1fr);padding-bottom:6em;scroll-margin:3em}
 .guide p{color:var(--muted);margin-top:0;max-width:52em}.guide aside p{margin-top:1em}
