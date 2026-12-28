@@ -1,6 +1,0 @@
-[lint]
-ignorePatterns = ["public/", ".astro/", ".blood/", "dist/"]
-
-[fmt]
-sortImports = true
-ignorePatterns = ["src/benchmark-data.json", "public/", ".astro/", ".blood/", "dist/"]

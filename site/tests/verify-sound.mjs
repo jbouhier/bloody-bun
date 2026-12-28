@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 
 import { launchChromium } from '../browser.mjs'
+
 const browser = await launchChromium()
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
@@ -76,11 +77,17 @@ try {
   await page.click('#sound')
   await page.click('#mascot')
   await page.waitForTimeout(500)
-  assert.ok(await page.evaluate(() => window.samples.slice(-5000).every((x) => Math.abs(x) < 0.0001)))
+  assert.ok(
+    await page.evaluate(() => window.samples.slice(-5000).every((x) => Math.abs(x) < 0.0001)),
+  )
   await page.click('#sound')
-  await page.waitForFunction(() => window.samples.slice(-5000).some((x) => Math.abs(x) > 0.001), null, {
-    timeout: 2500,
-  })
+  await page.waitForFunction(
+    () => window.samples.slice(-5000).some((x) => Math.abs(x) > 0.001),
+    null,
+    {
+      timeout: 2500,
+    },
+  )
   await page.goto(process.env.SITE_URL || 'http://127.0.0.1:4321/')
   await page.waitForSelector('#cleaver', { state: 'attached' })
   async function measure(target, ms = 950) {
@@ -102,12 +109,14 @@ try {
   const tabs = page.locator('#bench [role=tab]')
   const clicks = [await measure(tabs.nth(1)), await measure(tabs.first())]
   const chops = []
-  for (let i = 0; i < 5; i++) chops.push(await measure(page.locator('#mascot'), i === 4 ? 1400 : 950))
+  for (let i = 0; i < 5; i++)
+    chops.push(await measure(page.locator('#mascot'), i === 4 ? 1400 : 950))
   const playground = await measure(page.locator('#run'))
   const race = await measure(page.locator('#race .go'), 3400)
   console.log('Peak 400 ms weighted levels (dB)', { clicks, chops, playground, race })
   const reference = (clicks[0] + clicks[1]) / 2
-  for (const level of [...clicks, ...chops, playground, race]) assert.ok(Math.abs(level - reference) < 4)
+  for (const level of [...clicks, ...chops, playground, race])
+    assert.ok(Math.abs(level - reference) < 4)
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()

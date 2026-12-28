@@ -156,11 +156,16 @@ export function soundControls() {
     void loadReel(ctx)
   }
   function unlock(event: Event) {
-    if (!enabled || (event.target instanceof Element && event.target.closest('#sound,[data-sound]'))) return
+    if (
+      !enabled ||
+      (event.target instanceof Element && event.target.closest('#sound,[data-sound]'))
+    )
+      return
     if (!ctx) activate()
     else if (ctx.state === 'suspended') void ctx.resume()
   }
-  for (const event of ['pointerdown', 'keydown', 'click']) document.addEventListener(event, unlock, true)
+  for (const event of ['pointerdown', 'keydown', 'click'])
+    document.addEventListener(event, unlock, true)
   for (const b of toggles)
     b.onclick = () => {
       enabled = !enabled

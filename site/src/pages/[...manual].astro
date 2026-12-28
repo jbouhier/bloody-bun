@@ -31,10 +31,10 @@ const base = import.meta.env.BASE_URL
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width" />
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
     <title>{title} | Bloody Bun docs</title>
-    <link rel="icon" href={base + 'favicon.png'} />
+    <link rel="icon" href={base + 'favicon.png'}>
   </head>
   <body>
     <SiteHeader />
@@ -77,10 +77,14 @@ const base = import.meta.env.BASE_URL
           const headings = [...article.querySelectorAll('h2')]
           let active: HTMLAnchorElement | undefined
           function highlight() {
-            const bottom = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 2
+            const bottom =
+              scrollY > 0 &&
+              scrollY + innerHeight >= document.documentElement.scrollHeight - 2
             const index = bottom
               ? headings.length - 1
-              : headings.findLastIndex((h) => h.getBoundingClientRect().top <= innerHeight * 0.22)
+              : headings.findLastIndex(
+                  (h) => h.getBoundingClientRect().top <= innerHeight * 0.22,
+                )
             const next = links[Math.max(0, index)]
             if (next === active) return
             active?.removeAttribute('aria-current')
@@ -159,7 +163,7 @@ const base = import.meta.env.BASE_URL
     }
   }
   .sections {
-    font-family: 'Space Mono', monospace;
+    font-family: "Space Mono", monospace;
     line-height: 1.5;
   }
   .sections summary {
@@ -193,7 +197,7 @@ const base = import.meta.env.BASE_URL
   }
   article {
     font:
-      var(--body-size)/1.7 system-ui,
+      var(--body-size) / 1.7 system-ui,
       sans-serif;
     color: #d8d1d2;
     overflow-wrap: anywhere;
@@ -204,7 +208,7 @@ const base = import.meta.env.BASE_URL
   }
   article :global(h1) {
     display: block;
-    font: clamp(46px, 5.1vw, 80px)/1.12 Anton;
+    font: clamp(46px, 5.1vw, 80px) / 1.12 Anton;
     margin: 0 0 0.5em;
     color: #fff5e7;
   }
@@ -227,7 +231,7 @@ const base = import.meta.env.BASE_URL
   }
   article :global(code) {
     font:
-      var(--body-size)/1.65 'Space Mono',
+      var(--body-size) / 1.65 "Space Mono",
       monospace;
   }
   article :global(:not(pre) > code) {

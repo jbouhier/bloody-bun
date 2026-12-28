@@ -122,14 +122,14 @@ tasks:
       - bun run dev {{.CLI_ARGS}}
 
   site:lint:
-    desc: Lint site JavaScript and TypeScript with Bun
+    desc: Lint site JavaScript and TypeScript with Biome
     dir: site
     cmds:
       - *heading
       - bun run lint
 
   site:fmt:
-    desc: Apply Bun lint fixes, sort imports and format site files
+    desc: Apply Biome fixes, sort imports and format site files
     dir: site
     cmds:
       - *heading

@@ -9,7 +9,8 @@ export const repo = 'https://github.com/notacatco/bloody-bun'
 const base = import.meta.env.BASE_URL
 
 function load(folder: string) {
-  const raw = (file: string) => JSON.parse(readFileSync('public/' + folder + file + '.json', 'utf8'))
+  const raw = (file: string) =>
+    JSON.parse(readFileSync('public/' + folder + file + '.json', 'utf8'))
   const reports: typeof reportsDefault = folder ? raw('benchmark-data') : reportsDefault
   const moduleData: typeof modulesDefault = folder ? raw('modules') : modulesDefault
   const data: typeof runtimeDefault = folder ? raw('results') : runtimeDefault
@@ -32,7 +33,12 @@ function load(folder: string) {
       precision: 2,
       anchor: 'single-file-builds',
       link: 'Build methodology',
-      note: 'Each build starts a fresh process and writes a new output file. The chain has 33 TypeScript files. The other graphs have 32 branches sharing one dependency. Every output ran on Bun. Repeated bbun builds produced identical bytes.',
+      note:
+        'Each build starts a fresh process and writes a new output file. ' +
+        'The chain has 33 TypeScript files. ' +
+        'The other graphs have 32 branches sharing one dependency. ' +
+        'Every output ran on Bun. ' +
+        'Repeated bbun builds produced identical bytes.',
     },
     {
       source: modules,
@@ -44,28 +50,41 @@ function load(folder: string) {
       precision: 1,
       anchor: 'repeated-module-loads',
       link: 'Import methodology',
-      note: `Each process loads one module before timing ${moduleIterations} requests from the same file. We check that every request returns the same object. Dynamic import includes awaiting the promise. Startup and the initial load are excluded.`,
+      note:
+        `Each process loads one module before timing ${moduleIterations}` +
+        ' requests from the same file. ' +
+        'We check that every request returns the same object. ' +
+        'Dynamic import includes awaiting the promise. ' +
+        'Startup and the initial load are excluded.',
     },
   ].map((item) => ({ ...item, rows: item.source.rows }))
 
-  const profiles = [isolated, html, report['escape-reverse'], report['escape-boundary']].map((source, i) => {
-    // Match the original input order even when the runner measured in reverse.
-    const rows = (source === report['escape-boundary'] ? source : html).rows.map(({ name }) =>
-      source.rows.find((row) => row.name === name)!,
-    )
-    return {
-      rows,
-      wins: source.wins,
-      label: ['ISOLATED', 'ORIGINAL', 'REVERSED', 'SHORT'][i],
-      url: ['escape-isolated.json', 'escape.json', 'escape-reverse.json', 'escape-boundary.json'][i],
-      note: [
-        'Each input gets a fresh process.',
-        'All inputs share a process, starting with short plain text.',
-        'All inputs share a process, starting with dense UTF-16.',
-        'Separate short-string tests near 16 and 32 UTF-16 units. Wide inputs use non-Latin characters.',
-      ][i],
-    }
-  })
+  const profiles = [isolated, html, report['escape-reverse'], report['escape-boundary']].map(
+    (source, i) => {
+      // Match the original input order even when the runner measured in reverse.
+      const rows = (source === report['escape-boundary'] ? source : html).rows.map(
+        ({ name }) => source.rows.find((row) => row.name === name)!,
+      )
+      return {
+        rows,
+        wins: source.wins,
+        label: ['ISOLATED', 'ORIGINAL', 'REVERSED', 'SHORT'][i],
+        url: [
+          'escape-isolated.json',
+          'escape.json',
+          'escape-reverse.json',
+          'escape-boundary.json',
+        ][i],
+        note: [
+          'Each input gets a fresh process.',
+          'All inputs share a process, starting with short plain text.',
+          'All inputs share a process, starting with dense UTF-16.',
+          'Separate short-string tests near 16 and 32 UTF-16 units. ' +
+            'Wide inputs use non-Latin characters.',
+        ][i],
+      }
+    },
+  )
   const packageCases: Record<string, [string, string, string]> = {
     install: [
       'Fresh install',
@@ -97,7 +116,14 @@ function load(folder: string) {
     report.results.rows.map((row, i) => ({ ...data.results[i], ...row })),
     report.packages.rows.map((row, i) => {
       const [name, code, expected] = packageCases[row.name]
-      return { ...row, name, code, expected, file: undefined, samples: packages.results[i].samples }
+      return {
+        ...row,
+        name,
+        code,
+        expected,
+        file: undefined,
+        samples: packages.results[i].samples,
+      }
     }),
   ]
   const wins = [report.results.wins, report.packages.wins]

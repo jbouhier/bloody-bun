@@ -2,19 +2,23 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { browser, page } from './browser.mjs'
+
 try {
   page.on('pageerror', (e) => console.error(e))
   page.on('console', (m) => console.log(m.text().slice(-900)))
   await page.route('**/*', (r) => {
-    let name = new URL(r.request().url()).pathname.slice(1)
+    const name = new URL(r.request().url()).pathname.slice(1)
     if (!name)
-      return r.fulfill({ contentType: 'text/html', body: '<script type=module src="/scene.mjs"></script>' })
-    let file =
-      name == 'scene.mjs'
+      return r.fulfill({
+        contentType: 'text/html',
+        body: '<script type=module src="/scene.mjs"></script>',
+      })
+    const file =
+      name === 'scene.mjs'
         ? film + '.mjs'
-        : name == 'studio.mjs'
+        : name === 'studio.mjs'
           ? name
-          : name == 'RoundedBoxGeometry.js'
+          : name === 'RoundedBoxGeometry.js'
             ? 'node_modules/three/examples/jsm/geometries/' + name
             : 'node_modules/three/build/' + path.basename(name)
     return r.fulfill({
@@ -28,7 +32,10 @@ try {
   fs.mkdirSync(film, { recursive: true })
   for (let i = +a; i < +b; i += +(process.argv[6] || 1)) {
     const d = await page.evaluate((i) => window.frame(i / 24), i)
-    fs.writeFileSync(film + '/' + String(i).padStart(3, '0') + '.jpg', Buffer.from(d.split(',')[1], 'base64'))
+    fs.writeFileSync(
+      film + '/' + String(i).padStart(3, '0') + '.jpg',
+      Buffer.from(d.split(',')[1], 'base64'),
+    )
     if (i % 15 === 0) console.log(i)
   }
 } finally {

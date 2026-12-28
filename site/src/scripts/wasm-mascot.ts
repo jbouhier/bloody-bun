@@ -1,4 +1,5 @@
 import { knockout, loadKnockout } from './sound'
+
 // Blood owns the framebuffer. The host forwards input and presents RGBA frames.
 type Renderer = WebAssembly.Exports & {
   memory: WebAssembly.Memory
@@ -51,8 +52,9 @@ export function wasmMascot(
   const hint =
     mode === 17
       ? 'Slice me!'
-      : (['Squish me!', 'Smash me!', 'Chop me!', 'Pierce me!', 'Slice me!', 'Split me!'][mode - 7] ??
-        'Chop me!')
+      : (['Squish me!', 'Smash me!', 'Chop me!', 'Pierce me!', 'Slice me!', 'Split me!'][
+          mode - 7
+        ] ?? 'Chop me!')
   button.closest('.orbit')!.querySelector('.hint span')!.textContent = hint
   button.title =
     mode === 17
@@ -89,7 +91,8 @@ export function wasmMascot(
       for (let j = 0; j < steps; j++) {
         const u = Math.floor(x + (dx * j) / steps),
           v = Math.floor(y + (dy * j) / steps)
-        if (u >= 0 && u < 636 && v >= 0 && v < 470 && silhouette[(v * 636 + u) * 4 + 3]) return true
+        if (u >= 0 && u < 636 && v >= 0 && v < 470 && silhouette[(v * 636 + u) * 4 + 3])
+          return true
       }
     }
     return false
@@ -164,7 +167,10 @@ export function wasmMascot(
       await logo.decode()
       ctx.drawImage(logo, 0, 0, 636, 470)
       const pixels = ctx.getImageData(0, 0, 636, 470).data
-      new Float64Array(engine.memory.buffer, state, capacity).set(new Uint32Array(pixels.buffer), 28000)
+      new Float64Array(engine.memory.buffer, state, capacity).set(
+        new Uint32Array(pixels.buffer),
+        28000,
+      )
       points = engine.blood_alloc(8192 * 8, 16)
       if (!points) throw new Error('Could not allocate stroke')
       input = new Float64Array(engine.memory.buffer, points, 8192)
@@ -189,7 +195,8 @@ export function wasmMascot(
       slash = document.createElement('canvas')
       slash.id = 'slash'
       slash.setAttribute('aria-hidden', 'true')
-      slash.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:9998'
+      slash.style.cssText =
+        'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:9998'
       slash.hidden = true
       document.body.append(slash, icon)
       function moveKnife(e: PointerEvent) {

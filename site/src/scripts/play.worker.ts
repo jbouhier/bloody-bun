@@ -35,6 +35,8 @@ self.onmessage = async ({ data: { source, lang } }) => {
     self.postMessage({ output })
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e)
-    self.postMessage({ error: message.includes('interrupted') ? 'Stopped after 2 seconds.' : message })
+    self.postMessage({
+      error: message.includes('interrupted') ? 'Stopped after 2 seconds.' : message,
+    })
   }
 }

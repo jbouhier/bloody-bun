@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 import { launch } from '../browser.mjs'
+
 const browser = await launch()
 try {
   const page = await browser.newPage({ viewport: { width: 1200, height: 850 } })
@@ -50,7 +51,10 @@ try {
         await page.locator('#race .time').allTextContents(),
         vals.map((x) => x.toFixed(ns ? 1 : 2) + (ns ? ' ns' : ' ms')),
       )
-      assert.equal(await page.locator('.winner strong').textContent(), vals[0] < vals[1] ? 'bbun' : 'Bun')
+      assert.equal(
+        await page.locator('.winner strong').textContent(),
+        vals[0] < vals[1] ? 'bbun' : 'Bun',
+      )
     }
   }
   assert.equal(index, await menu.locator('option').count())

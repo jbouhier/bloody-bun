@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { launch } from '../browser.mjs'
+
 const base = process.env.SITE_URL || 'http://127.0.0.1:4321/'
 const browser = await launch()
 try {
@@ -42,7 +43,10 @@ try {
     await page.waitForURL(base)
     await page.evaluate(() => document.fonts.ready)
     await page.waitForTimeout(850)
-    await page.screenshot({ path: '../build/screenshots/bun-page-' + width + '.png', fullPage: true })
+    await page.screenshot({
+      path: '../build/screenshots/bun-page-' + width + '.png',
+      fullPage: true,
+    })
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     assert.equal(await page.locator('.hero .commands,.hero .snippet,[data-orbit]').count(), 0)
     assert.equal(await page.locator('.intro h1').innerText(), 'BLOODY BUN')
@@ -92,7 +96,13 @@ try {
     await page.keyboard.press('Escape')
     const tabs = page.getByRole('tab')
     assert.equal(await tabs.count(), 5)
-    for (const [i, file] of ['results', 'packages', 'bundles', 'modules', 'escape-isolated'].entries()) {
+    for (const [i, file] of [
+      'results',
+      'packages',
+      'bundles',
+      'modules',
+      'escape-isolated',
+    ].entries()) {
       await tabs.nth(i).click()
       const panel = page.getByRole('tabpanel')
       assert.equal(await panel.count(), 1)
@@ -115,7 +125,10 @@ try {
         assert.equal(await rows.nth(j).locator('.name strong').innerText(), label)
         assert.deepEqual(
           await rows.nth(j).locator('.reading > span').allTextContents(),
-          times.map((v, k) => (k ? 'Bun ' : 'bbun ') + (i < 3 ? v.toFixed(2) + ' ms' : v.toFixed(1) + ' ns')),
+          times.map(
+            (v, k) =>
+              (k ? 'Bun ' : 'bbun ') + (i < 3 ? v.toFixed(2) + ' ms' : v.toFixed(1) + ' ns'),
+          ),
         )
       }
       assert.equal(await panel.locator('mark').count(), 0)

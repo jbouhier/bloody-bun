@@ -1,0 +1,11 @@
+<svg viewBox="0 0 180 180" width="180" height="180" xmlns="http://www.w3.org/2000/svg">
+  <filter id="n">
+    <feTurbulence
+      type="fractalNoise"
+      baseFrequency=".84"
+      numOctaves="3"
+      stitchTiles="stitch"
+    />
+  </filter>
+  <path fill="#000" filter="url(#n)" opacity=".8" d="M0 0h180v180H0z" />
+</svg>

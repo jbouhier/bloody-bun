@@ -13,7 +13,10 @@ try {
     const bars = panel.locator('.row').first().locator('.fill i')
     const ratios = () =>
       bars.evaluateAll((els) =>
-        els.map((el) => el.getBoundingClientRect().width / el.parentElement.getBoundingClientRect().width),
+        els.map(
+          (el) =>
+            el.getBoundingClientRect().width / el.parentElement.getBoundingClientRect().width,
+        ),
       )
     await page.locator('#bench').evaluate((el) => el.scrollIntoView({ behavior: 'instant' }))
     for (const index of [0, 1, 1]) {
@@ -46,7 +49,9 @@ try {
     await tabs.last().click()
     assert.ok((await ratios()).every((v) => Math.abs(1 - v) < 0.001))
     assert.equal(
-      await bars.evaluateAll((els) => els.flatMap((el) => el.getAnimations({ subtree: true })).length),
+      await bars.evaluateAll(
+        (els) => els.flatMap((el) => el.getAnimations({ subtree: true })).length,
+      ),
       0,
     )
     const paths = await page

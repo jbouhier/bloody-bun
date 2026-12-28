@@ -6,22 +6,25 @@ const primary = benchmarkPlatform().id
 const key = import.meta.env.BASE_URL + 'benchmark-platform'
 ---
 
-{!Astro.params.platform && platforms.length > 1 && <script is:inline define:vars={{ routes, key, primary }}>
-  // Resolve only the neutral URLs, before the charts render. Explicit links always win.
-  const paths = new Map(routes)
-  let selected
-  try {
-    selected = localStorage.getItem(key)
-  } catch {
-    // Use the default platform when storage is blocked.
-  }
-  if (!paths.has(selected)) {
-    const os = navigator.userAgentData?.platform || navigator.userAgent || navigator.platform
-    if (/Windows|Win32|Win64/i.test(os)) selected = 'windows'
-    else if (/Linux/i.test(os) && !/Android|CrOS/i.test(os)) selected = 'linux'
-    else if (/Mac/i.test(os)) selected = 'macos'
-  }
-  if (paths.has(selected) && selected !== primary) {
-    location.replace(paths.get(selected) + location.search + location.hash)
-  }
-</script>}
+<!-- biome-ignore format: Keep line breaks in conditional inline JavaScript. -->
+{!Astro.params.platform && platforms.length > 1 && (
+  <script is:inline define:vars={{ routes, key, primary }}>
+    // Resolve only the neutral URLs, before the charts render. Explicit links always win.
+    const paths = new Map(routes)
+    let selected
+    try {
+      selected = localStorage.getItem(key)
+    } catch {
+      // Use the default platform when storage is blocked.
+    }
+    if (!paths.has(selected)) {
+      const os = navigator.userAgentData?.platform || navigator.userAgent || navigator.platform
+      if (/Windows|Win32|Win64/i.test(os)) selected = 'windows'
+      else if (/Linux/i.test(os) && !/Android|CrOS/i.test(os)) selected = 'linux'
+      else if (/Mac/i.test(os)) selected = 'macos'
+    }
+    if (paths.has(selected) && selected !== primary) {
+      location.replace(paths.get(selected) + location.search + location.hash)
+    }
+  </script>
+)}

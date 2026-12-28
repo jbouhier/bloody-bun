@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { launch } from '../browser.mjs'
+
 const browser = await launch()
 const base = process.env.SITE_URL || 'http://127.0.0.1:4321/'
 try {
@@ -20,7 +21,8 @@ try {
         await page.mouse.down()
         await page.mouse.move(x + w * 0.8, y + h * 0.7, { steps: 10 })
         await page.mouse.up()
-      } else for (let i = 0; i < [0, 3, 0, 4, 5, 0, 4][mode]; i++) await page.mouse.click(...center)
+      } else
+        for (let i = 0; i < [0, 3, 0, 4, 5, 0, 4][mode]; i++) await page.mouse.click(...center)
       await page.waitForTimeout(mode === 5 ? 40 : 350)
       assert.equal(await button.locator('img').evaluate((el) => el.style.opacity), '0')
       const area = await button.locator('canvas').evaluate((el) => {

@@ -13,11 +13,11 @@ const base = import.meta.env.BASE_URL
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width" />
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
     <title>Media kit | Bloody Bun</title>
-    <meta name="description" content="Bloody Bun trailer, captions, logos and social images." />
-    <link rel="icon" href={base + 'favicon.png'} />
+    <meta name="description" content="Bloody Bun trailer, captions, logos and social images.">
+    <link rel="icon" href={base + 'favicon.png'}>
   </head>
   <body>
     <SiteHeader />
@@ -52,7 +52,7 @@ const base = import.meta.env.BASE_URL
               width="1920"
               height="1080"
             >
-              <track kind="captions" srclang="en" label="English" src={base + 'trailer.vtt'} />
+              <track kind="captions" srclang="en" label="English" src={base + 'trailer.vtt'}>
             </video>
             <button type="button" hidden aria-label="Play trailer">
               <svg aria-hidden="true" viewBox="0 0 32 32">
@@ -61,20 +61,16 @@ const base = import.meta.env.BASE_URL
             </button>
           </div>
           <div class="files">
-            {film.map((asset) => (
-              <MediaDownload asset={asset} />
-            ))}
+            {film.map((asset) => <MediaDownload asset={asset} />)}
           </div>
         </section>
         <section id="logo-and-social-images" aria-label="Logos">
           <div class="proofs">
-            <img alt="Bloody Bun logo on cream" src={base + 'bun.svg'} />
-            <img alt="Bloody Bun logo on black" src={base + 'bun.svg'} />
+            <img alt="Bloody Bun logo on cream" src={base + 'bun.svg'}>
+            <img alt="Bloody Bun logo on black" src={base + 'bun.svg'}>
           </div>
           <div class="files">
-            {logos.map((asset) => (
-              <MediaDownload asset={asset} />
-            ))}
+            {logos.map((asset) => <MediaDownload asset={asset} />)}
           </div>
         </section>
         <section id="social" aria-label="Social images">
@@ -224,10 +220,10 @@ const base = import.meta.env.BASE_URL
         container-type: inline-size;
       }
       .posters img {
-        aspect-ratio: 1200/627;
+        aspect-ratio: 1200 / 627;
       }
       .posters div + div img {
-        aspect-ratio: 9/16;
+        aspect-ratio: 9 / 16;
       }
       @media (max-width: 860px) {
         section {

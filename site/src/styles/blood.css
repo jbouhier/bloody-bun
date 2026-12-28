@@ -99,7 +99,7 @@ body main > section:is(.guide, #race, #bench, .compare) {
   padding-block: clamp(40px, 4.5vw, 80px);
 }
 body main > section:is(.guide, #race, #bench, .compare):before {
-  content: '';
+  content: "";
   position: absolute;
   top: -1px;
   left: 0;
@@ -111,7 +111,7 @@ body main h2 {
   width: fit-content;
   max-width: 95%;
   font:
-    400 var(--section-size)/1.2 Anton,
+    400 var(--section-size) / 1.2 Anton,
     sans-serif;
   letter-spacing: -0.012em;
   color: #fff1df;
@@ -193,7 +193,7 @@ body main :is(.results, .chart) {
 }
 body main .results h2,
 body main .compare h2 {
-  font: 400 clamp(26px, 2.5vw, 42px)/1.2 Anton;
+  font: 400 clamp(26px, 2.5vw, 42px) / 1.2 Anton;
   letter-spacing: 0;
 }
 body main .snippet {

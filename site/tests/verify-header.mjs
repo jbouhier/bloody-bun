@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { launch } from '../browser.mjs'
+
 const browser = await launch()
 try {
   const page = await browser.newPage()
@@ -12,11 +13,15 @@ try {
       await page.goto((process.env.SITE_URL || 'http://127.0.0.1:4321/') + route)
       await page.evaluate(() => document.fonts.ready)
       const dims = await page.evaluate(() =>
-        ['header', 'header .logo', 'header nav a', 'header nav a+a', '#sound', 'main'].map((sel) => {
-          const el = document.querySelector(sel),
-            r = el.getBoundingClientRect()
-          return sel === 'main' ? [r.x, r.width] : [r.x, r.y, r.width, r.height, getComputedStyle(el).color]
-        }),
+        ['header', 'header .logo', 'header nav a', 'header nav a+a', '#sound', 'main'].map(
+          (sel) => {
+            const el = document.querySelector(sel),
+              r = el.getBoundingClientRect()
+            return sel === 'main'
+              ? [r.x, r.width]
+              : [r.x, r.y, r.width, r.height, getComputedStyle(el).color]
+          },
+        ),
       )
       const size = (selector) =>
         page

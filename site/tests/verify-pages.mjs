@@ -11,7 +11,11 @@ const read = (path) => readFileSync(path, 'utf8')
 assert.equal(read(dist + '/install'), read('public/install'))
 assert.ok(read('../README.md').includes('docs/getting-started.md#build-from-source'))
 assert.ok(read('../docs/getting-started.md').includes('## Build from source'))
-for (const file of ['../docs/getting-started.md', dist + '/index.html', dist + '/docs/index.html']) {
+for (const file of [
+  '../docs/getting-started.md',
+  dist + '/index.html',
+  dist + '/docs/index.html',
+]) {
   const text = read(file).replace(/<[^>]*>/g, '')
   if (file !== dist + '/index.html') assert.ok(text.includes(command), file)
   for (const target of ['Windows x64', 'Linux x64', 'macOS ARM64']) {
@@ -20,7 +24,11 @@ for (const file of ['../docs/getting-started.md', dist + '/index.html', dist + '
 }
 for (const path of ['install-dev', 'install-dev.ps1', 'install.ps1'])
   assert.equal(read(dist + '/' + path), read('public/' + path))
-for (const name of ['bbun-windows-x86_64.zip', 'bbun-linux-x86_64.tar.gz', 'bbun-macos-arm64.tar.gz']) {
+for (const name of [
+  'bbun-windows-x86_64.zip',
+  'bbun-linux-x86_64.tar.gz',
+  'bbun-macos-arm64.tar.gz',
+]) {
   assert.ok(read(dist + '/index.html').includes('data-archive="' + name + '"'))
   if (process.env.CI) assert.ok(statSync(dist + '/downloads/' + name).size > 0)
 }
@@ -63,8 +71,15 @@ const compatibility = read(dist + '/docs/compatibility/index.html')
 assert.ok(compatibility.includes('id="ecmascript"'))
 assert.ok(compatibility.includes('github.com/tc39/test262/tree/'))
 assert.ok(read('../README.md').includes('docs/runtime.md#ecmascript'))
-for (const file of ['../docs/runtime.md', dist + '/index.html', dist + '/docs/compatibility/index.html']) {
-  assert.ok(read(file).includes('103,970'), file + ' should show the verified Test262 scenario count')
+for (const file of [
+  '../docs/runtime.md',
+  dist + '/index.html',
+  dist + '/docs/compatibility/index.html',
+]) {
+  assert.ok(
+    read(file).includes('103,970'),
+    file + ' should show the verified Test262 scenario count',
+  )
 }
 
 for (const suite of [
@@ -198,7 +213,12 @@ const profiles = read(dist + '/results/index.html')
   .split('data-profile="')
   .slice(1)
 assert.equal(profiles.length, 4)
-for (const [i, suite] of ['escape-isolated', 'escape', 'escape-reverse', 'escape-boundary'].entries()) {
+for (const [i, suite] of [
+  'escape-isolated',
+  'escape',
+  'escape-reverse',
+  'escape-boundary',
+].entries()) {
   const { results } = JSON.parse(read(`${dist}/${suite}.json`))
   const rows = rowsOf(profiles[i].split('</table>')[0])
   assert.equal(rows.length, results.length)
@@ -213,7 +233,12 @@ for (const [i, suite] of ['escape-isolated', 'escape', 'escape-reverse', 'escape
   }
 }
 
-for (const [i, suite] of ['escape-isolated', 'escape-boundary', 'escape', 'escape-reverse'].entries()) {
+for (const [i, suite] of [
+  'escape-isolated',
+  'escape-boundary',
+  'escape',
+  'escape-reverse',
+].entries()) {
   const { results } = JSON.parse(read('../bench/results/loop-after/' + suite + '.json'))
   const rows = rowsOf(tables[i][1])
   assert.equal(rows.length, results.length)

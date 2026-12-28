@@ -1,6 +1,0 @@
-{
-  "plugins": ["prettier-plugin-astro"],
-  "semi": false,
-  "singleQuote": true,
-  "printWidth": 110
-}

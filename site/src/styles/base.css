@@ -1,4 +1,4 @@
-@import './layout.css';
+@import "./layout.css";
 :root {
   --body-size: clamp(17px, 15px + 0.35vw, 21px);
   --section-size: clamp(29px, 3.05vw, 51px);
@@ -7,7 +7,7 @@
   --muted: #a59fa1;
   color-scheme: dark;
   font:
-    clamp(14px, 1.18vw, 19px)/1.65 'Space Mono',
+    clamp(14px, 1.18vw, 19px) / 1.65 "Space Mono",
     monospace;
   background: var(--ink);
   color: #f0eced;
@@ -19,7 +19,7 @@ body {
   margin: 0;
   background:
     radial-gradient(ellipse at 1% 14%, #460d171c, transparent 30%),
-    radial-gradient(#ffffff08 0.65px, transparent 0.8px) 0 0/4px 4px;
+    radial-gradient(#ffffff08 0.65px, transparent 0.8px) 0 0 / 4px 4px;
 }
 a,
 button {
@@ -66,7 +66,18 @@ mark {
   line-height: 1.37;
   background: #e92943;
   transform: rotate(-0.55deg);
-  clip-path: polygon(0 3%, 22% 0, 25% 3%, 82% 0, 100% 4%, 99.5% 98%, 60% 97%, 58% 100%, 3% 97%, 0 100%);
+  clip-path: polygon(
+    0 3%,
+    22% 0,
+    25% 3%,
+    82% 0,
+    100% 4%,
+    99.5% 98%,
+    60% 97%,
+    58% 100%,
+    3% 97%,
+    0 100%
+  );
 }
 mark:nth-of-type(2) {
   transform: rotate(0.55deg);
@@ -89,7 +100,7 @@ em {
   border-bottom: 1px solid #60585a;
   padding-bottom: 0.25em;
 }
-[aria-pressed='true'] {
+[aria-pressed="true"] {
   color: white;
   border-bottom: 3px solid var(--red);
   transform: rotate(-0.8deg);
@@ -102,7 +113,7 @@ header {
   display: flex;
   align-items: center;
   gap: 0.22em;
-  font: 28px/1 Anton;
+  font: 28px / 1 Anton;
   color: var(--red);
 }
 .logo img {
@@ -112,7 +123,7 @@ header {
   scroll-margin: 3em;
 }
 h2 {
-  font: 400 clamp(29px, 3vw, 52px)/1.2 Anton;
+  font: 400 clamp(29px, 3vw, 52px) / 1.2 Anton;
   letter-spacing: 0;
 }
 

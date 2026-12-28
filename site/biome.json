@@ -1,0 +1,47 @@
+{
+  "files": {
+    "includes": [
+      "src/**",
+      "tests/**",
+      "*.mjs",
+      "package.json",
+      "biome.json",
+      "!src/benchmark-data.json",
+      "film/shorts/*.mjs",
+      "film/transfusion/*.mjs"
+    ]
+  },
+  "formatter": {
+    "indentStyle": "space",
+    "lineWidth": 99
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single",
+      "semicolons": "asNeeded"
+    }
+  },
+  "html": {
+    "experimentalFullSupportEnabled": true,
+    "formatter": {
+      "enabled": true,
+      "indentScriptAndStyle": true,
+      "lineWidth": 94
+    }
+  },
+  "linter": {
+    "includes": ["**/*.ts", "**/*.mjs"],
+    "rules": {
+      "style": {
+        "noNonNullAssertion": "off",
+        "useTemplate": "off"
+      },
+      "performance": {
+        "useDomNodeTextContent": "off"
+      }
+    }
+  },
+  "assist": {
+    "includes": ["**/*.ts", "**/*.mjs"]
+  }
+}

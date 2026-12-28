@@ -1,17 +1,21 @@
 import fs from 'node:fs'
+
 const f = 48000,
   N = 20 * f,
   { sin, exp, tanh, PI, min, max } = Math,
   s = (x) => sin(x * PI * 2),
   cl = (x) => max(0, min(1, x))
 let seed = 4526
-const rnd = () => (seed = (seed * 16807) % 2147483647) / 1073741824 - 1
+const rnd = () => {
+  seed = (seed * 16807) % 2147483647
+  return seed / 1073741824 - 1
+}
 const L = new Float32Array(N),
   R = L.slice()
 function clip(at, len, fn, pan = 0, fade = 0.008) {
-  let start = Math.round(at * f)
+  const start = Math.round(at * f)
   for (let i = 0; i < len * f && i + start < N; i++) {
-    let t = i / f,
+    const t = i / f,
       j = start + i,
       k = min(1, t / fade, (len - t) / fade),
       x = fn(t) * k
@@ -20,11 +24,11 @@ function clip(at, len, fn, pan = 0, fade = 0.008) {
   }
 }
 function take(name) {
-  let b = fs.readFileSync(name),
+  const b = fs.readFileSync(name),
     w = new Int16Array(b.buffer, b.byteOffset + 44, (b.length - 44) / 2)
   return (at, from, len, gain = 1, rate = 1, fade = 0.035) => {
     for (let i = 0; i < len * f; i++) {
-      let j = i + Math.round(at * f),
+      const j = i + Math.round(at * f),
         idx = (from * f + i * rate) | 0,
         k = (cl(min(i, len * f - i) / f / fade) * gain) / 32768
       if (idx * 2 + 1 >= w.length || j >= N) break
@@ -68,21 +72,22 @@ function clank(at, k) {
     0.84,
     (t) =>
       k *
-      (rnd() * exp(-131 * t) + (s(t * 671) + 0.63 * s(t * 1244) + 0.31 * s(t * 3208)) * exp(-14 * t) * 0.41),
+      (rnd() * exp(-131 * t) +
+        (s(t * 671) + 0.63 * s(t * 1244) + 0.31 * s(t * 3208)) * exp(-14 * t) * 0.41),
     -0.09,
     0.001,
   )
 }
 function finish(name) {
   for (let i = 0; i < 5; i++) {
-    let d = [2551, 3457, 5281, 7273, 11083][i],
+    const d = [2551, 3457, 5281, 7273, 11083][i],
       gain = 0.135 - i * 0.015
     for (let j = N - 1; j >= d; j--) {
       L[j] += R[j - d] * gain
       R[j] += L[j - d] * gain * 0.93
     }
   }
-  let b = Buffer.alloc(44 + N * 4)
+  const b = Buffer.alloc(44 + N * 4)
   b.write('RIFF')
   b.writeUInt32LE(b.length - 8, 4)
   b.write('WAVEfmt ', 8)
@@ -96,7 +101,7 @@ function finish(name) {
   b.write('data', 36)
   b.writeUInt32LE(N * 4, 40)
   for (let i = 0; i < N; i++) {
-    let gain = 29100 * cl(min(i / 3200, (N - i) / 13000))
+    const gain = 29100 * cl(min(i / 3200, (N - i) / 13000))
     b.writeInt16LE(gain * tanh(L[i] * 1.66), 44 + i * 4)
     b.writeInt16LE(gain * tanh(R[i] * 1.66), 46 + i * 4)
   }
@@ -111,20 +116,20 @@ clinical(6.55, 1.18, 3.58, 3.1)
 clinical(10.14, 6.78, 2.27, 1.42)
 clinical(15.48, 10.1, 4.52, 1.13)
 rumble(0, 19.9, 0.068)
-for (let a of [0.45, 0.69, 0.865]) {
+for (const a of [0.45, 0.69, 0.865]) {
   clank(a, 0.125)
   clip(a, 0.109, (t) => 0.068 * s(t * 132) * exp(-t * 14))
 }
 clip(0.89, 9.18, (t) => (0.023 + 0.004 * s(t * 3)) * s(754 * t) + 0.008 * s(1508 * t), 0.36, 0.07)
 clip(6.448, 0.24, (t) => 0.21 * exp(-29 * t) * s(391 * t + 1997 * t * t), -0.31)
 for (let i = 0; i < 36; i++) {
-  let a = 6.52 + i * 0.088 + 0.036 * rnd(),
+  const a = 6.52 + i * 0.088 + 0.036 * rnd(),
     hz = 172 + 114 * rnd()
   clip(a, 0.13, (t) => 0.062 * exp(-42 * t) * s(hz * t + 1500 * t * t), -0.53 + i * 0.027)
 }
 rumble(6.47, 3.51, 0.28, -0.26, 0.081, 0.45)
 clip(6.5, 3.55, (t) => 0.084 * s(49 * t + 12 * t * t) + 0.027 * s(107 * t + 15 * t * t), 0, 0.52)
-for (let a of [10.31, 11.58, 12.58, 13.35, 13.94, 14.43, 14.82, 15.12, 15.37, 19.12]) {
+for (const a of [10.31, 11.58, 12.58, 13.35, 13.94, 14.43, 14.82, 15.12, 15.37, 19.12]) {
   if (a < 19) {
     boom(a, 0.33, 52, 0.118)
     boom(a + 0.165, 0.21, 63, 0.072)
@@ -156,16 +161,22 @@ clip(
   0,
   0.25,
 )
-for (let a of [3.09, 3.65, 4.13, 4.39, 4.57, 6.74, 11.38, 13.21, 15.21]) clank(a, 0.15)
+for (const a of [3.09, 3.65, 4.13, 4.39, 4.57, 6.74, 11.38, 13.21, 15.21]) clank(a, 0.15)
 for (let j = 0; j < 4; j++)
-  clip(7.48 + j * 0.75, 0.49, (t) => 0.037 * s((292 + j * 70) * t + 63 * t * t + 1.7 * s(7 * t)), 0.18, 0.18)
+  clip(
+    7.48 + j * 0.75,
+    0.49,
+    (t) => 0.037 * s((292 + j * 70) * t + 63 * t * t + 1.7 * s(7 * t)),
+    0.18,
+    0.18,
+  )
 boom(10.7, 0.72, 41, 0.29)
 rumble(10.71, 0.73, 0.46, 0.125, 0.1, 0.08)
 rumble(11.45, 1.68, 0.106, -0.24, 0.27, 0.23)
 clip(14.02, 1.17, (t) => 0.047 * s(t * 351 + 243 * t * t), 0, 0.2)
 boom(15.25, 0.39, 89, 0.1)
 for (let i = 0; i < 103; i++) {
-  let t = 15.28 + 3.83 * (rnd() + 1) * 0.5
+  const t = 15.28 + 3.83 * (rnd() + 1) * 0.5
   rumble(t, 0.11 + 0.065 * rnd(), 0.066, rnd() * 0.77, 0.53, 0.05)
 }
 clip(16.44, 0.58, (t) => 0.102 * exp(-3 * t) * s(119 * t + 430 * t * t))

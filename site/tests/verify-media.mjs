@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { launch } from '../browser.mjs'
+
 const browser = await launch()
 try {
   const base = process.env.SITE_URL || 'http://127.0.0.1:4321/'

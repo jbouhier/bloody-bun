@@ -12,7 +12,9 @@ export function launch() {
 export function launchChromium() {
   const executablePath = process.env.CHROME_PATH
   if (!executablePath) {
-    throw new Error('Set CHROME_PATH in the [env] section of mise.local.toml to run optional Chromium tests.')
+    throw new Error(
+      'Set CHROME_PATH in the [env] section of mise.local.toml to run optional Chromium tests.',
+    )
   }
   return chromium.launch({ executablePath })
 }

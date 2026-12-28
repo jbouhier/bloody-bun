@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 
 import { launch } from '../browser.mjs'
 import { pauseMascotClock, startMascot } from './mascot-clock.mjs'
+
 const browser = await launch()
 const base = process.env.SITE_URL || 'http://127.0.0.1:4321/'
 try {
@@ -21,20 +22,27 @@ try {
           return n
         })
       await page.waitForFunction(
-        () => document.querySelector('#mascot canvas')?.getContext('2d').getImageData(320, 180, 1, 1).data[3],
+        () =>
+          document.querySelector('#mascot canvas')?.getContext('2d').getImageData(320, 180, 1, 1)
+            .data[3],
         null,
         { timeout: 5000 },
       )
       assert.equal(await page.locator('#mascot img,.ouch').count(), 0)
       assert.ok((await area()) > 160000)
       const screenshot = (state) =>
-        page.locator('.orbit').screenshot({ path: '/tmp/blood-' + width + '-' + mode + '-' + state + '.png' })
+        page
+          .locator('.orbit')
+          .screenshot({ path: '/tmp/blood-' + width + '-' + mode + '-' + state + '.png' })
       await screenshot('idle')
       const button = page.locator('#mascot')
       await button.click({ clickCount: 3 })
       await page.clock.runFor(550)
       await screenshot('split')
-      assert.equal(await canvas.evaluate((el) => el.getContext('2d').getImageData(318, 180, 1, 1).data[3]), 0)
+      assert.equal(
+        await canvas.evaluate((el) => el.getContext('2d').getImageData(318, 180, 1, 1).data[3]),
+        0,
+      )
       await button.click({ clickCount: 2 })
       await page.clock.runFor(650)
       assert.ok((await area()) < 155000)

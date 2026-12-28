@@ -9,7 +9,9 @@ try {
     const page = await browser.newPage({ viewport: { width, height: 900 } })
     await page.goto(base)
     await page.locator('.hero #watch').click()
-    await page.waitForFunction(() => document.querySelector('video').currentTime > 0, null, { timeout: 3000 })
+    await page.waitForFunction(() => document.querySelector('video').currentTime > 0, null, {
+      timeout: 3000,
+    })
     await page.close()
   }
 

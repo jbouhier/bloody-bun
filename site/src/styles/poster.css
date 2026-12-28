@@ -10,12 +10,12 @@
   overflow: clip;
 }
 .poster:after {
-  content: '';
+  content: "";
   position: absolute;
   inset: 0;
   pointer-events: none;
   opacity: 0.095;
-  background: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' width='180' height='180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.84' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23000' filter='url(%23n)' opacity='.8' d='M0 0h180v180H0z'/%3E%3C/svg%3E");
+  background: url("./noise.svg");
 }
 .poster :focus-visible {
   outline-color: var(--type);
@@ -70,7 +70,7 @@
   transform: rotate(-4deg);
   margin: 0 0 0.39em -0.025em;
   font:
-    400 min(11.35vw, 148px + 2.7vw, 227px)/1.1 Anton,
+    400 min(11.35vw, 148px + 2.7vw, 227px) / 1.1 Anton,
     sans-serif;
   letter-spacing: -0.025em;
   color: var(--blood);
@@ -88,7 +88,7 @@
 .hero strong {
   display: block;
   font:
-    400 clamp(26px, 2.7vw, 45px)/1.25 Anton,
+    400 clamp(26px, 2.7vw, 45px) / 1.25 Anton,
     sans-serif;
   margin-bottom: 0.35em;
 }
@@ -111,7 +111,7 @@
   pointer-events: none;
 }
 .target {
-  background: radial-gradient(var(--blood) 1.6px, transparent 1.8px) 0 0/7px 7px;
+  background: radial-gradient(var(--blood) 1.6px, transparent 1.8px) 0 0 / 7px 7px;
   mask-image: radial-gradient(ellipse, black 25%, transparent 69%);
   rotate: 12deg;
 }
@@ -136,7 +136,7 @@
   pointer-events: none;
   right: 1%;
   top: 1%;
-  font: 400 clamp(19px, 2vw, 34px)/1 'Permanent Marker';
+  font: 400 clamp(19px, 2vw, 34px) / 1 "Permanent Marker";
   rotate: 9deg;
 }
 .hint svg {
@@ -253,7 +253,7 @@
 }
 
 .doll.simulation {
-  aspect-ratio: 636/470;
+  aspect-ratio: 636 / 470;
   transform: none;
 }
 .simulation canvas[data-bun] {
@@ -271,7 +271,7 @@
 }
 /* Extend pointer hits across the artwork without changing the drawing coordinates. */
 .slice-hint #mascot::before {
-  content: '';
+  content: "";
   position: absolute;
   inset: -45% -30% -25%;
 }

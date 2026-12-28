@@ -1,6 +1,14 @@
 // Coordinates match the mascot SVG, with its left edge at x = 0.
 type Point = { x: number; y: number }
-type Piece = { polygon: Point[]; x: number; y: number; vx: number; vy: number; dx: number; dy: number }
+type Piece = {
+  polygon: Point[]
+  x: number
+  y: number
+  vx: number
+  vy: number
+  dx: number
+  dy: number
+}
 const hints = ['Chop me!', 'Slice me!', 'Pop me!', 'Shave me!', 'Poke me!', 'Finish me!']
 const dark = '#1c0e0c',
   bone = '#fff1d9',
@@ -41,7 +49,10 @@ function split(piece: Piece, a: Point, b: Point, gap: number) {
         e = distance(u)
       if (sign * d >= 0) polygon.push(v)
       if (d * e < 0)
-        polygon.push({ x: v.x + ((u.x - v.x) * d) / (d - e), y: v.y + ((u.y - v.y) * d) / (d - e) })
+        polygon.push({
+          x: v.x + ((u.x - v.x) * d) / (d - e),
+          y: v.y + ((u.y - v.y) * d) / (d - e),
+        })
     })
     return {
       ...piece,
@@ -65,12 +76,16 @@ export function chops(
   button.closest('.orbit')!.querySelector('.hint span')!.textContent = hint
   const gesture = mode === 2 ? 'Drag to slice' : mode === 5 ? 'Drag to scatter' : 'Drag to throw'
   button.title = gesture
-  button.setAttribute('aria-label', hint + ' ' + gesture + '. Enter to interact, arrow keys to launch.')
+  button.setAttribute(
+    'aria-label',
+    hint + ' ' + gesture + '. Enter to interact, arrow keys to launch.',
+  )
   const canvas = document.createElement('canvas')
   canvas.setAttribute('aria-hidden', 'true')
   canvas.width = 1036
   canvas.height = 870
-  canvas.style.cssText = 'position:absolute;width:162.893%;height:185.106%;left:-31.447%;top:-42.553%'
+  canvas.style.cssText =
+    'position:absolute;width:162.893%;height:185.106%;left:-31.447%;top:-42.553%'
   img.after(canvas)
   const c = canvas.getContext('2d')!
   c.translate(200, 200)
@@ -83,7 +98,15 @@ export function chops(
   let pieces = [full()],
     held: Piece | undefined
   let slash: Point[] = []
-  const dots: { x: number; y: number; color: string; angle: number; r: number; vx: number; vy: number }[] = []
+  const dots: {
+    x: number
+    y: number
+    color: string
+    angle: number
+    r: number
+    vx: number
+    vy: number
+  }[] = []
   const drops: { x: number; y: number; vx: number; vy: number; r: number; life: number }[] = []
   const source = document.createElement('canvas')
   function raster() {
@@ -176,7 +199,9 @@ export function chops(
       c.globalCompositeOperation = 'source-over'
     }
     if (hits >= 5) {
-      const skull = new Path2D('M191 304C35 290 71 33 318 45C565 33 601 290 445 304L431 376Q318 410 205 376Z')
+      const skull = new Path2D(
+        'M191 304C35 290 71 33 318 45C565 33 601 290 445 304L431 376Q318 410 205 376Z',
+      )
       c.fillStyle = bone
       c.fill(skull)
       c.strokeStyle = dark
@@ -187,7 +212,8 @@ export function chops(
       return
     }
     line('M180 203L314 264', 12, dark)
-    for (let i = 0; i < 4; i++) line('M' + (205 + i * 30) + ' ' + (190 + i * 14) + 'l-21 43', 10, bone)
+    for (let i = 0; i < 4; i++)
+      line('M' + (205 + i * 30) + ' ' + (190 + i * 14) + 'l-21 43', 10, bone)
     if (hits >= 3) {
       circle(393, 119, 46, dark)
       circle(400, 135, 28, bone)
@@ -298,7 +324,12 @@ export function chops(
           ys = p.polygon.map((v) => v.y)
         const x = (Math.min(...xs) + Math.max(...xs)) / 2 + p.x,
           y = (Math.min(...ys) + Math.max(...ys)) / 2 + p.y
-        return split(p, { x, y }, { x: x + Number(!vertical), y: y + Number(vertical) }, hits === 3 ? 42 : 16)
+        return split(
+          p,
+          { x, y },
+          { x: x + Number(!vertical), y: y + Number(vertical) },
+          hits === 3 ? 42 : 16,
+        )
       })
     } else if (mode === 2) {
       const angle = hits * 1.17
@@ -355,7 +386,9 @@ export function chops(
     grab(at: Point) {
       held =
         mode === 1 && pieces.length > 1
-          ? pieces.find((p) => c.isPointInPath(path(p.polygon), at.x - p.x + 200, at.y - p.y + 200))
+          ? pieces.find((p) =>
+              c.isPointInPath(path(p.polygon), at.x - p.x + 200, at.y - p.y + 200),
+            )
           : undefined
       return !!held
     },

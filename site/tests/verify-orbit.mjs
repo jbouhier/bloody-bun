@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { launch } from '../browser.mjs'
+
 const browser = await launch()
 try {
   for (const width of [1280, 375]) {

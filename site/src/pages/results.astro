@@ -42,11 +42,11 @@ const base = import.meta.env.BASE_URL
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
+    <meta charset="utf-8">
     <BenchmarkDefault results />
-    <meta name="viewport" content="width=device-width" />
+    <meta name="viewport" content="width=device-width">
     <title>{platform.label} benchmark results | Bloody Bun</title>
-    <link rel="icon" href={base + 'favicon.png'} />
+    <link rel="icon" href={base + 'favicon.png'}>
   </head>
   <body>
     <script>
@@ -54,7 +54,7 @@ const base = import.meta.env.BASE_URL
     </script>
     <header>
       <a href={platform.route} class="logo">
-        <img src={base + 'bun.svg'} alt="" />
+        <img src={base + 'bun.svg'} alt="">
         BLOODY BUN
       </a>
       <nav>
@@ -78,8 +78,8 @@ const base = import.meta.env.BASE_URL
                 local tests.
               </p>
               <p>
-                {packages.runs} runs per CLI per test on {packages.cpu}. Lower is faster. Bars scale within
-                each row.
+                {packages.runs} runs per CLI per test on {packages.cpu}. Lower is faster. Bars
+                scale within each row.
               </p>
               <a href={path + 'packages.json'} download>
                 raw data ↓
@@ -96,7 +96,8 @@ const base = import.meta.env.BASE_URL
                 runtime tests.
               </p>
               <p>
-                {data.runs} runs per CLI per test on {data.cpu}. Lower is faster. Bars scale within each row.
+                {data.runs} runs per CLI per test on {data.cpu}. Lower is faster. Bars scale
+                within each row.
               </p>
               <a href={path + 'results.json'} download>
                 raw data ↓
@@ -127,7 +128,8 @@ const base = import.meta.env.BASE_URL
                           class="bar"
                           style={
                             'width:' +
-                            (100 * row.values[index][0]) / Math.max(...row.values.map((v) => v[0])) +
+                            (100 * row.values[index][0]) /
+                              Math.max(...row.values.map((v) => v[0])) +
                             '%'
                           }
                         ></div>
@@ -150,14 +152,23 @@ const base = import.meta.env.BASE_URL
                   >
                     {row.samples.map((set, i) => (
                       <polyline
-                        points={set.map((v, j) => [j * 10, 97 - (94 * v) / row.peak].join(',')).join(' ')}
+                        points={set
+                          .map((v, j) => [j * 10, 97 - (94 * v) / row.peak].join(','))
+                          .join(' ')}
                         stroke={i ? '#fa2946' : '#b6aaa9'}
                         stroke-width="1.6"
                         vector-effect="non-scaling-stroke"
                         fill="none"
                       />
                     ))}
-                    <line x1="0" x2="0" y1="0" y2="100" stroke="white" stroke-dasharray="3 3" />
+                    <line
+                      x1="0"
+                      x2="0"
+                      y1="0"
+                      y2="100"
+                      stroke="white"
+                      stroke-dasharray="3 3"
+                    />
                   </svg>
                   <div class="trace-label">
                     <output></output>
@@ -168,7 +179,9 @@ const base = import.meta.env.BASE_URL
                 <p>
                   bbun finished first in {row.pairedWins} of {row.samples[1].length} pairs.
                 </p>
-                <pre><code>{row.code}</code></pre>
+                <pre>
+                  <code>{row.code}</code>
+                </pre>
                 <p>
                   {g ? '' : 'Both printed '}
                   {row.expected.trim()}
@@ -177,24 +190,33 @@ const base = import.meta.env.BASE_URL
             ))}
             {g ? (
               <p class="note">
-                Both CLIs use the same two packages, fresh project directories and a local HTTP registry.
-                Setup runs outside the timer. Each run checks package versions or removal. Public npm uses
-                HTTPS. Its network and TLS costs are excluded.
+                Both CLIs use the same two packages, fresh project directories and a local
+                HTTP registry. Setup runs outside the timer. Each run checks package versions
+                or removal. Public npm uses HTTPS. Its network and TLS costs are excluded.
               </p>
             ) : (
               <p class="note">
                 Each run starts a new process. bbun uses the Blood interpreter. See{' '}
                 <a href="#json-phases">JSON without startup</a> and profiles for{' '}
-                <a href={base + 'results/methodology/#numeric-sort-profile'}>numeric sort (50,000 numbers)</a>
-                , <a href={base + 'results/methodology/#regex-profile'}>regex (100,000 matches)</a> and{' '}
-                <a href={base + 'results/methodology/#map-profile'}>Map (100,000 entries)</a>. JSON, ESM and
-                TypeScript load files. Five scripts use <code>-e</code>. Times include startup, execution and
-                exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every
-                time. Expand any row to inspect all 100 pairs and the source.
+                <a href={base + 'results/methodology/#numeric-sort-profile'}>
+                  numeric sort (50,000 numbers)
+                </a>
+                ,{' '}
+                <a href={base + 'results/methodology/#regex-profile'}>
+                  regex (100,000 matches)
+                </a>{' '}
+                and{' '}
+                <a href={base + 'results/methodology/#map-profile'}>Map (100,000 entries)</a>.
+                JSON, ESM and TypeScript load files. Five scripts use <code>-e</code>. Times
+                include startup, execution and exit. We alternate order, discard{' '}
+                {data.warmups} warmups per runtime and check stdout every time. Expand any row
+                to inspect all 100 pairs and the source.
               </p>
             )}
             <footer>
-              <a href={repo + '/blob/main/bench/src/' + (g ? 'packages' : 'main') + '.blood'}>Runner ↗</a>
+              <a href={repo + '/blob/main/bench/src/' + (g ? 'packages' : 'main') + '.blood'}>
+                Runner ↗
+              </a>
               <time>{(g ? packages : data).date.slice(0, 10)}</time>
             </footer>
           </div>
@@ -204,7 +226,8 @@ const base = import.meta.env.BASE_URL
         <aside>
           <h2>JSON without startup</h2>
           <p>
-            25,000 random names, shuffled IDs and nested profiles. Median milliseconds across {phases.runs}{' '}
+            25,000 random names, shuffled IDs and nested profiles. Median milliseconds across
+            {phases.runs}{' '}
             pairs.
           </p>
           <a href={base + 'results/methodology/#json-profile'}>JSON profile</a>
@@ -216,17 +239,17 @@ const base = import.meta.env.BASE_URL
                 <th>Phase</th>
                 <th>
                   Bun
-                  <br />
+                  <br>
                   {phases.versions[0]}
                 </th>
                 <th>
                   bbun
-                  <br />
+                  <br>
                   {phases.versions[1]}
                 </th>
                 <th>
                   bbun
-                  <br />
+                  <br>
                   wins
                 </th>
               </tr>
@@ -236,7 +259,11 @@ const base = import.meta.env.BASE_URL
                 <tr>
                   <th scope="row">{row.name}</th>
                   {row.times.map((ms, i) => (
-                    <td class:list={{ fast: row.winner === 'tie' || row.winner === (i ? 'bbun' : 'Bun') }}>
+                    <td
+                      class:list={{
+                        fast: row.winner === 'tie' || row.winner === (i ? 'bbun' : 'Bun'),
+                      }}
+                    >
                       {ms.toFixed(3)}
                     </td>
                   ))}
@@ -248,14 +275,13 @@ const base = import.meta.env.BASE_URL
             </tbody>
           </table>
           <p class="note">
-            Both CLIs load the same seeded input columns before timing. Each run creates, serializes and
-            parses 25,000 records with 25,000 nested profiles. The loop weights each ID by position, adds each
-            score and compares each name with the original. Timing ends after verifying 3,898,291,333,121.
+            Both CLIs load the same seeded input columns before timing. Each run creates,
+            serializes and parses 25,000 records with 25,000 nested profiles. The loop weights
+            each ID by position, adds each score and compares each name with the original.
+            Timing ends after verifying 3,898,291,333,121.
           </p>
           <footer>
-            <a href={path + 'json-phases.json'} download>
-              raw data ↓
-            </a>
+            <a href={path + 'json-phases.json'} download> raw data ↓ </a>
             <a href={repo + '/blob/main/bench/fixtures/json-phases.js'}>Workload ↗</a>
           </footer>
         </div>
@@ -268,17 +294,17 @@ const base = import.meta.env.BASE_URL
         </aside>
         <div class="results">
           <p>
-            With inputs in reverse order, short plain text fell from 22.0 to <mark>1.5 ns</mark> per
-            iteration. Bun took 6.9 ns. Rotating four strings fell from 59.0 to 28.6 ns with per-slot reuse.
-            Bun took 37.3 ns.
+            With inputs in reverse order, short plain text fell from 22.0 to
+            <mark>1.5 ns</mark> per iteration. Bun took 6.9 ns. Rotating four strings fell
+            from 59.0 to 28.6 ns with per-slot reuse. Bun took 37.3 ns.
           </p>
           <p>
-            Cached dynamic import fell from 2,458 to <mark>2,004 ns</mark> per request. Bun took 2,150 ns.
-            bbun won 72 of 100 pairs.
+            Cached dynamic import fell from 2,458 to <mark>2,004 ns</mark> per request. Bun
+            took 2,150 ns. bbun won 72 of 100 pairs.
           </p>
           <p class="note">
-            These tests ran on an Apple M3 Pro with 100 pairs per fixed input per build. The changing-input
-            control rotated all three binaries across 100 trials.
+            These tests ran on an Apple M3 Pro with 100 pairs per fixed input per build. The
+            changing-input control rotated all three binaries across 100 trials.
           </p>
         </div>
       </section>
@@ -317,7 +343,11 @@ const base = import.meta.env.BASE_URL
                   <tr>
                     <th scope="row">{row.name}</th>
                     {row.times.map((t, i) => (
-                      <td class:list={{ fast: row.winner === 'tie' || row.winner === (i ? 'bbun' : 'Bun') }}>
+                      <td
+                        class:list={{
+                          fast: row.winner === 'tie' || row.winner === (i ? 'bbun' : 'Bun'),
+                        }}
+                      >
                         {t.toFixed(item.precision)}
                       </td>
                     ))}
@@ -331,7 +361,12 @@ const base = import.meta.env.BASE_URL
                 raw data ↓
               </a>
               <a
-                href={repo + '/blob/main/bench/src/' + (item.id === 'module' ? 'warm' : 'bundles') + '.blood'}
+                href={
+                  repo +
+                  '/blob/main/bench/src/' +
+                  (item.id === 'module' ? 'warm' : 'bundles') +
+                  '.blood'
+                }
               >
                 Runner ↗
               </a>
@@ -344,10 +379,12 @@ const base = import.meta.env.BASE_URL
           <aside>
             <h2>{title}</h2>
             <p>
-              Each string is escaped once. Median time per string and input throughput across {source.runs}{' '}
-              pairs on {source.cpu}.
+              Each string is escaped once. Median time per string and input throughput across{' '}
+              {source.runs} pairs on {source.cpu}.
             </p>
-            <a href={base + 'results/methodology/#fresh-html-strings'}>Fresh input methodology</a>
+            <a href={base + 'results/methodology/#fresh-html-strings'}>
+              Fresh input methodology
+            </a>
             <a href={base + 'results/methodology/#' + anchor}>Before and after →</a>
           </aside>
           <div class="results">
@@ -376,7 +413,11 @@ const base = import.meta.env.BASE_URL
                   <tr>
                     <th scope="row">{row.name}</th>
                     {row.times.map((ns, i) => (
-                      <td class:list={{ fast: row.winner === 'tie' || row.winner === (i ? 'bbun' : 'Bun') }}>
+                      <td
+                        class:list={{
+                          fast: row.winner === 'tie' || row.winner === (i ? 'bbun' : 'Bun'),
+                        }}
+                      >
                         {ns.toFixed(1)} ns
                         <br />
                         <small>{row.rates[i].toFixed(1)} MiB/s</small>
@@ -387,8 +428,9 @@ const base = import.meta.env.BASE_URL
               </tbody>
             </table>
             <p class="note">
-              The timer covers {action}, escaping and output allocation. Warmup uses a separate batch. Every
-              output is checked after timing. Rates use UTF-8 input bytes.
+              The timer covers {action}, escaping and output allocation. Warmup uses a
+              separate batch. Every output is checked after timing. Rates use UTF-8 input
+              bytes.
             </p>
             <footer>
               <a href={path + id + '.json'} download>
@@ -403,7 +445,10 @@ const base = import.meta.env.BASE_URL
         <aside>
           <h2>Warm HTML calls</h2>
           <p>Median nanoseconds per iteration across {html.runs} trials. Lower is faster.</p>
-          <p>Each batch repeats one string. bbun escapes it once and reuses the result inside the loop.</p>
+          <p>
+            Each batch repeats one string. bbun escapes it once and reuses the result inside
+            the loop.
+          </p>
           <a href={base + 'results/methodology/#warm-html-calls'}>HTML methodology</a>
         </aside>
         <div class="results">
@@ -442,7 +487,9 @@ const base = import.meta.env.BASE_URL
                       <th scope="row">{row.name}</th>
                       {row.times.map((t, i) => (
                         <td
-                          class:list={{ fast: row.winner === 'tie' || row.winner === (i ? 'bbun' : 'Bun') }}
+                          class:list={{
+                            fast: row.winner === 'tie' || row.winner === (i ? 'bbun' : 'Bun'),
+                          }}
                         >
                           {t.toFixed(1)}
                         </td>
@@ -452,7 +499,8 @@ const base = import.meta.env.BASE_URL
                 </tbody>
               </table>
               <p class="note">
-                Each process checks the escaped string and warms up before timing. Startup is excluded.
+                Each process checks the escaped string and warms up before timing. Startup is
+                excluded.
               </p>
               <footer>
                 <a href={path + p.url} download>
@@ -471,7 +519,9 @@ const base = import.meta.env.BASE_URL
       orders.forEach(
         (button) =>
           (button.onclick = () => {
-            orders.forEach((other) => other.setAttribute('aria-pressed', String(button === other)))
+            orders.forEach((other) =>
+              other.setAttribute('aria-pressed', String(button === other)),
+            )
             document.querySelectorAll<HTMLElement>('[data-profile]').forEach((panel) => {
               panel.hidden = panel.dataset.profile !== button.dataset.order
             })
@@ -485,7 +535,9 @@ const base = import.meta.env.BASE_URL
             (button.onclick = () => {
               tabs.forEach((b) => b.setAttribute('aria-pressed', String(button === b)))
               bars.forEach((pair) => {
-                const outputs = [...pair.querySelectorAll<HTMLOutputElement>('output[data-values]')]
+                const outputs = [
+                  ...pair.querySelectorAll<HTMLOutputElement>('output[data-values]'),
+                ]
                 const values = outputs.map((el) => JSON.parse(el.dataset.values!)[i])
                 outputs.forEach((el, j) => {
                   el.value = values[j].toFixed(2) + ' ms'
@@ -506,7 +558,13 @@ const base = import.meta.env.BASE_URL
           cursor.setAttribute('x1', String(i * 10))
           cursor.setAttribute('x2', String(i * 10))
           out.innerText =
-            'Run ' + (i + 1) + '  ·  ' + values[1][i].toFixed(2) + ' ms vs ' + values[0][i].toFixed(2) + ' ms'
+            'Run ' +
+            (i + 1) +
+            '  ·  ' +
+            values[1][i].toFixed(2) +
+            ' ms vs ' +
+            values[0][i].toFixed(2) +
+            ' ms'
         }
         slider.oninput = show
         const graph = el.querySelector('svg')!
@@ -520,7 +578,7 @@ const base = import.meta.env.BASE_URL
     </script>
     <style>
       h1 {
-        font: 400 clamp(42px, 5vw, 84px)/1.12 Anton;
+        font: 400 clamp(42px, 5vw, 84px) / 1.12 Anton;
         margin: 1em 0 0.4em;
       }
       .compare {
@@ -563,12 +621,12 @@ const base = import.meta.env.BASE_URL
         font-size: 0.94em;
       }
       strong:before {
-        content: '+';
+        content: "+";
         color: var(--red);
         margin-right: 0.65em;
       }
       details[open] strong:before {
-        content: '−';
+        content: "−";
       }
       .track {
         display: flex;
@@ -578,7 +636,7 @@ const base = import.meta.env.BASE_URL
         position: relative;
       }
       .track:before {
-        content: '';
+        content: "";
         position: absolute;
         inset: 23% 0;
         background: repeating-linear-gradient(-50deg, #363033 0 1px, transparent 1px 4px);
@@ -592,8 +650,8 @@ const base = import.meta.env.BASE_URL
       }
       .track:first-child .bar {
         background:
-          radial-gradient(#63091c 10%, transparent 24%) 1px 2px/4px 3px,
-          radial-gradient(#82091a 16%, transparent 29%) 0 0/3px 5px,
+          radial-gradient(#63091c 10%, transparent 24%) 1px 2px / 4px 3px,
+          radial-gradient(#82091a 16%, transparent 29%) 0 0 / 3px 5px,
           #eb203e;
       }
       .track:first-child {
@@ -652,7 +710,7 @@ const base = import.meta.env.BASE_URL
         gap: 1.4em;
         font-size: clamp(11px, 1.1vw, 15px);
       }
-      .orders button[aria-pressed='true'] {
+      .orders button[aria-pressed="true"] {
         border-bottom: 2px solid var(--red);
         color: white;
       }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { launch } from '../browser.mjs'
+
 const browser = await launch()
 const base = process.env.SITE_URL || 'http://127.0.0.1:4321/'
 try {
@@ -17,7 +18,9 @@ try {
   assert.ok((await toc.boundingBox()).x >= box.x + box.width)
   await page.screenshot({ path: '/tmp/bbun-docs-wide.png' })
   await links.nth(1).click()
-  await page.waitForSelector('.sections a:nth-child(2)[aria-current="location"]', { timeout: 2500 })
+  await page.waitForSelector('.sections a:nth-child(2)[aria-current="location"]', {
+    timeout: 2500,
+  })
   assert.equal(Math.round((await toc.boundingBox()).y), 24)
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight))
   await page.waitForSelector('.sections a:last-child[aria-current="location"]', { timeout: 2500 })

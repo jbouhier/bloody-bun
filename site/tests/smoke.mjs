@@ -5,7 +5,10 @@ const base = '/bloody-bun/'
 const downloads = 'https://notacatco.github.io/bloody-bun/downloads/'
 const files = new Map()
 for (const path of new Bun.Glob('**/*').scanSync(root)) {
-  files.set(base + path.replace(/index\.html$/, '').replaceAll('\\', '/'), Bun.file(root + '/' + path))
+  files.set(
+    base + path.replace(/index\.html$/, '').replaceAll('\\', '/'),
+    Bun.file(root + '/' + path),
+  )
 }
 
 const server = Bun.serve({

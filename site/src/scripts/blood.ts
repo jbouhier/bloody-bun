@@ -1,5 +1,6 @@
 import '../styles/blood.css'
 import './pool'
+
 const range = (low: number, high: number) => low + Math.random() * (high - low)
 const reds = ['#920018', '#c7001c', '#e60821', '#ad0017', '#ed1230']
 const pigment = () => reds[Math.floor(Math.random() * reds.length)]
@@ -26,7 +27,10 @@ function letters(el: HTMLElement, w: number, h: number): Stream[] {
   const text = el.textContent!.trim()
   const metrics = c.measureText(text)
   const baseline =
-    (parseFloat(style.lineHeight) + metrics.fontBoundingBoxAscent - metrics.fontBoundingBoxDescent) / 2
+    (parseFloat(style.lineHeight) +
+      metrics.fontBoundingBoxAscent -
+      metrics.fontBoundingBoxDescent) /
+    2
   // Wrapped headings use their actual line widths.
   let line = '',
     y = baseline
@@ -104,10 +108,18 @@ function borders(w: number, h: number, header: boolean): Stream[] {
 }
 
 function cornerPool(w: number, h: number, right: boolean) {
-  const anchor = svg('g', { transform: `translate(${right ? w : 0} ${h}) scale(${right ? -1 : 1} 1)` })
-  const pool = svg('g', { class: 'corner-pool', style: `--period:${range(12, 19)}s;--lag:${range(-9, 0)}s` })
+  const anchor = svg('g', {
+    transform: `translate(${right ? w : 0} ${h}) scale(${right ? -1 : 1} 1)`,
+  })
+  const pool = svg('g', {
+    class: 'corner-pool',
+    style: `--period:${range(12, 19)}s;--lag:${range(-9, 0)}s`,
+  })
   pool.append(
-    svg('path', { d: 'M0 -5 Q2 0 12 -1 T35 0 Q25 1 20 3 C14 6 11 3 7 6 Q-3 10 0 -5Z', fill: pigment() }),
+    svg('path', {
+      d: 'M0 -5 Q2 0 12 -1 T35 0 Q25 1 20 3 C14 6 11 3 7 6 Q-3 10 0 -5Z',
+      fill: pigment(),
+    }),
     svg('path', { d: 'M2 1 Q6 -1 12 1 Q6 1 3 3Z', fill: '#ff7480' }),
   )
   anchor.append(pool)
@@ -136,16 +148,38 @@ function stream({ path, x, y, r, length }: Stream) {
   // Broad meniscus, thin neck and a weighted drop.
   blob.append(
     svg('path', {
-      d: `M${-2 * r} -1 Q${-0.55 * r} 0 ${-0.55 * r} ${length * 0.42} C${-0.5 * r} ${length * 0.72} ${-r} ${length * 0.74} ${-r} ${length} a${r} ${r} 0 0 0 ${2 * r} 0 C${r} ${length * 0.74} ${0.5 * r} ${length * 0.72} ${0.55 * r} ${length * 0.42} Q${0.55 * r} 0 ${2 * r} -1Z`,
+      d: `M${-2 * r} -1
+        Q${-0.55 * r} 0 ${-0.55 * r} ${length * 0.42}
+        C${-0.5 * r} ${length * 0.72} ${-r} ${length * 0.74} ${-r} ${length}
+        a${r} ${r} 0 0 0 ${2 * r} 0
+        C${r} ${length * 0.74} ${0.5 * r} ${length * 0.72} ${0.55 * r} ${length * 0.42}
+        Q${0.55 * r} 0 ${2 * r} -1Z`,
       fill: color,
     }),
   )
   blob.append(
-    svg('ellipse', { cx: -r * 0.32, cy: length - r * 0.35, rx: r * 0.21, ry: r * 0.35, fill: '#ff7480' }),
+    svg('ellipse', {
+      cx: -r * 0.32,
+      cy: length - r * 0.35,
+      rx: r * 0.21,
+      ry: r * 0.35,
+      fill: '#ff7480',
+    }),
   )
-  const bead = svg('ellipse', { cx: 0, cy: length, rx: r, ry: r * 1.25, class: 'bead', fill: color })
+  const bead = svg('ellipse', {
+    cx: 0,
+    cy: length,
+    rx: r,
+    ry: r * 1.25,
+    class: 'bead',
+    fill: color,
+  })
   const pool = svg('path', {
-    d: `M${-r * 3} -1 Q${-r} ${-r * 0.7} 0 -2 T${r * 3} -1 Q${r * 0.8} 1 0 ${r} Q${-r * 0.8} 1 ${-r * 3} -1Z`,
+    d: `M${-r * 3} -1
+        Q${-r} ${-r * 0.7} 0 -2
+        T${r * 3} -1
+        Q${r * 0.8} 1 0 ${r}
+        Q${-r * 0.8} 1 ${-r * 3} -1Z`,
     class: 'meniscus',
     fill: color,
   })
@@ -160,7 +194,11 @@ function splash(x: number, y: number, scale: number, angle: number) {
   const base = svg('g', {
     transform: 'translate(' + x + ' ' + y + ') rotate(' + angle + ') scale(' + scale + ')',
   })
-  const stain = svg('g', { class: 'stain', fill: pigment(), style: 'animation-delay:-' + range(0, 6) + 's' })
+  const stain = svg('g', {
+    class: 'stain',
+    fill: pigment(),
+    style: 'animation-delay:-' + range(0, 6) + 's',
+  })
   const radius = range(4, 11)
   stain.append(svg('ellipse', { rx: radius * 1.5, ry: radius }))
   const lobes = range(4, 12)
@@ -221,7 +259,12 @@ function overflow(layer: SVGElement, w: number, h: number, small: boolean) {
     group.append(thread)
   }
   group.animate(
-    [{ opacity: 0 }, { opacity: 0.95, offset: 0.08 }, { opacity: 0.9, offset: 0.65 }, { opacity: 0 }],
+    [
+      { opacity: 0 },
+      { opacity: 0.95, offset: 0.08 },
+      { opacity: 0.9, offset: 0.65 },
+      { opacity: 0 },
+    ],
     { duration: 4600 },
   ).onfinish = () => group.remove()
 }
@@ -314,7 +357,9 @@ document.fonts.ready.then(() => {
     if (!button) return
     if (button.matches('#mascot')) return
     const scope = button.closest('#playground,section,main')
-    scope?.querySelectorAll('.bleeds').forEach((el) => el.dispatchEvent(new Event('bloodspill')))
+    scope?.querySelectorAll('.bleeds').forEach((el) => {
+      el.dispatchEvent(new Event('bloodspill'))
+    })
   })
   for (const el of document.querySelectorAll<HTMLElement>(
     'header,h1,h2,#watch,.snippet,.studio,#race .track,.results,.chart',

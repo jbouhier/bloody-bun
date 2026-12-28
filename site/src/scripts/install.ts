@@ -12,11 +12,14 @@ function choose(button: HTMLButtonElement, status: string) {
   const download = section.querySelector<HTMLAnchorElement>('#binary')!
   download.href = site + 'downloads/' + archive
   download.textContent = '↓ ' + archive
-  section.querySelector<HTMLAnchorElement>('#install-source')!.href = import.meta.env.BASE_URL + script
+  section.querySelector<HTMLAnchorElement>('#install-source')!.href =
+    import.meta.env.BASE_URL + script
   section.querySelector('#installer')!.textContent = command!
   section.querySelector('#shell')!.textContent = target === 'windows' ? 'PowerShell' : 'Bash'
   section.querySelector('#prompt')!.textContent =
-    `Install ${download.href} after verifying SHA-256 against SHA256SUMS.txt in the same folder. Run bbun --version.`
+    `Install ${download.href} after verifying SHA-256` +
+    ' against SHA256SUMS.txt in the same folder. ' +
+    'Run bbun --version.'
   message.textContent = status
   panels.hidden = false
 }
@@ -39,7 +42,7 @@ type Hints = {
 }
 
 async function detect() {
-  let saved
+  let saved: string | null = null
   try {
     saved = localStorage.getItem(key)
   } catch {
@@ -84,7 +87,8 @@ async function detect() {
   const arm = /^(arm|arm64|aarch64)$/.test(architecture)
   const x86 = /^(x86|x64|x86_64|amd64)$/.test(architecture)
   if ((bits && bits !== '64') || (architecture && !(target === 'macos' ? arm : x86))) {
-    message.textContent = 'No prebuilt binary for this CPU. Choose another target or build from source.'
+    message.textContent =
+      'No prebuilt binary for this CPU. Choose another target or build from source.'
     return
   }
   const known = architecture && (bits === '64' || architecture.includes('64'))

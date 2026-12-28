@@ -2,7 +2,13 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { javascript } from '@codemirror/lang-javascript'
 import { bracketMatching, HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { Compartment, EditorState } from '@codemirror/state'
-import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view'
+import {
+  drawSelection,
+  EditorView,
+  highlightActiveLine,
+  keymap,
+  lineNumbers,
+} from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 
 import { rush, tone } from './sound'
@@ -65,7 +71,12 @@ const theme = EditorView.theme(
     '.cm-scroller': { fontFamily: '"Space Mono",monospace', lineHeight: '1.8' },
     '.cm-content': { padding: '1.15em 0', caretColor: '#ff3753' },
     '.cm-line': { padding: '0 .9em' },
-    '.cm-gutters': { backgroundColor: 'transparent', border: 'none', color: '#987f85', paddingLeft: '.6em' },
+    '.cm-gutters': {
+      backgroundColor: 'transparent',
+      border: 'none',
+      color: '#987f85',
+      paddingLeft: '.6em',
+    },
     '.cm-activeLine': { background: '#311b2166' },
     '.cm-cursor': { borderLeftColor: '#ff3753' },
     '&.cm-focused': { outline: '1px solid #b43148', outlineOffset: '-1px' },

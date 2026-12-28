@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { launchChromium } from '../browser.mjs'
+
 const browser = await launchChromium()
 const base = process.env.SITE_URL || 'http://127.0.0.1:4321/'
 try {
@@ -17,11 +18,14 @@ try {
       }
     })
     await page.goto(base)
-    if ((await page.locator('#sound').getAttribute('aria-pressed')) === 'false') await page.click('#sound')
+    if ((await page.locator('#sound').getAttribute('aria-pressed')) === 'false')
+      await page.click('#sound')
     const canvas = page.locator('#mascot canvas[data-bun="17"]')
     const button = page.locator('#mascot')
     await page.waitForFunction(
-      () => document.querySelector('#mascot canvas')?.getContext('2d').getImageData(318, 380, 1, 1).data[3],
+      () =>
+        document.querySelector('#mascot canvas')?.getContext('2d').getImageData(318, 380, 1, 1)
+          .data[3],
       null,
       { timeout: 5000 },
     )
@@ -44,7 +48,10 @@ try {
     const shot = (state) =>
       page.locator('.orbit').screenshot({ path: '/tmp/bun17-' + width + '-' + state + '.png' })
     const alpha = (x, y) =>
-      canvas.evaluate((c, [x, y]) => c.getContext('2d').getImageData(x, y + 190, 1, 1).data[3], [x, y])
+      canvas.evaluate(
+        (c, [x, y]) => c.getContext('2d').getImageData(x, y + 190, 1, 1).data[3],
+        [x, y],
+      )
     const overhead = () =>
       canvas.evaluate((c) =>
         c

@@ -1,6 +1,7 @@
 import { chops } from './chops'
 import { bounce, chop, grab } from './sound'
 import { wasmMascot } from './wasm-mascot'
+
 // Paint the ink once per size. Draw the drips on top.
 const canvas = document.querySelector<HTMLCanvasElement>('#sky')!
 const ctx = canvas.getContext('2d')!
@@ -17,7 +18,10 @@ let w = 0,
   frame = 0
 const pattern = 1 + Math.floor(Math.random() * 2147483645)
 let seed = pattern
-const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+const random = () => {
+  seed = (seed * 16807) % 2147483647
+  return seed / 2147483647
+}
 const ink = document.createElement('canvas')
 const poster = stage.closest<HTMLElement>('.poster')!
 const rivulets: { x: number; y: number; r: number; length: number; period: number }[] = []
@@ -72,7 +76,11 @@ const classic = img instanceof HTMLImageElement ? chops(mascot, img, reduce, sta
 const game = classic ?? wasmMascot(mascot, img as HTMLCanvasElement, reduce, start)
 const soft = game.mode === 9 || (game.mode >= 13 && game.mode <= 16)
 const cursor =
-  (game.mode >= 10 && !soft) || game.mode === 2 ? 'crosshair' : game.mode === 5 ? 'pointer' : 'grab'
+  (game.mode >= 10 && !soft) || game.mode === 2
+    ? 'crosshair'
+    : game.mode === 5
+      ? 'pointer'
+      : 'grab'
 const doll = img.parentElement!
 function local(e: MouseEvent) {
   const r = mascot.getBoundingClientRect()
@@ -234,7 +242,9 @@ function launch(dx: number, dy: number) {
   vx = dx * w
   vy = dy * w
   for (const part of [img, gear]) {
-    part.animate([{ scale: '1' }, { scale: '.87' }, { scale: '1.08' }, { scale: '1' }], { duration: 390 })
+    part.animate([{ scale: '1' }, { scale: '.87' }, { scale: '1.08' }, { scale: '1' }], {
+      duration: 390,
+    })
   }
 }
 mascot.onpointerdown = (e) => {
@@ -309,10 +319,12 @@ mascot.onclick = (e) => {
 }
 mascot.onkeydown = (e) => {
   const direction = (
-    { ArrowLeft: [-2.3, 0], ArrowRight: [2.3, 0], ArrowUp: [0, -2.3], ArrowDown: [0, 2.3] } as Record<
-      string,
-      number[]
-    >
+    {
+      ArrowLeft: [-2.3, 0],
+      ArrowRight: [2.3, 0],
+      ArrowUp: [0, -2.3],
+      ArrowDown: [0, 2.3],
+    } as Record<string, number[]>
   )[e.key]
   if (!direction || hold || game.mode >= 9) return
   e.preventDefault()

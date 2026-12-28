@@ -52,16 +52,17 @@ const base = import.meta.env.BASE_URL
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
+    <meta charset="utf-8">
     <BenchmarkDefault />
-    <meta name="viewport" content="width=device-width" />
+    <meta name="viewport" content="width=device-width">
     <title>Bloody Bun • JavaScript and TypeScript in Blood</title>
     <meta
       name="description"
-      content="Run JavaScript and TypeScript on Windows, Linux, and macOS. Install npm packages, run tests, and bundle code with bbun."
-    />
-    <link rel="icon" href={base + 'favicon.png'} />
-    <meta property="og:image" content="https://notacatco.github.io/bloody-bun/horizontal.png" />
+      content={'Run JavaScript and TypeScript on Windows, Linux, and macOS. ' +
+        'Install npm packages, run tests, and bundle code with bbun.'}
+    >
+    <link rel="icon" href={base + 'favicon.png'}>
+    <meta property="og:image" content="https://notacatco.github.io/bloody-bun/horizontal.png">
   </head>
   <body>
     <script>
@@ -74,9 +75,7 @@ const base = import.meta.env.BASE_URL
         <div class="intro">
           <h1>BLOODY BUN</h1>
           <p>
-            <strong>
-              Bun, rewritten in <a href="https://blood-lang.org/">Blood</a>.
-            </strong>
+            <strong> Bun, rewritten in <a href="https://blood-lang.org/">Blood</a>. </strong>
             Run JavaScript and TypeScript on Windows, Linux, and macOS.
           </p>
           <button id="watch" aria-haspopup="dialog">
@@ -89,7 +88,7 @@ const base = import.meta.env.BASE_URL
           <Scene />
           <button id="mascot" aria-label="Animate the mascot">
             <span class="doll">
-              <img src={base + 'bun.svg'} width="636" height="470" alt="" />
+              <img src={base + 'bun.svg'} width="636" height="470" alt="">
               <script is:inline>
                 const variant = new URLSearchParams(location.search).get('bun')
                 const bun = /^(?:[1-9]|1[0-7])$/.test(variant) ? variant : '17'
@@ -136,7 +135,9 @@ const base = import.meta.env.BASE_URL
               stroke-linejoin="round"
               aria-hidden="true"
             >
-              <path d="M106 4C103 37 53 48 58 26C62 8 90 36 65 62Q46 82 7 96M16 77L7 96L29 98" />
+              <path
+                d="M106 4C103 37 53 48 58 26C62 8 90 36 65 62Q46 82 7 96M16 77L7 96L29 98"
+              />
             </svg>
           </div>
         </div>
@@ -148,7 +149,7 @@ const base = import.meta.env.BASE_URL
           <button aria-label="Close">Close ×</button>
         </form>
         <video src={base + 'trailer.mp4'} controls playsinline preload="none">
-          <track kind="captions" srclang="en" label="English" src={base + 'trailer.vtt'} />
+          <track kind="captions" srclang="en" label="English" src={base + 'trailer.vtt'}>
         </video>
       </dialog>
       <Playground embedded />
@@ -168,9 +169,7 @@ const base = import.meta.env.BASE_URL
               </button>
             ))}
           </div>
-          <p id="install-status" aria-live="polite">
-            Choose your desktop OS and CPU.
-          </p>
+          <p id="install-status" aria-live="polite">Choose your desktop OS and CPU.</p>
           <noscript>
             <a href={base + 'docs/#install-bbun'}>Installation guide</a>
           </noscript>
@@ -178,12 +177,8 @@ const base = import.meta.env.BASE_URL
         <div>
           <div id="install-options" hidden>
             <div class="choices">
-              <button aria-pressed="true" data-mode="terminal" id="shell">
-                Terminal
-              </button>
-              <button aria-pressed="false" data-mode="agent">
-                Agent
-              </button>
+              <button aria-pressed="true" data-mode="terminal" id="shell">Terminal</button>
+              <button aria-pressed="false" data-mode="agent">Agent</button>
             </div>
             <div class="install-panels">
               <div id="terminal">
@@ -191,9 +186,7 @@ const base = import.meta.env.BASE_URL
                   <code id="installer"></code>
                   <button data-copy="installer">copy</button>
                 </div>
-                <a id="install-source" download>
-                  Inspect installer ↓
-                </a>
+                <a id="install-source" download> Inspect installer ↓ </a>
               </div>
               <div id="agent" inert>
                 <div class="snippet">
@@ -215,7 +208,9 @@ const base = import.meta.env.BASE_URL
           </p>
           <p>
             The Blood source build passed all 103,970 Test262 scenarios on macOS ARM64.{' '}
-            <a href={base + 'docs/compatibility/#ecmascript'}>ECMAScript coverage and limits</a>
+            <a href={base + 'docs/compatibility/#ecmascript'}
+              >ECMAScript coverage and limits</a
+            >
           </p>
         </div>
       </section>
@@ -335,7 +330,11 @@ const base = import.meta.env.BASE_URL
         --player-height: 92dvh;
         --close-height: 44px;
         /* Fit the 16:9 frame below the close control, up to native resolution. */
-        width: min(1920px, var(--player-width), calc((var(--player-height) - var(--close-height)) * 16 / 9));
+        width: min(
+          1920px,
+          var(--player-width),
+          calc((var(--player-height) - var(--close-height)) * 16 / 9)
+        );
         max-width: 100%;
         max-height: 100dvh;
         margin: auto;
@@ -361,7 +360,7 @@ const base = import.meta.env.BASE_URL
       #trailer video {
         display: block;
         width: 100%;
-        aspect-ratio: 16/9;
+        aspect-ratio: 16 / 9;
         background: black;
         object-fit: contain;
       }
@@ -394,7 +393,7 @@ const base = import.meta.env.BASE_URL
       .targets button:hover {
         box-shadow: inset 0 -2px var(--red);
       }
-      .targets button[aria-pressed='true'] {
+      .targets button[aria-pressed="true"] {
         background: var(--red);
         color: #100709;
         font-weight: bold;
@@ -485,7 +484,7 @@ const base = import.meta.env.BASE_URL
         transform: none;
         border-bottom-width: 3px;
       }
-      #install .choices button[aria-pressed='false'] {
+      #install .choices button[aria-pressed="false"] {
         border-color: transparent;
       }
       .install-panels {
@@ -494,7 +493,7 @@ const base = import.meta.env.BASE_URL
         margin-bottom: 1em;
       }
       .install-panels > div {
-        grid-area: 1/1;
+        grid-area: 1 / 1;
         display: flex;
         flex-direction: column;
       }

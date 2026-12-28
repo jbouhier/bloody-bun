@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { launch } from '../browser.mjs'
+
 const browser = await launch()
 const base = process.env.SITE_URL || 'http://127.0.0.1:4321/'
 try {
@@ -32,7 +33,10 @@ try {
   )
   await page.locator('#mascot').click()
   assert.equal(await page.locator('.spray').count(), 0)
-  assert.equal(await page.locator('.ink').evaluate((el) => el.getAnimations({ subtree: true }).length), 0)
+  assert.equal(
+    await page.locator('.ink').evaluate((el) => el.getAnimations({ subtree: true }).length),
+    0,
+  )
   assert.ok(await page.locator('.gear').evaluate((el) => el.getAnimations().length > 0))
   assert.deepEqual(errors, [])
 } finally {

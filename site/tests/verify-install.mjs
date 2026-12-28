@@ -5,7 +5,10 @@ import { launch } from '../browser.mjs'
 const base = process.env.SITE_URL || 'http://127.0.0.1:4321/'
 const url = 'https://notacatco.github.io/bloody-bun/'
 const builds = {
-  windows: ['bbun-windows-x86_64.zip', `Invoke-RestMethod ${url}install-dev.ps1 | Invoke-Expression`],
+  windows: [
+    'bbun-windows-x86_64.zip',
+    `Invoke-RestMethod ${url}install-dev.ps1 | Invoke-Expression`,
+  ],
   linux: ['bbun-linux-x86_64.tar.gz', `curl -fsSL ${url}install-dev | bash -s -- linux-x86_64`],
   macos: ['bbun-macos-arm64.tar.gz', `curl -fsSL ${url}install-dev | bash -s -- macos-arm64`],
 }

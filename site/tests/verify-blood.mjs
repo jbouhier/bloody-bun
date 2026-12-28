@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { launch } from '../browser.mjs'
+
 const browser = await launch()
 try {
   const page = await browser.newPage({ deviceScaleFactor: 0.65 })
@@ -9,7 +10,9 @@ try {
   for (const width of [1300, 375]) {
     await page.setViewportSize({ width, height: 900 })
     for (const route of ['', 'play', 'results']) {
-      await page.goto((process.env.SITE_URL || 'http://127.0.0.1:4321/') + (route ? route + '/' : ''))
+      await page.goto(
+        (process.env.SITE_URL || 'http://127.0.0.1:4321/') + (route ? route + '/' : ''),
+      )
       await page.waitForSelector('h1 .glob', { timeout: 4000 })
       await page.waitForTimeout(500)
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
@@ -18,11 +21,16 @@ try {
         await page.locator('#playground').scrollIntoViewIfNeeded()
         await page.locator('#editor .cm-content').waitFor()
         await page.locator('#run').click()
-        await page.waitForFunction(() => document.querySelector('pre').textContent.includes('Hello'))
+        await page.waitForFunction(() =>
+          document.querySelector('pre').textContent.includes('Hello'),
+        )
         await page.screenshot({ path: '/tmp/check-studio' + width + '.png' })
         await page.locator('#install').scrollIntoViewIfNeeded()
         await page.evaluate(() =>
-          scrollTo(0, document.querySelector('#install').getBoundingClientRect().top + scrollY - 10),
+          scrollTo(
+            0,
+            document.querySelector('#install').getBoundingClientRect().top + scrollY - 10,
+          ),
         )
         await page.waitForTimeout(300)
         await page.screenshot({ path: '/tmp/check-install' + width + '.png' })

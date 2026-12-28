@@ -3,7 +3,11 @@ const { embedded = false } = Astro.props
 const base = import.meta.env.BASE_URL
 ---
 
-<section id="playground" class:list={{ embedded }} aria-label="JavaScript and TypeScript playground">
+<section
+  id="playground"
+  class:list={{ embedded }}
+  aria-label="JavaScript and TypeScript playground"
+>
   <div class="toolbar">
     {embedded && <h2>Playground</h2>}
     <select id="example" aria-label="Load example">
@@ -13,20 +17,14 @@ const base = import.meta.env.BASE_URL
       <option>Blank file</option>
     </select>
     <button id="share">Share ↗</button>
-    <button id="run" data-fx disabled>
-      Run ▶
-    </button>
+    <button id="run" data-fx disabled>Run ▶</button>
   </div>
   <section class="studio">
     <div class="pane">
       <div class="bar">
         <div class="langs">
-          <button data-lang="js" aria-pressed="true">
-            main.js
-          </button>
-          <button data-lang="ts" aria-pressed="false">
-            main.ts
-          </button>
+          <button data-lang="js" aria-pressed="true">main.js</button>
+          <button data-lang="ts" aria-pressed="false">main.ts</button>
         </div>
         <button id="reset">Reset</button>
       </div>
@@ -39,22 +37,18 @@ const base = import.meta.env.BASE_URL
       </div>
       <div id="screen" role="log" aria-label="Program output">
         <div id="idle">
-          <img src={base + 'bun.svg'} alt="" />
+          <img src={base + 'bun.svg'} alt="">
           <span>Press Run to see output</span>
         </div>
         <pre></pre>
       </div>
       <div class="signal" aria-hidden="true">
-        {Array.from({ length: 57 }, (_, i) => (
-          <i style={'--i:' + i}></i>
-        ))}
+        {Array.from({ length: 57 }, (_, i) => <i style={'--i:' + i}></i>)}
       </div>
     </div>
   </section>
   <div class="status">
-    <span role="status" id="status">
-      Ready
-    </span>
+    <span role="status" id="status"> Ready </span>
     <span>⌘ / Ctrl + Enter to run</span>
   </div>
   {embedded && (
@@ -66,18 +60,20 @@ const base = import.meta.env.BASE_URL
   <details>
     <summary>Which engine runs my code?</summary>
     <p>
-      The browser runs QuickJS in a temporary worker. Sucrase strips TypeScript types. Use console.log for
-      output. Imports, network requests and filesystem APIs are unavailable in browser mode.
+      The browser runs QuickJS in a temporary worker. Sucrase strips TypeScript types. Use
+      console.log for output. Imports, network requests and filesystem APIs are unavailable in
+      browser mode.
     </p>
     <p>
-      <a href={base + 'docs/#install-bbun'}>Build the bbun CLI</a> on Windows, Linux, or macOS. For the
-      sandboxed local playground on macOS with Apple Silicon, build the CLI and site, then run{' '}
-      <code>python3 site/play/serve.py</code>. Open the localhost URL it prints. Native mode runs the local
-      binary under a macOS sandbox. Use trusted code only.
+      <a href={base + 'docs/#install-bbun'}>Build the bbun CLI</a> on Windows, Linux, or
+      macOS. For the sandboxed local playground on macOS with Apple Silicon, build the CLI and
+      site, then run{' '}
+      <code>python3 site/play/serve.py</code>. Open the localhost URL it prints. Native mode
+      runs the local binary under a macOS sandbox. Use trusted code only.
     </p>
     <p>
-      Share puts the source in the URL fragment. Anyone with the link can read it. Shared snippets only run
-      when you press Run.
+      Share puts the source in the URL fragment. Anyone with the link can read it. Shared
+      snippets only run when you press Run.
     </p>
   </details>
 </section>
@@ -182,14 +178,14 @@ const base = import.meta.env.BASE_URL
     color: #b9aeb0;
   }
   .bar button:hover,
-  .bar button[aria-pressed='true'] {
+  .bar button[aria-pressed="true"] {
     color: #fff;
   }
   .langs button {
     line-height: 3.3em;
     border-bottom: 2px solid transparent;
   }
-  .langs [aria-pressed='true'] {
+  .langs [aria-pressed="true"] {
     border-color: #ff2846;
   }
   #editor,

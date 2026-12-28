@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+
 const mod = new WebAssembly.Module(readFileSync(new URL('../public/mascot.wasm', import.meta.url)))
 assert.deepEqual(WebAssembly.Module.imports(mod), [])
 
@@ -25,8 +26,8 @@ function renderer(count, capacity, pointCount = 0) {
 
 // Exercise each transition and nearby floating-point values.
 const transitions = [
-  0, 0.01, 0.08, 0.125, 0.14, 0.17, 0.19, 0.21, 0.34, 0.38, 0.48, 0.55, 0.65, 0.78, 1.02, 1.15, 1.38, 1.4,
-  1.5, 1.54, 1.8, 3.6, 7, 8,
+  0, 0.01, 0.08, 0.125, 0.14, 0.17, 0.19, 0.21, 0.34, 0.38, 0.48, 0.55, 0.65, 0.78, 1.02, 1.15,
+  1.38, 1.4, 1.5, 1.54, 1.8, 3.6, 7, 8,
 ]
 for (let mode = 7; mode <= 17; mode++) {
   const count = mode < 9 ? smallFrame : fullFrame
@@ -69,7 +70,8 @@ for (let mode = 7; mode <= 17; mode++) {
 {
   const { e, ptr, state, points, s, pixels, path } = renderer(fullFrame, logoState, 8192)
   pixels[0] = 123
-  const draw = (length, time = 1) => e.carve(ptr, fullFrame, state, logoState, time, 1, points, length, 0, 0)
+  const draw = (length, time = 1) =>
+    e.carve(ptr, fullFrame, state, logoState, time, 1, points, length, 0, 0)
   e.render(ptr, smallFrame - 1, 7, 1, 0, 1, 0)
   e.render(ptr, smallFrame, 8, 1, NaN, 1, 0)
   e.knife(ptr, fullFrame - 1)
@@ -115,7 +117,8 @@ for (let mode = 7; mode <= 17; mode++) {
   assert.deepEqual([...s.slice(1500, 1502)], [634, 470])
   // Populate all five grids, including the bottom right cell of the last one.
   path.set([634, 470, 638, 470])
-  for (let hit = 2; hit <= 5; hit++) e.carve(ptr, fullFrame, state, logoState, hit + 1, hit, points, 4, 0, 0)
+  for (let hit = 2; hit <= 5; hit++)
+    e.carve(ptr, fullFrame, state, logoState, hit + 1, hit, points, 4, 0, 0)
   assert.equal(s[1], 5)
   assert.equal(s[logoState - 3], 0)
   assert.ok(s.every(Number.isFinite))
@@ -128,7 +131,8 @@ for (let mode = 7; mode <= 17; mode++) {
   s[28000 + 469 * 636 + 318] = 0xffffffff
   s[28000 + 235 * 636 + 318] = 0xff0000ff
   path.set([318, 235])
-  const draw = (time, hits) => e.carve(ptr, fullFrame, state, logoState, time, hits, points, 2, 0, 0)
+  const draw = (time, hits) =>
+    e.carve(ptr, fullFrame, state, logoState, time, hits, points, 2, 0, 0)
   for (let hit = 1; hit <= 4; hit++) assert.equal(draw(hit + 2, hit), 0)
   assert.equal(draw(7.03, 5), 1)
   // 8.83 - 7.03 is one floating-point step below the 1.8 second reset.
@@ -161,7 +165,10 @@ for (const mode of [9, 10, 11, 12, 13, 14, 15, 16]) {
         const t = i / fps
         frame(t, t < 0.2 ? 0 : t < 1 ? 1 : 2, 318, t > 1.2 && t < 1.7 ? 120 : 0)
         for (let b = 100; b < 1372; b += 2) {
-          assert.ok(Math.abs(s[b]) < (t > 3 ? 0.1 : 170), 'unstable spring at ' + fps + ' fps, t=' + t)
+          assert.ok(
+            Math.abs(s[b]) < (t > 3 ? 0.1 : 170),
+            'unstable spring at ' + fps + ' fps, t=' + t,
+          )
         }
       }
     }

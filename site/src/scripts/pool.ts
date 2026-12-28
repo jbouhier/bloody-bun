@@ -57,14 +57,23 @@ function land(x: number, r: number) {
 }
 function surface(i: number) {
   return (
-    h * (1 - level) + offset[i] + Math.sin(clock * 1.8 + i * 0.11) * 2.8 + Math.sin(i * 0.24 - clock) * 1.6
+    h * (1 - level) +
+    offset[i] +
+    Math.sin(clock * 1.8 + i * 0.11) * 2.8 +
+    Math.sin(i * 0.24 - clock) * 1.6
   )
 }
 function step(dt: number) {
   clock += dt
   level += (target - level) * (1 - Math.exp(-dt * 1.55))
   if (clock > next) {
-    drops.push({ x: w * (0.05 + 0.9 * Math.random()), y: -10, vy: 30, vx: 0, r: 3.4 + Math.random() * 5 })
+    drops.push({
+      x: w * (0.05 + 0.9 * Math.random()),
+      y: -10,
+      vy: 30,
+      vx: 0,
+      r: 3.4 + Math.random() * 5,
+    })
     next = clock + 0.58 + Math.random() * 1.65
   }
   for (let k = drops.length - 1; k >= 0; k--) {
@@ -85,7 +94,8 @@ function step(dt: number) {
     const bend = offset[Math.max(0, i - 1)] + offset[Math.min(n, i + 1)] - 2 * offset[i]
     velocity[i] += (bend * 1250 - offset[i] * 46 - velocity[i] * 4.8) * dt
   }
-  for (let i = 0; i <= n; i++) offset[i] = Math.min(28, Math.max(-28, offset[i] + velocity[i] * dt))
+  for (let i = 0; i <= n; i++)
+    offset[i] = Math.min(28, Math.max(-28, offset[i] + velocity[i] * dt))
 }
 function draw() {
   ctx.clearRect(0, 0, w, h)

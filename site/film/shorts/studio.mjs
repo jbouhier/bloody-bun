@@ -1,5 +1,6 @@
 import { RoundedBoxGeometry } from './RoundedBoxGeometry.js'
 import * as T from './three.module.js'
+
 const W = +location.search.slice(3),
   H = (W * 9) / 16,
   R = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }),
@@ -9,10 +10,16 @@ R.setSize(W, H)
 document.body.append(R.domElement)
 const { sin, cos, sqrt, abs, pow, exp, PI } = Math,
   clamp = (x) => Math.min(1, Math.max(0, x)),
-  ease = (x) => ((x = clamp(x)), x * x * (3 - 2 * x)),
+  ease = (value) => {
+    const x = clamp(value)
+    return x * x * (3 - 2 * x)
+  },
   v = (...a) => new T.Vector3(...a)
 let seed = 843
-const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+const rand = () => {
+  seed = (seed * 16807) % 2147483647
+  return seed / 2147483647
+}
 function add(p, o, x = 0, y = 0, z = 0) {
   p.add(o)
   o.position.set(x, y, z)
@@ -22,9 +29,10 @@ const group = (p, ...a) => add(p, new T.Group(), ...a),
   mat = (color, roughness = 0.36, metalness = 0, m = {}) =>
     new T.MeshStandardMaterial({ color, roughness, metalness, ...m }),
   mesh = (p, g, m, ...a) => add(p, new T.Mesh(g, m), ...a),
-  box = (p, m, x, y, z, w, h, d, r = 0.03) => mesh(p, new RoundedBoxGeometry(w, h, d, 4, r), m, x, y, z),
+  box = (p, m, x, y, z, w, h, d, r = 0.03) =>
+    mesh(p, new RoundedBoxGeometry(w, h, d, 4, r), m, x, y, z),
   ball = (p, m, x, y, z, a, b = a, c = a) => {
-    let o = mesh(p, new T.SphereGeometry(1, 48, 32), m, x, y, z)
+    const o = mesh(p, new T.SphereGeometry(1, 48, 32), m, x, y, z)
     o.scale.set(a, b, c)
     return o
   },
@@ -50,7 +58,7 @@ scene.fog = new T.FogExp2(0x031923, 0.016)
 // Studio reflection cards in HDR
 const a = new Float32Array(512 * 256 * 4)
 for (let i = 0; i < 512 * 256; i++) {
-  let x = (i % 512) / 512,
+  const x = (i % 512) / 512,
     y = (i >> 9) / 256,
     f = (u, b, w, h) => exp(-pow((x - u) / w, 8) - pow((y - b) / h, 8)),
     k =
@@ -60,12 +68,12 @@ for (let i = 0; i < 512 * 256; i++) {
       2 * f(0.44, 0.35, 0.012, 0.18)
   a.set([0.07 + k * 0.8, 0.08 + k, 0.12 + k * 1.08, 1], i * 4)
 }
-let env = new T.DataTexture(a, 512, 256, T.RGBAFormat, T.FloatType)
+const env = new T.DataTexture(a, 512, 256, T.RGBAFormat, T.FloatType)
 env.mapping = T.EquirectangularReflectionMapping
 env.needsUpdate = true
 scene.environment = env
 function light(color, k, ...pos) {
-  let o = add(scene, new T.PointLight(color, k), ...pos)
+  const o = add(scene, new T.PointLight(color, k), ...pos)
   return o
 }
 light(0xffe0c6, 25, -3, 4, 4)
@@ -75,14 +83,15 @@ const pulse = light(0xff0511, 0, -1.2, -0.7, 1.2)
 // enamel operating theatre, surgical lamp and monitor
 box(scene, dark, 0, 0, -5.15, 18, 12, 0.08)
 for (let i = -8; i <= 8; i++)
-  for (let j = -4; j <= 5; j++) box(scene, mat(0x092532, 0.29), i * 1.1, j * 1.1, -5, 1.09, 1.09, 0.12)
+  for (let j = -4; j <= 5; j++)
+    box(scene, mat(0x092532, 0.29), i * 1.1, j * 1.1, -5, 1.09, 1.09, 0.12)
 for (let i = -5; i < 6; i += 2) {
   cyl(scene, steel, i, 0, -4.6, 0.045, 11)
   box(scene, white, i + 0.3, 2, -4.4, 0.045, 4, 0.04)
 }
-let lamp = group(scene, 0.7, 3.15, -2.7)
+const lamp = group(scene, 0.7, 3.15, -2.7)
 lamp.rotation.x = 0.97
-for (let [m, r, b] of [
+for (const [m, r, b] of [
   [chrome, 1.86, 0.1],
   [dark, 1.7, 0.14],
   [white, 1.5, 0.07],
@@ -90,7 +99,7 @@ for (let [m, r, b] of [
 ])
   mesh(lamp, new T.TorusGeometry(r, b, 22, 120), m)
 for (let j = 0; j < 20; j++) {
-  let x = cos((j * PI) / 10) * 1.14,
+  const x = cos((j * PI) / 10) * 1.14,
     y = sin((j * PI) / 10) * 1.14
   ball(lamp, steel, x, y, 0, 0.27, 0.27, 0.15)
   ball(lamp, white, x, y, 0.12, 0.19, 0.19, 0.09)
@@ -101,17 +110,33 @@ box(screen, dark, 0, 0, 0, 2.5, 1.75, 0.42, 0.18)
 box(screen, steel, 0, 0, 0.19, 2.35, 1.59, 0.11, 0.08)
 box(screen, mat(0x011819), 0, 0.08, 0.25, 2.15, 1.16, 0.05)
 for (let i = 0; i < 6; i++)
-  box(screen, i == 0 ? amber : i == 1 ? cyan : dark, -0.92 + i * 0.23, -0.62, 0.26, 0.14, 0.055, 0.03)
+  box(
+    screen,
+    i === 0 ? amber : i === 1 ? cyan : dark,
+    -0.92 + i * 0.23,
+    -0.62,
+    0.26,
+    0.14,
+    0.055,
+    0.03,
+  )
 const ecg = group(screen, 0, 0.09, 0.3)
 for (let i = 0; i < 190; i++) box(ecg, cyan, -1 + i / 95, 0, 0, 0.014, 0.022, 0.012, 0.004)
 for (let i = 0; i < 52; i++)
-  ball(scene, [cyan, white, amber][i % 3], rand() * 12 - 6, rand() * 4 - 2, -4, 0.015 + rand() * 0.035)
+  ball(
+    scene,
+    [cyan, white, amber][i % 3],
+    rand() * 12 - 6,
+    rand() * 4 - 2,
+    -4,
+    0.015 + rand() * 0.035,
+  )
 // tilted padded gurney
 const bed = group(scene, 0.57, -0.69, -0.99)
 bed.rotation.x = -0.38
 box(bed, dark, 0, -0.58, 0, 4.96, 3.6, 0.57, 0.28)
 box(bed, teal, 0, -0.62, 0.23, 4.68, 3.55, 0.61, 0.3)
-for (let s of [-1, 1]) {
+for (const s of [-1, 1]) {
   line(
     bed,
     chrome,
@@ -128,13 +153,13 @@ for (let s of [-1, 1]) {
 const head = group(scene, 0.54, -0.18, 0)
 const noise = new Uint8Array(512 * 512)
 for (let i = 0; i < noise.length; i++) noise[i] = rand() * 255
-let tex = new T.DataTexture(noise, 512, 512, T.RedFormat)
+const tex = new T.DataTexture(noise, 512, 512, T.RedFormat)
 tex.magFilter = tex.minFilter = T.LinearFilter
 tex.needsUpdate = true
 const skin = mat(0xe50019, 0.33, 0, { bumpMap: tex, bumpScale: 0.001 })
 const shape = new T.CurvePath()
-let pt = (x, y) => new T.Vector2((x - 318) / 158, (226 - y) / 158)
-for (let a of [
+const pt = (x, y) => new T.Vector2((x - 318) / 158, (226 - y) / 158)
+for (const a of [
   [318, 70, 220, -16, 65, 39, 37, 201],
   [37, 201, 2, 397, 194, 477, 318, 367],
 ])
@@ -145,21 +170,21 @@ function bounds(x) {
     top = -2,
     bottom = 2
   for (let i = 1; i < edges.length; i++) {
-    let a = edges[i - 1],
+    const a = edges[i - 1],
       b = edges[i]
     if ((a.x - q) * (b.x - q) > 0) continue
-    let y = a.y + ((q - a.x) * (b.y - a.y)) / (b.x - a.x)
+    const y = a.y + ((q - a.x) * (b.y - a.y)) / (b.x - a.x)
     top = Math.max(top, y)
     bottom = Math.min(bottom, y)
   }
-  let w = ease(abs(x) / 0.5)
+  const w = ease(abs(x) / 0.5)
   return [
     top - (1 - w) * 0.031 * (1 - ease(abs(x) / 0.2)),
     bottom + (1 - w) * 0.04 * (1 - ease(abs(x) / 0.2)),
   ]
 }
 function zAt(x, y, B = bounds(x)) {
-  let [u, l] = B,
+  const [u, l] = B,
     mid = (u + l) / 2,
     dy = (y - mid) / ((u - l) * 0.5)
   return (
@@ -173,10 +198,10 @@ const geo = new T.PlaneGeometry(1, 1, 320, 224),
   pos = geo.attributes.position,
   edge = -Math.min(...edges.map((p) => p.x)) - 0.00001
 for (let i = 0; i <= 320; i++) {
-  let x = edge * sin((i / 320 - 0.5) * PI),
+  const x = edge * sin((i / 320 - 0.5) * PI),
     B = bounds(x)
   for (let j = 0; j <= 224; j++) {
-    let phi = (PI * j) / 112,
+    const phi = (PI * j) / 112,
       y = (B[0] + B[1] + (B[0] - B[1]) * cos(phi)) * 0.5
     pos.setXYZ(i + j * 321, x, y, zAt(x, y, B) * (j > 112 ? -1 : 1))
   }
@@ -185,12 +210,11 @@ geo.computeVertexNormals()
 skin.side = T.DoubleSide
 mesh(head, geo, skin)
 function decal(p, m, x, y, w, h, r, angle = 0, off = 0.012) {
-  let g
   // subdivide faces to follow the curved cheek
-  g = new RoundedBoxGeometry(w, h, 2 * r, 6, r)
+  const g = new RoundedBoxGeometry(w, h, 2 * r, 6, r)
   const P = g.attributes.position
   for (let i = 0; i < P.count; i++) {
-    let a = P.getX(i),
+    const a = P.getX(i),
       b = P.getY(i),
       X = x + a * cos(angle) - b * sin(angle),
       Y = y + b * cos(angle) + a * sin(angle)
@@ -205,16 +229,22 @@ function shade(parent, x, y, z, w, h, opacity) {
     depthWrite: false,
     transparent: true,
     uniforms: { k: { value: opacity } },
-    vertexShader:
-      'varying vec2 xy;void main(){xy=uv*2.-1.;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-    fragmentShader:
-      'varying vec2 xy;uniform float k;void main(){gl_FragColor=vec4(.001,.001,.003,k*(1.-smoothstep(.4,1.,length(xy))));}',
+    vertexShader: `varying vec2 xy;
+      void main(){
+        xy=uv*2.-1.;
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+      }`,
+    fragmentShader: `varying vec2 xy;
+      uniform float k;
+      void main(){
+        gl_FragColor=vec4(.001,.001,.003,k*(1.-smoothstep(.4,1.,length(xy))));
+      }`,
   })
   return mesh(parent, new T.PlaneGeometry(w, h), m, x, y, z)
 }
 const shadow = shade(bed, 0, -0.03, 0.55, 5.2, 3.85, 0.96)
-let eyes = []
-for (let s of [-1, 1]) {
+const eyes = []
+for (const s of [-1, 1]) {
   const x = (s * 94) / 158,
     y = 81 / 158
   const eye = group(head, x, y, zAt(x, y) + 0.01)
@@ -230,25 +260,25 @@ line(
   expression,
   ink,
   Array.from({ length: 19 }, (_, i) => {
-    let x = (i - 9) / 43,
+    const x = (i - 9) / 43,
       y = 0.308 + 2.15 * x * x
     return [x, y, zAt(x, y) + 0.012]
   }),
   0.032,
 )
-for (let s of [-1, 1]) ball(expression, ink, s * 0.209, 0.402, zAt(0.209, 0.402) + 0.012, 0.032)
+for (const s of [-1, 1]) ball(expression, ink, s * 0.209, 0.402, zAt(0.209, 0.402) + 0.012, 0.032)
 for (let i = 0; i < 2; i++) {
-  let x = 152 / 158,
+  const x = 152 / 158,
     y = -58 / 158,
     a = (-41 * PI) / 180 + (i * PI) / 2
   decal(head, ink, x, y, 0.84, 0.288, 0.055, a, 0.021 + i * 0.045)
   decal(head, ivory, x, y, 0.78, 0.23, 0.042, a, 0.043 + i * 0.045)
-  for (let s of [-1, 1])
+  for (const s of [-1, 1])
     for (let k = -2; k < 3; k++) {
-      let dx = s * (0.263 + k * 0.032),
+      const dx = s * (0.263 + k * 0.032),
         dy = k % 2 ? 0 : 0.043
-      for (let j of dy ? [-1, 1] : [0]) {
-        let X = x + dx * cos(a) - dy * j * sin(a),
+      for (const j of dy ? [-1, 1] : [0]) {
+        const X = x + dx * cos(a) - dy * j * sin(a),
           Y = y + dx * sin(a) + dy * j * cos(a)
         ball(head, dot, X, Y, zAt(X, Y) + 0.057 + i * 0.045, 0.012)
       }
@@ -256,13 +286,14 @@ for (let i = 0; i < 2; i++) {
 }
 // Plasma bag, sealed seams, drip chamber, and double-walled IV tubing.
 function clear(coat) {
-  let m = mat(0x478899, 0.115, 0.22, { transparent: true, opacity: coat, depthWrite: false })
+  const m = mat(0x478899, 0.115, 0.22, { transparent: true, opacity: coat, depthWrite: false })
   m.onBeforeCompile = (shader) =>
     (shader.fragmentShader = shader.fragmentShader.replace(
       '#include <opaque_fragment>',
       `
  float fres=pow(1.-abs(dot(normalize(vViewPosition),normal)),2.);
- diffuseColor.a=min(1.,opacity+.63*fres+max(outgoingLight.r,max(outgoingLight.g,outgoingLight.b))*.38);
+ diffuseColor.a=min(1.,opacity+.63*fres+
+   max(outgoingLight.r,max(outgoingLight.g,outgoingLight.b))*.38);
  outgoingLight+=vec3(.29,.62,.74)*fres;
  #include <opaque_fragment>`,
     ))
@@ -276,7 +307,7 @@ bag.rotation.y = 0.23
 box(bag, glass, 0, 0, 0, 1.2, 1.78, 0.48, 0.21)
 box(bag, rim, 0, 0, 0, 1.31, 1.89, 0.045, 0.018)
 box(bag, red, 0, -0.28, 0, 1.114, 1.085, 0.407, 0.179)
-for (let s of [-1, 1])
+for (const s of [-1, 1])
   for (let j = 0; j < 3; j++)
     line(
       bag,
@@ -289,7 +320,7 @@ for (let s of [-1, 1])
       0.009,
     )
 const edgeGlass = mat(0x45798b, 0.19, 0.72)
-for (let s of [-1, 1]) {
+for (const s of [-1, 1]) {
   cyl(bag, edgeGlass, 0.24 + s * 0.105, -1.335, 0, 0.007, 0.39)
   box(bag, edgeGlass, s * 0.627, 0.12, 0, 0.018, 1.88, 0.04)
   line(
@@ -308,10 +339,10 @@ box(bag, edgeGlass, -0.17, -0.98, 0, 0.145, 0.28, 0.105)
 cyl(bag, ivory, 0.24, -0.912, 0, 0.082, 0.27)
 for (let i = 0; i < 6; i++)
   ball(bag, red, rand() * 0.78 - 0.39, 0.22 + rand() * 0.025, 0.125, 0.009 + rand() * 0.011)
-for (let s of [-1, 1]) box(bag, rim, s * 0.632, 0, 0.035, 0.018, 1.84, 0.013)
+for (const s of [-1, 1]) box(bag, rim, s * 0.632, 0, 0.035, 0.018, 1.84, 0.013)
 for (let i = 0; i < 14; i++)
   ball(bag, glass, rand() * 0.82 - 0.41, 0.39 + rand() * 0.42, 0.13, rand() * 0.032 + 0.01)
-for (let [m, x, y, r, h] of [
+for (const [m, x, y, r, h] of [
   [ivory, 0.24, -0.96, 0.105, 0.16],
   [teal, 0.24, -1.07, 0.114, 0.088],
   [glass, 0.24, -1.34, 0.111, 0.47],
@@ -322,8 +353,8 @@ for (let [m, x, y, r, h] of [
 ])
   cyl(bag, m, x, y, 0, r, h)
 for (let j = 0; j < 2; j++) cyl(bag, chrome, 0.24, -1.14 - j * 0.39, 0, 0.119, 0.027)
-let drop = ball(bag, red, 0.24, -1.27, 0, 0.058, 0.093, 0.058)
-for (let x of [-0.599, 0.599]) box(bag, rim, x, 0, 0.042, 0.016, 1.82, 0.012)
+const drop = ball(bag, red, 0.24, -1.27, 0, 0.058, 0.093, 0.058)
+for (const x of [-0.599, 0.599]) box(bag, rim, x, 0, 0.042, 0.016, 1.82, 0.012)
 box(bag, clear(0.195), 0, 0, 0, 1.21, 1.74, 0.49, 0.185)
 for (let i = 0; i < 8; i++)
   box(bag, rim, -0.442, -0.62 + i * 0.181, 0.253, i % 2 ? 0.072 : 0.13, 0.014, 0.008)
@@ -339,7 +370,7 @@ line(
   ],
   0.018,
 )
-for (let s of [-1, 1])
+for (const s of [-1, 1])
   line(
     bag,
     rim,
@@ -350,8 +381,8 @@ for (let s of [-1, 1])
     ],
     0.014,
   )
-let start = bag.localToWorld(v(0.24, -1.6, 0))
-let curve = new T.CatmullRomCurve3([
+const start = bag.localToWorld(v(0.24, -1.6, 0))
+const curve = new T.CatmullRomCurve3([
   start,
   v(-2.52, -1.11, 0.5),
   v(-2.05, -1.54, 0.84),
@@ -360,23 +391,28 @@ let curve = new T.CatmullRomCurve3([
   v(-1.04, -0.68, 0.79),
 ])
 const tubes = group(scene)
-let flow = mesh(tubes, new T.TubeGeometry(curve, 250, 0.064, 32), red)
+const flow = mesh(tubes, new T.TubeGeometry(curve, 250, 0.064, 32), red)
 mesh(tubes, new T.TubeGeometry(curve, 250, 0.079, 32), glass)
 mesh(
   tubes,
   new T.TubeGeometry(curve, 250, 0.067, 32),
-  mat(0x405462, 0.18, 0.43, { transparent: true, opacity: 0.08, side: T.BackSide, depthWrite: false }),
+  mat(0x405462, 0.18, 0.43, {
+    transparent: true,
+    opacity: 0.08,
+    side: T.BackSide,
+    depthWrite: false,
+  }),
 )
-let tip = curve.getPoint(1),
+const tip = curve.getPoint(1),
   axis = curve.getTangent(1)
-for (let [m, s, r, h] of [
+for (const [m, s, r, h] of [
   [chrome, -0.14, 0.105, 0.14],
   [teal, -0.07, 0.14, 0.11],
   [ivory, 0.028, 0.155, 0.13],
   [dark, 0.11, 0.18, 0.08],
   [chrome, 0.21, 0.07, 0.22],
 ]) {
-  let o = cyl(tubes, m, ...tip.clone().addScaledVector(axis, s).toArray(), r, h)
+  const o = cyl(tubes, m, ...tip.clone().addScaledVector(axis, s).toArray(), r, h)
   o.quaternion.setFromUnitVectors(v(0, 1, 0), axis)
 }
 const target = new T.WebGLRenderTarget(W, H, {
@@ -388,7 +424,7 @@ target.texture.generateMipmaps = true
 target.texture.minFilter = T.LinearMipmapLinearFilter
 const quad = new T.Scene(),
   cam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
-let post = new T.ShaderMaterial({
+const post = new T.ShaderMaterial({
   uniforms: {
     src: { value: target.texture },
     depth: { value: target.depthTexture },
@@ -423,7 +459,7 @@ void main(){
 mesh(quad, new T.PlaneGeometry(2, 2), post)
 const peak = (t, w) => exp(-(t * t) / (w * w))
 function face(y, smile = 1) {
-  for (let o of eyes) {
+  for (const o of eyes) {
     o.scale.y = 0.14 + 0.86 * y
     o.children[1].visible = y > 0.28
   }
@@ -448,8 +484,6 @@ function finish(t, fade = 1) {
 }
 
 export {
-  PI,
-  T,
   abs,
   bag,
   ball,
@@ -480,6 +514,7 @@ export {
   look,
   mat,
   mesh,
+  PI,
   peak,
   pulse,
   rand,
@@ -491,6 +526,7 @@ export {
   skin,
   start,
   steel,
+  T,
   tex,
   tubes,
   v,

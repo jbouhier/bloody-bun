@@ -17,7 +17,9 @@ try {
     const page = await browser.newPage()
     await page.addInitScript(
       ([os, agent]) => {
-        Object.defineProperty(navigator, 'userAgentData', { value: os ? { platform: os } : undefined })
+        Object.defineProperty(navigator, 'userAgentData', {
+          value: os ? { platform: os } : undefined,
+        })
         Object.defineProperty(navigator, 'userAgent', { value: agent })
       },
       [os, agent],
@@ -35,7 +37,10 @@ try {
   console.log('Desktop detection and fallback passed')
 
   for (const width of [1300, 375]) {
-    const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'reduce' })
+    const page = await browser.newPage({
+      viewport: { width, height: 900 },
+      reducedMotion: 'reduce',
+    })
     await page.addInitScript((blocked) => {
       Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'Linux' } })
       if (blocked)

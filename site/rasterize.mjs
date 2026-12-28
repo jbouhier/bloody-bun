@@ -2,14 +2,19 @@
 import { readdirSync, readFileSync } from 'node:fs'
 
 import { launch } from './browser.mjs'
+
 const dir = process.argv[2]
 const encoded = (path) => readFileSync(path).toString('base64')
+const font = (name) => {
+  const path = `node_modules/@fontsource/${name}/files/${name}-latin-400-normal.woff2`
+  return 'data:font/woff2;base64,' + encoded(path)
+}
 const browser = await launch()
 try {
   const page = await browser.newPage()
   await page.setContent(`<style>
-    @font-face{font-family:Anton;src:url(data:font/woff2;base64,${encoded('node_modules/@fontsource/anton/files/anton-latin-400-normal.woff2')})}
-    @font-face{font-family:Space;src:url(data:font/woff2;base64,${encoded('node_modules/@fontsource/space-mono/files/space-mono-latin-400-normal.woff2')})}
+    @font-face{font-family:Anton;src:url(${font('anton')})}
+    @font-face{font-family:Space;src:url(${font('space-mono')})}
     body{margin:0}
     svg{display:block}
   </style><main></main>`)

@@ -45,8 +45,8 @@ With mise activated in your shell, run `task` directly to list commands. For sit
 | --- | --- |
 | `task site:install` | Install site dependencies from the lockfile. |
 | `task dev` | Serve the site and docs locally. Aliases are `task site` and `task site:dev`. Change ports with `task dev -- --port 4322`. |
-| `task site:lint` | Lint JavaScript and TypeScript with Bun. |
-| `task site:fmt` | Apply Bun lint fixes, sort imports and format site files. |
+| `task site:lint` | Lint JavaScript and TypeScript with Biome. |
+| `task site:fmt` | Apply Biome fixes, sort imports and format site files. |
 | `task site:build` | Build the local site in `build/site/` using saved statistics. |
 | `task site:check` | Check lint, formatting and mascot physics, build GitHub Pages in `build/pages/`, then run static checks and the Blood Browser smoke test. |
 | `task site:smoke` | Repeat the Blood Browser test against the existing Pages build. |
@@ -113,7 +113,7 @@ blood build -o build/bin/bbun
 
 The SQLite workspace member uses the official bsqlite release pinned in `tools/bsqlite/package.lock`. The Python preparation script fetches and verifies that package, copies its runtime sources to `sqlite/src/upstream/`, and connects the row observer and mutation scanner. The temporary indexes use `sqlite/src/mutation_index.blood` for query planning and `sqlite/src/field_store.blood` for storage and eviction. Task and CI run this step automatically. When upgrading Blood, refresh the lock in `tools/bsqlite` and review the patch points before rebuilding.
 
-Bun 1.5 runs `bun lint` and `bun fmt`. Bun sorts JavaScript and TypeScript imports during formatting. For `.astro` files, Bun delegates formatting to Prettier with `prettier-plugin-astro` and skips linting.
+Run `task site:fmt` to apply Biome lint fixes, sort imports and format the site. Biome targets 99 columns and omits optional JavaScript and TypeScript semicolons. Run `bun run check` in `site/` to check both.
 
 To preview the docs, run `bun install --frozen-lockfile` and `bun run dev` in `site/`.
 
