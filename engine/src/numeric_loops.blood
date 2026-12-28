@@ -366,6 +366,9 @@ fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop}
     if !store {
         if tree[body].op!="assign" {fail SlowLoop {}}
         let lhs=tree[body].kids[0]
+        if tree[lhs].op=="get" && local is .None && tree[body].text=="=" && first==0.0 && delta==1.0 {
+            return vm.indexed_string_loop(tree,tree[check_id],tree[body],counter)?
+        }
         if tree[lhs].op!="id" || tree[lhs].text==counter {fail SlowLoop {}}
         p.target=tree[lhs].text.clone()
         frame=vm.loop_local(p.target)?

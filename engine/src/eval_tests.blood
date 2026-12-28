@@ -330,3 +330,18 @@ test "native map preserves holes, inherited reads, coercion and species" {
         assert result_of("class A extends Array{};const a=new A('<','>');a.map(Bun.escapeHTML) instanceof A")?=="true"
     }
 }
+
+test "indexed string stores run native calls once and preserve observable fallbacks" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let run="function run(a,b,api){for(let i=0;i<a.length;i++){b[i]=api.escapeHTML(a[i])}return b}"
+        assert result_of("$run;run(['a&','東🙂','<'],new Array(3),Bun).join('|')")?=="a&amp;|東🙂|&lt;"
+        assert result_of("$run;run([],[],Bun).length")?=="0"
+        assert result_of("$run;let n=0;run(['<','>'],new Array(2),{get escapeHTML(){n++;return Bun.escapeHTML}});n")?=="2"
+        assert result_of("$run;const a=['a',{toString(){a[2]='&';return 'x'}},'b'];run(a,new Array(3),Bun).join('|')")?=="a|x|&amp;"
+        assert result_of("$run;const a=['a','b'];const b=new Array(2);Object.setPrototypeOf(b,{set 0(v){a[1]='<'}});run(a,b,Bun)[1]")?=="&lt;"
+        assert result_of("$run;const a=['<',,'>'];Object.setPrototypeOf(a,{get 1(){return '&'}});run(a,new Array(3),Bun).join('|')")?=="&lt;|&amp;|&gt;"
+        assert result_of("$run;const a=['<','&'];run(a,a,Bun).join('|')")?=="&lt;|&amp;"
+        assert result_of("$run;const a=['<','>'];run(a,Object.freeze(['x','y']),Bun).join('|')")?=="x|y"
+        assert result_of("function copy(a,b){for(let i=0;i<a.length;i++)b[i]=a[i];return b}copy(['x','y'],new Array(2)).join('')")?=="xy"
+    }
+}

@@ -2,7 +2,7 @@
 
 The [Blood harness](../bench/src/main.blood) compares Bun 1.5.0 with the
 bbun 0.7.0-dev interpreter built from the [engine source](../engine/src/main.blood).
-Each deployment runs all ten suites on a macOS ARM64 GitHub runner with
+Each deployment runs all eleven suites on a macOS ARM64 GitHub runner with
 Blood 0.0.22. The [results page](https://jbouhier.github.io/bloody-bun/results/)
 shows the runner CPU, date and raw samples. CI validates the new reports
 before building the site. The README and profiles below use the saved
@@ -19,9 +19,9 @@ bash tools/build.sh
 ./build-bench --check
 ```
 
-The default run replaces the ten data files in `site/public/` and updates
+The default run replaces the eleven data files in `site/public/` and updates
 the README results. To run one suite, pass `runtime`, `json-phases`, `packages`, `bundles`, `modules`,
-`escape-isolated`, `escape`, `escape-reverse`, `escape-boundary` or `escape-fresh`. Use
+`escape-isolated`, `escape`, `escape-reverse`, `escape-boundary`, `escape-fresh` or `escape-for`. Use
 `./build-bench report` to validate the results and refresh the README.
 `--check` checks the saved data and README without running either CLI.
 Set `BENCH_CPU` to the machine's model if sysctl is unavailable.
@@ -390,6 +390,33 @@ After timing, every output must equal the independently specified escaped
 body plus its own suffix. The harness reports median batch time divided by
 string count. Throughput uses original UTF-8 bytes including the suffix,
 divided by elapsed time in seconds and 1,048,576.
+
+### Fresh HTML for loop
+
+Run `./build-bench escape-for` for [100 pairs per case](../site/public/escape-for.json).
+The [plain loop](../bench/fixtures/escape-for.js) uses the same unique inputs,
+disjoint warmup and complete output checks as the mapping suite. The timer
+includes a new output array and one indexed assignment per input.
+
+```js
+const outputs = new Array(strings.length);
+for (let i = 0; i < strings.length; i++) {
+  outputs[i] = Bun.escapeHTML(strings[i]);
+}
+```
+
+The [loop planner](../engine/src/string_loops.blood) recognizes forward
+indexed string stores. It checks the native method, input elements and
+destination descriptors before writing. Each iteration escapes its own
+string directly. Accessors, holes in the source, custom methods and
+observable writes go through the interpreter. This path uses neither
+`Array.map` nor a cache of escaped values.
+
+Short plain text had the largest initial gap at 1,722.1 ns per string
+against Bun’s 174.9 ns. Indexed loop execution brought it to 28.1 ns.
+Dense Latin-1 was closest at 60,352.1 ns against Bun’s 62,418.7 ns.
+[Baseline samples](../bench/results/escape-for-before.json) use the
+engine at `edd814a` on Apple M3 Pro.
 
 ### Fresh-string results on Apple M3 Pro
 
