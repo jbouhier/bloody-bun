@@ -461,6 +461,31 @@ Short plain and markup times fell by 41% and 39%. UTF-16 plain rose 3%.
 | UTF-16 sparse | 40285.2 | 38740.9 | 50191.4 | 100/100 |
 | UTF-16 dense | 78627.1 | 71222.9 | 97160.4 | 100/100 |
 
+### Wrapper loop results
+
+The next pass reduced the cost of numeric loop comparisons and writes
+to empty array slots. Each comparison reads the current counter and
+bound. After the right side runs, the store checks for inherited
+descriptors, including setters installed by the callback.
+
+Median ns per string on Apple M3 Pro, 100 pairs per case.
+The [previous run](../bench/results/return-after.json) uses `def4bff`.
+Bun medians and bbun wins come from the [loop run](../bench/results/loop-after.json).
+Short plain and short markup fell another 7.6% and 7.3%. Bun still led
+on both short inputs and plain and dense Latin-1. Dense Latin-1 and
+all three UTF-16 medians rose by less than 1.5% in this pass.
+
+| Input | bbun before | bbun after | Bun | bbun wins |
+| --- | ---: | ---: | ---: | ---: |
+| short plain | 714.1 | 659.7 | 221.5 | 0/100 |
+| short markup | 773.8 | 717.3 | 248.3 | 0/100 |
+| Latin-1 plain | 11393.2 | 11105.9 | 8523.5 | 1/100 |
+| Latin-1 sparse | 14832.0 | 14556.0 | 35580.7 | 100/100 |
+| Latin-1 dense | 60733.3 | 61383.3 | 55606.3 | 9/100 |
+| UTF-16 plain | 16821.2 | 16863.7 | 20816.0 | 100/100 |
+| UTF-16 sparse | 38740.9 | 39289.1 | 50083.3 | 99/100 |
+| UTF-16 dense | 71222.9 | 71622.9 | 97952.1 | 97/100 |
+
 ### Fresh HTML for loop
 
 Run `./build-bench escape-for` for [100 pairs per case](../site/public/escape-for.json).

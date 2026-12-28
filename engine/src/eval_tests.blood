@@ -399,3 +399,12 @@ test "simple returns keep lexical receivers, method changes and caller reflectio
         assert result_of("const api={f:Math.floor};function f(api){return api.f(api)}f({f(){return 42}})")?=="42"
     }
 }
+
+test "loop comparisons and hole writes observe callbacks" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("function f(a){let s=0;for(let i=0;i<a.length;i++){s+=a[i];if(i===0)a=[1,2]}return s}f([1,4,5])")?=="3"
+        assert result_of("function f(a){let n=0;while(n<a.length){a.pop();n++}return n}f([1,2,3])")?=="2"
+        assert result_of("function f(){let a=new Array(1),p={},seen=0;Object.setPrototypeOf(a,p);function g(){Object.defineProperty(p,'0',{set(x){seen=x}});return 42}a[0]=g();return seen}f()")?=="42"
+        assert result_of("function f(){let a=new Array(1),p={};Object.defineProperty(p,'0',{value:42});Object.setPrototypeOf(a,p);a[0]=7;return a[0]}f()")?=="42"
+    }
+}
