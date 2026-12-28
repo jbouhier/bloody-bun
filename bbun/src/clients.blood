@@ -71,7 +71,8 @@ fn Vm.new_client(mut vm:Vm,name:str,input:Value,options:Value) -> Value needs {R
     let max_pending=db_limit(vm.option(config,"maxPending"),256,4096,"maxPending")?
     let prepare=vm.option(config,"prepare")!=Value.Bool(false)
     let slot=vm.clients.len()
-    vm.clients.push(ClientHandle {url:move url,lanes:move lanes,timeout,max_pending,prepare})
+    let mysql_tls=if sql && url.starts_with("mysql://") {vm.mysql_options(config)?} else {MyTls {}}
+    vm.clients.push(ClientHandle {mysql_tls:move mysql_tls,url:move url,lanes:move lanes,timeout,max_pending,prepare})
     let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
     let obj=vm.alloc(Object {kind:if sql {"bound"} else {"redis"},typed:name.clone(),prototype:move proto,code:slot})
     if sql && obj is .Ref(i) {vm.heap[i].items=[.Native("SQL.prototype.tag"),obj.clone()]}

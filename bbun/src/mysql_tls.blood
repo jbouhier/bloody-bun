@@ -1,0 +1,123 @@
+namespace bbun
+
+struct MyTls {
+    enabled:bool=false
+    ca:str=""
+    server_name:str=""
+}
+
+fn Vm.mysql_options(vm:Vm,config:Value) -> MyTls fails {Fault} {
+    let option=vm.option(config,"tls")
+    let mode=vm.option(config,"ssl")
+    let cfg=MyTls {}
+    for v in [option,mode] {
+        if v is .Undefined || v==Value.Bool(false) {continue}
+        if v==Value.Bool(true) || v==Value.Text("require") || v==Value.Text("verify-full") {cfg.enabled=true;continue}
+        if !(v is .Ref(_)) {fail my_error("Invalid MySQL TLS option")}
+        cfg.enabled=true
+        if vm.option(v,"rejectUnauthorized")==Value.Bool(false) {fail my_error("MySQL TLS requires certificate verification")}
+        let ca=vm.option(v,"ca")
+        if ca is .Text(pem) && !pem.is_empty() {cfg.ca=pem.clone()}
+        else if !(ca is .Undefined) {fail my_error("Expected a MySQL CA in PEM format")}
+        if vm.option(v,"serverName") is .Text(host) {cfg.server_name=host.clone()}
+    }
+    move cfg
+}
+
+fn MyTls.parse(mut cfg:MyTls,query:str) needs {std.sys.Fs} fails {Fault} {
+    for entry in query.split("&") {
+        let kv=entry.split("=")
+        if kv.len()!=2 {fail my_error("Invalid MySQL connection option")}
+        let key=kv[0].replace("_","-")
+        let value=my_decode(kv[1])?
+        if key=="ssl-ca" {
+            if !cfg.ca.is_empty() {fail my_error("Duplicate MySQL CA")}
+            cfg.ca=std.sys.Fs.read_text(value) ?? {fail my_error("Cannot read MySQL CA")}
+            if cfg.ca.is_empty() {fail my_error("Empty MySQL CA")}
+        } else if key=="ssl-mode" || key=="sslmode" || key=="ssl" || key=="tls" {
+            if value!="true" && value!="REQUIRED" && value!="require" && value!="VERIFY_IDENTITY" && value!="verify-full" {
+                fail my_error("Expected verified MySQL TLS")
+            }
+        } else {fail my_error("Unknown MySQL connection option")}
+        cfg.enabled=true
+    }
+}
+
+fn MyConn.upgrade(mut conn:MyConn,host:str,cfg:MyTls) needs {MyIo,std.sys.Random,std.sys.TlsRoots} fails {Fault} {
+    let server_name=tls.ServerName.parse(if cfg.server_name.is_empty() {host.clone()} else {cfg.server_name.clone()}) ?? {fail my_error("Invalid MySQL TLS hostname")}
+    let roots=if cfg.ca.is_empty() {tls.TrustStore.system() ?? {fail my_error("Cannot load system TLS roots")}}
+        else {tls.TrustStore.from_pem(std.bytes.of_str(cfg.ca)) ?? {fail my_error("Invalid MySQL CA certificate")}}
+    if roots.len()==0 {fail my_error("No trusted MySQL TLS roots")}
+    let seed:[u8;32]=[0u8;32]
+    defer std.mem.volatile_zero(mut seed)
+    let raw=std.sys.Random.bytes(32) ?? {fail my_error("TLS random source unavailable")}
+    let entropy=std.bytes.Bytes.from_vec(move raw)
+    defer entropy.zeroize()
+    let _=std.slice.copy_bytes(mut seed,entropy.view_of())
+    let socket=conn.fd.pop_linear() ?? {fail my_error("Missing MySQL socket")}
+    let start=tls.io.Handshake.client_manual(tls.ClientConfig {server_name,roots},move socket,seed,std.sys.Clock.wall())
+    loop (hs:tls.io.Handshake=start) {
+        let step=hs.advance() ?? {fail my_error("MySQL TLS handshake or certificate verification failed")}
+        match step {
+            .Open(stream)=>{conn.secure.push_linear(move stream);break}
+            .Waiting(next)=>{
+                let want=if next.wants_write() {std.sys.Interest.of(.Writable)} else {std.sys.Interest.of(.Readable)}
+                my_wait(next.borrow_fd(),want,conn.deadline) catch {e=>{next.close();fail e}}
+                continue(next)
+            }
+        }
+    }
+}
+
+// TLS records and MySQL packet boundaries are independent. Preserve any
+// plaintext beyond the current header or payload for the next read.
+fn MyConn.read_secure(mut conn:MyConn,n:u64) -> std.bytes.Bytes needs {MyIo} fails {Fault} {
+    let out=std.bytes.Bytes.new()
+    while out.len()<n {
+        if conn.cursor<conn.pending.len() {
+            let take=std.num.min(n-out.len(),conn.pending.len()-conn.cursor)
+            out.push_bytes(conn.pending.view_of()[conn.cursor..conn.cursor+take])
+            conn.cursor+=take
+            continue
+        }
+        conn.pending=std.bytes.Bytes.new()
+        conn.cursor=0
+        let stream=conn.secure.pop_linear() ?? {fail my_error("Missing MySQL TLS stream")}
+        let (next,flow)=stream.read(mut conn.pending)
+        conn.secure.push_linear(move next)
+        match flow {
+            .Moved(_)=>()
+            .Blocked=>{
+                let want=std.sys.Interest.of(.Readable)
+                if conn.secure[0].wants_write() {want=want.with(.Writable)}
+                my_wait(conn.secure[0].borrow_fd(),want,conn.deadline)?
+            }
+            _=>fail my_error("MySQL TLS read failed")
+        }
+    }
+    move out
+}
+
+fn MyConn.write_secure(mut conn:MyConn,data:[u8]) needs {MyIo} fails {Fault} {
+    let at=0u64
+    while at<data.len() || conn.secure[0].wants_write() {
+        if conn.secure[0].wants_write() {
+            match conn.secure[0].flush() {
+                .Done=>continue
+                .Failed(_)=>fail my_error("MySQL TLS flush failed")
+                .Pending=>()
+            }
+        } else {
+            let end=std.num.min(data.len(),at+16384)
+            let stream=conn.secure.pop_linear() ?? {fail my_error("Missing MySQL TLS stream")}
+            let (next,flow)=stream.write(data[at..end])
+            conn.secure.push_linear(move next)
+            match flow {
+                .Moved(n)=>{if n==0 {fail my_error("MySQL TLS write stalled")};at+=n;continue}
+                .Blocked=>()
+                _=>fail my_error("MySQL TLS write failed")
+            }
+        }
+        my_wait(conn.secure[0].borrow_fd(),std.sys.Interest.of(.Writable),conn.deadline)?
+    }
+}

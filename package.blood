@@ -34,6 +34,8 @@ Package {
         Dep { name: "regex", source: .Blood },
         Dep { name: "semver", source: .Blood },
         Dep { name: "tar", source: .Blood },
+        Dep { name: "tls", source: .Blood, caps: [.Fs] },
+        Dep { name: "tls.io", source: .Blood, caps: [.Fs, .Net] },
         Dep { name: "toml", source: .Blood },
         Dep { name: "watch", source: .Blood, caps: [.Clock, .Env, .Fs], allow_ffi: true },
         Dep { name: "yaml", source: .Blood }

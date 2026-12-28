@@ -3,10 +3,10 @@ namespace integration
 test "mysql: bound parameters, binary columns, bulk insert and transaction rollback" {
     provide {std.sys.Host} {
         assert lines(evaluate(r#"
-            const db=new Bun.SQL("mysql://root@127.0.0.1/demo?ssl=true");
+            const db=new Bun.SQL("mysql://root@127.0.0.1/demo?ssl-mode=DISABLED");
             try {await db`SELECT 1`} catch(e){console.log(e.name,e.message)}
             await db.close();
-        "#)?)=="MySQLError Expected mysql://user@host/database without query options\n"
+        "#)?)=="MySQLError Expected verified MySQL TLS\n"
         if std.sys.Env.var("BBUN_TEST_MYSQL_URL") is .Some(_) {
             assert lines(evaluate(r#"
                 const db=new Bun.SQL(process.env.BBUN_TEST_MYSQL_URL,{max:1});
@@ -41,6 +41,32 @@ test "mysql: concurrent queries use separate pooled connections" {
                 console.log((await a)[0].id!==(await b)[0].id);
                 await db.close();
             "#)?)=="true\n"
+        }
+    }
+}
+
+test "mysql: verified TLS, hostname rejection and multi-record payloads" {
+    provide {std.sys.Host} {
+        assert lines(evaluate(r#"
+            try { new Bun.SQL("mysql://localhost/db",{tls:{rejectUnauthorized:false}}) }
+            catch(e){console.log(e.name,e.message)}
+        "#)?)=="MySQLError MySQL TLS requires certificate verification\n"
+        if std.sys.Env.var("BBUN_TEST_MYSQL_TLS_URL") is .Some(_) {
+            assert lines(evaluate(r#"
+                const url=process.env.BBUN_TEST_MYSQL_TLS_URL;
+                const bad=new Bun.SQL(url,{tls:{serverName:"mismatch.invalid"}});
+                try { await bad.unsafe("SELECT 1");console.log("unexpected success") }
+                catch(e){console.log(e.name)}
+                await bad.close();
+                const db=new Bun.SQL(url,{tls:true,max:1});
+                const tls=await db.unsafe("SHOW SESSION STATUS LIKE 'Ssl_cipher'");
+                console.log(tls[0].Value.length>0);
+                const data="ab".repeat(24000);
+                const rows=await db`SELECT ${data} AS payload`;
+                console.log(rows[0].payload===data);
+                console.log((await db.unsafe("SELECT 'ready' AS state"))[0].state);
+                await db.close();
+            "#,15000)?)=="MySQLError\ntrue\ntrue\nready\n"
         }
     }
 }

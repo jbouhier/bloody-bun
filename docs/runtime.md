@@ -104,14 +104,18 @@ Results are arrays of named rows with `command` and `count`. Booleans, 16-bit an
 Use a `mysql://user:password@host:3306/database` URL with `Bun.SQL`. The MySQL 8 adapter shares the worker pool, queue limits and transaction callbacks. Template values use server-side prepared statements. Use `?` placeholders in `unsafe` and `file`. Bulk inserts accept the same row objects as PostgreSQL.
 
 ```js
-const db = new Bun.SQL(process.env.MYSQL_URL, { max: 2 });
+const db = new Bun.SQL(process.env.MYSQL_URL, { max: 2, tls: true });
 const rows = await db`SELECT name FROM users WHERE id = ${42}`;
 await db.close();
 ```
 
-Use a trusted local connection or an encrypted tunnel. The driver supports empty passwords and cached `caching_sha2_password` authentication. A cold authentication cache, TLS negotiation and URL query options are unsupported. A failed connection never falls back to sending the password in cleartext. Statements and individual result packets must be smaller than 16,777,215 bytes. Use one statement per call. BIGINT and DECIMAL columns return strings to preserve precision.
+Enable TLS with `tls: true` or `?ssl-mode=VERIFY_IDENTITY`. The client requests TLS before sending the login and verifies the certificate chain and server identity. It uses the system trust store by default. For a private CA, pass `tls: { ca: pemText, serverName: "db.example.org" }` or add `&ssl-ca=/path/to/ca.pem` to the URL. A failed TLS connection never retries over plaintext. Blood's TLS implementation is experimental and supports TLS 1.3.
 
-Set `BBUN_TEST_MYSQL_URL` to a disposable MySQL 8 database with permission to create temporary tables and run `cd tests && blood test -k mysql:`.
+MySQL 8 `caching_sha2_password` supports cached authentication and full authentication over verified TLS. Without TLS, empty passwords and cached authentication still work. A server requesting full authentication on an unencrypted connection gets an error. The driver does not implement RSA password exchange or client certificates.
+
+Statements and individual result packets must be smaller than 16,777,215 bytes. Use one statement per call. BIGINT and DECIMAL columns return strings to preserve precision.
+
+Set `BBUN_TEST_MYSQL_URL` to a disposable MySQL 8 database with permission to create temporary tables and run `cd tests && blood test -k mysql:`. Set `BBUN_TEST_MYSQL_TLS_URL` to a verified TLS URL to additionally check hostname rejection, cipher negotiation and multi-record I/O.
 
 ### Redis
 

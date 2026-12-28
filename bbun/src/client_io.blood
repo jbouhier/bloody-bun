@@ -3,6 +3,7 @@ namespace bbun
 // Only protocol data crosses the worker boundary. JS objects, callback
 // execution and promise settlement stay on the interpreter thread.
 struct DbRequest {
+    mysql_tls:MyTls=MyTls {}
     password:Option<PasswordWork>=.None
     client:u64
     lane:u64=0
@@ -109,6 +110,7 @@ struct DbLane {
 }
 
 struct ClientHandle {
+    mysql_tls:MyTls=MyTls {}
     url:str
     lanes:Vec<DbLane>=[]
     prepare:bool=true
@@ -247,6 +249,7 @@ fn Vm.dispatch_db(mut vm:Vm,move req:DbRequest,id:u64,lane:u64) fails {Fault} {
     let client=req.client
     req.lane=lane
     req.promise=id
+    req.mysql_tls=vm.clients[req.client].mysql_tls.clone()
     req.url=vm.clients[req.client].url.clone()
     let worker=(client+lane)%DB_WORKERS
     req.timeout=vm.clients[client].timeout
