@@ -2,6 +2,11 @@ namespace bbun
 
 bundle WatchHost = { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.os.Libc }
 
+fn watch_parent(path:str,windows:bool) -> str {
+    let root=if windows {std.path.parent_in(.Windows,path) ?? "."} else {std.path.parent(path) ?? "."}
+    if root.is_empty() {"."} else {root.clone()}
+}
+
 fn watch_files(paths:Vec<str>,args:Vec<str>) -> u8 needs { WatchHost } fails {std.sys.IoError} {
     let cmd=std.sys.command(std.sys.Process.self_path()?)
     cmd.args=args.clone()
@@ -13,7 +18,7 @@ fn watch_files(paths:Vec<str>,args:Vec<str>) -> u8 needs { WatchHost } fails {st
     let roots:Vec<str>=[]
     for path in paths {
         let full=std.sys.Fs.resolve(path)?
-        let root=if (std.sys.Fs.stat(full)?).kind is .Dir {full.clone()} else {std.path.parent(full) ?? "."}
+        let root=if (std.sys.Fs.stat(full)?).kind is .Dir {full.clone()} else {watch_parent(full,std.os.target() is .Windows)}
         if roots.contains(root) {continue}
         if watcher.attach(root) is .None {
             std.sys.Stdio.eprintln("Cannot watch $root")

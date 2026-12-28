@@ -1,0 +1,8 @@
+namespace bbun
+
+test "watch: file roots respect Windows separators and relative entries" {
+    assert watch_parent(r#"C:\work\src\app.js"#,true)==r#"C:\work\src"#
+    assert watch_parent("entry.js",true)=="."
+    assert watch_parent("entry.js",false)=="."
+    assert watch_parent("/tmp/src/entry.js",false)=="/tmp/src"
+}
