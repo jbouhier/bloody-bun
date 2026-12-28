@@ -408,3 +408,12 @@ test "loop comparisons and hole writes observe callbacks" {
         assert result_of("function f(){let a=new Array(1),p={};Object.defineProperty(p,'0',{value:42});Object.setPrototypeOf(a,p);a[0]=7;return a[0]}f()")?=="42"
     }
 }
+
+test "assignment blocks preserve completions, direct eval, closures and exceptions" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("let a=[];for(let i=0;i<3;i++){a[i]=i+40}")?=="42"
+        assert result_of("let a=[];for(let i=0;i<3;i++){a[i]=eval('i+40')}a[2]")?=="42"
+        assert result_of("let a=[];for(let i=0;i<3;i++){a[i]=()=>i}a[0]()+a[2]()")?=="2"
+        assert result_of("let a=[];function f(i){if(i===1)throw 2;return 40}try{for(let i=0;i<3;i++){a[i]=f(i)}}catch(e){a[0]+=e}a[0]")?=="42"
+    }
+}

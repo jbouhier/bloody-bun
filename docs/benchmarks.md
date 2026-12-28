@@ -486,6 +486,36 @@ all three UTF-16 medians rose by less than 1.5% in this pass.
 | UTF-16 sparse | 38740.9 | 39289.1 | 50083.3 | 99/100 |
 | UTF-16 dense | 71222.9 | 71622.9 | 97952.1 | 97/100 |
 
+### Wrapper block results
+
+A loop with one simple assignment inside braces can skip creating an
+empty scope each iteration. The interpreter checks the expression once
+before entering the loop. Direct eval, nested functions and suspended
+expressions retain their block scopes. Each string still goes through
+the JavaScript wrapper.
+
+Median ns per string on Apple M3 Pro, 100 pairs per case. The
+[previous run](../bench/results/loop-after.json) uses `d5f0238`.
+Bun medians and bbun wins come from the [block run](../bench/results/block-after.json).
+Short plain and markup fell another 15% and 14%. Across all three passes,
+they fell 54% and 52% from `f83f3b8`. Bun still leads by 2.59× and 2.50×.
+
+UTF-16 plain rose 14% across the separate runs. A follow-up rotated
+`f83f3b8`, `d5f0238` and the block build on the same fixtures for three
+warmups and 29 measured rounds. UTF-16 plain medians were 21,734, 21,788
+and 21,783 ns respectively. The slowdown did not reproduce in that check.
+
+| Input | bbun before | bbun after | Bun | bbun wins |
+| --- | ---: | ---: | ---: | ---: |
+| short plain | 659.7 | 560.1 | 216.2 | 1/100 |
+| short markup | 717.3 | 616.1 | 246.7 | 0/100 |
+| Latin-1 plain | 11105.9 | 11296.0 | 8873.3 | 4/100 |
+| Latin-1 sparse | 14556.0 | 14553.4 | 35319.0 | 98/100 |
+| Latin-1 dense | 61383.3 | 61554.1 | 58372.9 | 31/100 |
+| UTF-16 plain | 16863.7 | 18545.1 | 21653.6 | 96/100 |
+| UTF-16 sparse | 39289.1 | 41910.1 | 53355.5 | 94/100 |
+| UTF-16 dense | 71622.9 | 72893.8 | 100687.5 | 99/100 |
+
 ### Fresh HTML for loop
 
 Run `./build-bench escape-for` for [100 pairs per case](../site/public/escape-for.json).
