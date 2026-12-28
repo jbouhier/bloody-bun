@@ -45,6 +45,8 @@ test "Test262 runner classifies isolated scenarios and keeps failures visible" {
         std.sys.Fs.make_dir_all("$root/harness")?
         for name in ["sta","assert","doneprintHandle"] {save("$root/harness/$name.js","")?}
         save("$root/harness/broken.js","throw new TypeError();")?
+        save("$root/harness/helper.js","function helper(){return 42}")?
+        save("$root/test/cr.js","/*---\rflags: [onlyStrict]\rincludes: [helper.js]\r---*/\rif(helper()!==42)throw 1;")?
         for (file,meta,source) in [
             ("both","flags: []","let isolated=1;"),
             ("parse","flags: [onlyStrict]\nnegative: {phase: parse, type: SyntaxError}","let ="),
@@ -68,7 +70,7 @@ test "Test262 runner classifies isolated scenarios and keeps failures visible" {
         labels.sort()
         let expected:Vec<str>=[
             "async.js sloppy async","both.js sloppy pass","both.js strict pass",
-            "custom.js sloppy pass","harness.js sloppy harness","missing.js module missing-error","parse.js strict pass",
+            "cr.js strict pass","custom.js sloppy pass","harness.js sloppy harness","missing.js module missing-error","parse.js strict pass",
             "phase.js strict parse","raw-module.js module pass","runtime.js sloppy pass"
         ]
         assert labels==expected
