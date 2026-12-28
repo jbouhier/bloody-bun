@@ -102,7 +102,8 @@ import '../scripts/blood'
 <section class="compare warm" id="escape-fresh">
 <aside><h2>Fresh HTML strings</h2>
 <p>Each string is escaped once. Median time per string and input throughput across {fresh.runs} pairs on {fresh.cpu}.</p>
-<a href={base+'results/methodology/#fresh-html-strings'}>Fresh input methodology</a></aside>
+<a href={base+'results/methodology/#fresh-html-strings'}>Fresh input methodology</a>
+<a href={base+'results/methodology/#fresh-string-results-on-apple-m3-pro'}>Before and after →</a></aside>
 <div class="results">
 <p>bbun had the lower median on <mark>{freshRows.filter(r=>r.times[1]<r.times[0]).length} of {freshRows.length}</mark> inputs.</p>
 <table><thead><tr><th>Input</th>{fresh.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>

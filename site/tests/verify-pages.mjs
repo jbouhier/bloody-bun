@@ -87,6 +87,17 @@ for (const [i,{name,units,samples}] of fresh.results.entries()) {
     return ns.toFixed(1)+' ns'+(units/ns*1e9/1048576).toFixed(1)+' MiB/s'
   }))
 }
+const beforeFresh = JSON.parse(read('../bench/results/escape-fresh-before.json')).results
+const afterFresh = JSON.parse(read('../bench/results/escape-fresh-after.json')).results
+const history = read('dist/results/methodology/index.html').split('id="fresh-string-results-on-apple-m3-pro"')[1]
+const historyRows = rowsOf(history.split('</table>')[0])
+assert.equal(historyRows.length, afterFresh.length)
+for (const [i,{name,code,samples:[bun,after]}] of afterFresh.entries()) {
+  assert.equal(beforeFresh[i].code,code)
+  const cells = [...historyRows[i][1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(m=>m[1])
+  const wins = after.filter((v,j)=>v<bun[j]).length
+  assert.deepEqual(cells,[name,...[beforeFresh[i].samples[1],after,bun].map(v=>median100(v).toFixed(1)),wins+'/100'])
+}
 const profiles = read('dist/results/index.html').split('data-profile="').slice(1)
 assert.equal(profiles.length, 4)
 for (const [i,suite] of ['escape-isolated','escape','escape-reverse','escape-boundary'].entries()) {
