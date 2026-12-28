@@ -37,7 +37,7 @@ for (const file of ['../docs/runtime.md', 'dist/index.html', 'dist/docs/compatib
 }
 
 for (const suite of ['results', 'packages', 'modules', 'bundles', 'json-phases',
-  'escape', 'escape-isolated', 'escape-reverse', 'escape-boundary', 'escape-fresh', 'escape-for']) {
+  'escape', 'escape-isolated', 'escape-reverse', 'escape-boundary', 'escape-fresh', 'escape-for', 'escape-wrapper']) {
   assert.equal(read(`dist/${suite}.json`), read(`public/${suite}.json`), suite)
 }
 
@@ -75,7 +75,7 @@ const median100 = values => {
   const sorted = [...values].sort((a,b) => a-b)
   return (sorted[49]+sorted[50])/2
 }
-for (const suite of ['escape-for','escape-fresh']) {
+for (const suite of ['escape-wrapper','escape-for','escape-fresh']) {
   const fresh = JSON.parse(read('dist/'+suite+'.json'))
   const freshTable = read('dist/results/index.html').split('id="'+suite+'"')[1].split('</table>')[0]
   const freshRows = rowsOf(freshTable)
@@ -89,9 +89,15 @@ for (const suite of ['escape-for','escape-fresh']) {
     }))
   }
 }
+const wrapperCases = JSON.parse(read('dist/escape-wrapper.json')).results
 const forCases = JSON.parse(read('dist/escape-for.json')).results
 const mapCases = JSON.parse(read('dist/escape-fresh.json')).results
 for (const [i,{name,units,iterations,code}] of forCases.entries()) {
+  const wrapped=wrapperCases[i]
+  assert.deepEqual([wrapped.name,wrapped.units,wrapped.iterations],[name,units,iterations])
+  assert.equal(wrapped.code.replace('function escapeOne(value) {\n  return Bun.escapeHTML(value);\n}\n','')
+    .replace('escapeOne(strings[i])','Bun.escapeHTML(strings[i])'),code)
+  assert.ok(wrapped.code.includes('outputs[i] = escapeOne(strings[i])'))
   const other=mapCases[i]
   assert.deepEqual([name,units,iterations],[other.name,other.units,other.iterations])
   assert.equal(code.split('\n')[0],other.code.split('\n')[0])

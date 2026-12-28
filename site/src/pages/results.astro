@@ -6,7 +6,9 @@ import {repo,groups,wins,comparisons,profiles,html,packages,data} from '../bench
 import phases from '../../public/json-phases.json'
 import fresh from '../../public/escape-fresh.json'
 import forLoop from '../../public/escape-for.json'
+import wrapper from '../../public/escape-wrapper.json'
 const freshSuites=[
+  {id:'escape-wrapper',source:wrapper,title:'Fresh HTML · JS wrapper',action:'an indexed loop and a JavaScript function call per string',anchor:'fresh-html-wrapper'},
   {id:'escape-for',source:forLoop,title:'Fresh HTML · for loop',action:'a plain for loop with indexed reads and writes',anchor:'fresh-html-for-loop'},
   {id:'escape-fresh',source:fresh,title:'Fresh HTML · Array.map',action:'array mapping',anchor:'fresh-string-results-on-apple-m3-pro'}
 ].map(item=>({...item,rows:item.source.results.map(({name,samples,units})=>{

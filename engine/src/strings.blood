@@ -57,8 +57,14 @@ fn Vm.string_arg(mut vm:Vm,tree:Vec<Node>,value:Value,path:bool) -> Value needs 
     .Text(vm.text(value)?)
 }
 
-fn Vm.unit_at(vm:Vm,name:str,index:u64,mode:str) -> Option<Value> {
+fn Vm.unit_at(mut vm:Vm,name:str,index:u64,mode:str) -> Option<Value> {
     let scope=vm.find(name) ?? {return .None}
+    if vm.frames[scope].units.get_view(name) is .Some(cached) && cached.is_empty() {
+        let value=vm.frames[scope].vars.get_view(name) ?? {return .None}
+        let units=if value is .Text(s) {std.utf16.utf8_to_utf16(s)}
+            else if value is .Units(data) {data.clone()} else {return .None}
+        vm.frames[scope].units.insert(name.clone(),move units)
+    }
     if vm.frames[scope].units.get_view(name) is .Some(data) {
         if mode=="length" {return .Some(.Num(data.len().to_f64()))}
         if index>=data.len() {return .Some(if mode=="code" {Value.Num(std.f64.NAN)} else {Value.Undefined})}

@@ -2,7 +2,7 @@
 
 The [Blood harness](../bench/src/main.blood) compares Bun 1.5.0 with the
 bbun 0.7.0-dev interpreter built from the [engine source](../engine/src/main.blood).
-Each deployment runs all eleven suites on a macOS ARM64 GitHub runner with
+Each deployment runs all twelve suites on a macOS ARM64 GitHub runner with
 Blood 0.0.22. The [results page](https://jbouhier.github.io/bloody-bun/results/)
 shows the runner CPU, date and raw samples. CI validates the new reports
 before building the site. The README and profiles below use the saved
@@ -19,9 +19,9 @@ bash tools/build.sh
 ./build-bench --check
 ```
 
-The default run replaces the eleven data files in `site/public/` and updates
+The default run replaces the twelve data files in `site/public/` and updates
 the README results. To run one suite, pass `runtime`, `json-phases`, `packages`, `bundles`, `modules`,
-`escape-isolated`, `escape`, `escape-reverse`, `escape-boundary`, `escape-fresh` or `escape-for`. Use
+`escape-isolated`, `escape`, `escape-reverse`, `escape-boundary`, `escape-fresh`, `escape-for` or `escape-wrapper`. Use
 `./build-bench report` to validate the results and refresh the README.
 `--check` checks the saved data and README without running either CLI.
 Set `BENCH_CPU` to the machine's model if sysctl is unavailable.
@@ -390,6 +390,24 @@ After timing, every output must equal the independently specified escaped
 body plus its own suffix. The harness reports median batch time divided by
 string count. Throughput uses original UTF-8 bytes including the suffix,
 divided by elapsed time in seconds and 1,048,576.
+
+### Fresh HTML wrapper
+
+Run `./build-bench escape-wrapper` for [100 pairs per case](../site/public/escape-wrapper.json).
+The [wrapper workload](../bench/fixtures/escape-wrapper.js) changes one detail
+of the plain loop. Each indexed assignment calls a JavaScript function.
+
+```js
+function escapeOne(value) {
+  return Bun.escapeHTML(value);
+}
+```
+
+The timer includes function calls, array reads, escapes and output allocation.
+The interpreter resolves the JavaScript function on each iteration and
+executes its body through ordinary call frames. Neither the native mapping
+path nor direct indexed string stores apply. Both batches check each
+returned string. The timed inputs are distinct from the warmup inputs.
 
 ### Fresh HTML for loop
 

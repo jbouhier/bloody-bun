@@ -383,31 +383,33 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
         vm.program = parent
         return result
     }
-    let active=i
-    let target=callee.clone()
-    let context=receiver.clone()
-    let params=args.clone()
-    let construct=new_target.clone()
-    loop {
-        vm.calls.push(active)
-        vm.call_args.push(if tree[vm.heap[active].code].strict {[]} else {params.clone()})
-        let result=vm.invoke_body(tree,active,target,params,context,construct) catch {e=>{
-            let _=vm.calls.pop() ?? 0u64
-            let _=vm.call_args.pop() ?? []
-            vm.tail_call=.None
-            fail e
-        }}
+    // Borrow the initial argument vector. Tail calls supply their own
+    // arguments, so ordinary calls need no second copy for the trampoline.
+    let result=vm.call_frame(tree,i,callee,args,receiver,new_target)?
+    while vm.tail_call is .Some(next) {
+        let .Ref(index)=next.callee else {return result}
+        let call=next.clone()
+        vm.tail_call=.None
+        result=vm.call_frame(tree,index,call.callee,call.args,call.receiver,.Undefined)?
+    }
+    result
+}
+
+priv fn Vm.call_frame(mut vm:Vm,tree:Vec<Node>,i:u64,callee:Value,args:Vec<Value>,receiver:Value,new_target:Value) -> Value needs {Runtime} fails {Fault} {
+    vm.calls.push(i)
+    let fn_node=tree[vm.heap[i].code]
+    let legacy=!fn_node.strict && !fn_node.method && !fn_node.generator && !fn_node.asynchronous &&
+        fn_node.text!="=>" && !vm.details(i).is_class
+    vm.call_args.push(if legacy {args.clone()} else {[]})
+    let result=vm.invoke_body(tree,i,callee,args,receiver,new_target) catch {e=>{
         let _=vm.calls.pop() ?? 0u64
         let _=vm.call_args.pop() ?? []
-        let .Some(next)=vm.tail_call else {return result}
-        let .Ref(index)=next.callee else {return result}
-        active=index
-        target=next.callee.clone()
-        context=next.receiver.clone()
-        params=next.args.clone()
-        construct=.Undefined
         vm.tail_call=.None
-    }
+        fail e
+    }}
+    let _=vm.calls.pop() ?? 0u64
+    let _=vm.call_args.pop() ?? []
+    result
 }
 
 priv fn Vm.invoke_body(mut vm:Vm,tree:Vec<Node>,i:u64,callee:Value,args:Vec<Value>,receiver:Value,new_target:Value) -> Value needs {Runtime} fails {Fault} {
@@ -1166,6 +1168,16 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
                 vm.frames.push(Frame { parent: saved, block: true })
             }
             let scope = vm.scope
+            // A lone return or assignment has no declarations to hoist.
+            // Keep the block frame for direct eval and captured bindings.
+            if op=="block" && node.kids.len()==1 && !node.eval_root && !vm.frames[saved].split_body &&
+                (tree[node.kids[0]].op=="return" || tree[node.kids[0]].op=="assign") &&
+                !vm.frames[saved].vars.contains("module") {
+                vm.frames[scope].body=node.body
+                let value=vm.eval(tree,node.kids[0]) catch {e=>{vm.leave(saved);fail e}}
+                vm.leave(saved)
+                return value
+            }
             let target=saved
             while vm.frames[target].block {target=vm.frames[target].parent}
             if node.body {
@@ -1320,12 +1332,16 @@ priv fn Vm.bind_parameters(mut vm:Vm,tree:Vec<Node>,code:u64,params:u64,args:Vec
             if value is .Undefined { value = vm.named_eval(tree,tree[param].kids[1],tree[tree[param].kids[0]].text)? }
             param = tree[param].kids[0]
         }
-        if tree[param].op=="id" && value is .Text(_) | .Units(_) {
-            let data=vm.units_of(value)?
-            let scope=vm.scope
-            vm.frames[scope].units.insert(tree[param].text.clone(),move data)
-        }
-        vm.bind_pattern(tree,param,value,vm.scope,false)?
+        if tree[param].op=="id" {
+            let name=tree[param].text.clone()
+            // Delay UTF-16 materialization until the first indexed read.
+            if value is .Text(_) | .Units(_) {
+                vm.frames[scope].units.insert(name.clone(),[])
+            } else if !vm.frames[scope].units.is_empty() {
+                let _=vm.frames[scope].units.remove(name)
+            }
+            vm.frames[scope].vars.insert(move name,move value)
+        } else {vm.bind_pattern(tree,param,value,vm.scope,false)?}
     }
     vm.frames[scope].split_body=split
 }
