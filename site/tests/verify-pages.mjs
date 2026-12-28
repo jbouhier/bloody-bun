@@ -104,7 +104,7 @@ for (const [i,{name,units,iterations,code}] of forCases.entries()) {
   assert.ok(code.includes('outputs[i] = Bun.escapeHTML(strings[i])'))
   assert.ok(!code.includes('.map('))
 }
-for (const [suite,anchor] of [['escape-wrapper','fresh-html-wrapper'],['escape-for','fresh-html-for-loop'],['escape-fresh','fresh-string-results-on-apple-m3-pro']]) {
+for (const [suite,anchor] of [['return','wrapper-call-results'],['escape-wrapper','fresh-html-wrapper'],['escape-for','fresh-html-for-loop'],['escape-fresh','fresh-string-results-on-apple-m3-pro']]) {
   const beforeFresh = JSON.parse(read('../bench/results/'+suite+'-before.json')).results
   const afterFresh = JSON.parse(read('../bench/results/'+suite+'-after.json')).results
   const history = read('dist/results/methodology/index.html').split('id="'+anchor+'"')[1]

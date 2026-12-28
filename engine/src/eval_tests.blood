@@ -388,3 +388,14 @@ test "argument transfer keeps defaults, rest, closures and indirect calls intact
         assert result_of("function read(a,i){return a[i]}const a=[1];a[0.5]=42;read(a,0.5)")?=="42"
     }
 }
+
+test "simple returns keep lexical receivers, method changes and caller reflection" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("function id(x){return x} const a={};id(a)===a")?=="true"
+        assert result_of("function plus(x){return x+1}plus(2)+':'+plus('x')")?=="3:x1"
+        assert result_of("function make(api){return function(x){return api.f(x)}}const api={f:Math.floor};const f=make({f:Math.ceil});f(1.2)")?=="2"
+        assert result_of("const api={f:Math.floor};function f(x){return api.f(x)}let a=f(1.2);api.f=Math.ceil;let b=f(1.2);api.f=function(){return this===api?3:0};a+b+f(1.2)")?=="6"
+        assert result_of("const api={f:Number};function f(x){return api.f(x)}const obj={valueOf(){return f.arguments[0]===obj?42:0}};f(obj)")?=="42"
+        assert result_of("const api={f:Math.floor};function f(api){return api.f(api)}f({f(){return 42}})")?=="42"
+    }
+}
