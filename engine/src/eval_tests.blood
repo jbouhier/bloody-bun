@@ -345,3 +345,15 @@ test "indexed string stores run native calls once and preserve observable fallba
         assert result_of("function copy(a,b){for(let i=0;i<a.length;i++)b[i]=a[i];return b}copy(['x','y'],new Array(2)).join('')")?=="xy"
     }
 }
+
+test "ordinary calls preserve parameter reads, argument snapshots and return scopes" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("function f(x){return x.length+':'+x.charCodeAt(1)}f('a東🙂')")?=="4:26481"
+        assert result_of("function f(x){let n=x.length;arguments[0]='東京';return n+x.length}f('abc')")?=="5"
+        assert result_of("function f(x,x){return x.length}f('bad','ok')")?=="2"
+        assert result_of("function f(x){return (x=42,f.arguments[0])}f('kept')")?=="kept"
+        assert result_of("function f(x){return ()=>x}f('retained')()")?=="retained"
+        assert result_of("function f(x){return eval('x+1')}f(41)")?=="42"
+        assert result_of("function f(x){return x.toUpperCase()}try{f(null)}catch{} f('ok')")?=="OK"
+    }
+}
