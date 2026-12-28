@@ -5,9 +5,17 @@ import subprocess
 
 root = Path(__file__).resolve().parents[1]
 manifest = root / "tools/bsqlite"
-subprocess.run(["blood", "--frozen", "pkg", "fetch"], cwd=manifest, check=True)
-digest = re.search(r'hash: "blake3:([0-9a-f]{64})"', (manifest / "package.lock").read_text())[1]
+# A clean runner has no official repository mirror yet. Fetch the pinned
+# dependency first, then verify it offline before copying any source.
+lock = manifest / "package.lock"
+pinned = lock.read_bytes()
+digest = re.search(r'hash: "blake3:([0-9a-f]{64})"', pinned.decode())[1]
 source = manifest / ".blood/pkgs" / digest
+if not source.is_dir():
+    subprocess.run(["blood", "pkg", "fetch"], cwd=manifest, check=True)
+    if lock.read_bytes() != pinned:
+        raise SystemExit("Unexpected bsqlite lockfile change")
+subprocess.run(["blood", "--frozen", "pkg", "fetch"], cwd=manifest, check=True)
 target = root / "sqlite/src/upstream"
 
 # Only route writes through the row scheduler while a statement is observed.
