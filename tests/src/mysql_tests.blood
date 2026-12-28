@@ -2,6 +2,11 @@ namespace integration
 
 test "mysql: bound parameters, binary columns, bulk insert and transaction rollback" {
     provide {std.sys.Host} {
+        assert lines(evaluate(r#"
+            const db=new Bun.SQL("mysql://root@127.0.0.1/demo?ssl=true");
+            try {await db`SELECT 1`} catch(e){console.log(e.name,e.message)}
+            await db.close();
+        "#)?)=="MySQLError Expected mysql://user@host/database without query options\n"
         if std.sys.Env.var("BBUN_TEST_MYSQL_URL") is .Some(_) {
             assert lines(evaluate(r#"
                 const db=new Bun.SQL(process.env.BBUN_TEST_MYSQL_URL,{max:1});
@@ -25,6 +30,9 @@ test "mysql: bound parameters, binary columns, bulk insert and transaction rollb
 
 test "mysql: concurrent queries use separate pooled connections" {
     provide {std.sys.Host} {
+        assert lines(evaluate(r#"
+            try {new Bun.SQL("mysql://root@localhost/demo",{max:0})} catch(e){console.log(e.name)}
+        "#)?)=="RangeError\n"
         if std.sys.Env.var("BBUN_TEST_MYSQL_URL") is .Some(_) {
             assert lines(evaluate(r#"
                 const db=new Bun.SQL(process.env.BBUN_TEST_MYSQL_URL,{max:2});
