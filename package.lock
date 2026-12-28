@@ -12,6 +12,28 @@ Lock {
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     }
     LockedDep {
+      name: "pg"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.22"
+      commit: "0d07ddcf89721ce27cff19f8a346029fc0f28937"
+      hash: "blake3:568c969bb056ddaeb9901a0496c9a06cf9650f3bd04904c35b6c67b163cbe776"
+      path: "pkg/pg"
+      deps: ["tls", "tls.io"]
+      caps: [.Clock, .Fs, .Net, .Random]
+    }
+    LockedDep {
+      name: "redis"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.22"
+      commit: "0d07ddcf89721ce27cff19f8a346029fc0f28937"
+      hash: "blake3:484eb6bb05c76082e6487e27026b6091362cf78c2bb369fd5061bd5c618415d5"
+      path: "pkg/redis"
+      deps: ["tls", "tls.io"]
+      caps: [.Clock, .Fs, .Net, .Random]
+    }
+    LockedDep {
       name: "regex"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

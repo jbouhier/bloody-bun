@@ -9,6 +9,8 @@ Package {
             source: .Blood,
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
         },
+        Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] },
+        Dep { name: "redis", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] },
         Dep { name: "regex", source: .Blood },
         Dep { name: "semver", source: .Blood }
     ]

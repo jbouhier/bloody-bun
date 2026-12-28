@@ -137,6 +137,10 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
         if name=="Iterator.zip" || name=="Iterator.zipKeyed" {return vm.iterator_zip(tree,name=="Iterator.zipKeyed",args)?}
         if name=="Iterator.from" || name=="Iterator.concat" || name.starts_with("Iterator.prototype.") {return vm.helper_call(tree,name,receiver,args)?}
         if name.starts_with("Iterator.") {return vm.iterator_builtin(tree,name,receiver,args)?}
+        if name=="SQL" || name=="RedisClient" {return vm.new_client(name,arg_at(args,0))?}
+        if name.starts_with("SQL.prototype.") || name.starts_with("RedisClient.prototype.") {
+            return vm.client_call(tree,name,receiver,args) catch {e=>{return vm.rejection(e)}}
+        }
         if name.starts_with("JSON.") {return vm.json_call(tree,name,args)?}
         if name.starts_with("Math.") || name=="isNaN" || name=="isFinite" {return vm.math_call(tree,name,args)?}
         if name=="BigInt" || name=="BigInt.asIntN" || name=="BigInt.asUintN" {

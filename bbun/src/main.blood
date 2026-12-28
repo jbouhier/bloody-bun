@@ -1,6 +1,6 @@
 namespace bbun
 
-bundle Runtime = { std.sys.Random, std.sys.Net, http.Client, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs }
+bundle Runtime = { std.sys.Dns, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Net, http.Client, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs }
 
 fn Vm.builtin(mut vm: Vm, name: str, args: Vec<Value>) -> Value
     needs { Runtime } fails { Fault } {
@@ -88,6 +88,7 @@ fn Vm.namespace_object(mut vm: Vm, name: str, methods: Vec<str>) -> Value fails 
 
 fn runtime(argv: Vec<str>) -> Vm needs { Runtime } fails { Fault } {
     let vm = Vm { started: std.sys.Clock.now() }
+    errdefer Vm.close_clients(move vm)
     vm.frames.push(Frame {})
     vm.install_global(argv)?
     move vm
@@ -162,6 +163,7 @@ fn evaluate(source: str, argv: Vec<str>) -> (str,u8)
     if (argv.get_cloned(1) ?? "").ends_with(".mjs") {parser.module=true;parser.strict=true}
     let root = parser.block("")?
     let vm = runtime(argv)?
+    defer Vm.close_clients(move vm)
     let path = source_path(argv.get_cloned(1) ?? "[eval]")
     vm.paths.push(path.clone())
     vm.register_tree(parser)

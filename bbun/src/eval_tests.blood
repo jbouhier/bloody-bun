@@ -254,6 +254,7 @@ test "full record traversal leaves distinct heap objects with all field values" 
             let parser=new_parser(source)?
             let root=parser.block("")?
             let vm=runtime([])?
+            defer Vm.close_clients(move vm)
             vm.paths.push("records.js")
             vm.register_tree(parser)
             let _=vm.module_frame("records.js")?
@@ -295,6 +296,7 @@ test "nested parsing builds distinct parents and children with all fields before
         let parser=new_parser("const input=require('./nested-input.json');const ids=input.ids,names=input.names,scores=input.scores; const rows=Array.from({length:25000},(_,i)=>({id:ids[i],profile:{name:names[i],score:scores[i]}}));const parsed=JSON.parse(JSON.stringify(rows));[parsed,ids,names,scores,rows]")?
         let root=parser.block("")?
         let vm=runtime([])?
+        defer Vm.close_clients(move vm)
         vm.paths.push("bench/fixtures/check-nested.js")
         vm.register_tree(parser)
         let _=vm.module_frame("bench/fixtures/check-nested.js")?

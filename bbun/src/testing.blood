@@ -80,6 +80,7 @@ fn run_tests(args: Vec<str>) -> u8 needs { Runtime }
         let parser = new_parser(source)?
         let root = parser.block("")?
         let vm = runtime(["bbun",file.clone()])?
+        defer Vm.close_clients(move vm)
         vm.paths.push(file.clone())
         vm.register_tree(parser)
         let _ = vm.module_frame(file)?

@@ -9,7 +9,7 @@ struct Graph {
 }
 
 fn Graph.edge(mut g:Graph,name:str,esm:bool) -> str needs {std.sys.Fs} fails {Fault} {
-    if name.starts_with("node:") || name=="path" || name=="fs" {
+    if name=="bun" || name.starts_with("node:") || name=="path" || name=="fs" {
         return "require(${std.json.encode(name)})"
     }
     let found=resolve_source(name,g.paths[g.cursor],esm)?

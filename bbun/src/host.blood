@@ -42,6 +42,7 @@ fn save_bytes(path: str, bytes: [u8], parents: bool, how: std.sys.OpenHow)
 fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { Fault } {
     vm.install_web(bun)?
     vm.intrinsics()?
+    vm.install_clients(bun)?
     vm.install_typed_arrays()?
     for key in ["Symbol","new String","Proxy","new Proxy"] {vm.global(key,.Native(key.clone()))}
     let api = vm.alloc(Object {kind:"object"})
