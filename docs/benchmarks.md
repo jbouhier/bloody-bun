@@ -413,10 +413,27 @@ observable writes go through the interpreter. This path uses neither
 `Array.map` nor a cache of escaped values.
 
 Short plain text had the largest initial gap at 1,722.1 ns per string
-against Bun’s 174.9 ns. Indexed loop execution brought it to 28.1 ns.
-Dense Latin-1 was closest at 60,352.1 ns against Bun’s 62,418.7 ns.
-[Baseline samples](../bench/results/escape-for-before.json) use the
-engine at `edd814a` on Apple M3 Pro.
+against Bun’s 174.9 ns. The [first pass](https://github.com/jbouhier/bloody-bun/blob/2afdfb8/site/public/escape-for.json)
+brought it to 28.1 ns. Dense Latin-1 was then closest at 60,352.1 ns
+against Bun’s 62,418.7 ns. Borrowing the source string until the scan
+finishes and checking the maximum expansion before the dense loop cut
+that median to 55,247.9 ns.
+
+Median ns per string on Apple M3 Pro, 100 pairs per case after five
+warmups. The [baseline](../bench/results/escape-for-before.json) used
+the engine at `edd814a`. Bun 1.5.0 medians and pair counts are from
+the [final run](../bench/results/escape-for-after.json).
+
+| Input | bbun before | bbun after | Bun | bbun wins |
+|---|---:|---:|---:|---:|
+| short plain | 1722.1 | 25.6 | 176.1 | 100/100 |
+| short markup | 1824.0 | 76.9 | 212.0 | 100/100 |
+| Latin-1 plain | 14853.3 | 5357.6 | 6467.0 | 87/100 |
+| Latin-1 sparse | 20434.9 | 9585.9 | 37372.4 | 100/100 |
+| Latin-1 dense | 78372.9 | 55247.9 | 61283.3 | 90/100 |
+| UTF-16 plain | 20739.6 | 9105.9 | 20033.0 | 100/100 |
+| UTF-16 sparse | 49888.0 | 28532.5 | 53815.1 | 100/100 |
+| UTF-16 dense | 85700.0 | 66937.5 | 107858.4 | 99/100 |
 
 ### Fresh-string results on Apple M3 Pro
 

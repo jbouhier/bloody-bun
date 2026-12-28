@@ -228,7 +228,7 @@ fn Vm.indexed_string_loop(mut vm:Vm,tree:Vec<Node>,check:Node,body:Node,counter:
     if len==0 {return .Undefined}
     for i in 0..len {
         if vm.heap[source].items[i] is .Text(text) {
-            let value=if escape {html_escape(text.clone())} else {text.clone()}
+            let value=if escape {escape_borrowed(text)} else {text.clone()}
             vm.heap[dest].items[i]=.Text(move value)
         }
     }
