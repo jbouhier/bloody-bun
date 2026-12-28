@@ -63,11 +63,11 @@ fn summary(check:bool) needs { Host } fails { Error } {
     let runtime=load_report("results")?
     let html=load_report("escape-isolated")?
     for (name,count) in [("results",8u64),("packages",5u64),("modules",4u64),("bundles",4u64),
-                         ("escape-isolated",8u64),("escape",8u64),("escape-reverse",8u64),("escape-boundary",14u64),("escape-fresh",8u64)] {
+                         ("escape-isolated",8u64),("escape",8u64),("escape-reverse",8u64),("escape-boundary",14u64),("escape-fresh",8u64),("escape-for",8u64)] {
         let data=load_report(name)?
         validate(data,runtime,name,count)?
-        if name=="escape-fresh" {
-            let rows=fresh_rows()?
+        if name=="escape-fresh" || name=="escape-for" {
+            let rows=fresh_rows(name)?
             if rows.len()!=count || data.unit!="ns per string" {fail Error {message:"Invalid fresh HTML suite"}}
             for i in 0..count {
                 let row=data.results[i]

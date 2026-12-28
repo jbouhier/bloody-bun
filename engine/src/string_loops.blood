@@ -170,3 +170,68 @@ fn NumericPlan.sum_units(p:NumericPlan,split:u64) -> Option<f64> {
     }
     .Some(total)
 }
+
+// An indexed store can fill a hole only if no prototype intercepts it.
+priv fn Vm.plain_store_chain(vm:Vm,dest:u64,len:u64) -> bool {
+    let current=vm.heap[dest].prototype.clone()
+    for _ in 0..16 {
+        let .Ref(i)=current else {return current is .Null}
+        if vm.heap[i].realm!=vm.realm || vm.heap[i].record!=0 ||
+            (vm.heap[i].kind!="object" && vm.heap[i].kind!="bare" && vm.heap[i].kind!="array") {return false}
+        if !vm.heap[i].items.is_empty() || vm.heap[i].code!=0 {return false}
+        for key in vm.details(i).getters.keys() {if property_index(key)<len {return false}}
+        for key in vm.details(i).setters.keys() {if property_index(key)<len {return false}}
+        for key in vm.details(i).attrs.keys() {if property_index(key)<len {return false}}
+        current=vm.heap[i].prototype.clone()
+    }
+    false
+}
+
+priv fn Vm.loop_indexed_array(vm:Vm,tree:Vec<Node>,expr:Node,counter:str) -> u64 fails {SlowLoop} {
+    if expr.op!="get" {fail SlowLoop {}}
+    let base=tree[expr.kids[0]]
+    let index=tree[expr.kids[1]]
+    if base.op!="id" || base.text=="arguments" || base.text=="this" || base.text=="super" ||
+        index.op!="id" || index.text!=counter {fail SlowLoop {}}
+    let frame=vm.loop_local(base.text)?
+    let .Some(.Ref(a))=vm.frames[frame].vars.get_cloned(base.text) else {fail SlowLoop {}}
+    if vm.heap[a].kind!="array" || vm.heap[a].realm!=vm.realm || vm.heap[a].code!=0 ||
+        vm.heap[a].series!=0 || vm.heap[a].sparse_length!=0 || !vm.details(a).fields.is_empty() ||
+        !vm.details(a).attrs.is_empty() || !vm.details(a).getters.is_empty() ||
+        !vm.details(a).setters.is_empty() {fail SlowLoop {}}
+    a
+}
+
+// Lower forward indexed string copies and native transforms. All checks
+// precede the first write, so falling back never replays an assignment.
+fn Vm.indexed_string_loop(mut vm:Vm,tree:Vec<Node>,check:Node,body:Node,counter:str) -> Value fails {SlowLoop} {
+    let left=tree[check.kids[0]]
+    let bound=tree[check.kids[1]]
+    if check.text!="<" || left.op!="id" || left.text!=counter || bound.op!="get" {fail SlowLoop {}}
+    let prop=tree[bound.kids[1]]
+    if prop.op!="str" || prop.encoded_source || prop.text!="length" {fail SlowLoop {}}
+    let dest=vm.loop_indexed_array(tree,tree[body.kids[0]],counter)?
+    let rhs=tree[body.kids[1]]
+    let escape=rhs.op=="call"
+    let read=body.kids[1]
+    if escape {
+        if rhs.kids.len()!=2 || !vm.escape_method(tree,rhs.kids[0],counter) {fail SlowLoop {}}
+        read=rhs.kids[1]
+    }
+    let source=vm.loop_indexed_array(tree,tree[read],counter)?
+    let base=tree[bound.kids[0]]
+    if base.op!="id" || base.text!=tree[tree[read].kids[0]].text {fail SlowLoop {}}
+    let len=vm.heap[source].items.len()
+    if dest==source || !vm.heap[dest].extensible || vm.heap[dest].items.len()<len ||
+        !vm.plain_store_chain(dest,len) {fail SlowLoop {}}
+    for item in vm.heap[source].items {if !(item is .Text(_)) {fail SlowLoop {}}}
+    if len==0 {return .Undefined}
+    for i in 0..len {
+        if vm.heap[source].items[i] is .Text(text) {
+            let value=if escape {html_escape(text.clone())} else {text.clone()}
+            vm.heap[dest].items[i]=.Text(move value)
+        }
+    }
+    vm.frames[vm.scope].vars.insert(counter.clone(),.Num(len.to_f64()))
+    vm.heap[dest].items[len-1].clone()
+}

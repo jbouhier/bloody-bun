@@ -37,7 +37,7 @@ for (const file of ['../docs/runtime.md', 'dist/index.html', 'dist/docs/compatib
 }
 
 for (const suite of ['results', 'packages', 'modules', 'bundles', 'json-phases',
-  'escape', 'escape-isolated', 'escape-reverse', 'escape-boundary', 'escape-fresh']) {
+  'escape', 'escape-isolated', 'escape-reverse', 'escape-boundary', 'escape-fresh', 'escape-for']) {
   assert.equal(read(`dist/${suite}.json`), read(`public/${suite}.json`), suite)
 }
 
@@ -75,17 +75,28 @@ const median100 = values => {
   const sorted = [...values].sort((a,b) => a-b)
   return (sorted[49]+sorted[50])/2
 }
-const fresh = JSON.parse(read('dist/escape-fresh.json'))
-const freshTable = read('dist/results/index.html').split('id="escape-fresh"')[1].split('</table>')[0]
-const freshRows = rowsOf(freshTable)
-assert.equal(freshRows.length, 8)
-for (const [i,{name,units,samples}] of fresh.results.entries()) {
-  assert.ok(freshRows[i][1].includes('>'+name+'</th>'))
-  const cells = [...freshRows[i][1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(m=>m[1].replace(/<[^>]+>/g,''))
-  assert.deepEqual(cells,samples.map(series=>{
-    const ns=median100(series)
-    return ns.toFixed(1)+' ns'+(units/ns*1e9/1048576).toFixed(1)+' MiB/s'
-  }))
+for (const suite of ['escape-for','escape-fresh']) {
+  const fresh = JSON.parse(read('dist/'+suite+'.json'))
+  const freshTable = read('dist/results/index.html').split('id="'+suite+'"')[1].split('</table>')[0]
+  const freshRows = rowsOf(freshTable)
+  assert.equal(freshRows.length, 8)
+  for (const [i,{name,units,samples}] of fresh.results.entries()) {
+    assert.ok(freshRows[i][1].includes('>'+name+'</th>'))
+    const cells = [...freshRows[i][1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(m=>m[1].replace(/<[^>]+>/g,''))
+    assert.deepEqual(cells,samples.map(series=>{
+      const ns=median100(series)
+      return ns.toFixed(1)+' ns'+(units/ns*1e9/1048576).toFixed(1)+' MiB/s'
+    }))
+  }
+}
+const forCases = JSON.parse(read('dist/escape-for.json')).results
+const mapCases = JSON.parse(read('dist/escape-fresh.json')).results
+for (const [i,{name,units,iterations,code}] of forCases.entries()) {
+  const other=mapCases[i]
+  assert.deepEqual([name,units,iterations],[other.name,other.units,other.iterations])
+  assert.equal(code.split('\n')[0],other.code.split('\n')[0])
+  assert.ok(code.includes('outputs[i] = Bun.escapeHTML(strings[i])'))
+  assert.ok(!code.includes('.map('))
 }
 const beforeFresh = JSON.parse(read('../bench/results/escape-fresh-before.json')).results
 const afterFresh = JSON.parse(read('../bench/results/escape-fresh-after.json')).results
