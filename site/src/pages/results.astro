@@ -73,11 +73,11 @@ import '../scripts/blood'
 </div></section>
 <section class="compare warm" id="html-imports">
 <aside><h2>Before and after</h2>
-<p>HTML escaping and cached imports on an Apple M3 Pro.</p>
-<a href={base+'results/html-imports/'}>All 27 comparisons →</a></aside>
+<p>Repeated HTML strings on an Apple M3 Pro.</p>
+<a href={base+'results/html-imports/'}>All comparisons →</a></aside>
 <div class="results">
-<p>bbun improved on all 27 cases and beat Bun on <mark>14 of 27</mark>. Short plain HTML fell from 2,488 to 22.6 ns per call. With four changing inputs, bbun took 56.2 ns and Bun took 36.0 ns.</p>
-<p class="note">This comparison rotated Bun and two bbun builds. It used 30 trials per build for fixed inputs and imports, and 100 for changing inputs. The tables below use separate 100-pair runs.</p>
+<p>With inputs in reverse order, short plain text fell from 22.0 to <mark>1.5 ns</mark> per iteration. Bun took 6.9 ns. With four changing inputs, bbun took 59.1 ns and Bun took 38.5 ns.</p>
+<p class="note">Each fixed input ran for 100 pairs per build. The changing-input control rotated all three binaries across 100 trials.</p>
 </div></section>
 {comparisons.map(item=><section class="compare warm" id={item.id+'-bench'}>
 <aside><h2>{item.title}</h2>
@@ -92,8 +92,8 @@ import '../scripts/blood'
 </div></section>)}
 <section class="compare warm" id="escape-bench">
 <aside><h2>Warm HTML calls</h2>
-<p>Median nanoseconds per call across {html.runs} trials. Lower is faster.</p>
-<p>Change the order to see how earlier calls affect the result.</p>
+<p>Median nanoseconds per iteration across {html.runs} trials. Lower is faster.</p>
+<p>Each batch repeats one string. bbun escapes it once and reuses the result inside the loop.</p>
 <a href={base+'results/methodology/#warm-html-calls'}>HTML methodology</a></aside>
 <div class="results">
 <div role="group" aria-label="HTML benchmark suite" class="orders">{profiles.map((p,i)=><button data-order={i} aria-pressed={i===0}>{p.label}</button>)}</div>
