@@ -73,6 +73,21 @@ Medians in ns per iteration on Apple M3 Pro. Each suite ran 100 pairs after five
 | short markup | 59.9 | 2.0 | 30.3 |
 | short plain | 22.0 | 1.5 | 6.9 |
 
+## Cached imports
+
+Dynamic import fell **18.5%** from 2,458.3 to 2,003.7 ns per request. It finished ahead of Bun in 72 of 100 pairs. Each call still creates a fresh promise and runs a queued job. The queue now stores the request directly. A namespace that exports `then` still goes through promise resolution.
+
+Both loaders handle a single string argument directly and reuse the last normalized path for the same caller and specifier. Every request reads the active realm’s module map and current exports. The cache stores no resolution failures.
+
+Medians in ns per request on the same Apple M3 Pro. Each build ran 100 pairs after five warmups. Each process primed one module and checked object identity across 128 requests. The [baseline](../bench/results/loop-baseline.json) is from `0ee62a0`. Bun medians and pair counts come from the [second run](../bench/results/loop-after/modules.json).
+
+| Module | Before | After | Bun | bbun wins |
+|---|---:|---:|---:|---:|
+| CommonJS | 1501.8 | 1474.9 | 4054.2 | 100/100 |
+| JSON | 1690.4 | 1515.6 | 4195.8 | 100/100 |
+| TypeScript | 1677.9 | 1466.3 | 4148.8 | 100/100 |
+| Dynamic import | 2458.3 | 2003.7 | 2149.9 | 72/100 |
+
 ## Earlier profile
 
 On an Apple M3 Pro, short plain HTML started roughly 103× behind Bun. A control loop that skipped escaping but kept the string reads still took about 1.9 µs per iteration. The biggest cost was interpreting the loop.

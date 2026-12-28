@@ -98,6 +98,14 @@ for (const [i,suite] of ['escape-isolated','escape-boundary','escape','escape-re
     assert.deepEqual(cells, [name,...[baseline[suite][name],after,bun].map(v=>median100(v).toFixed(1))])
   }
 }
+const imports = JSON.parse(read('../bench/results/loop-after/modules.json')).results
+const importRows = rowsOf(tables[4][1])
+assert.equal(importRows.length, imports.length)
+for (const [i,{name,samples:[bun,after]}] of imports.entries()) {
+  const cells = [...importRows[i][1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(m=>m[1])
+  const wins = after.filter((v,j)=>v<bun[j]).length
+  assert.deepEqual(cells, [name,...[baseline.modules[name],after,bun].map(v=>median100(v).toFixed(1)),wins+'/100'])
+}
 const timings = rowsOf(tables.at(-1)[1])
 assert.equal(timings.length, 27)
 assert.equal(timings.length, Object.keys(samples).length)

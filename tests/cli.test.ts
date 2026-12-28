@@ -548,3 +548,27 @@ test("suite waits for async test rejection and cleanup before the next case",()=
     expect(result.stdout.toString()).toContain("pass next");
   } finally {rmSync(dir,{recursive:true,force:true})}
 });
+
+test("queued imports keep separate promises and resolve relative to their callers",()=>{
+  const root=mkdtempSync(join(tmpdir(),"bbun-import-"));
+  try {
+    for(const dir of ["left","right"]){
+      mkdirSync(join(root,dir));
+      writeFileSync(join(root,dir,"entry.mjs"),'export function load(){return import("./dep.mjs")}');
+      writeFileSync(join(root,dir,"dep.mjs"),`export const side="${dir}"`);
+    }
+    writeFileSync(join(root,"then.mjs"),'export function then(resolve){resolve(42)}');
+    const file=join(root,"index.mjs");
+    writeFileSync(file,`
+      import {load as left} from "./left/entry.mjs";
+      import {load as right} from "./right/entry.mjs";
+      const a=left(), b=left(), c=right();
+      const first=await a;
+      console.log(await import("./then.mjs"),await import("./then.mjs"));
+      console.log(a!==b,first===await b,first.side,(await c).side,first===await left());
+    `);
+    const p=run(file);
+    expect(p.stderr.toString()).toBe("");
+    expect(p.stdout.toString()).toBe("42 42\ntrue true left right true\n");
+  } finally { rmSync(root,{recursive:true,force:true}) }
+});
