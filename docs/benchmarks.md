@@ -410,16 +410,16 @@ path nor direct indexed string stores apply. Both batches check each
 returned string. The timed inputs are distinct from the warmup inputs.
 
 Short plain strings started at 2,716.5 ns on bbun versus 230.7 ns
-on Bun. The [first pass](https://github.com/jbouhier/bloody-bun/blob/5edb818/site/public/escape-wrapper.json)
+on Bun. The [first pass](https://github.com/jbouhier/bloody-bun/blob/47bab86/site/public/escape-wrapper.json)
 deferred UTF-16 decoding of string parameters until needed. That helped
-wide plain strings most. The [second pass](https://github.com/jbouhier/bloody-bun/blob/e6acddf/site/public/escape-wrapper.json)
+wide plain strings most. The [second pass](https://github.com/jbouhier/bloody-bun/blob/950edc5/site/public/escape-wrapper.json)
 reduced work on local reads, array writes, numeric updates and native
 argument dispatch. Direct JavaScript calls now transfer their argument
 vector into parameter binding. The runtime still checks the method on
 every call, so a getter or replacement takes effect during the loop.
 
 Median ns per string on Apple M3 Pro. The [baseline](../bench/results/escape-wrapper-before.json)
-uses `9bd229f`. Bun 1.5.0 medians and pair counts come from the
+uses `e92bc4b`. Bun 1.5.0 medians and pair counts come from the
 [final run](../bench/results/escape-wrapper-after.json). All eight bbun
 medians fell. Bun retained the lead on short strings and on plain and
 dense Latin-1. The wrapper includes interpreter overhead, which dominates
@@ -446,7 +446,7 @@ checks the method every time. Accessors and JavaScript methods use
 the full frame.
 
 Median ns per string on Apple M3 Pro, 100 pairs per case.
-The [baseline](../bench/results/return-before.json) uses `f83f3b8`.
+The [baseline](../bench/results/return-before.json) uses `afb0b50`.
 Bun medians and wins use the [new run](../bench/results/return-after.json).
 Short plain and markup times fell by 41% and 39%. UTF-16 plain rose 3%.
 
@@ -469,7 +469,7 @@ bound. After the right side runs, the store checks for inherited
 descriptors, including setters installed by the callback.
 
 Median ns per string on Apple M3 Pro, 100 pairs per case.
-The [previous run](../bench/results/return-after.json) uses `def4bff`.
+The [previous run](../bench/results/return-after.json) uses `7210060`.
 Bun medians and bbun wins come from the [loop run](../bench/results/loop-after.json).
 Short plain and short markup fell another 7.6% and 7.3%. Bun still led
 on both short inputs and plain and dense Latin-1. Dense Latin-1 and
@@ -495,13 +495,13 @@ expressions retain their block scopes. Each string still goes through
 the JavaScript wrapper.
 
 Median ns per string on Apple M3 Pro, 100 pairs per case. The
-[previous run](../bench/results/loop-after.json) uses `d5f0238`.
+[previous run](../bench/results/loop-after.json) uses `8621d51`.
 Bun medians and bbun wins come from the [block run](../bench/results/block-after.json).
 Short plain and markup fell another 15% and 14%. Across all three passes,
-they fell 54% and 52% from `f83f3b8`. Bun still leads by 2.59× and 2.50×.
+they fell 54% and 52% from `afb0b50`. Bun still leads by 2.59× and 2.50×.
 
 UTF-16 plain rose 14% across the separate runs. A follow-up rotated
-`f83f3b8`, `d5f0238` and the block build on the same fixtures for three
+`afb0b50`, `8621d51` and the block build on the same fixtures for three
 warmups and 29 measured rounds. UTF-16 plain medians were 21,734, 21,788
 and 21,783 ns respectively. The slowdown did not reproduce in that check.
 
@@ -538,7 +538,7 @@ observable writes go through the interpreter. This path uses neither
 `Array.map` nor a cache of escaped values.
 
 Short plain text had the largest initial gap at 1,722.1 ns per string
-against Bun’s 174.9 ns. The [first pass](https://github.com/jbouhier/bloody-bun/blob/2afdfb8/site/public/escape-for.json)
+against Bun’s 174.9 ns. The [first pass](https://github.com/jbouhier/bloody-bun/blob/5e46b64/site/public/escape-for.json)
 brought it to 28.1 ns. Dense Latin-1 was then closest at 60,352.1 ns
 against Bun’s 62,418.7 ns. Borrowing the source string until the scan
 finishes and checking the maximum expansion before the dense loop cut
@@ -546,7 +546,7 @@ that median to 55,247.9 ns.
 
 Median ns per string on Apple M3 Pro, 100 pairs per case after five
 warmups. The [baseline](../bench/results/escape-for-before.json) used
-the engine at `edd814a`. Bun 1.5.0 medians and pair counts are from
+the engine at `9edd554`. Bun 1.5.0 medians and pair counts are from
 the [final run](../bench/results/escape-for-after.json).
 
 | Input | bbun before | bbun after | Bun | bbun wins |
@@ -563,7 +563,7 @@ the [final run](../bench/results/escape-for-after.json).
 ### Fresh-string results on Apple M3 Pro
 
 The largest initial gap was plain Latin-1 at 2.04× Bun’s time. Direct
-mapping cut it to 4,948.8 ns in the [first pass](https://github.com/jbouhier/bloody-bun/blob/808d38e/site/public/escape-fresh.json).
+mapping cut it to 4,948.8 ns in the [first pass](https://github.com/jbouhier/bloody-bun/blob/5f816d5/site/public/escape-fresh.json).
 The engine checks array species and dense primitive elements first. Holes,
 accessors and coercion use the general callback path. Each string goes
 through the escaper independently.
@@ -574,7 +574,7 @@ Bun took 63,691.7 ns in the final run. The Latin-1 fixtures contain ASCII.
 The UTF-16 fixtures include Japanese text or emoji.
 
 Median ns per string from 100 pairs per case. The [baseline](../bench/results/escape-fresh-before.json)
-used the engine at `a60bba9`. Bun 1.5.0 and pair counts are from the
+used the engine at `129581b`. Bun 1.5.0 and pair counts are from the
 [final run](../bench/results/escape-fresh-after.json). Run-to-run variation
 matters most for the two closest results, Latin-1 plain and dense.
 
