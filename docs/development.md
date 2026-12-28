@@ -10,11 +10,18 @@ mise exec -- task setup
 mise exec -- task
 ```
 
-[mise.toml](../mise.toml) selects Blood, Bun, Node.js, Python, Task and Blood Browser. [mise.lock](../mise.lock) records the exact versions, download URLs and checksums for macOS ARM64, Linux x64 and Windows x64. Both [engine CI](../.github/workflows/engine.yml) and [Pages CI](../.github/workflows/ci.yml) run locked installs of the tools they use.
+[mise.toml](../mise.toml) selects Blood, Bun, Python, Task and Blood Browser. [mise.lock](../mise.lock) records the exact versions, download URLs and checksums for macOS ARM64, Linux x64 and Windows x64. Both [engine CI](../.github/workflows/engine.yml) and [Pages CI](../.github/workflows/ci.yml) run locked installs of the tools they use.
 
 To upgrade a tool, edit its version in `mise.toml`, run `mise lock --platform linux-x64,macos-arm64,windows-x64`, then run `mise install` and `mise exec -- task verify`. Review and commit both mise files together.
 
-With mise activated in your shell, run `task` directly to list commands. For site work alone, follow [Site and media](#site-and-media). The [manual setup](#build-and-test) also works without mise. Browser and media tasks have [additional requirements](#media-and-browser-checks).
+With mise activated in your shell, run `task` directly to list commands. Bun runs Astro, site tests and JavaScript media scripts. For site work alone, follow [Site and media](#site-and-media). The [manual setup](#build-and-test) also works without mise. Browser and media tasks have [additional requirements](#media-and-browser-checks).
+
+### Regenerate Intl tables
+
+Run `blood pkg fetch` first. Use the Bun version in [mise.toml](../mise.toml) to keep generated data reproducible.
+
+- `task data:icu` regenerates calendar, locale, date label, display name, duration, list, number, relative time and time zone tables. It uses Bun’s Intl APIs, ICU metadata from `derb` (set `DERB` outside the Homebrew default), and the system zoneinfo files under `/usr/share/zoneinfo/`. Review changes when upgrading Bun or the system data.
+- `bun tools/unicode-data.ts` regenerates Unicode 17 property ranges separately.
 
 ### Engine and tests
 
@@ -114,7 +121,7 @@ The [root package](../package.blood) builds one executable from [bbun.main](../b
 
 ## Build and test
 
-For manual setup, install a native linker and the versions in [mise.toml](../mise.toml). The engine needs [Blood](https://github.com/anomalyco/blood/releases). The tests use Bun as the reference runtime and Node.js for bundle portability checks. On Windows, use the [PowerShell build commands](getting-started.md#build-from-source) and run `blood test` from the `tests` directory for integration tests. The shell commands below target Linux and macOS.
+For manual setup, install a native linker and the versions in [mise.toml](../mise.toml). The engine needs [Blood](https://github.com/anomalyco/blood/releases). The default tests use Bun as the reference runtime. On Windows, use the [PowerShell build commands](getting-started.md#build-from-source) and run `blood test` from the `tests` directory for integration tests. The shell commands below target Linux and macOS.
 
 ```sh
 blood pkg fetch

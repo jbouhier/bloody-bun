@@ -814,7 +814,7 @@ test "cli: watch reruns filtered tests after a failed run" {
                 }
             });
         "#
-        let result=launch("node",["-e",driver,bbun()?],10000,dir)?
+        let result=launch("bun",["-e",driver,bbun()?],10000,dir)?
         assert result.stderr==""
         assert code(result)? == 0
     }
@@ -863,11 +863,11 @@ test "cli: watch replaces a live server on the same port and releases it on exit
                     await closed;
                     clearTimeout(deadline);
                 }
-                await assert.rejects(fetch(url,{signal:AbortSignal.timeout(1500)}),error=>error.cause?.code==="ECONNREFUSED");
+                await assert.rejects(fetch(url,{signal:AbortSignal.timeout(1500)}),error=>error.code==="ECONNREFUSED");
             }
             check().catch(e=>{console.error(errors,e);process.exitCode=1});
         "#
-        let result=launch("node",["-e",driver,bbun()?],12000,dir)?
+        let result=launch("bun",["-e",driver,bbun()?],12000,dir)?
         assert result.stderr==""
         assert code(result)? == 0
     }

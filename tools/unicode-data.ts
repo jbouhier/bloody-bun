@@ -1,4 +1,4 @@
-// Refresh property ranges after blood fetch with a Unicode 17 Node runtime.
+// Refresh property ranges after blood fetch with Bun (Unicode 17).
 // The regex package supplies script spellings. ICU supplies membership.
 import {readFileSync,readdirSync,existsSync,writeFileSync} from "node:fs";
 if(process.versions.unicode!=="17.0") throw Error("Expected Unicode 17.0");

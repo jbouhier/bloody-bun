@@ -40,10 +40,6 @@ test "build: build a portable graph without evaluating its entry or reading sour
         assert p5.stderr == ""
         assert code(p5)? == 0
         assert p5.stdout == p1.stdout
-        let p6 = launch("node", ["$dir1/dist/entry.js"], 5000, "$dir1")?
-        assert p6.stderr == ""
-        assert code(p6)? == 0
-        assert p6.stdout == p1.stdout
     }
 }
 

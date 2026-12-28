@@ -67,6 +67,20 @@ tasks:
       - *heading
       - blood test {{.CLI_ARGS}}
 
+  data:icu:
+    desc: Regenerate Intl tables with Bun and the local ICU and time zone data
+    cmds:
+      - *heading
+      - bun tools/calendar-data.ts
+      - bun tools/locale-data.ts
+      - bun tools/date-labels.ts
+      - bun tools/display-data.ts
+      - bun tools/duration-data.ts
+      - bun tools/list-data.ts
+      - bun tools/number-data.ts
+      - bun tools/relative-data.ts
+      - bun tools/zone-data.ts
+
   test262:
     desc: Run Test262 against the existing bbun build (task test262 -- built-ins/Iterator/)
     cmds:
@@ -180,8 +194,8 @@ tasks:
       - task: site:test
         vars: { SUITE: physics }
       - bash ../tools/task-log.sh pages bun run build --base /bloody-bun/ --outDir ../build/pages
-      - node tests/verify-pages.mjs
-      - node tests/verify-project-links.mjs
+      - bun tests/verify-pages.mjs
+      - bun tests/verify-project-links.mjs
       - task: site:smoke
 
   site:smoke:

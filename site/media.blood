@@ -133,7 +133,7 @@ fn generate(dir: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails
     std.sys.write_text("$dir/vertical.svg",frame(900,1600,0,true,stats))?
     std.sys.write_text("$dir/horizontal.svg",frame(1200,627,0,true,stats))?
     std.sys.Stdio.eprintln("Rendering cards")
-    run("node",["rasterize.mjs",dir.clone()])?
+    run("bun",["rasterize.mjs",dir.clone()])?
     std.sys.Fs.write("$dir/pop.wav",pop()?)?
     for file in ["logo.png","favicon.png","horizontal.png","vertical.png","pop.wav"] {
         std.sys.Fs.rename("$dir/$file","public/$file")?

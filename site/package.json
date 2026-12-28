@@ -22,9 +22,9 @@
   "private": true,
   "scripts": {
     "mascot": "cd mascot && blood build --release --target wasm32-unknown-unknown --emit cdylib -o ../public/mascot.wasm",
-    "dev": "astro dev",
-    "build": "astro build",
-    "preview": "astro preview",
+    "dev": "bun --bun astro dev",
+    "build": "bun --bun astro build",
+    "preview": "bun --bun astro preview",
     "film": "bash film/factory/render.sh",
     "media": "blood run media.blood && bun run film",
     "lint": "bun --bun biome lint --error-on-warnings",

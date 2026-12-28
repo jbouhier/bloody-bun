@@ -78,23 +78,6 @@ checksum = "sha256:b83a2c8b4466dac694748d11e6264b6a1f3d762da2c1067ee7c26942cd97e
 url = "https://github.com/context-dot-dev/blood-browser/releases/download/v0.1.12/blood-browser-windows-x64.exe"
 url_api = "https://api.github.com/repos/context-dot-dev/blood-browser/releases/assets/956341027"
 
-[[tools.node]]
-version = "24.24.0"
-backend = "core:node"
-specifiers = ["24"]
-
-[tools.node."platforms.linux-x64"]
-checksum = "sha256:dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937"
-url = "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.gz"
-
-[tools.node."platforms.macos-arm64"]
-checksum = "sha256:a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14"
-url = "https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz"
-
-[tools.node."platforms.windows-x64"]
-checksum = "sha256:97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc"
-url = "https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip"
-
 [[tools.python]]
 version = "3.15.3"
 backend = "core:python"

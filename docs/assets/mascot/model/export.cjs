@@ -1,4 +1,4 @@
-// blood run --release mascot.blood | node export.cjs
+// blood run --release mascot.blood | bun export.cjs
 const fs=require('fs'),sharp=require('../../../../site/node_modules/sharp')
 const raw=fs.readFileSync(0),X=241,Y=257,Z=171,L=X*Y,N=L*Z
 if(raw.length!==N*5)throw Error('Incomplete Blood field')

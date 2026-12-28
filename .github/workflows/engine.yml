@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
         with:
-          install_args: "--locked bun node python github:anomalyco/blood"
+          install_args: "--locked bun python github:anomalyco/blood"
       - name: Check Blood formatting
         if: runner.os == 'Linux'
         run: bash tools/fmt.sh --check

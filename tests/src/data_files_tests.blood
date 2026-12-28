@@ -52,7 +52,7 @@ test "data: import, require and portable bundles share data modules" {
         assert build.stderr==""
         assert code(build)?==0
         for file in ["data.yaml","list.yml","settings.toml"] {save("$dir/$file","invalid: [")?}
-        for bin in [bbun()?,"node"] {
+        for bin in [bbun()?, "bun"] {
             let bundled=launch(bin,["out.js"],5000,dir)?
             assert bundled.stderr==""
             assert lines(bundled.stdout)==expected
