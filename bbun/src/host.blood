@@ -43,6 +43,8 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     vm.install_web(bun)?
     vm.intrinsics()?
     vm.install_sqlite()?
+    vm.install_prototype("ReadableStream",[])?
+    vm.global("ReadableStream",.Native("ReadableStream"))
     vm.install_clients(bun)?
     vm.put(bun,"randomUUIDv7",.Native("Bun.randomUUIDv7"))?
     let crypto=vm.namespace_object("crypto",["randomUUID"])?
@@ -270,8 +272,11 @@ fn Vm.method(mut vm: Vm, tree: Vec<Node>, receiver: Value, key: str, args: Vec<V
     if receiver is .Ref(i) {
         let kind = vm.heap[i].kind.clone()
         if kind=="map" || kind=="set" {return vm.collection_call(tree,i,key,args)?}
+        if kind=="stream" || kind=="streamReader" || kind=="streamController" {
+            return vm.stream_action(tree,i,key,args)?
+        }
         if kind=="server" || kind=="headers" || kind=="response" || kind=="request" {
-            return vm.web_method(receiver,kind,key,args)?
+            return vm.web_method(tree,receiver,kind,key,args)?
         }
         if kind=="expect" { return vm.assertion(tree,i,key,args)? }
         if kind=="file" {

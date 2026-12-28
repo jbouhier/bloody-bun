@@ -1,0 +1,126 @@
+namespace bbun
+
+// Pull only when the consumer needs another chunk. Release consumed queue
+// entries before invoking user callbacks, which may re-enter the interpreter.
+fn Vm.new_stream(mut vm:Vm,tree:Vec<Node>,source:Value) -> Value needs {Runtime} fails {Fault} {
+    let proto=vm.core.get_cloned("ReadableStream.prototype") ?? Value.Null
+    let id=vm.heap.len()
+    let stream=vm.alloc(Object {kind:"stream",typed:"open",prototype:move proto,code:4,items:[source.clone(),.Undefined,.Undefined,.Undefined]})
+    let controller=vm.alloc(Object {kind:"streamController",code:id})
+    vm.heap[id].items[1]=controller.clone()
+    vm.put(stream,"locked",.Bool(false))?
+    let start=vm.option(source,"start")
+    if vm.callable(start) {
+        let task=vm.invoke_with(tree,start,[move controller],source)?
+        let _=vm.await_value(tree,task)?
+    }
+    move stream
+}
+
+fn Vm.stream_action(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let kind=vm.heap[i].kind.clone()
+    let id=if kind=="stream" {i} else {vm.heap[i].code}
+    let stream=Value.Ref(id)
+    if kind=="streamController" {
+        if vm.heap[id].typed!="open" {fail web_error("Stream is closed")}
+        if key=="enqueue" {vm.heap[id].items.push(arg_at(args,0))}
+        else if key=="close" {vm.heap[id].typed="closed"}
+        else if key=="error" {vm.heap[id].typed="error";vm.heap[id].items[3]=arg_at(args,0)}
+        else {fail web_error("Unknown stream controller operation")}
+        if vm.heap[id].items[2] is .Ref(waiting) {vm.settle(waiting,false,.Undefined)}
+        return .Undefined
+    }
+    if kind=="stream" && truth(vm.option(stream,"locked")) {fail web_error("Stream already locked")}
+    if kind=="stream" && key=="getReader" {
+        vm.put(stream,"locked",.Bool(true))?
+        return vm.alloc(Object {kind:"streamReader",code:id})
+    }
+    if kind=="streamReader" {
+        if vm.heap[i].typed=="released" {fail web_error("Reader released")}
+        if key=="releaseLock" {
+            vm.heap[i].typed="released"
+            vm.put(stream,"locked",.Bool(false))?
+            return .Undefined
+        }
+        if key=="read" {
+            let item=vm.next_chunk(tree,id) catch {e=>{return vm.rejection(e)}}
+            let result=vm.alloc(Object {kind:"object"})
+            vm.put(result,"done",.Bool(item is .None))?
+            vm.put(result,"value",item ?? Value.Undefined)?
+            return vm.alloc(Object {kind:"promise",items:[move result]})
+        }
+    }
+    if key=="cancel" {
+        vm.cancel_stream(tree,id,arg_at(args,0))?
+        return vm.alloc(Object {kind:"promise",items:[.Undefined]})
+    }
+    fail web_error("Unknown stream operation")
+}
+
+fn Vm.cancel_stream(mut vm:Vm,tree:Vec<Node>,id:u64,reason:Value) needs {Runtime} fails {Fault} {
+    let open=vm.heap[id].typed=="open"
+    vm.heap[id].typed="closed"
+    vm.heap[id].code=vm.heap[id].items.len()
+    if vm.heap[id].items[2] is .Ref(waiting) {vm.settle(waiting,false,.Undefined)}
+    let source=vm.heap[id].items[0].clone()
+    let cancel=vm.option(source,"cancel")
+    if open && vm.callable(cancel) {
+        let task=vm.invoke_with(tree,cancel,[reason.clone()],source)?
+        let _=vm.await_value(tree,task)?
+    }
+}
+
+fn Vm.next_chunk(mut vm:Vm,tree:Vec<Node>,id:u64) -> Option<Value> needs {Runtime} fails {Fault} {
+    let source=vm.heap[id].items[0].clone()
+    let pull=vm.option(source,"pull")
+    let offset=vm.heap[id].code
+    if vm.heap[id].typed=="open" && offset==vm.heap[id].items.len() {
+        if vm.callable(pull) {
+            let controller=vm.heap[id].items[1].clone()
+            let task=vm.invoke_with(tree,pull,[move controller],source)?
+            let _=vm.await_value(tree,task)?
+        }
+        if vm.heap[id].typed=="open" && offset==vm.heap[id].items.len() {
+            let wait=vm.alloc(Object {kind:"pending"})
+            vm.heap[id].items[2]=wait.clone()
+            defer {vm.heap[id].items[2]=.Undefined}
+            let _=vm.await_value(tree,wait)?
+        }
+    }
+    if vm.heap[id].typed=="error" {fail Fault {message:"Stream error",thrown:.Some(vm.heap[id].items[3].clone())}}
+    if offset>=vm.heap[id].items.len() {return .None}
+    let chunk=vm.heap[id].items[offset].clone()
+    vm.heap[id].items[offset]=.Undefined
+    vm.heap[id].code+=1
+    if vm.heap[id].code==vm.heap[id].items.len() {
+        vm.heap[id].items=vm.heap[id].items.slice(0,4)
+        vm.heap[id].code=4
+    }
+    .Some(move chunk)
+}
+
+fn Vm.collect_stream(mut vm:Vm,tree:Vec<Node>,id:u64) -> str needs {Runtime} fails {Fault} {
+    if truth(vm.option(.Ref(id),"locked")) {fail web_error("Stream already locked")}
+    vm.put(.Ref(id),"locked",.Bool(true))?
+    let data=std.bytes.Bytes.new()
+    while vm.next_chunk(tree,id)? is .Some(chunk) {
+        let bytes=vm.bytes_of(chunk)?
+        if data.len()+bytes.len()>16*1024*1024 {fail web_error("Stream exceeds body limit")}
+        data.push_bytes(bytes)
+    }
+    std.text.from_utf8_lossy(data.view_of())
+}
+
+fn Vm.send_stream(mut vm:Vm,tree:Vec<Node>,id:u64,peer:std.os.Fd) needs {Runtime} fails {Fault} {
+    vm.put(.Ref(id),"locked",.Bool(true))?
+    errdefer vm.cancel_stream(tree,id,.Text("Disconnected")) ?? ()
+    while vm.next_chunk(tree,id)? is .Some(chunk) {
+        let bytes=vm.bytes_of(chunk)?
+        if bytes.is_empty() {continue}
+        let size=std.bigint.BigInt.from_u64(bytes.len()).to_str_radix(16)
+        std.sys.Net.send(peer,"$size\r\n") ?? {fail web_error("Disconnected")}
+        std.sys.Net.send(peer,bytes) ?? {fail web_error("Disconnected")}
+        std.sys.Net.send(peer,"\r\n") ?? {fail web_error("Disconnected")}
+    }
+    std.sys.Net.send(peer,"0\r\n\r\n") ?? ()
+}

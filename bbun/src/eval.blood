@@ -138,6 +138,7 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
         if name=="Iterator.from" || name=="Iterator.concat" || name.starts_with("Iterator.prototype.") {return vm.helper_call(tree,name,receiver,args)?}
         if name.starts_with("Iterator.") {return vm.iterator_builtin(tree,name,receiver,args)?}
         if name.starts_with("Bun.TOML.") || name.starts_with("Bun.YAML.") {return vm.data_call(tree,name,args)?}
+        if name=="ReadableStream" {return vm.new_stream(tree,arg_at(args,0))?}
         if name=="db.cancel" {return vm.cancel_query(receiver,false)}
         if name=="db.timeout" {return vm.cancel_query(arg_at(args,0),true)}
         if name=="SQL" || name=="RedisClient" {return vm.new_client(name,arg_at(args,0),arg_at(args,1))?}

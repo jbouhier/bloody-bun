@@ -1,0 +1,20 @@
+namespace integration
+
+test "web: readable response chunks, queued timers and incremental reads" {
+    provide {std.sys.Host} {
+        assert lines(evaluate(r#"
+            const s=new ReadableStream({start(c){
+                c.enqueue(new Uint8Array([65]));
+                setTimeout(()=>{c.enqueue(new Uint8Array([66])); c.close()},15);
+            }});
+            const r=new Response(s);
+            console.log(r.body===s,await r.text(),r.bodyUsed);
+            let n=0;
+            const reader=new ReadableStream({pull(c){if(n===2)c.close();else c.enqueue(++n)}}).getReader();
+            console.log((await reader.read()).value,(await reader.read()).value,(await reader.read()).done);
+            reader.releaseLock();
+            const cancelled=new ReadableStream({cancel(reason){console.log(reason)}});
+            await cancelled.cancel("stopped");
+        "#)?)=="true AB true\n1 2 true\nstopped\n"
+    }
+}

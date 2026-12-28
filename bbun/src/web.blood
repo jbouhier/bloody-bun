@@ -41,6 +41,7 @@ fn Vm.response(mut vm:Vm,status:u64,body:Value,headers:Value) -> Value fails {Fa
     vm.put(r,"ok",.Bool(status<300))?
     vm.put(r,"headers",headers)?
     vm.put(r,"bodyUsed",.Bool(false))?
+    if body is .Ref(i) && vm.heap[i].kind=="stream" {vm.put(r,"body",body)?}
     r
 }
 
@@ -88,6 +89,9 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
     let body=if name=="Response.json" {
         vm.put(headers,"content-type",.Text("application/json"))?
         Value.Text(vm.render(a,true,0)?)
+    } else if a is .Ref(i) && vm.heap[i].kind=="stream" {
+        if truth(vm.option(a,"locked")) || status==204 || status==205 || status==304 {fail web_error("Invalid response stream")}
+        a.clone()
     } else if a is .Ref(i) && vm.details(i).store!=0 {
         // Snapshot binary response bodies before a handler can mutate its view.
         let bytes=vm.bytes_of(a)?
@@ -105,7 +109,7 @@ fn Vm.stop_server(mut vm:Vm) needs {std.sys.Net} {
     }
 }
 
-fn Vm.web_method(mut vm:Vm,obj:Value,kind:str,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+fn Vm.web_method(mut vm:Vm,tree:Vec<Node>,obj:Value,kind:str,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
     let .Ref(i)=obj else {fail web_error("Invalid receiver")}
     if kind=="server" && key=="stop" {vm.stop_server();return .Undefined}
     if kind=="headers" {
@@ -117,13 +121,14 @@ fn Vm.web_method(mut vm:Vm,obj:Value,kind:str,key:str,args:Vec<Value>) -> Value 
     if truth(vm.option(obj,"bodyUsed")) {fail web_error("Body already consumed")}
     let body=vm.heap[i].items[0].clone()
     if key=="clone" {
+        if body is .Ref(s) && vm.heap[s].kind=="stream" {fail web_error("Cannot clone a live stream")}
         let raw=vm.get(obj,"headers")?
         let headers=vm.headers(raw)?
         let status=index_arg(vm.get(obj,"status")?,200)
         return vm.response(status,body,headers)?
     }
     vm.put(obj,"bodyUsed",.Bool(true))?
-    let text=if body is .Ref(_) && kind=="response" {std.text.from_utf8_lossy(vm.bytes_of(body)?)} else {vm.text(body)?}
+    let text=if body is .Ref(s) && vm.heap[s].kind=="stream" {vm.collect_stream(tree,s)?} else if body is .Ref(_) && kind=="response" {std.text.from_utf8_lossy(vm.bytes_of(body)?)} else {vm.text(body)?}
     if key=="text" {return .Text(move text)}
     if key=="json" {
         let json=std.json.Value.parse(text) ?? {fail web_error("Invalid JSON")}
@@ -206,6 +211,14 @@ fn Vm.dispatch(mut vm:Vm,tree:Vec<Node>,req:Value) -> Value needs {Runtime} fail
     let r=vm.await_value(tree,pending)?
     let .Ref(i)=r else {fail web_error("Expected Response")}
     if vm.heap[i].kind!="response" {fail web_error("Expected Response")}
+    if vm.heap[i].items[0] is .Ref(s) && vm.heap[s].kind=="stream" {
+        if vm.option(req,"method")==Value.Text("HEAD") {
+            vm.cancel_stream(tree,s,.Undefined)?
+            let headers=vm.get(r,"headers")?
+            return vm.response(index_arg(vm.get(r,"status")?,500),.Text(""),headers)?
+        }
+        return r
+    }
     let size=if vm.heap[i].items[0] is .Ref(buf) {vm.view_length(buf)} else {vm.text(vm.heap[i].items[0])?.len()}
     let headers=vm.get(r,"headers")?
     vm.put(headers,"content-length",.Text("$size"))?
@@ -223,7 +236,8 @@ fn Vm.fetch_result(mut vm:Vm,tree:Vec<Node>,i:u64) -> Value needs {Runtime} fail
         let .Ref(j)=r else {fail web_error("Invalid response")}
         let headers=vm.get(r,"headers")?
         let encoding=vm.option(headers,"content-encoding")
-        if encoding is .Text(_) || vm.heap[j].items[0] is .Ref(_) {
+        let streamed=vm.heap[j].items[0] is .Ref(s) && vm.heap[s].kind=="stream"
+        if !streamed && (encoding is .Text(_) || vm.heap[j].items[0] is .Ref(_)) {
             let status=index_arg(vm.get(r,"status")?,500)
             let bytes=vm.bytes_of(vm.heap[j].items[0])?
             let head=vm.option(req,"method")==Value.Text("HEAD")
@@ -283,17 +297,22 @@ fn Vm.serve_pending(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
                     let .Ref(i)=r else {break}
                     let status=index_arg(vm.get(r,"status")?,500)
                     let wire="HTTP/1.1 $status ${http.reason(status.to_u16())}\r\nConnection: close\r\n"
+                    let streamed=vm.heap[i].items[0] is .Ref(s) && vm.heap[s].kind=="stream"
+                    if streamed {wire.push("Transfer-Encoding: chunked\r\n")}
                     let fields=vm.get(r,"headers")?
                     if fields is .Ref(j) {
                         for key in vm.field_keys(j) {
-                            if key=="connection" || key=="transfer-encoding" {continue}
+                            if key=="connection" || key=="transfer-encoding" || streamed && key=="content-length" {continue}
                             let value=vm.text(vm.get(fields,key)?)?
                             if key.contains("\r") || key.contains("\n") || value.contains("\r") || value.contains("\n") {break}
                             wire.push("$key: $value\r\n")
                         }
                     }
                     wire.push("\r\n")
-                    if vm.heap[i].items[0] is .Ref(_) {
+                    if vm.heap[i].items[0] is .Ref(s) && streamed {
+                        std.sys.Net.send(peer,wire) ?? {vm.cancel_stream(tree,s,.Text("Disconnected")) ?? ();break}
+                        vm.send_stream(tree,s,peer) ?? ()
+                    } else if vm.heap[i].items[0] is .Ref(_) {
                         let bytes=vm.bytes_of(vm.heap[i].items[0])?
                         std.sys.Net.send(peer,wire) ?? {break}
                         std.sys.Net.send(peer,bytes) ?? ()
