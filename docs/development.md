@@ -14,7 +14,7 @@ mise exec -- task
 
 To upgrade a tool, edit its version in `mise.toml`, run `mise lock --platform linux-x64,macos-arm64,windows-x64`, then run `mise install` and `mise exec -- task verify`. Review and commit both mise files together.
 
-With mise activated in your shell, run `task` directly to list commands. For site work alone, run `task site:install` and `task dev` after installing the tools. The [manual setup](#build-and-test) also works without mise. Browser and media tasks have [additional requirements](#media-and-browser-checks).
+With mise activated in your shell, run `task` directly to list commands. For site work alone, follow [Site and media](#site-and-media). The [manual setup](#build-and-test) also works without mise. Browser and media tasks have [additional requirements](#media-and-browser-checks).
 
 ### Engine and tests
 
@@ -41,19 +41,36 @@ With mise activated in your shell, run `task` directly to list commands. For sit
 
 ### Site and media
 
+Run commands from the repository root with mise active. Start with `task site:install`
+if you skipped `task setup`. Run `task dev` and open the URL Astro prints.
+Edit the manual in `docs/` and the site in `site/src/`.
+
+Run `task site:fmt` to apply fixes, then `task site:code` for a quick check.
+[Biome](../site/biome.json) targets 99 columns and omits optional JavaScript and
+TypeScript semicolons. Run `task site:check` before pushing. It builds and tests
+the Pages deployment without a running dev server.
+
 | Command | Purpose |
 | --- | --- |
 | `task site:install` | Install site dependencies from the lockfile. |
 | `task dev` | Serve the site and docs locally. Aliases are `task site` and `task site:dev`. Change ports with `task dev -- --port 4322`. |
 | `task site:lint` | Lint JavaScript and TypeScript with Biome. |
 | `task site:fmt` | Apply Biome fixes, sort imports and format site files. |
+| `task site:fmt:check` | Check formatting without writing files. |
+| `task site:code` | Check lint, import order and formatting without building. |
 | `task site:build` | Build the local site in `build/site/` using saved statistics. |
+| `task site:preview` | Serve the existing local build. Pass a port with `task site:preview -- --port 4322`. |
+| `task site:play` | Build the CLI and site, then start the [native playground](playground.md) on Apple Silicon. Requires `task setup`. |
 | `task site:check` | Check lint, formatting and mascot physics, build GitHub Pages in `build/pages/`, then run static checks and the Blood Browser smoke test. |
 | `task site:smoke` | Repeat the Blood Browser test against the existing Pages build. |
-| `task site:test` | Run desktop and mobile checks against the running site with Blood Browser. |
+| `task site:test` | Run desktop and mobile checks against the running site. Select one suite with `task site:test -- play`. |
 | `task site:playback` | Optional Chromium check for trailer playback and captions. |
 | `task site:audio` | Optional Chromium check for sound effects, mute controls and volume. |
 | `task film` | Render the trailer and preview GIF. |
+| `task film:shorts` | Render [both shorts](../site/film/shorts/README.md) or a selected frame range. |
+| `task film:transfusion` | Render and export the [three-second film](../site/film/transfusion/README.md). |
+| `task site:mascot` | Rebuild [the WebAssembly mascot](../site/mascot/README.md) with Blood and `wasm-ld`. |
+| `task media:model` | Export the 3D mascot and PNG preview. |
 | `task media` | Regenerate site artwork, audio and film. |
 
 ## Task outputs
@@ -113,15 +130,15 @@ blood build -o build/bin/bbun
 
 The SQLite workspace member uses the official bsqlite release pinned in `tools/bsqlite/package.lock`. The Python preparation script fetches and verifies that package, copies its runtime sources to `sqlite/src/upstream/`, and connects the row observer and mutation scanner. The temporary indexes use `sqlite/src/mutation_index.blood` for query planning and `sqlite/src/field_store.blood` for storage and eviction. Task and CI run this step automatically. When upgrading Blood, refresh the lock in `tools/bsqlite` and review the patch points before rebuilding.
 
-Run `task site:fmt` to apply Biome lint fixes, sort imports and format the site. Biome targets 99 columns and omits optional JavaScript and TypeScript semicolons. Run `bun run check` in `site/` to check both.
-
-To preview the docs, run `bun install --frozen-lockfile` and `bun run dev` in `site/`.
-
 ## Media and browser checks
 
 Run `task site:check` to build and test the site. The [smoke test](../site/tests/smoke.mjs) uses [Blood Browser](https://bloodbrowser.context.dev/) to load the site. It serves the build on a temporary loopback port under `/bloody-bun/`, checks the homepage heading and clicks each platform button to verify the download link. Run `task site:smoke` to repeat it without rebuilding.
 
 For desktop and mobile checks, start `task dev` and run `task site:test` in another terminal. Set `SITE_URL` to override `http://127.0.0.1:4321/`. Playwright launches the Blood Browser binary installed by mise. To use a standalone binary, set `BLOOD_BROWSER_PATH` to its absolute path. Playwright uses its Chromium driver to speak the DevTools protocol with Blood Browser.
+
+Run any `site/tests/verify-<name>.mjs` suite with `task site:test -- <name>`.
+For example, `task site:test -- play --landing` checks the homepage playground.
+Use `task site:test -- physics` for mascot physics without a browser.
 
 ### Optional Chromium tests
 
@@ -132,22 +149,17 @@ For MP4 playback, captions and Web Audio, point `CHROME_PATH` at a compatible br
 CHROME_PATH = "/absolute/path/to/browser"
 ```
 
-With the site running, use `mise exec -- task site:playback` and `mise exec -- task site:audio`. Run `mise exec -- node site/tests/verify-carve.mjs` to check the short-lived canvas stroke and knockout sound. Only these three checks use `CHROME_PATH`. The default tests and SVG rendering still use Blood Browser.
+With the site running, use `mise exec -- task site:playback` and `mise exec -- task site:audio`. Run `mise exec -- task site:test -- carve` to check the short-lived canvas stroke and knockout sound. Only these three checks use `CHROME_PATH`. The default tests and SVG rendering still use Blood Browser.
 
 ### Media generation
 
-Run `bun run media` in `site/` before rebuilding the site.
+Run `task media` to regenerate tracked assets or `task film` for [the trailer and GIF](../site/film/factory/README.md) alone. Rebuild with `task site:build`.
 The [media script](../site/media.blood) uses the [mascot mark](../site/public/bun.svg),
 PCM samples and benchmark results to generate the logo, banner, social cards,
 sound effect, trailer and media kit [preview GIF](media.md).
 Playwright uses Blood Browser to rasterize Blood's SVGs by default. FFmpeg with libx264 encodes the video and GIF.
 
-To rebuild the optional 3D mascot, install the site dependencies and run the following from the repository root. The [model source](assets/mascot/model/mascot.blood) and [exporter](assets/mascot/model/export.cjs) produce `05.glb` and a PNG preview in the model directory.
-
-```sh
-cd docs/assets/mascot/model
-blood run --release mascot.blood | node export.cjs
-```
+To rebuild the optional 3D mascot, run `task site:install` and `task media:model`. The [model source](assets/mascot/model/mascot.blood) and [exporter](assets/mascot/model/export.cjs) produce `05.glb` and a PNG preview in the model directory.
 
 ## Preview the platform switcher
 

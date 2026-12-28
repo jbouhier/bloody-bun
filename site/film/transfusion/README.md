@@ -6,13 +6,12 @@ The mascot uses the two Bézier curves from the left half of `../../public/bun.s
 
 ## Rebuild on Apple Silicon
 
-Install the site's dependencies first for Playwright. From this directory run the following with a Chromium browser, Node, Bun, Python 3, FFmpeg and Bloodshot installed.
+From the repository root, run the following with a Chromium browser, Bun, Python 3, FFmpeg and Bloodshot installed.
 
 ```sh
-bun install --frozen-lockfile
+task site:install
 export CHROME_PATH="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
-node shoot.mjs 3840 0 90
-BLOODSHOT=bloodshot bash finish.sh
+BLOODSHOT=bloodshot task film:transfusion
 ```
 
-The render arguments are width, first frame, exclusive end frame and optional stride. Use an empty working directory for each resolution or regenerate all frames before export.
+The task renders frames 0 through 89 at 3840 pixels wide. Use an empty working directory for each resolution or regenerate all frames before export.

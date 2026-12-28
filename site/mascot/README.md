@@ -1,7 +1,7 @@
 # Blood hero mascots
 
-The site serves the compiled module from `public/mascot.wasm`. From the site
-directory, run `bun run mascot` after editing the renderer. Use Blood 0.0.22
+The site serves the compiled module from `public/mascot.wasm`. From the repository
+root, run `task site:mascot` after editing the renderer. Use Blood 0.0.22
 with `wasm-ld` on PATH or set `BLOOD_WASM_LD` to its absolute path.
 
 The host passes elapsed seconds, hit count and motion preference. Frame
@@ -17,12 +17,12 @@ The exports leave the current frame untouched on undersized buffers.
 | `knife` | 636 × 660 | None |
 | `carve` (17) | 636 × 660 | 610,200 |
 
-Run `node tests/verify-physics.mjs` from `site/` for the bounds, timing and
+Run `task site:test -- physics` for the bounds, timing and
 physics regressions. The browser tests use Playwright's clock to keep frame
 timing independent of screenshot latency.
 
-Run `SITE_URL=http://127.0.0.1:4322/ node tests/verify-wasm-mascot.mjs`
-from the site directory against a running preview.
+Run `SITE_URL=http://127.0.0.1:4322/ task site:test -- wasm-mascot`
+from the repository root against a running preview.
 
 ## Simulations 9 through 12
 
@@ -38,7 +38,7 @@ The surrounding poster and sound effects stay shared with the site.
 * 12 uses a particle lattice with local attraction, repulsion and a return
   force toward the original shape.
 
-Run `SITE_URL=http://127.0.0.1:4322/ node tests/verify-simulation.mjs` for
+Run `SITE_URL=http://127.0.0.1:4322/ task site:test -- simulation` for
 desktop and mobile browser checks.
 
 ## Flesh textures 13 through 16
@@ -60,4 +60,4 @@ the host updates the last pair and the renderer continues from the previous tip.
 opens a cut as the pointer moves. Each stroke has a 4 px distance grid
 after the logo texture buffer. Taps propagate outward from the contact
 point. On the fifth cut the pieces fall away, a ghost rises and Bun pops back up. Partial sequences reset
-after eight seconds. Run `node tests/verify-carve.mjs` with the preview URL above.
+after eight seconds. Run `task site:test -- carve` with the preview URL above.

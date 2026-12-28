@@ -6,9 +6,9 @@ One minute, 3,600 frames at 1920 × 1080, stereo at 48 kHz. The cast uses the Do
 
 ## Render
 
-From the site directory, run `bun run film` with Blood 0.0.22, Git, Bash, FFmpeg with libx264, and ffprobe installed. For an offline build, set `BLOOD_SRC` to a local checkout of [Blood aa125881](https://github.com/anomalyco/blood/tree/aa125881d7d57b630ba001fdc11c8612951fd9cb). The build copies the five required packages into a temporary workspace. It updates the site MP4 and media kit GIF after checking the frame count and decoding the full movie.
+From the repository root, run `task film` with Blood 0.0.22, Git, Bash, FFmpeg with libx264, and ffprobe installed. For an offline build, set `BLOOD_SRC` to a local checkout of [Blood aa125881](https://github.com/anomalyco/blood/tree/aa125881d7d57b630ba001fdc11c8612951fd9cb). The build copies the five required packages into a temporary workspace. It updates the site MP4 and media kit GIF after checking the frame count and decoding the full movie.
 
-Use `FACTORY_CARD=1 FACTORY_CRF=16 bun run film` for the Midnight master. The other card numbers are 2 (Paper), 3 (Frank), 4 (Red Stripe) and 5 (Orbit). The card runs from 51.65 to 56.48 seconds. The default CRF of 19 keeps the web export smaller.
+Use `FACTORY_CARD=1 FACTORY_CRF=16 task film` for the Midnight master. The other card numbers are 2 (Paper), 3 (Frank), 4 (Red Stripe) and 5 (Orbit). The card runs from 51.65 to 56.48 seconds. The default CRF of 19 keeps the web export smaller.
 
 ## Edit
 

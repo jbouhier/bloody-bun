@@ -22,9 +22,7 @@ Run the [bbun CLI](getting-started.md#install-bbun) on Windows, Linux, or macOS.
 [development checkout](development.md), run
 
 ```sh
-bash tools/build.sh
-(cd site && bun install --frozen-lockfile && bun run build)
-python3 site/play/serve.py
+task site:play
 ```
 
 Open the printed address. Check for **bbun · local** with the binary
@@ -46,13 +44,18 @@ The browser also applies a 3.5 second deadline including setup.
 
 ## Verification
 
-With [Blood Browser installed through mise](development.md#project-commands) and the built site served at http://127.0.0.1:4321/, run these checks from `site/`.
+Start `task dev` after [setup](development.md#project-commands). In another terminal at the repository root, run
 
 ```sh
-node tests/verify-play.mjs
-node tests/verify-race.mjs
-node tests/verify-orbit.mjs
-SITE_URL=http://127.0.0.1:PORT/ node tests/verify-play.mjs --native
+task site:test -- play
+task site:test -- race
+task site:test -- orbit
 ```
 
-Replace PORT with the native server port. See [browser checks](development.md#media-and-browser-checks) for executable overrides.
+To test the native server, replace PORT with the port printed by `task site:play`.
+
+```sh
+SITE_URL=http://127.0.0.1:PORT/ task site:test -- play --native
+```
+
+See [browser checks](development.md#media-and-browser-checks) for executable overrides.

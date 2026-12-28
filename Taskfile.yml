@@ -135,6 +135,20 @@ tasks:
       - *heading
       - bun run fix
 
+  site:fmt:check:
+    desc: Check site formatting without writing files
+    dir: site
+    cmds:
+      - *heading
+      - bun run format:check
+
+  site:code:
+    desc: Check lint, import order and formatting with Biome
+    dir: site
+    cmds:
+      - *heading
+      - bun run check
+
   site:build:
     desc: Build the local site into build/site
     dir: site
@@ -142,13 +156,29 @@ tasks:
       - *heading
       - bash ../tools/task-log.sh site bun run build
 
+  site:preview:
+    desc: Serve the existing build/site locally
+    dir: site
+    cmds:
+      - *heading
+      - bun run preview {{.CLI_ARGS}}
+
+  site:play:
+    desc: Build bbun and the site, then start the native playground on Apple Silicon
+    cmds:
+      - *heading
+      - task: build
+      - task: site:build
+      - python3 site/play/serve.py
+
   site:check:
     desc: Check site code, build and validate GitHub Pages in build/pages
     dir: site
     cmds:
       - *heading
-      - bun run check
-      - node tests/verify-physics.mjs
+      - task: site:code
+      - task: site:test
+        vars: { SUITE: physics }
       - bash ../tools/task-log.sh pages bun run build --base /bloody-bun/ --outDir ../build/pages
       - node tests/verify-pages.mjs
       - node tests/verify-project-links.mjs
@@ -162,25 +192,31 @@ tasks:
       - bun tests/smoke.mjs
 
   site:test:
-    desc: Test the running site with Blood Browser and save screenshots in build/screenshots
+    desc: Test the running site or select a suite (task site:test -- play)
     dir: site
     cmds:
       - *heading
-      - node tests/verify.mjs
+      - |
+        set -- {{.SUITE | default .CLI_ARGS}}
+        suite=${1:-}
+        if [ "$#" -gt 0 ]; then shift; fi
+        bun "tests/verify${suite:+-$suite}.mjs" "$@"
 
   site:playback:
     desc: Check trailer playback and captions in Chromium (optional)
     dir: site
     cmds:
       - *heading
-      - node tests/verify-playback.mjs
+      - task: site:test
+        vars: { SUITE: playback }
 
   site:audio:
     desc: Measure Web Audio effects in Chromium (optional)
     dir: site
     cmds:
       - *heading
-      - node tests/verify-sound.mjs
+      - task: site:test
+        vars: { SUITE: sound }
 
   film:
     desc: Render the trailer and preview GIF
@@ -188,6 +224,37 @@ tasks:
     cmds:
       - *heading
       - bun run film
+
+  film:shorts:
+    desc: Render both shorts or a frame range (task film:shorts -- Squeeze 3840 360 480)
+    dir: site/film/shorts
+    cmds:
+      - *heading
+      - bun install --frozen-lockfile
+      - '{{if .CLI_ARGS}}bun film.mjs {{.CLI_ARGS}}{{else}}bash render.sh{{end}}'
+
+  film:transfusion:
+    desc: Render and export the three-second Transfusion film
+    dir: site/film/transfusion
+    cmds:
+      - *heading
+      - bun install --frozen-lockfile
+      - bun shoot.mjs 3840 0 90
+      - bash finish.sh
+
+  site:mascot:
+    desc: Rebuild site/public/mascot.wasm
+    dir: site
+    cmds:
+      - *heading
+      - bun run mascot
+
+  media:model:
+    desc: Export the 3D mascot and PNG preview
+    dir: docs/assets/mascot/model
+    cmds:
+      - *heading
+      - blood run --release mascot.blood | bun export.cjs
 
   media:
     desc: Regenerate all site artwork, audio and film
