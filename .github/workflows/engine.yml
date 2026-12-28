@@ -1,10 +1,13 @@
 name: Blood engine
 on:
-  pull_request:
   push:
-    branches: [main, 'test/pure-blood-port-*']
+    branches: ['test/pure-blood-port-*']
   workflow_dispatch:
   workflow_call:
+    inputs:
+      benchmarks:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,7 +29,7 @@ jobs:
             target: windows-x86_64
             sha: 52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -72,6 +75,23 @@ jobs:
         with:
           name: native-${{ matrix.target }}
           path: build/release/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Check the CLI fixture and saved benchmark reports
+        if: runner.os == 'macOS'
+        run: |
+          ./build/bin/bbun test bench/fixtures/check.cjs
+          (cd bench && blood test && blood build -o ../build/bin/bench)
+          ./build/bin/bench --check
+      - name: Measure and validate all twelve suites
+        if: inputs.benchmarks
+        run: python tools/run-benchmarks.py
+      - uses: actions/upload-artifact@v4
+        if: inputs.benchmarks
+        with:
+          name: measurements-${{ matrix.target }}
+          path: build/measurements
           if-no-files-found: error
           retention-days: 7
 

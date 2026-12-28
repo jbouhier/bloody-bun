@@ -15,6 +15,11 @@ fn save(path:str, data:str) needs { Host } fails { Error } {
     std.sys.write_text(path,data) ?? {fail Error {message:"Cannot write $path"}}
 }
 
+fn cli() -> str needs { std.sys.Fs } fails { Error } {
+    let exe=if std.os.target() is .Windows {"bbun.exe"} else {"bbun"}
+    std.sys.Fs.resolve("build/bin/$exe") ?? {fail Error {message:"Cannot resolve $exe"}}
+}
+
 fn timed(bin:str, args:Vec<str>, cwd:str="", env:Option<Vec<str>> = .None) -> (str,f64) needs { Host } fails { Error } {
     let cmd=std.sys.command(bin)
     cmd.args=args.clone()
@@ -24,7 +29,7 @@ fn timed(bin:str, args:Vec<str>, cwd:str="", env:Option<Vec<str>> = .None) -> (s
     let out=std.sys.Process.run_status(cmd) ?? {fail Error {message:"Cannot run $bin"}}
     let ms=(std.sys.Clock.now()-start).to_f64()/1000000.0
     if out.status != .Code(0) {fail Error {message:"$bin: ${out.stderr}"}}
-    (out.stdout.clone(),ms)
+    (out.stdout.replace("\r\n","\n"),ms)
 }
 
 fn command(bin:str,args:Vec<str>) -> str needs { Host } fails { Error } {
@@ -52,10 +57,10 @@ struct Report {
 fn report(unit:str, runs:u64=100, warmups:u64=5) -> Report needs { Host } fails { Error } {
     let cpu=std.sys.Env.var("BENCH_CPU") ?? command("sysctl",["-n","machdep.cpu.brand_string"])?
     Report {
-        date:command("date",["-u","+%Y-%m-%dT%H:%M:%SZ"])?,
-        cpu:cpu.clone(),os:command("uname",["-sr"])?,arch:command("uname",["-m"])?,
+        date:std.sys.Env.var("BENCH_DATE") ?? command("date",["-u","+%Y-%m-%dT%H:%M:%SZ"])?,
+        cpu:cpu.clone(),os:std.sys.Env.var("BENCH_OS") ?? command("uname",["-sr"])?,arch:std.sys.Env.var("BENCH_ARCH") ?? command("uname",["-m"])?,
         blood:command("blood",["--version"])?,
-        versions:[command("bun",["--version"])?,command("./build/bin/bbun",["--version"])?],
+        versions:[command("bun",["--version"])?,command(cli()?,["--version"])?],
         runs,warmups,unit:unit.clone()
     }
 }
@@ -71,7 +76,7 @@ fn inputs() -> Vec<Input> needs { Host } fails { Error } {
 
 fn runtime() needs { Host } fails { Error } {
     let data=report("ms")?
-    let bins=["bun","./build/bin/bbun"]
+    let bins=["bun",cli()?]
     for input in inputs()? {
         std.sys.Stdio.eprintln(input.name)
         let row=Row {name:input.name.clone(),expected:input.expected.clone(),file:input.file.clone(),code:input.code.clone()}
