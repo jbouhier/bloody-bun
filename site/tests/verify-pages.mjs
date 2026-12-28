@@ -31,8 +31,14 @@ for (const page of pages) {
 const compatibility = read('dist/docs/compatibility/index.html')
 assert.ok(compatibility.includes('id="ecmascript"'))
 assert.ok(compatibility.includes('github.com/tc39/test262/tree/'))
-for (const file of ['../README.md', 'dist/index.html', 'dist/docs/compatibility/index.html']) {
+assert.ok(read('../README.md').includes('docs/runtime.md#ecmascript'))
+for (const file of ['../docs/runtime.md', 'dist/index.html', 'dist/docs/compatibility/index.html']) {
   assert.ok(read(file).includes('103,970'), file + ' should show the verified Test262 scenario count')
+}
+
+for (const suite of ['results', 'packages', 'modules', 'bundles', 'json-phases',
+  'escape', 'escape-isolated', 'escape-reverse', 'escape-boundary']) {
+  assert.equal(read(`dist/${suite}.json`), read(`public/${suite}.json`), suite)
 }
 
 const phases = JSON.parse(read('dist/json-phases.json'))
@@ -69,8 +75,22 @@ const median100 = values => {
   const sorted = [...values].sort((a,b) => a-b)
   return (sorted[49]+sorted[50])/2
 }
+const profiles = read('dist/results/index.html').split('data-profile="').slice(1)
+assert.equal(profiles.length, 4)
+for (const [i,suite] of ['escape-isolated','escape','escape-reverse','escape-boundary'].entries()) {
+  const {results} = JSON.parse(read(`dist/${suite}.json`))
+  const rows = rowsOf(profiles[i].split('</table>')[0])
+  assert.equal(rows.length, results.length)
+  for (const {name,samples} of results) {
+    const row = rows.find(([,html]) => html.includes('>'+name+'</th>'))
+    assert.ok(row, suite+' '+name)
+    const cells = [...row[1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(m=>m[1])
+    assert.deepEqual(cells, samples.map(values=>median100(values).toFixed(1)))
+  }
+}
+
 for (const [i,suite] of ['escape-isolated','escape-boundary','escape','escape-reverse'].entries()) {
-  const {results} = JSON.parse(read('dist/'+suite+'.json'))
+  const {results} = JSON.parse(read('../bench/results/loop-after/'+suite+'.json'))
   const rows = rowsOf(tables[i][1])
   assert.equal(rows.length, results.length)
   for (const [j,{name,samples:[bun,after]}] of results.entries()) {

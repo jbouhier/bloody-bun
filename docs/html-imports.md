@@ -15,7 +15,7 @@ The [raw baseline](../bench/results/loop-baseline.json) contains bbun samples by
 Medians in ns per iteration on Apple M3 Pro. Each suite ran 100 pairs after five warmups on revision `0ee62a0`, then another 100 pairs with the change. Bun 1.5.0 is from the second run. The control rotated all three binaries for 100 trials each.
 
 
-### [escape-isolated](../site/public/escape-isolated.json)
+### [escape-isolated](../bench/results/loop-after/escape-isolated.json)
 
 | Input | Before | After | Bun |
 |---|---:|---:|---:|
@@ -28,7 +28,7 @@ Medians in ns per iteration on Apple M3 Pro. Each suite ran 100 pairs after five
 | UTF-16 sparse | 19596.4 | 5854.2 | 36606.8 |
 | UTF-16 dense | 85127.1 | 13677.0 | 78906.3 |
 
-### [escape-boundary](../site/public/escape-boundary.json)
+### [escape-boundary](../bench/results/loop-after/escape-boundary.json)
 
 | Input | Before | After | Bun |
 |---|---:|---:|---:|
@@ -47,7 +47,7 @@ Medians in ns per iteration on Apple M3 Pro. Each suite ran 100 pairs after five
 | Late match | 35.9 | 2.0 | 41.9 |
 | Entity lookalikes | 23.5 | 2.1 | 29.7 |
 
-### [escape](../site/public/escape.json)
+### [escape](../bench/results/loop-after/escape.json)
 
 | Input | Before | After | Bun |
 |---|---:|---:|---:|
@@ -60,7 +60,7 @@ Medians in ns per iteration on Apple M3 Pro. Each suite ran 100 pairs after five
 | UTF-16 sparse | 21737.0 | 5957.0 | 37998.7 |
 | UTF-16 dense | 94391.6 | 13833.4 | 86985.4 |
 
-### [escape-reverse](../site/public/escape-reverse.json)
+### [escape-reverse](../bench/results/loop-after/escape-reverse.json)
 
 | Input | Before | After | Bun |
 |---|---:|---:|---:|
