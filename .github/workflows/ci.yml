@@ -44,6 +44,7 @@ jobs:
           bun install --frozen-lockfile
           bun run build --base /bloody-bun/ --outDir ../build/pages
           node tests/verify-pages.mjs
+          node tests/verify-project-links.mjs
       - name: Check platform navigation, downloads and medians
         if: "!startsWith(github.ref, 'refs/tags/')"
         working-directory: site
