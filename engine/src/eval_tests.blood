@@ -357,3 +357,23 @@ test "ordinary calls preserve parameter reads, argument snapshots and return sco
         assert result_of("function f(x){return x.toUpperCase()}try{f(null)}catch{} f('ok')")?=="OK"
     }
 }
+
+test "ordinary array assignments recheck hooks after evaluating the right side" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        assert result_of("const a=new Array(2);let n=0;function rhs(){Object.defineProperty(a,1,{set(v){n=v}});return 42}a[1]=rhs();n")?=="42"
+        assert result_of("const a=[1];a[0]=(Object.freeze(a),2);a[0]")?=="1"
+        assert result_of("const a=new Array(1);let n=0;Object.setPrototypeOf(a,{set 0(v){n=v}});a[0]=3;n")?=="3"
+        assert result_of("const a=[];a[0.5]=7;a.length+':'+a[0.5]")?=="0:7"
+        assert result_of("function f(v){return v.m()}const x={get m(){return function(){return this.n}},n:42};f(x)")?=="42"
+        assert result_of("function f(x){return x++ + ++x}f(20)")?=="42"
+        assert result_of("function outer(x){return function(){return ++x}}const inc=outer(40);inc();inc()")?=="42"
+    }
+}
+
+test "wrapper calls resolve the method again and preserve coercion order" {
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let code="function wrap(x){return Bun.escapeHTML(x)}function run(a){let b=new Array(a.length);for(let i=0;i<a.length;i++){b[i]=wrap(a[i])}return b.join('|')}"
+        assert result_of("$code;run(['<',{toString(){Bun.escapeHTML=x=>'changed';return '&'}},'>'])")?=="&lt;|&amp;|changed"
+        assert result_of("$code;let calls=0;const escape=Bun.escapeHTML;Object.defineProperty(Bun,'escapeHTML',{get(){calls++;return escape}});run(['a','b','c']);calls")?=="3"
+    }
+}
