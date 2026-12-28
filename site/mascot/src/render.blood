@@ -50,8 +50,12 @@ fn pigment(x: f64, y: f64, arcade: bool, blink: bool, cut: f64) -> u32 {
     RED
 }
 
-fn tile(mut pixels: [u32], x: i64, y: i64, size: i64, color: u32, round: bool) {
-    if x<0 || y<0 || x+size>636 || y+size>470 { return }
+fn tile(mut pixels: [u32], left: f64, top: f64, size: i64, color: u32, round: bool) {
+    // Clip before truncation so negative fractions cannot land on the first row or column.
+    if left<0.0 || top<0.0 || left>=636.0 || top>=470.0 { return }
+    let x=left.to_i64()
+    let y=top.to_i64()
+    if x+size>636 || y+size>470 { return }
     for j in 0..size {
         for i in 0..size {
             if round && sq(i.to_f64()-size.to_f64()*0.5)+sq(j.to_f64()-size.to_f64()*0.5)>sq(size.to_f64()*0.5) { continue }
@@ -62,6 +66,7 @@ fn tile(mut pixels: [u32], x: i64, y: i64, size: i64, color: u32, round: bool) {
 
 @export("render")
 pub fn render(mut pixels: [u32], mode: u32, t: f64, age: f64, hits: u32, reduced: u32) {
+    if pixels.len()<636*470 || !t.is_finite() || !age.is_finite() || age<0.0 {return}
     for i in 0..pixels.len() { pixels[i]=0 }
     let arcade = mode==8
     let size = if arcade { 10i64 } else { 2i64 }
@@ -92,17 +97,17 @@ pub fn render(mut pixels: [u32], mode: u32, t: f64, age: f64, hits: u32, reduced
                 let shift = if hits>0 && j%7<hits.to_i64() { side*(10.0+(j%3).to_f64()*6.0)*separation } else { 0.0 }
                 let dx = shift+spread*(hash-50.0)*6.0
                 let dy = spread*(std.f64.sin(hash)*200.0+half*40.0)
-                tile(mut pixels,(px+dx).to_i64(),(py+dy).to_i64(),size,color,false)
+                tile(mut pixels,px+dx,py+dy,size,color,false)
             } else if finale {
                 if i%4==0 && j%4==0 {
                     let angle = (i*47+j*107).to_f64()+age*4.0
                     let radius = spread*(70.0+((i*j)%196).to_f64())
-                    tile(mut pixels,(px+radius*std.f64.cos(angle)).to_i64(),(py+radius*std.f64.sin(angle)).to_i64(),9,color,true)
+                    tile(mut pixels,px+radius*std.f64.cos(angle),py+radius*std.f64.sin(angle),9,color,true)
                 }
             } else {
                 let dx = wave+x*wobble
                 let dy = (215.0-y)*wobble
-                tile(mut pixels,(px+dx).to_i64(),(py+dy).to_i64(),3,color,false)
+                tile(mut pixels,px+dx,py+dy,3,color,false)
             }
         }
     }
@@ -112,7 +117,7 @@ pub fn render(mut pixels: [u32], mode: u32, t: f64, age: f64, hits: u32, reduced
             let r = age*(390.0+((k*83)%500).to_f64())
             let x = 318.0+r*std.f64.cos(angle)
             let y = std.f64.min(215.0,cut)+r*std.f64.sin(angle)+age*age*480.0
-            tile(mut pixels,x.to_i64(),y.to_i64(),6+k.to_i64()%14,RED,!arcade)
+            tile(mut pixels,x,y,6+k.to_i64()%14,RED,!arcade)
         }
     }
 }

@@ -5,7 +5,7 @@ This archive covers the JavaScriptCore releases through v0.6.9. See the [Blood e
 On Apple M3 Pro, bbun 0.6.2 lost every one of the 100 pairs on each of
 these five inputs. All 13 process-level cases still had lower median, mean
 and p95 times than Bun. The two harnesses time different work.
-See the [original comparison](https://github.com/jbouhier/bloody-bun/blob/861779c/site/public/escape.json)
+See the [original comparison](https://github.com/notacatco/bloody-bun/blob/861779c/site/public/escape.json)
 and [instrumented samples](../bench/results/stages.json).
 
 ## Scanner design in 0.6.1
@@ -17,7 +17,7 @@ returns unchanged strings directly, counts expansion and writes into an
 exact-sized string. Its [benchmark cases](https://github.com/oven-sh/bun/blob/f4d77acea0cafb126149762d7b155707ac7d99ec/bench/snippets/escapeHTML.mjs)
 separate short, clean, sparse and dense inputs.
 
-Our [adapter](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/jsc.c) exposes UTF-16 units to [Blood](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/html.blood).
+Our [adapter](https://github.com/notacatco/bloody-bun/blob/v0.6.9/src/jsc.c) exposes UTF-16 units to [Blood](https://github.com/notacatco/bloody-bun/blob/v0.6.9/src/html.blood).
 The first pass checks 16 lanes against five characters. With a match, copy whole
 clean spans and append complete entities. Estimate extra capacity from the
 first matching block, capped at 131,072 extra units. With three or more hits,
@@ -29,7 +29,7 @@ On the M3 Pro, scanning 64 units per step added little over 16. An exact count
 with a prefilled vector penalized dense input. Blood's initialized vector and
 the final JSC string copy have different costs from Bun's uninitialized output.
 A scalar loop over the entire dense suffix nearly doubled UTF-16 time in a
-trial. We dropped all three variants. See [v0.6.1 measurements](https://github.com/jbouhier/bloody-bun/blob/a42913f/site/public/escape.json)
+trial. We dropped all three variants. See [v0.6.1 measurements](https://github.com/notacatco/bloody-bun/blob/a42913f/site/public/escape.json)
 for the retained code against 2e3f5f4 and Bun.
 
 ## JavaScriptCore binding cost
@@ -59,7 +59,7 @@ in Blood. The scanner reserves six units per input character once per scalar
 chunk to cover the longest possible entity. For strings up to 32 units, reserve
 the worst case immediately and skip the density estimate. The largest dense
 chunk needs 6,144 free units. Sparse scans still copy clean spans directly.
-Compare [100 trials per version](https://github.com/jbouhier/bloody-bun/blob/861779c/site/public/escape.json).
+Compare [100 trials per version](https://github.com/notacatco/bloody-bun/blob/861779c/site/public/escape.json).
 
 Against 0.6.1, the short plain median fell from 93.6 to 33.0 ns. Dense
 Latin-1 and UTF-16 improved by 8.1% and 10.5%. Short markup measured 0.1 ns
@@ -109,7 +109,7 @@ native code.
 
 [Bun binding and scalar paths](https://github.com/oven-sh/bun/blob/bun-v1.5.0/src/jsc/bindings/escapeHTML.cpp)
 · [Bun SIMD kernels](https://github.com/oven-sh/bun/blob/bun-v1.5.0/src/jsc/bindings/highway_strings.cpp)
-· [bbun adapter](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/jsc.c) · [Blood scanner](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/html.blood)
+· [bbun adapter](https://github.com/notacatco/bloody-bun/blob/v0.6.9/src/jsc.c) · [Blood scanner](https://github.com/notacatco/bloody-bun/blob/v0.6.9/src/html.blood)
 
 ## Reproduction
 
@@ -173,10 +173,10 @@ output size.
 * Short markup is still the largest relative gap. Bun's own median changes
   from 28.9 ns in the original sequence to 57.5 ns alone. Longer warmup alone does not reproduce this change.
 
-[Isolated samples](https://github.com/jbouhier/bloody-bun/blob/afdbd09/site/public/escape-isolated.json) ·
-[Original order](https://github.com/jbouhier/bloody-bun/blob/afdbd09/site/public/escape.json) ·
-[Reverse order](https://github.com/jbouhier/bloody-bun/blob/afdbd09/site/public/escape-reverse.json) ·
-[Runner](https://github.com/jbouhier/bloody-bun/blob/c549645/bench/escape.ts)
+[Isolated samples](https://github.com/notacatco/bloody-bun/blob/afdbd09/site/public/escape-isolated.json) ·
+[Original order](https://github.com/notacatco/bloody-bun/blob/afdbd09/site/public/escape.json) ·
+[Reverse order](https://github.com/notacatco/bloody-bun/blob/afdbd09/site/public/escape-reverse.json) ·
+[Runner](https://github.com/notacatco/bloody-bun/blob/c549645/bench/escape.ts)
 
 ### Does short markup just need more warmup?
 
@@ -204,7 +204,7 @@ can match. Subtract 32 and test a bit for each of 34, 38, 39, 60 and 62.
 The range check prevents higher Unicode characters from aliasing those
 bits. Blood still handles all escaping and inputs of at least 16 units.
 
-The [short suite](https://github.com/jbouhier/bloody-bun/blob/2c5a5d8/site/public/escape-boundary.json) measures 100 isolated
+The [short suite](https://github.com/notacatco/bloody-bun/blob/2c5a5d8/site/public/escape-boundary.json) measures 100 isolated
 trials per case with a 5,000-call batch. Wide 15 is 15 copies of 東. The
 lookalike fixture is ĢĦħļľ repeated three times. Every code unit gets a
 separate correctness check both alone and within a short string.
@@ -257,8 +257,8 @@ The writer skips a second scan. For 16 to 32 units it copies the clean
 prefix and starts escaping at the first matching block.
 
 Median ns per call across 100 paired trials. Wins count pairs faster than
-0.6.7. See the [isolated suite](https://github.com/jbouhier/bloody-bun/blob/9331b27/site/public/escape-isolated.json) and
-[boundary suite](https://github.com/jbouhier/bloody-bun/blob/9331b27/site/public/escape-boundary.json).
+0.6.7. See the [isolated suite](https://github.com/notacatco/bloody-bun/blob/9331b27/site/public/escape-isolated.json) and
+[boundary suite](https://github.com/notacatco/bloody-bun/blob/9331b27/site/public/escape-boundary.json).
 
 | Input | Bun | 0.6.7 | 0.6.8 | Wins |
 |---|---:|---:|---:|---:|
@@ -331,7 +331,7 @@ within each harness. The effect of the call site deserves its own control.
 
 In a separate checkout at c35ef48, apply the [experimental patch](../bench/patches/markup-descriptors.patch)
 with `git apply --unidiff-zero /path/to/markup-descriptors.patch`. Build
-with `bash tools/build.sh` and run the [runner](https://github.com/jbouhier/bloody-bun/blob/c549645/bench/markup-call.ts)
+with `bash tools/build.sh` and run the [runner](https://github.com/notacatco/bloody-bun/blob/c549645/bench/markup-call.ts)
 from that checkout using `bun /path/to/markup-call.ts /path/to/v0.6.8/bbun`.
 Both binaries report 0.6.8. The baseline is the release. The candidate
 matches Bun's namespace and escapeHTML descriptors and checks the length
@@ -396,7 +396,7 @@ On the M3 Pro, `otool -tvV bbun` shows six `umin.8h` instructions combining
 eight 128-bit registers before one mask check for 64 units. A 128-unit
 prototype slowed both sparse fixtures and dense Latin-1. We dropped it.
 
-[100 isolated pairs](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/site/public/escape-isolated.json) per input on the
+[100 isolated pairs](https://github.com/notacatco/bloody-bun/blob/v0.6.9/site/public/escape-isolated.json) per input on the
 M3 Pro, in ns per call. Wins count pairs faster than 0.6.8.
 
 | Input | Bun 1.5 | 0.6.8 | 0.6.9 | Wins |
@@ -420,7 +420,7 @@ each group. Both plain fixtures avoid the filter's false positives.
 ## One false positive in a long string
 
 A leading digit made 0.6.9 scan the entire string with five comparisons
-per vector. [82e91f2](https://github.com/jbouhier/bloody-bun/commit/82e91f2)
+per vector. [82e91f2](https://github.com/notacatco/bloody-bun/commit/82e91f2)
 checks the first suspect group of 64 units exactly. If it contains no
 entity, the fast filter resumes at the next group. A second suspect group
 switches to the exact scanner for the remainder. This bounds the extra
@@ -468,7 +468,7 @@ two pairs in the bbun scanner. The disassembly of e422def shows three
 `cmeq.8h` instructions per eight units. Writing out the bit masks by hand
 gave the same instruction count.
 
-[8707afc](https://github.com/jbouhier/bloody-bun/commit/8707afc) changes the
+[8707afc](https://github.com/notacatco/bloody-bun/commit/8707afc) changes the
 exact scan after a second candidate group. Clamp each UTF-16 lane at 255
 before selecting its low byte. All five targets are below 255. This keeps
 the low byte of a wide code unit from falsely matching an ASCII entity.

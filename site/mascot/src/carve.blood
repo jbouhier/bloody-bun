@@ -4,6 +4,7 @@ namespace mascot
 // its hotspot at the toe. The blade stays responsive between WASM frames.
 @export("knife")
 pub fn knife(mut p:[u32]) {
+    if p.len()<636*660 {return}
     for i in 0..p.len() {p[i]=0}
     blade(mut p,8.0,5.0,0.98,0.20,1.0,true)
 }
@@ -15,13 +16,21 @@ fn trace(mut s:[f64],k:u64,points:[f64]) {
     let slot=1500+k*6
     if s[slot+4]==0.0 {
         for i in 0..18880 {s[base+i*3]=60.0}
+        s[slot]=points[0]
+        s[slot+1]=points[1]
+        s[slot+2]=0.0
+        s[slot+3]=0.0
         s[slot+4]=2.0
         s[slot+5]=if k==0 {22.0} else {12.0}
     }
     let i=s[slot+4].to_u64()
+    // At capacity the host replaces the final pair in place. Continue
+    // from the last processed contact instead of ignoring the new tip.
+    let capped=i==8192 && points.len()==8192
+    if capped {i-=2}
     while i+1<points.len() {
-        let x=points[i-2]
-        let y=points[i-1]
+        let x=if capped {s[slot]} else {points[i-2]}
+        let y=if capped {s[slot+1]} else {points[i-1]}
         let dx=points[i]-x
         let dy=points[i+1]-y
         let len=sq(dx)+sq(dy)
@@ -48,8 +57,8 @@ fn trace(mut s:[f64],k:u64,points:[f64]) {
             }
         }
         // Direct the spray from the latest contact along its normal.
-        s[slot]=x+dx
-        s[slot+1]=y+dy
+        s[slot]=points[i-2]
+        s[slot+1]=points[i-1]
         s[slot+2]=dx/std.f64.sqrt(len)
         s[slot+3]=dy/std.f64.sqrt(len)
     }
@@ -136,8 +145,11 @@ fn fragments(mut p:[u32],s:[f64],n:u64,age:f64,fall:f64,spawn:f64,blink:bool) {
                 py=415.0+(py-415.0)*height-52.0*std.f64.sin(spawn*std.f64.PI)
             }
             if edge<29.0 {color=cut_surface(14,edge*1.4,y+x*0.31,color)}
-            if px<0.0 || px>=635.0 || py< -190.0 || py>=469.0 {continue}
-            let q=(py+190.0).to_u64()*636+px.to_u64()
+            // Adding the headroom can round a respawning pixel up to row 659.
+            // Clip in framebuffer coordinates so the 2x2 stamp always fits.
+            let row=py+190.0
+            if px<0.0 || px>=635.0 || row<0.0 || row>=659.0 {continue}
+            let q=row.to_u64()*636+px.to_u64()
             p[q]=color
             if n>0 || spawn<1.0 {p[q+1]=color; p[q+636]=color; p[q+637]=color}
         }
@@ -212,6 +224,12 @@ fn ghost(mut p:[u32],age:f64) {
 
 @export("carve")
 pub fn carve(mut p:[u32],mut s:[f64],t:f64,serial:u32,points:[f64],preview:u32,reduced:u32) -> u32 {
+    if p.len()<636*660 || s.len()<327000+5*56640 || !t.is_finite() || t<s[0] {return 0}
+    if points.len()<2 || points.len()%2!=0 || points.len()>8192 {return 0}
+    // Leave room for squaring coordinate differences in the distance grid.
+    for point in points {
+        if !point.is_finite() || point.abs()>1.0e150 {return 0}
+    }
     for i in 0..p.len() {p[i]=0}
     let dt=limit(t-s[0],0.0,0.1)
     s[0]=t

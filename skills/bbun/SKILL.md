@@ -1,11 +1,11 @@
 ---
 name: bbun
-description: Install or update the bbun CLI from jbouhier/bloody-bun, run JavaScript and TypeScript with bbun, manage npm dependencies in projects using bbun.lock, or work on the Blood implementation. Use when bbun or bloody-bun is requested or the project already uses bbun.
+description: Install or update the bbun CLI from notacatco/bloody-bun, run JavaScript and TypeScript with bbun, manage npm dependencies in projects using bbun.lock, or work on the Blood implementation. Use when bbun or bloody-bun is requested or the project already uses bbun.
 ---
 
 # bbun
 
-The project is bloody-bun. The executable is `bbun`. Source builds support Windows x64, Linux x64 and macOS ARM64. Check the OS and CPU first. Follow `docs/getting-started.md` for platform-specific setup. From a checkout with Blood 0.0.22 and a native linker, run `blood pkg fetch`. In PowerShell use `New-Item -ItemType Directory -Force build/bin` and `blood build -o build/bin/bbun.exe`. On Linux and macOS use `mkdir -p build/bin` and `blood build -o build/bin/bbun`. Check the local binary with `./build/bin/bbun --version` or `.\build\bin\bbun.exe --version`.
+The project is bloody-bun. The executable is `bbun`. Source builds support Windows x64, Linux x64 and macOS ARM64. Check the OS and CPU first. Follow `docs/getting-started.md` for platform-specific setup. From a checkout with Blood 0.0.22, Python 3 and a native linker, run `blood pkg fetch`. In PowerShell run `python tools/prepare-sqlite.py`, then use `New-Item -ItemType Directory -Force build/bin` and `blood build -o build/bin/bbun.exe`. On Linux and macOS use `bash tools/build.sh`. Check the local binary with `./build/bin/bbun --version` or `.\build\bin\bbun.exe --version`.
 
 ## Optional macOS installer
 
@@ -13,7 +13,7 @@ The published installer targets macOS 15+ on Apple Silicon. Inspect the installe
 
 ```sh
 installer=$(mktemp)
-curl -fsSL https://jbouhier.github.io/bloody-bun/install > "$installer" && cat "$installer"
+curl -fsSL https://notacatco.github.io/bloody-bun/install > "$installer" && cat "$installer"
 ```
 
 After reviewing the downloaded file, run these commands in the same shell.
@@ -51,4 +51,4 @@ Run trusted code only. The runtime has filesystem access. TypeScript uses type e
 
 ## Change the runtime
 
-In the bloody-bun checkout, read [runtime coverage](https://jbouhier.github.io/bloody-bun/docs/compatibility/) and the Blood skill from anomalyco/blood. Run `blood pkg fetch`. Use Blood 0.0.22. Run `blood test` during development, then `blood check`, `blood lint` and `bash tools/build.sh`. Run `(cd tests && blood test)` against the build. The package tests use an ephemeral loopback registry.
+In the bloody-bun checkout, read [runtime coverage](https://notacatco.github.io/bloody-bun/docs/compatibility/) and the Blood skill from anomalyco/blood. Run `blood pkg fetch` and `python3 tools/prepare-sqlite.py`. Use Blood 0.0.22. Run `blood test` during development, then `blood check`, `blood lint` and `bash tools/build.sh`. Run `(cd tests && blood test)` against the build. The package tests use an ephemeral loopback registry.

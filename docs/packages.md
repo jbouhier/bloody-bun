@@ -10,7 +10,7 @@ Run commands in the folder containing package.json. The project uses the public 
 | `bbun update [name ...]` | Refresh all versions or named direct dependencies within the declared ranges. Exact versions stay pinned. |
 | `bbun remove foo bar` | Edit the manifest and prune unreachable packages. |
 
-Commit package.json and bbun.lock. The lock records requested ranges, resolved versions, dependencies, URLs and SHA-512 integrity. Changing the registry requires resolving fresh pins. Set BBUN_REGISTRY to an HTTPS origin without a trailing slash. The [registry client](../bbun/src/npm.blood) verifies SHA-512 before [extracting each archive](../bbun/src/archive.blood) in Blood.
+Commit package.json and bbun.lock. The lock records requested ranges, resolved versions, dependencies, URLs and SHA-512 integrity. Changing the registry requires resolving fresh pins. Set `registry` under `[install]` in [bunfig.toml](cli.md#project-configuration) to an HTTPS registry URL. Set `BBUN_REGISTRY` to an HTTPS origin without a trailing slash to override it. The [registry client](../bbun/src/npm.blood) verifies SHA-512 before [extracting each archive](../bbun/src/archive.blood) in Blood.
 
 Each command builds a new tree in .bbun-stage. Verified archives are cached in `~/Library/Caches/bbun` on macOS, `~/.cache/bbun` on Linux or `%LOCALAPPDATA%\bbun` on Windows. On success the CLI replaces the managed node_modules tree, including any manual changes inside it. It moves an existing unmanaged tree into .bbun-backup-* and prints the backup location. On an interrupted install inspect .bbun-stage before recovery. The CLI creates the staging directory exclusively to prevent simultaneous installs.
 

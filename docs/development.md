@@ -2,7 +2,19 @@
 
 ## Project commands
 
-Run `task` from the repository root with [Task](https://taskfile.dev/) v3 to list commands by group. For a fresh checkout, install the [build tools](#build-and-test) and run `task setup`. For site work alone, use `task site:install` and `task dev`.
+Install [mise](https://mise.jdx.dev/) and a native linker for [engine builds](getting-started.md#build-from-source). From the repository root, run:
+
+```sh
+mise install
+mise exec -- task setup
+mise exec -- task
+```
+
+[mise.toml](../mise.toml) selects Blood, Bun, Node.js, Python, Task and Blood Browser. [mise.lock](../mise.lock) records the exact versions, download URLs and checksums for macOS ARM64, Linux x64 and Windows x64. Both [engine CI](../.github/workflows/engine.yml) and [Pages CI](../.github/workflows/ci.yml) run locked installs of the tools they use.
+
+To upgrade a tool, edit its version in `mise.toml`, run `mise lock --platform linux-x64,macos-arm64,windows-x64`, then run `mise install` and `mise exec -- task verify`. Review and commit both mise files together.
+
+With mise activated in your shell, run `task` directly to list commands. For site work alone, run `task site:install` and `task dev` after installing the tools. The [manual setup](#build-and-test) also works without mise. Browser and media tasks have [additional requirements](#media-and-browser-checks).
 
 ### Engine and tests
 
@@ -33,9 +45,14 @@ Run `task` from the repository root with [Task](https://taskfile.dev/) v3 to lis
 | --- | --- |
 | `task site:install` | Install site dependencies from the lockfile. |
 | `task dev` | Serve the site and docs locally. Aliases are `task site` and `task site:dev`. Change ports with `task dev -- --port 4322`. |
+| `task site:lint` | Lint JavaScript and TypeScript with Bun. |
+| `task site:fmt` | Apply Bun lint fixes, sort imports and format site files. |
 | `task site:build` | Build the local site in `build/site/` using saved statistics. |
-| `task site:check` | Build and validate GitHub Pages in `build/pages/` with the `/bloody-bun/` base path. |
-| `task site:test` | Run browser checks against the running site. Set `SITE_URL` to override the address. |
+| `task site:check` | Check lint, formatting and mascot physics, build GitHub Pages in `build/pages/`, then run static checks and the Blood Browser smoke test. |
+| `task site:smoke` | Repeat the Blood Browser test against the existing Pages build. |
+| `task site:test` | Run desktop and mobile checks against the running site with Blood Browser. |
+| `task site:playback` | Optional Chromium check for trailer playback and captions. |
+| `task site:audio` | Optional Chromium check for sound effects, mute controls and volume. |
 | `task film` | Render the trailer and preview GIF. |
 | `task media` | Regenerate site artwork, audio and film. |
 
@@ -80,10 +97,11 @@ The [root package](../package.blood) builds one executable from [bbun.main](../b
 
 ## Build and test
 
-For Windows x64, Linux x64, and macOS ARM64, follow the [platform setup guide](getting-started.md#install-bbun). Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and a native linker. The Blood suite uses Bun 1.5.0 as the reference runtime and Node.js 24 for bundle portability checks. On Windows, use the PowerShell build commands in the guide and run `blood test` from the `tests` directory for integration tests. The shell commands below target Linux and macOS.
+For manual setup, install a native linker and the versions in [mise.toml](../mise.toml). The engine needs [Blood](https://github.com/anomalyco/blood/releases). The tests use Bun as the reference runtime and Node.js for bundle portability checks. On Windows, use the [PowerShell build commands](getting-started.md#build-from-source) and run `blood test` from the `tests` directory for integration tests. The shell commands below target Linux and macOS.
 
 ```sh
 blood pkg fetch
+python3 tools/prepare-sqlite.py
 blood check
 blood lint
 blood test
@@ -93,16 +111,36 @@ blood build -o build/bin/bbun
 ./build/bin/bbun test bench/fixtures/check.cjs
 ```
 
+The SQLite workspace member uses the official bsqlite release pinned in `tools/bsqlite/package.lock`. The Python preparation script fetches and verifies that package, copies its runtime sources to `sqlite/src/upstream/`, and connects the row observer and mutation scanner. The temporary indexes use `sqlite/src/mutation_index.blood` for query planning and `sqlite/src/field_store.blood` for storage and eviction. Task and CI run this step automatically. When upgrading Blood, refresh the lock in `tools/bsqlite` and review the patch points before rebuilding.
+
+Bun 1.5 runs `bun lint` and `bun fmt`. Bun sorts JavaScript and TypeScript imports during formatting. For `.astro` files, Bun delegates formatting to Prettier with `prettier-plugin-astro` and skips linting.
+
 To preview the docs, run `bun install --frozen-lockfile` and `bun run dev` in `site/`.
 
 ## Media and browser checks
+
+Run `task site:check` to build and test the site. The [smoke test](../site/tests/smoke.mjs) uses [Blood Browser](https://bloodbrowser.context.dev/) to load the site. It serves the build on a temporary loopback port under `/bloody-bun/`, checks the homepage heading and clicks each platform button to verify the download link. Run `task site:smoke` to repeat it without rebuilding.
+
+For desktop and mobile checks, start `task dev` and run `task site:test` in another terminal. Set `SITE_URL` to override `http://127.0.0.1:4321/`. Playwright launches the Blood Browser binary installed by mise. To use a standalone binary, set `BLOOD_BROWSER_PATH` to its absolute path. Playwright uses its Chromium driver to speak the DevTools protocol with Blood Browser.
+
+### Optional Chromium tests
+
+For MP4 playback, captions and Web Audio, point `CHROME_PATH` at a compatible browser executable such as Brave or Chrome. Put your machine-specific path in `mise.local.toml` at the repository root. Git ignores this file.
+
+```toml
+[env]
+CHROME_PATH = "/absolute/path/to/browser"
+```
+
+With the site running, use `mise exec -- task site:playback` and `mise exec -- task site:audio`. Run `mise exec -- node site/tests/verify-carve.mjs` to check the short-lived canvas stroke and knockout sound. Only these three checks use `CHROME_PATH`. The default tests and SVG rendering still use Blood Browser.
+
+### Media generation
 
 Run `bun run media` in `site/` before rebuilding the site.
 The [media script](../site/media.blood) uses the [mascot mark](../site/public/bun.svg),
 PCM samples and benchmark results to generate the logo, banner, social cards,
 sound effect, trailer and media kit [preview GIF](media.md).
-Node and Playwright rasterize Blood's SVGs in Brave on macOS. Set `CHROME_PATH`
-for another Chromium executable. FFmpeg with libx264 encodes the video and GIF.
+Playwright uses Blood Browser to rasterize Blood's SVGs by default. FFmpeg with libx264 encodes the video and GIF.
 
 To rebuild the optional 3D mascot, install the site dependencies and run the following from the repository root. The [model source](assets/mascot/model/mascot.blood) and [exporter](assets/mascot/model/export.cjs) produce `05.glb` and a PNG preview in the model directory.
 
@@ -111,11 +149,9 @@ cd docs/assets/mascot/model
 blood run --release mascot.blood | node export.cjs
 ```
 
-With the preview running at http://127.0.0.1:4321, run `node tests/verify.mjs` inside site to check both viewport sizes, chart controls, script disclosure and playback.
-
 ## Preview the platform switcher
 
-A fresh checkout contains one saved dataset. To preview all three platforms, download the measurement artifacts from a single successful [CI run](https://github.com/jbouhier/bloody-bun/actions/workflows/ci.yml). Use a clean checkout because assembly replaces the local benchmark reports. Replace `RUN_ID` with the run ID from the URL.
+A fresh checkout contains one saved dataset. To preview all three platforms, download the measurement artifacts from a single successful [CI run](https://github.com/notacatco/bloody-bun/actions/workflows/ci.yml). Use a clean checkout because assembly replaces the local benchmark reports. Replace `RUN_ID` with the run ID from the URL.
 
 ```sh
 gh run download RUN_ID --pattern 'measurements-*' --dir build/reports
@@ -125,7 +161,7 @@ task site:build
 
 ## Releases
 
-Pull requests and pushes to main run [CI and releases](https://github.com/jbouhier/bloody-bun/actions/workflows/ci.yml). This workflow and manual runs of [Blood engine](https://github.com/jbouhier/bloody-bun/actions/workflows/engine.yml) build the three desktop archives. Each runner tests its extracted CLI with `--version`, an expression, and a TypeScript file. The final job verifies all three SHA-256 hashes and uploads a single `desktop-release` artifact.
+Pull requests and pushes to main run [CI and releases](https://github.com/notacatco/bloody-bun/actions/workflows/ci.yml). This workflow and manual runs of [Blood engine](https://github.com/notacatco/bloody-bun/actions/workflows/engine.yml) build the three desktop archives. Each runner tests its extracted CLI with `--version`, an expression, and a TypeScript file. The final job verifies all three SHA-256 hashes and uploads a single `desktop-release` artifact.
 
 To download a test build, replace `RUN_ID` with the workflow run ID from the URL.
 

@@ -1,21 +1,58 @@
 ---
-interface Props { asset: readonly [string, string] }
-const { asset: [file, details] } = Astro.props
+interface Props {
+  asset: readonly [string, string]
+}
+const {
+  asset: [file, details],
+} = Astro.props
 ---
+
 <a download href={import.meta.env.BASE_URL + file}>
   <span>{file}</span>
   <small>{details}</small>
-  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-    <path d="M12 2v13m-6-6 6 6 6-6M3 16v5h18v-5"/>
+  <svg
+    width="20"
+    height="20"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="2"
+    aria-hidden="true"
+  >
+    <path d="M12 2v13m-6-6 6 6 6-6M3 16v5h18v-5" />
   </svg>
 </a>
 <style>
-  a{display:grid;grid-template-columns:1fr auto auto;gap:.7em;align-items:center;min-height:54px;padding:.95em 0;border-bottom:1px solid #fff1df40;color:inherit;font-size:clamp(14px,1.14vw,20px)}
-  small{font-size:.8em;color:#c7bdb7}
-  svg{color:var(--red)}
-  a:hover,a:focus-visible{color:var(--red)}
-  @container (max-width:340px){
-    a{grid-template-columns:1fr auto;gap:.1em}
-    svg{grid-column:2;grid-row:1/3}
+  a {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    gap: 0.7em;
+    align-items: center;
+    min-height: 54px;
+    padding: 0.95em 0;
+    border-bottom: 1px solid #fff1df40;
+    color: inherit;
+    font-size: clamp(14px, 1.14vw, 20px);
+  }
+  small {
+    font-size: 0.8em;
+    color: #c7bdb7;
+  }
+  svg {
+    color: var(--red);
+  }
+  a:hover,
+  a:focus-visible {
+    color: var(--red);
+  }
+  @container (max-width:340px) {
+    a {
+      grid-template-columns: 1fr auto;
+      gap: 0.1em;
+    }
+    svg {
+      grid-column: 2;
+      grid-row: 1/3;
+    }
   }
 </style>

@@ -1,4 +1,14 @@
 /* Grow more slowly on wide displays to keep related controls together. */
-:root{--site-width:min(92%,1200px + 22vw,1840px)}
-@media(max-width:800px){:root{--site-width:90%}}
-header,main{width:var(--site-width);margin:auto}
+:root {
+  --site-width: min(92%, 1200px + 22vw, 1840px);
+}
+@media (max-width: 800px) {
+  :root {
+    --site-width: 90%;
+  }
+}
+header,
+main {
+  width: var(--site-width);
+  margin: auto;
+}

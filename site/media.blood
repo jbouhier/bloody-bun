@@ -79,7 +79,7 @@ fn frame(w: u64, h: u64, index: u64, card: bool, stats: Stats) -> str {
         svg.push(label("BLOODY BUN",-565,-36,158,"Anton",red,"start"))
         svg.push(label("BLOODY BUN",-560,-45,158,"Anton",white,"start"))
         if banner {svg.push(label("Bun, rewritten in Blood.",-550,107,32,"Space",white,"start"))}
-        if !card {svg.push(label("github.com/jbouhier/bloody-bun",-550,107,32,"Space",white,"start"))}
+        if !card {svg.push(label("github.com/notacatco/bloody-bun",-550,107,32,"Space",white,"start"))}
         svg.push("</g>")
         if card && !banner {svg.push("</g>")}
         svg.push(mark(165,-217,434))

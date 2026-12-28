@@ -16,7 +16,9 @@
     "sucrase": "^3.35.1"
   },
   "devDependencies": {
-    "playwright-core": "^1.66.1"
+    "playwright-core": "^1.66.1",
+    "prettier": "^3.10.3",
+    "prettier-plugin-astro": "^1.1.2"
   },
   "private": true,
   "scripts": {
@@ -25,6 +27,11 @@
     "build": "astro build",
     "preview": "astro preview",
     "film": "bash film/factory/render.sh",
-    "media": "blood run media.blood && bun run film"
+    "media": "blood run media.blood && bun run film",
+    "lint": "bun lint --max-warnings 0",
+    "format": "bun fmt src tests *.mjs package.json .prettierrc.json",
+    "format:check": "bun fmt --check src tests *.mjs package.json .prettierrc.json",
+    "fix": "bun run lint --fix && bun run format",
+    "check": "bun run lint && bun run format:check"
   }
 }

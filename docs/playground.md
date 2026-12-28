@@ -1,6 +1,6 @@
 # Playground
 
-Open the [playground](https://jbouhier.github.io/bloody-bun/play/). Choose an example or enter a single JS or TS
+Open the [playground](https://notacatco.github.io/bloody-bun/play/). Choose an example or enter a single JS or TS
 file. Use `console.log` for output. Press Run or ⌘/Ctrl + Enter. Stop
 cancels the current run. The meter includes setup and IPC, so use the
 [benchmarks](benchmarks.md) for performance comparisons.
@@ -46,8 +46,7 @@ The browser also applies a 3.5 second deadline including setup.
 
 ## Verification
 
-With the built site served at http://127.0.0.1:4321/ and a local Chromium
-browser, run from `site/`
+With [Blood Browser installed through mise](development.md#project-commands) and the built site served at http://127.0.0.1:4321/, run these checks from `site/`.
 
 ```sh
 node tests/verify-play.mjs
@@ -56,5 +55,4 @@ node tests/verify-orbit.mjs
 SITE_URL=http://127.0.0.1:PORT/ node tests/verify-play.mjs --native
 ```
 
-Replace PORT with the native server port. Set CHROME_PATH to override
-the browser executable.
+Replace PORT with the native server port. See [browser checks](development.md#media-and-browser-checks) for executable overrides.

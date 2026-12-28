@@ -40,18 +40,201 @@ After building, run `(cd tests && blood test -k ecmascript: && blood test -k con
 | `import` and `export` | Local default, named, namespace and side-effect imports, re-exports, dynamic import, entry-level await and import.meta.main/path/dir/file/dirname/filename/url |
 | JSX and TSX | Classic React.createElement and React.Fragment lowering, component members, spread props, text, nested expressions and comments. Bring a React binding in every JSX module. |
 | TypeScript | .ts, .mts and .cts files with erasable syntax, including interfaces, generic arguments, annotations, type-only imports, as and satisfies |
-| `require` | Local relative or absolute paths with JS, TS and JSON extension lookup. Per-context module and resolution caches. |
+| `require` | Local relative or absolute paths with JS, TS, JSON, TOML and YAML extension lookup. Per-context module and resolution caches. |
 | Node built-ins | Platform-aware path operations and path/posix, process.cwd(), process.env property reads and local overrides, fs.existsSync, UTF-8 fs.readFileSync and fs/promises.readFile, timers and timers/promises.setTimeout. Both bare and node: names work. |
 | Installed dependencies | Scoped and plain packages, main/module fields, exact exports and import/require/default targets |
 | `Bun.file(path)` | Promise-based text(), json() and exists() with synchronous underlying I/O |
 | `Bun.escapeHTML` | Escape five HTML characters and preserve UTF-16 code units |
 | `Bun.sleepSync`, `Bun.nanoseconds` | Millisecond sleep and elapsed monotonic time from engine setup |
 | HTTP server | Bun.serve with a loopback listener, port selection, fetch handlers and stop() |
-| HTTP client | Batched HTTP and HTTPS fetch, Response, Headers, UTF-8 text and JSON |
+| HTTP client | Batched HTTP and HTTPS fetch, Brotli decoding, Response, Headers, UTF-8 text and JSON |
 | Timers | `Bun.sleep`, `queueMicrotask`, timeouts and intervals with cancellation, callback arguments and ref/unref |
 | `Bun.argv`, `process.argv` | Synthetic binary name, input path or [eval], then user arguments |
 | `console.log`, `console.error` | Space-separated string conversion |
 | `process.exitCode` | Integer exit codes from 0 to 255 |
+
+## PostgreSQL and Redis
+
+Import `sql`, `SQL`, `redis` and `RedisClient` from `"bun"` or access them on `Bun`. The defaults read `DATABASE_URL` (falling back to `POSTGRES_URL`) and `REDIS_URL`. Without configuration they use local PostgreSQL on port 5432 and Redis on port 6379.
+
+```js
+import { SQL, RedisClient } from "bun";
+
+const db = new SQL(process.env.DATABASE_URL, { max: 2 });
+const cache = new RedisClient(process.env.REDIS_URL);
+try {
+  const name = "O'Brien";
+  const [rows, visits] = await Promise.all([
+    db`select ${name}::text as name`,
+    cache.incr("visits"),
+  ]);
+  console.log(rows[0].name, visits);
+} finally {
+  await db.close();
+  cache.close();
+}
+```
+
+Four workers handle network I/O per interpreter run. A worker owns its sockets and executes requests in order. The interpreter processes timers and promise reactions while waiting for replies. Different clients can share a worker, so a slow command can delay other requests on that worker.
+
+Each client opens connections on demand and reuses them. Set `max` to an integer from 1 through 4, either alongside `url` in an options object or as the second argument above. PostgreSQL defaults to four. Redis defaults to one to preserve command order. Higher limits allow concurrent commands to finish out of order. Use one connection for session state, temporary tables and ordered Redis commands. Excess requests queue. Closing drains outstanding work. A blocking server command can delay shutdown.
+
+### PostgreSQL
+
+Template values bind as parameters. Pass scalar values, null, or typed arrays for `bytea`. For SQL text or a file with placeholders, use `await db.unsafe("select $1::int as n", [42])` or `await db.file("query.sql", [42])`. Files resolve from the working directory. Send one statement per query.
+
+Results are arrays of named rows with `command` and `count`. Booleans, 16-bit and 32-bit integers, floats, JSON and JSONB decode to JavaScript values. Binary columns return `Uint8Array`. Other non-null types arrive as strings, including bigint and numeric.
+
+`await db.begin(async tx => { ... })` pins the callback to one connection. It commits on success and rolls back on failure. Use the supplied `tx` for every query in the transaction. A second transaction on the same client is rejected while the first is active. Queries outside the callback need a spare connection.
+
+### Redis
+
+Use string, counter, expiry, hash, list, set and sorted set methods or `await cache.send("PING", [])` for a single reply. Bulk strings decode as UTF-8. The bbun extension `await cache.pipeline([["SET", "visits", "0"], ["INCR", "visits"]])` sends a batch on one connection and returns replies in command order. A server error rejects the batch after replies drain. Later commands in the batch can still execute. Pipelines provide no transaction guarantees.
+
+The pinned Blood [pg](https://github.com/anomalyco/blood/tree/v0.0.22/pkg/pg) and [redis](https://github.com/anomalyco/blood/tree/v0.0.22/pkg/redis) packages flag TLS and cryptography as early pre-alpha and unaudited. This includes PostgreSQL SCRAM authentication. Use development services only.
+
+Set `BBUN_TEST_POSTGRES_URL` and `BBUN_TEST_REDIS_URL` to disposable test services and run `blood test -k clients:` inside `tests/` for live integration tests.
+
+## UUIDs
+
+`crypto.randomUUID()` and the named `randomUUID` export from `node:crypto` generate version 4 UUIDs. `Bun.randomUUIDv7()` produces time-ordered UUIDs using Blood's per-interpreter sequence. Supported encodings are `hex` (default), `base64`, `base64url` and `buffer` (a Uint8Array). The optional second argument sets Unix milliseconds. Explicit timestamps use independent random suffixes.
+
+## SQLite
+
+`bun:sqlite` uses Blood’s [bsqlite](https://github.com/anomalyco/blood/tree/v0.0.22/pkg/bsqlite) engine. Import `Database` as a default or named export, or use `const { Database } = require("bun:sqlite")`. Bundles leave this module external, so run them with `bbun` or Bun.
+
+```js
+import { Database } from "bun:sqlite";
+
+const db = new Database(":memory:");
+try {
+  db.exec("CREATE TABLE notes(id INTEGER PRIMARY KEY, title TEXT)");
+  const add = db.prepare("INSERT INTO notes(title) VALUES (?)");
+  const save = db.transaction(titles => {
+    for (const title of titles) add.run(title);
+  });
+  save(["First", "Second"]);
+  const find = db.query("SELECT title FROM notes WHERE id = $id");
+  console.log(find.get({ id: 2 }).title);
+  // Second
+} finally {
+  db.close();
+}
+```
+
+| API | Supported behavior |
+| --- | --- |
+| `new Database(path, options)`, `Database.open(path, options)` | Omit the path or pass `:memory:` for a private database. A file path opens a SQLite 3 file. Options include `readonly`, `create`, `strict` and `safeIntegers`. |
+| `db.exec(sql)`, `db.run(sql, ...values)` | Execute SQL and return `changes` and `lastInsertRowid`. Scripts with several statements take no bindings. |
+| `db.query(sql)`, `db.prepare(sql)` | Query caches up to 20 statements per database. Prepare creates a separate statement. `db.clearQueryCache()` finalizes cached statements. |
+| `stmt.get()`, `all()`, `values()`, `iterate()` | Return the first row or null, an array of rows, arrays of column values, or an iterator over materialized rows. |
+| `stmt.run()`, `stmt.safeIntegers(true)` | Bind positional values, arrays, or named parameters. Read 64-bit integers as BigInt with safe integers enabled. Blobs return Uint8Array values. |
+| `db.transaction(fn)` | Wrap a synchronous callback. A thrown exception rolls back the transaction. Nested calls use savepoints. Supports deferred, immediate and exclusive modes. |
+| `db.serialize("main")` | Return a fresh Uint8Array containing a SQLite 3 database image. The snapshot includes pending changes on this connection. |
+| `Database.deserialize(bytes, options)`, `new Database(bytes, options)` | Copy a typed array or ArrayBuffer into a private database. Pass `true` to `deserialize` for a read-only copy, or supply an options object. |
+| `db.function(name, [options], callback)` | Register a synchronous scalar function on this connection. The callback's declared arity determines the argument count. Use `varargs: true` for variable arguments and `safeIntegers: true` to receive integers as BigInt. |
+| `db.aggregate(name, options)` | Register a synchronous aggregate. Supply `step(state, ...values)` and optionally `start`, `result(state)`, `inverse(state, ...values)`, `safeIntegers` and `varargs`. Returns the database. |
+| `db.onInsert`, `db.onUpdate`, `db.onDelete` | Assign a callback receiving `(database, table, rowid, schema)`. Assign `null` or `undefined` to remove it. Row IDs are BigInt when the database uses safe integers. |
+| `stmt.finalize()`, `db.close()` | Close explicitly or use block-scoped `using`. Closing a database finalizes its statements and rolls back pending work. |
+
+```js
+const db = new Database();
+db.exec("CREATE TABLE items(price INTEGER); INSERT INTO items VALUES (12)");
+const copy = Database.deserialize(db.serialize(), { readonly: true });
+db.close();
+
+copy.function("discount", (price, amount) => price - amount);
+console.log(copy.query("SELECT discount(price, ?) AS total FROM items").get(2).total);
+// 10
+copy.close();
+```
+
+Snapshots contain data and schema. Register callbacks separately on each copy. The runtime handles scalar calls in individual SQL statements. Simple SELECT columns run on the selected rows. Predicates and embedded expressions use an additional query and bind results by integer rowid. These cases may invoke callbacks for extra rows and are limited to 32,766 bindings per statement. Use pure callbacks. Scalar functions have limited support for complex joins and grouped queries. The runtime accepts `deterministic`, `directOnly` and `innocuous` as boolean options without applying SQLite planner or security flags.
+
+### Aggregates and change hooks
+
+```js
+const db = new Database();
+db.exec("CREATE TABLE sales(team TEXT, amount INTEGER)");
+db.onInsert = (connection, table, rowid, schema) => {
+  console.log(schema, table, rowid);
+};
+db.run("INSERT INTO sales VALUES (?, ?), (?, ?)", "north", 12, "north", 8);
+db.onInsert = null;
+
+db.aggregate("sumSquares", {
+  start: 0,
+  step: (total, amount) => total + amount * amount,
+});
+console.log(db.query("SELECT team, sumSquares(amount) AS score FROM sales GROUP BY team").all());
+// [{ team: "north", score: 208 }]
+db.close();
+```
+
+Use a `start` factory for mutable state such as an array. Each group and window partition gets its own accumulator. Returning `undefined` from `step` retains the current state. Empty groups pass the initial value to `result`. Define `inverse` to remove rows from a sliding frame.
+
+```js
+db.aggregate("runningTotal", {
+  start: 0,
+  step: (sum, amount) => sum + amount,
+  inverse: (sum, amount) => sum - amount,
+});
+const teams = db.query(`
+  SELECT team, runningTotal(amount) AS total FROM sales
+  GROUP BY team HAVING total >= ? ORDER BY total DESC
+`).all(10);
+const recent = db.query(`
+  SELECT team, runningTotal(amount) OVER (
+    PARTITION BY team ORDER BY rowid ROWS 2 PRECEDING
+  ) AS lastThree FROM sales ORDER BY rowid
+`).all();
+```
+
+The adapter uses SQLite's `group_concat` to materialize typed argument groups. For `HAVING`, ordering and outer filters, it evaluates the JavaScript aggregate first and binds the results back into the query. Use deterministic inputs because the query reads the groups again. Each staged group takes two of the 32,766 available bindings. Mixing custom scalar and aggregate calls in one statement remains unsupported.
+
+Hooks run synchronously after a successful statement and before the method returns. A failed statement discards its pending events. Rolling back a transaction later leaves earlier notifications intact.
+
+The bsqlite row observer records the table, operation and row ID as each write is applied. Direct writes, upserts, triggers and foreign-key actions share one queue in execution order. Repeated writes to a row each produce a notification, including updates that leave its values unchanged. Hooks cover main-schema rowid tables. SQLite’s truncate optimization can skip unfiltered delete notifications.
+
+Notification memory grows with the number of writes in the statement. The trigger itself can scan a table to evaluate an unbounded predicate. Recording notifications adds no table scans or database snapshots, and expressions such as `random()` run only as part of the original SQL.
+
+For updates and deletes on ordinary rowid tables, the write planner can seek directly to a computed integer key or skip between potential matches for sparse filters such as `k % 10000 = new.id`. The modulo comparison must lead the filter and use an integer row ID or its alias. SQLite checks the full predicate at each candidate and collects matching IDs in order before applying changes.
+
+For repeated writes on a column without a declared index, the first eligible scan builds a temporary lookup of row IDs. This works for integer equality, binary text equality and integer modulo equality, including the first term of an `AND` filter. Later writes recheck the full predicate on candidate rows in row ID order. For example, `WHERE v % 10000 = new.id` can reuse the same lookup across different values of `new.id`.
+
+Each connection keeps up to eight temporary indexes across tables, columns and modulo divisors. They share 2,097,152 row slots. Capacity grows in powers of two, and the least recently used indexes are evicted when either limit is reached. Each index covers up to 1,048,576 rows in row ID order. On larger tables, the engine checks indexed candidates first and scans the remaining range.
+
+Writes maintain all affected indexes without changing the database schema. Rollback, schema changes or writes the indexes cannot track cause a rebuild on the next eligible scan. Dense matches and unsupported predicates still use sequential scans. The scanner reads directly from the current B-tree page when possible, loading full records for overflow values and older rows that need column defaults.
+
+The first three benchmarks time 100 writes each. The two hook benchmarks with 10,000 rows time 10 writes per operation and accept `--no-hooks` to measure the trigger alone.
+
+- `build/bin/bbun bench/fixtures/sqlite-hooks.js` covers automatic IDs.
+- `build/bin/bbun bench/fixtures/sqlite-hook-writes.js` covers explicit IDs and mixed writes.
+- `build/bin/bbun bench/fixtures/sqlite-hook-predicates.js` covers compound predicates and computed IDs.
+- `build/bin/bbun bench/fixtures/sqlite-hook-large.js` covers computed keys on 10,000 rows with 1 KiB blobs.
+- `build/bin/bbun bench/fixtures/sqlite-hook-unbounded.js` checks random insert IDs and compares modulo filters on a primary key and an unindexed column for updates and deletes. It reports the first write and the next nine separately.
+- `build/bin/bbun bench/fixtures/sqlite-multi-index.js` times the first two writes and the next 22 alternating writes on 160,000 rows. Pass `--large` to exercise both the indexed range and the uncached tail on 1,050,000 rows.
+
+Extension loading remains unsupported. Blood’s SQL dialect and locking rules apply. In particular, rollback-mode writers hold an exclusive lease until close. Close a writable connection before opening the same file with another engine.
+
+## TOML and YAML
+
+Import `.toml`, `.yaml` and `.yml` files directly. The default export and `require()` share the parsed value. Top-level mapping keys are available as named imports. Dynamic `import()` returns a namespace with a `default` export. The bundler embeds the data at build time.
+
+```js
+import config, { server } from "./config.toml";
+import jobs from "./jobs.yaml";
+
+console.log(server.port, jobs.length);
+const text = Bun.TOML.stringify(config);
+const parsed = Bun.TOML.parse(text);
+const yaml = Bun.YAML.stringify(jobs, null, 2);
+console.log(Bun.YAML.parse(yaml));
+```
+
+TOML dates and times use Temporal values. Bundles fall back to strings on hosts without Temporal. `Bun.TOML.stringify` expects a top-level object and rejects null values.
+
+YAML supports scalar keys, nested mappings, sequences, aliases, merge keys and multiple documents. A multi-document stream returns an array. Stringification defaults to compact flow style. Pass `null` and an indentation width for block style. Circular data and custom replacers are unsupported.
 
 ## File I/O
 
@@ -64,6 +247,12 @@ The `node:fs` adapter supports `writeFileSync`, `appendFileSync` and the matchin
 Run `bbun bench/fixtures/server.ts` and request the printed URL from another process. Use `port: 0` to select a free port. The default is 3000.
 
 The [HTTP implementation](../bbun/src/web.blood) serves IPv4 loopback connections serially. A fetch to the same interpreter’s listener can dispatch directly to its handler. External fetches use Blood’s HTTP client. Use this server for local development.
+
+### Brotli responses
+
+`fetch()` advertises `Accept-Encoding: br` by default. It preserves an explicit `Accept-Encoding` header and requests `identity` for range requests by default. A response with `Content-Encoding: br` is decoded before `text()` or `json()` reads it. The headers retain the original encoding and compressed length.
+
+Both the compressed and decompressed bodies are limited to 16 MiB. Invalid Brotli streams, oversized bodies and stacked encodings containing `br` reject the fetch with a `TypeError`. HEAD requests and 204, 205 and 304 responses skip body decoding.
 
 ## Boundaries
 

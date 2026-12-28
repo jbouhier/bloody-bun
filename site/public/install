@@ -3,10 +3,10 @@
 install_bbun() (
   set -euo pipefail
   [[ "$(uname -s)-$(uname -m)" == Darwin-arm64 ]] || {
-    echo "This installer is for macOS 15+ on Apple Silicon. For Windows and Linux builds, see https://jbouhier.github.io/bloody-bun/docs/" >&2
+    echo "This installer is for macOS 15+ on Apple Silicon. For Windows and Linux builds, see https://notacatco.github.io/bloody-bun/docs/" >&2
     exit 1
   }
-  local repo=jbouhier/bloody-bun archive=bbun-macos-arm64.tar.gz
+  local repo=notacatco/bloody-bun archive=bbun-macos-arm64.tar.gz
   local dest="${BBUN_BIN_DIR:-$HOME/.local/bin}" tmp
   [[ "$dest" = /* ]] || { echo "Use an absolute BBUN_BIN_DIR." >&2; exit 1; }
   mkdir -p "$dest"

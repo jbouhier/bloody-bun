@@ -4,9 +4,22 @@ The site serves the compiled module from `public/mascot.wasm`. From the site
 directory, run `bun run mascot` after editing the renderer. Use Blood 0.0.22
 with `wasm-ld` on PATH or set `BLOOD_WASM_LD` to its absolute path.
 
-The host supplies time, hit count, motion preference, and a 636 × 470 RGBA
-buffer. Blood draws the mascot and its particles procedurally. The cleaver,
-sound, and background are shared with the original hero.
+The host passes elapsed seconds, hit count and motion preference. Frame
+sizes are in RGBA pixels. State and stroke lengths count doubles. Allocate
+zeroed state for each instance and keep timestamps finite and nondecreasing.
+The exports leave the current frame untouched on undersized buffers.
+
+| Export | Frame | State |
+| --- | --- | --- |
+| `render` (7–8) | 636 × 470 | None |
+| `simulate` (9–12) | 636 × 660 | 28,000 |
+| `simulate` (13–16) | 636 × 660 | 326,920 |
+| `knife` | 636 × 660 | None |
+| `carve` (17) | 636 × 660 | 610,200 |
+
+Run `node tests/verify-physics.mjs` from `site/` for the bounds, timing and
+physics regressions. The browser tests use Playwright's clock to keep frame
+timing independent of screenshot latency.
 
 Run `SITE_URL=http://127.0.0.1:4322/ node tests/verify-wasm-mascot.mjs`
 from the site directory against a running preview.
@@ -25,8 +38,7 @@ The surrounding poster and sound effects stay shared with the site.
 * 12 uses a particle lattice with local attraction, repulsion and a return
   force toward the original shape.
 
-Run `node tests/verify-physics.mjs` for deterministic WASM checks and
-`SITE_URL=http://127.0.0.1:4322/ node tests/verify-simulation.mjs` for
+Run `SITE_URL=http://127.0.0.1:4322/ node tests/verify-simulation.mjs` for
 desktop and mobile browser checks.
 
 ## Flesh textures 13 through 16
@@ -43,7 +55,8 @@ with `MIN_BUN=13` to test just these four.
 ## Logo and cleaver (17)
 
 The host rasterizes `public/bun.svg` into the material map at state offset 28,000. The `knife` export draws the cleaver cursor with its hotspot on the blade tip.
-The `carve` export takes the pointer path in local coordinates. Dragging
+The `carve` export takes 1 to 4,096 local coordinate pairs. At capacity,
+the host updates the last pair and the renderer continues from the previous tip. Dragging
 opens a cut as the pointer moves. Each stroke has a 4 px distance grid
 after the logo texture buffer. Taps propagate outward from the contact
 point. On the fifth cut the pieces fall away, a ghost rises and Bun pops back up. Partial sequences reset

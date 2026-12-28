@@ -10,9 +10,9 @@ The [benchmark protocol](benchmarks.md) separates CLI launch time from hot funct
 motivated measuring redundant serialization at a different boundary.
 [Bun's loader](https://github.com/oven-sh/bun/blob/f4d77acea0cafb126149762d7b155707ac7d99ec/src/jsc/bindings/ModuleLoader.cpp#L842-L867)
 can reuse an isolated source provider in eligible graphs. In bbun 0.6.3,
-[the bootstrap](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/main.blood) checked the module cache only after
-[Blood](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/loader.blood) resolved, read, transformed and serialized the
-source and [JavaScriptCore](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/jsc.c) parsed that JSON.
+[the bootstrap](https://github.com/notacatco/bloody-bun/blob/v0.6.9/src/main.blood) checked the module cache only after
+[Blood](https://github.com/notacatco/bloody-bun/blob/v0.6.9/src/loader.blood) resolved, read, transformed and serialized the
+source and [JavaScriptCore](https://github.com/notacatco/bloody-bun/blob/v0.6.9/src/jsc.c) parsed that JSON.
 
 0.6.4 remembers successful resolutions by parent, mode and request string.
 A hit reads the module record's current exports, including reassignment.
@@ -24,7 +24,7 @@ context after filesystem or package changes.
 The [independent probe](../bench/results/module-probe.json) recorded 128 native
 loader calls per fixture after priming on 0.6.3 and zero on 0.6.4. Across
 four fixtures this removed 65,920 UTF-16 code units of JSON traffic.
-[Timing samples](https://github.com/jbouhier/bloody-bun/blob/aace37a/site/public/modules.json) exclude the initial load and
+[Timing samples](https://github.com/notacatco/bloody-bun/blob/aace37a/site/public/modules.json) exclude the initial load and
 use uninstrumented binaries. See [the procedure](benchmarks.md#repeated-module-loads).
 
 The 0.6.4 rerun also covered unchanged HTML code. Isolated medians rose
@@ -42,7 +42,7 @@ also had a file index, but consulted it only after reading and transforming
 each dependency. With 32 parents importing one TypeScript file, the same
 code was transformed 32 times.
 
-The 0.6.5 [graph builder](https://github.com/jbouhier/bloody-bun/blob/v0.6.9/src/bundle.blood) checks the index before
+The 0.6.5 [graph builder](https://github.com/notacatco/bloody-bun/blob/v0.6.9/src/bundle.blood) checks the index before
 resolution. Local requests use normalized absolute paths. Package requests
 use the parent directory, import mode and specifier to preserve nested
 package versions and conditional exports. On misses the loader returns
@@ -56,13 +56,13 @@ index. An unseen spelling can still cause a read. The cache lasts one build.
 | Shared package | 99 | 68 | 37,802 | 10,646 |
 | Mixed aliases | 99 | 68 | 38,058 | 10,902 |
 
-The [0.6.5 parser probe](https://github.com/jbouhier/bloody-bun/blob/1dbd7d1/bench/bundle-probe.json) counts both the initial
+The [0.6.5 parser probe](https://github.com/notacatco/bloody-bun/blob/1dbd7d1/bench/bundle-probe.json) counts both the initial
 transform and the dependency scan of transformed code. Each shared fixture
 has 34 files. Removing 31 redundant transforms cut input bytes by about 71%.
 The chain has 33 files and no shared dependencies. See the
 [benchmark procedure](benchmarks.md#single-file-builds).
 
-Across [100 matched trials](https://github.com/jbouhier/bloody-bun/blob/1dbd7d1/site/public/bundles.json), the three shared
+Across [100 matched trials](https://github.com/notacatco/bloody-bun/blob/1dbd7d1/site/public/bundles.json), the three shared
 graphs saved 39.3–41.6% versus 0.6.4. The chain median rose 0.2%, with
 each version faster in 50 pairs. All four 0.6.5 medians were lower than
 Bun 1.5.0 on these fixtures. Both bbun versions emitted identical bytes.
@@ -93,10 +93,10 @@ the slower path. This trades coverage for a conservative fallback.
 The [instrumented builds](../bench/results/bundle-probe.json) counted one parse per
 file on these four graphs. All four are static TypeScript graphs. Results
 for mixed CommonJS and ESM projects can differ. The timed
-[runner](https://github.com/jbouhier/bloody-bun/blob/c549645/bench/bundles.ts) also compares output bytes to the previous
+[runner](https://github.com/notacatco/bloody-bun/blob/c549645/bench/bundles.ts) also compares output bytes to the previous
 version and executes every generated file on Bun.
 
-Across [100 paired trials per graph](https://github.com/jbouhier/bloody-bun/blob/04d31da/site/public/bundles.json), median
+Across [100 paired trials per graph](https://github.com/notacatco/bloody-bun/blob/04d31da/site/public/bundles.json), median
 build time fell 11.3% on the chain, 17.0% on shared TypeScript and the
 shared package, and 16.7% on mixed aliases. The candidate was faster
 than 0.6.5 in 399 of 400 pairs. One shared TypeScript run was slower.
@@ -114,7 +114,7 @@ The bridge copied two arguments to UTF-8, Blood built all five path
 components, and JavaScriptCore decoded a JSON array to extract one field.
 
 [Bun's Latin-1 path](https://github.com/oven-sh/bun/blob/f4d77acea0cafb126149762d7b155707ac7d99ec/src/runtime/node/path.rs#L217-L249)
-can return a prefix of the input. [9fba849](https://github.com/jbouhier/bloody-bun/commit/9fba849)
+can return a prefix of the input. [9fba849](https://github.com/notacatco/bloody-bun/commit/9fba849)
 borrows UTF-16 units from JavaScriptCore and scans backwards in Blood.
 Skip trailing slashes, then find the separator before the last component.
 Return its position to the binding, preserving the special double slash
@@ -124,7 +124,7 @@ validates paths separately.
 
 Build 455c6a6 separately and 9fba849 in the current directory. Both report
 0.6.9. Run `bun bench/dirname.ts /path/to/baseline/bbun` with the
-[runner](https://github.com/jbouhier/bloody-bun/blob/c549645/bench/dirname.ts) from the c549645 checkout. The [raw samples](../bench/results/dirname.json)
+[runner](https://github.com/notacatco/bloody-bun/blob/c549645/bench/dirname.ts) from the c549645 checkout. The [raw samples](../bench/results/dirname.json)
 cover 100 paired trials on Apple M3 Pro after five discarded warmups.
 Each trial rotates the order of the three executables and starts fresh
 processes. Wins count pairs faster than the previous bbun.
@@ -148,7 +148,7 @@ The remaining path still crosses the public JavaScriptCore string API.
 ### First execution of TypeScript graphs
 
 Median ms per process, including startup, first load and output. Each
-[graph](https://github.com/jbouhier/bloody-bun/blob/c549645/bench/bundle-graphs.ts) is generated once and run from source.
+[graph](https://github.com/notacatco/bloody-bun/blob/c549645/bench/bundle-graphs.ts) is generated once and run from source.
 Every process must print the expected total. The previously published
 build and repeated-import tests measure different work.
 

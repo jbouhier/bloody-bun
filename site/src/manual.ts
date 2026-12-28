@@ -18,20 +18,23 @@ export const pages = [
 ] as const
 
 const base = import.meta.env.BASE_URL
-export const source = 'https://github.com/jbouhier/bloody-bun/blob/main/'
+export const source = 'https://github.com/notacatco/bloody-bun/blob/main/'
 
 // Keep repository-relative Markdown usable on GitHub and in release archives.
 export function siteLinks(html: string, file: string) {
   return html.replace(/href="([^"]+)"/g, (attr, href: string) => {
-    if (href.startsWith('https://jbouhier.github.io/bloody-bun/')) {
-      return `href="${base}${href.slice('https://jbouhier.github.io/bloody-bun/'.length)}"`
+    if (href.startsWith('https://notacatco.github.io/bloody-bun/')) {
+      return `href="${base}${href.slice('https://notacatco.github.io/bloody-bun/'.length)}"`
     }
     if (/^(?:#|\/|\w+:)/.test(href)) return attr
     const [path, suffix = ''] = href.split(/(?=[?#])/, 2)
     const target = posix.join(posix.dirname(file), path)
     const page = pages.find(([name]) => name === target)
-    const url = page ? base + page[1] : target.startsWith('site/public/')
-      ? base + target.slice('site/public/'.length) : source + target
+    const url = page
+      ? base + page[1]
+      : target.startsWith('site/public/')
+        ? base + target.slice('site/public/'.length)
+        : source + target
     return `href="${url}${suffix}"`
   })
 }

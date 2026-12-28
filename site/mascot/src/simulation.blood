@@ -7,8 +7,10 @@ namespace mascot
 fn limit(v:f64, lo:f64, hi:f64) -> f64 { std.f64.min(hi,std.f64.max(lo,v)) }
 fn unit(v:f64) -> f64 { limit(v,0.0,1.0) }
 fn dot(mut p:[u32], x:f64, y:f64, r:i64, color:u32) {
+    let row_y=y+190.0
+    if x<0.0 || x>=636.0 || row_y<0.0 || row_y>=660.0 {return}
     let cx=x.to_i64()
-    let cy=y.to_i64()+190
+    let cy=row_y.to_i64()
     if cx<r || cy<r || cx+r>=636 || cy+r>=660 { return }
     for j in 0..(2*r+1) {
         let row=((cy+j-r)*636+cx-r).to_u64()
@@ -207,9 +209,9 @@ fn body(mut p:[u32],s:[f64], mode:u32,n:u64,age:f64,blink:bool) {
                 if mode==11 && edge>=5.0 && edge<12.0 && (i+j)%31<6 {color=CREAM}
             }
             let px=(tx-(y-215.0)*angle).to_i64()
-            let py=(ty+405.0+(y-405.0)*scale).to_i64()+190
-            if px<1 || px>=635 || py<0 || py>=659 { continue }
-            let q=(py*636+px).to_u64()
+            let row=ty+405.0+(y-405.0)*scale+190.0
+            if px<1 || px>=635 || row<0.0 || row>=659.0 { continue }
+            let q=row.to_u64()*636+px.to_u64()
             p[q]=color
             if angle!=0.0 { p[q+1]=color }
             if scale>1.0 { p[q+636]=color }
@@ -219,7 +221,7 @@ fn body(mut p:[u32],s:[f64], mode:u32,n:u64,age:f64,blink:bool) {
 
 // Material coordinates carry the artwork with the fluid. Adjacent particles
 // exchange momentum until separated by a blade or stretched past cohesion.
-fn liquid(mut p:[u32], mut s:[f64], n:u64, age:f64, dt:f64, blink:bool) {
+fn liquid(mut p:[u32], mut s:[f64], n:u64, age:f64, dt:f64, blink:bool, reduced:bool) {
     let strength=if n==0 {0.0} else {unit((age-0.1)*6.0)*unit((3.3-age)*0.75)}
     for j in 0..67 {
         for i in 0..90 {
@@ -229,7 +231,7 @@ fn liquid(mut p:[u32], mut s:[f64], n:u64, age:f64, dt:f64, blink:bool) {
             if color==0 { continue }
             let b=1400+4*(j*90+i)
             if s[b]==0.0 {s[b]=x; s[b+1]=y}
-            if dt==0.0 && n>0 {
+            if reduced && n>0 {
                 s[b]=x+(if x<s[4] { -26.0 } else {26.0})
             }
             let dx=s[b]-s[4]
@@ -310,19 +312,23 @@ fn spray(mut p:[u32], mut s:[f64],mode:u32,n:u64,dt:f64,age:f64) {
 
 @export("simulate")
 pub fn simulate(mut p:[u32],mut s:[f64],mode:u32,t:f64,serial:u32,aim:f64,drag:f64,lift:f64,reduced:u32) {
+    if mode<9 || mode>16 || p.len()<636*660 || s.len()<28000 {return}
+    if mode>=13 && s.len()<28000+636*470 {return}
+    if !t.is_finite() || t<s[0] || !aim.is_finite() || !drag.is_finite() || !lift.is_finite() {return}
     for i in 0..p.len() { p[i]=0 }
     if mode>=13 {prepare_flesh(mut s,mode)}
     let dt=limit(t-s[0],0.0,if mode==9 || mode>=13 {0.1} else {0.025})
     s[0]=t
     let n=s[1].to_u64()
     let age=t-s[2]
+    // Slot 27999 is the texture cache key and survives a physics reset.
     if n>0 && age>(if n>=5 || mode==12 {3.6} else {7.0}) {
-        for i in 4..28000 {s[i]=0.0}
+        for i in 4..27999 {s[i]=0.0}
         n=0
     }
     if serial.to_f64()!=s[3] {
         s[3]=serial.to_f64()
-        if n>=5 {n=0; for i in 4..28000 {s[i]=0.0}}
+        if n>=5 {n=0; for i in 4..27999 {s[i]=0.0}}
         open_cut(mut s,n,aim)
         n+=1
         age=0.0
@@ -354,7 +360,7 @@ pub fn simulate(mut p:[u32],mut s:[f64],mode:u32,t:f64,serial:u32,aim:f64,drag:f
     let blink=reduced==0 && std.f64.cos(t*2.0)>0.988
     if mode==11 {board(mut p)}
     if mode==12 {
-        liquid(mut p,mut s,n,age,dt,blink)
+        liquid(mut p,mut s,n,age,dt,blink,reduced!=0)
     } else {
         if mode==9 || mode>=13 {soft_step(mut s,n,age,dt,drag,lift)}
         body(mut p,s,mode,n,age,blink)

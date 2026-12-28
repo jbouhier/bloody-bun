@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs'
+
 import { zipSync } from 'fflate'
+
 import { film, logos, social } from '../media'
 
 export function GET() {

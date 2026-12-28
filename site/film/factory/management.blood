@@ -68,38 +68,95 @@ fn office(t:f64)->str {
  r.push(oval(369.0,395.0,71.0,13.0,"#e50626"))
  r.push(text("FRANK",370.0,462.0,30.0,"#67132a",false))
  r.push(eye(341.0,389.0+sin(t*4.0)*3.0,0.63,52.0))
- r.push(ink("M398 394L468 283L629 277","none","#100911",20.0))
- r.push(ink("M398 394L468 283L629 277","none","#ffebcb",12.0))
+ r.push(ink("M398 394L468 305L640 301","none","#100911",20.0))
+ r.push(ink("M398 394L468 305L640 301","none","#ffebcb",12.0))
  let m=cyc(t*1.5)
- r.push(oval(474.0+139.0*m,283.0-m*5.0,10.0,6.0,"#e20a21"))
+ r.push(oval(474.0+159.0*m,305.0-m*4.0,10.0,6.0,"#e20a21"))
  r.push(bone(945.0,506.0,0.89,-4.0))
  r.push("</g>");r
 }
-fn endcard(t:f64)->str {
+// Render the same timed brand beat in five treatments.
+fn treatment()->u64 {1}
+fn brand(t:f64)->str {
+ let mode=treatment()
  let u=t-51.65
- let r=rect(0.0,0.0,1280.0,720.0,"#100d10")
- r.push(group(640.0,351.0,1.0,-12.0))
- for j in 0..12 {
-  let w=677.0+j.to_f64()*19.0
-  let h=214.0+j.to_f64()*9.0
-  let a=t*0.72+j.to_f64()*5.23
-  r.push("<ellipse rx='$w' ry='$h' fill='none' stroke='#651022' stroke-width='1.5'/>")
-  r.push(oval(w*cos(a),h*sin(a),4.0,4.0,"#fe1332"))
- }
- r.push("</g>")
- let enter=pop(u*1.9)
- if enter>0.0 {
-  r.push(group(435.0,302.0,enter,-4.0))
-  r.push(text("BLOODY BUN",-5.0,10.0,127.0,"#e50c2a",false))
-  r.push(title("BLOODY BUN",0.0,0.0,127.0))
-  r.push(type("Bun, rewritten in Blood.",0.0,137.0,29.0))
+ let enter=pop(u*1.85)
+ let settle=smooth(u*2.4)
+ let paper=mode==2
+ let light=if paper {"#170a08"} else {"#fff1dc"}
+ let accent=if paper {"#c90019"} else {"#ff6171"}
+ let bg=if paper {"#fff1dc"} else if mode==4 {"#bc0018"} else {"#100d10"}
+ let r=rect(0.0,0.0,1280.0,720.0,bg)
+ if mode==3 {
+  r.push(plant(t))
+  r.push(rect(0.0,0.0,1280.0,720.0,"#08060abb"))
+  r.push(belt(483.0,t))
+  r.push(lamp(968.0,50.0,1.25))
+ } else if mode==5 {
+  r.push(group(640.0,298.0,1.0,-10.0))
+  for j in 0..12 {
+   let w=677.0+j.to_f64()*19.0
+   let h=185.0+j.to_f64()*9.0
+   let a=t*0.72+j.to_f64()*5.23
+   r.push("<ellipse rx='$w' ry='$h' fill='none' stroke='#651022' stroke-width='1.5'/>")
+   r.push(oval(w*cos(a),h*sin(a),4.0,4.0,"#fe1332"))
+  }
   r.push("</g>")
+ } else if mode==1 || mode==4 {
+  r.push(group(942.0,299.0,1.0,u*4.0))
+  for j in 0..24 {
+   r.push(group(0.0,0.0,1.0,15.0*j.to_f64()))
+   r.push(path("M0 0L-104 -1220H104Z",if mode==1 {"#48101e"} else {"#f20b26"}))
+   r.push("</g>")
+  }
+  r.push("</g>")
+  if mode==1 {r.push(rect(0.0,0.0,1280.0,720.0,"url(#shade)"))}
  }
- r.push(oval(1002.0,492.0,199.0,27.0,"#9a001f"))
- r.push(bun(1000.0,342.0+8.0*sin(t*5.0)-501.0*(1.0-sat(enter)),0.697,-8.0,t,"logo","wink"))
- r.push(type("jbouhier.github.io/bloody-bun",640.0,562.0,29.0))
- r.push(text("Experimental  /  Windows  /  Linux  /  macOS",640.0,623.0,17.0,"#ff7272",true))
- if t>56.48 {
+ let wink=if u>2.75 && u<3.04 {"wink"} else {""}
+ let lift=sin(u*4.0)
+ if mode==1 || mode==2 {
+  let x=if paper {919.0} else {942.0}
+  r.push(oval(x,493.0,178.0+lift*12.0,17.0,if paper {"#170a08"} else {"#be001b"}))
+  r.push(bun(x+295.0*(1.0-enter),291.0+lift*9.0,0.94,-8.0+2.0*lift+23.0*(1.0-enter),t,"logo",wink))
+  r.push(group(353.0-350.0*(1.0-enter),290.0,1.0,-4.0))
+  for i in 0..2 {
+   let word=if i==0 {"BLOODY"} else {"BUN"}
+   let y=if i==0 {-97.0} else {79.0}
+   let x0=if i==0 {0.0} else {-118.0}
+   r.push(text(word,x0-6.0,y+9.0,158.0,"#e50019",false))
+   r.push(text(word,x0,y,158.0,light,false))
+  }
+  r.push("</g>")
+  r.push(text("Bun, rewritten in Blood.",360.0,513.0+36.0*(1.0-settle),25.0,light,true))
+ } else if mode==4 {
+  r.push(group(640.0,285.0+610.0*(1.0-enter),1.0,-4.0))
+  r.push(rect(-704.0,-152.0,1408.0,304.0,"#170a08"))
+  r.push(title("BLOODY BUN",-237.0,-23.0,112.0))
+  r.push(type("Bun, rewritten in Blood.",-237.0,90.0,25.0))
+  r.push(bun(360.0,18.0+lift*6.0,0.83,8.0+lift*3.0,t,"logo",wink))
+  r.push("</g>")
+ } else {
+  r.push(group(405.0,289.0,settle,-3.0))
+  r.push(text("BLOODY BUN",-5.0,9.0,115.0,"#e50019",false))
+  r.push(title("BLOODY BUN",0.0,0.0,115.0))
+  r.push(type("Bun, rewritten in Blood.",0.0,123.0,27.0))
+  r.push("</g>")
+  if mode==3 {
+   r.push(bun(992.0+480.0*(1.0-settle),311.0-7.0*lift*lift,0.70,4.0*lift,t,"frank",wink))
+  } else {
+   r.push(oval(991.0,473.0,180.0,21.0,"#9a001f"))
+   r.push(bun(991.0,314.0+8.0*lift-501.0*(1.0-enter),0.75,-8.0,t,"logo",wink))
+  }
+ }
+ if mode==3 || mode==4 {r.push(rect(0.0,542.0,1280.0,148.0,"#100d10"))}
+ r.push(rect(72.0,550.0,1136.0,2.0,accent))
+ r.push(text("notacatco.github.io/bloody-bun",640.0,589.0,28.0,light,true))
+ r.push(text("Experimental  /  Windows  /  Linux  /  macOS",640.0,638.0,17.0,accent,true))
+ r
+}
+fn endcard(t:f64)->str {
+ if t<=56.48 {return brand(t)}
+ let r=""
   r.push(rect(0.0,0.0,1280.0,720.0,"#0d0b0f"))
   r.push(type("3,600 FRAMES",640.0,166.0,25.0))
   r.push(title("RENDERED IN BLOOD",640.0,270.0,96.0))
@@ -108,6 +165,5 @@ fn endcard(t:f64)->str {
   r.push(eye(792.0,546.0-37.0*sin(sat((t-57.72)*2.3)*3.14),0.72,6.0))
   if t>58.27 {r.push(type("In memory of Frank",640.0,632.0,21.0))}
   r.push("<g transform='scale(1 .40)'>"); r.push(bloody(t-56.48));r.push("</g>")
- }
  r
 }

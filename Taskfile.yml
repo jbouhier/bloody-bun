@@ -23,6 +23,7 @@ tasks:
     cmds:
       - &heading printf '\n[%s]\n' '{{.TASK}}' >&2
       - blood pkg fetch
+      - python3 tools/prepare-sqlite.py
       - task: site:install
 
   build:
@@ -45,6 +46,7 @@ tasks:
     desc: Type-check and lint the engine
     cmds:
       - *heading
+      - python3 tools/prepare-sqlite.py
       - blood check
       - bash tools/task-log.sh lint blood lint
 
@@ -52,6 +54,7 @@ tasks:
     desc: Run engine tests, rebuild bbun and run integration tests
     cmds:
       - *heading
+      - python3 tools/prepare-sqlite.py
       - blood test
       - task: build
       - task: integration
@@ -118,6 +121,20 @@ tasks:
       - *heading
       - bun run dev {{.CLI_ARGS}}
 
+  site:lint:
+    desc: Lint site JavaScript and TypeScript with Bun
+    dir: site
+    cmds:
+      - *heading
+      - bun run lint
+
+  site:fmt:
+    desc: Apply Bun lint fixes, sort imports and format site files
+    dir: site
+    cmds:
+      - *heading
+      - bun run fix
+
   site:build:
     desc: Build the local site into build/site
     dir: site
@@ -126,19 +143,43 @@ tasks:
       - bash ../tools/task-log.sh site bun run build
 
   site:check:
-    desc: Build and validate GitHub Pages in build/pages
+    desc: Check site code, build and validate GitHub Pages in build/pages
     dir: site
     cmds:
       - *heading
+      - bun run check
+      - node tests/verify-physics.mjs
       - bash ../tools/task-log.sh pages bun run build --base /bloody-bun/ --outDir ../build/pages
       - node tests/verify-pages.mjs
+      - task: site:smoke
+
+  site:smoke:
+    desc: Test the built Pages homepage and platform downloads with Blood Browser
+    dir: site
+    cmds:
+      - *heading
+      - bun tests/smoke.mjs
 
   site:test:
-    desc: Test the running site and save screenshots in build/screenshots
+    desc: Test the running site with Blood Browser and save screenshots in build/screenshots
     dir: site
     cmds:
       - *heading
       - node tests/verify.mjs
+
+  site:playback:
+    desc: Check trailer playback and captions in Chromium (optional)
+    dir: site
+    cmds:
+      - *heading
+      - node tests/verify-playback.mjs
+
+  site:audio:
+    desc: Measure Web Audio effects in Chromium (optional)
+    dir: site
+    cmds:
+      - *heading
+      - node tests/verify-sound.mjs
 
   film:
     desc: Render the trailer and preview GIF

@@ -1,51 +1,151 @@
 ---
 import '../styles/layout.css'
-import SoundToggle from '../components/SoundToggle.astro'
-import Playground from '../components/Playground.astro'
 import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
-const base=import.meta.env.BASE_URL
+
+import Playground from '../components/Playground.astro'
+import SiteFooter from '../components/SiteFooter.astro'
+import SoundToggle from '../components/SoundToggle.astro'
+const base = import.meta.env.BASE_URL
 ---
+
 <!doctype html>
-<html lang="en"><head>
-<meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>Play • Bloody Bun</title>
-<link rel="icon" href={base+'favicon.png'}/>
-</head>
-<body>
-<script>
-import '../scripts/blood'
-</script>
-<header><a href={base} class="brand"><img src={base+'bun.svg'} alt=""/> BLOODY BUN</a>
-<nav><a href={base+'docs/playground/'}>docs</a><a href={base+'#install'}>install</a><SoundToggle/></nav></header>
-<main>
-<div class="title"><h1>Play<span>.</span></h1>
-<div><b id="engine">QuickJS · browser</b>
-<p id="scope">Single-file JS and TS with a Bun.escapeHTML shim.</p></div></div>
-<Playground/>
-</main>
-<script>
-import {soundControls} from '../scripts/sound'
-soundControls()
-</script>
-<style>
-:global(*){box-sizing:border-box}
-body{margin:0;background:radial-gradient(ellipse at 8% 0,#420c17,transparent 36%),radial-gradient(#ffffff0b .65px,transparent .8px) 0 0/4px 4px,#0c0b0b;color:#f7eee8;font:clamp(13px,1.08vw,16px)/1.6 'Space Mono',monospace;min-height:100vh;color-scheme:dark}
-header,nav,.brand,.toolbar,.title,.bar,.status,.langs{display:flex;align-items:center;gap:1.3em}
-header,.bar,.status{justify-content:space-between}
-header{padding:1.4rem 0;flex-wrap:wrap}
-a,button,summary,select{color:#ff485f;cursor:pointer;font:inherit;text-decoration:none}
-a:hover,button:hover,summary:hover{color:#fff}
-button{background:none;border:0;padding:0}
-.brand{font:26px Anton;gap:6px;color:#fff}
-img{width:1.4em;}
-.title{margin:3vh 0 4vh;gap:2.2em}
-h1{font:400 clamp(76px,8vw,126px)/1.14 Anton;letter-spacing:-.025em;margin:0}
-h1 span,.error{color:#ff3753}
-p{color:#bfb5b7;margin:.35em 0;max-width:74ch}
-@media(max-width:760px){
- .title,nav{gap:.85em}.title{margin:1em 0 2em}.title p{font-size:.85em}
- .brand{font-size:20px}
-}
-</style>
-</body></html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Play • Bloody Bun</title>
+    <link rel="icon" href={base + 'favicon.png'} />
+  </head>
+  <body>
+    <script>
+      import '../scripts/blood'
+    </script>
+    <header>
+      <a href={base} class="brand">
+        <img src={base + 'bun.svg'} alt="" /> BLOODY BUN
+      </a>
+      <nav>
+        <a href={base + 'docs/playground/'}>docs</a>
+        <a href={base + '#install'}>install</a>
+        <SoundToggle />
+      </nav>
+    </header>
+    <main>
+      <div class="title">
+        <h1>
+          Play<span>.</span>
+        </h1>
+        <div>
+          <b id="engine">QuickJS · browser</b>
+          <p id="scope">Single-file JS and TS with a Bun.escapeHTML shim.</p>
+        </div>
+      </div>
+      <Playground />
+    </main>
+    <SiteFooter />
+    <script>
+      import { soundControls } from '../scripts/sound'
+      soundControls()
+    </script>
+    <style>
+      :global(*) {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background:
+          radial-gradient(ellipse at 8% 0, #420c17, transparent 36%),
+          radial-gradient(#ffffff0b 0.65px, transparent 0.8px) 0 0/4px 4px,
+          #0c0b0b;
+        color: #f7eee8;
+        font:
+          clamp(13px, 1.08vw, 16px)/1.6 'Space Mono',
+          monospace;
+        min-height: 100vh;
+        color-scheme: dark;
+      }
+      header,
+      nav,
+      .brand,
+      .toolbar,
+      .title,
+      .bar,
+      .status,
+      .langs {
+        display: flex;
+        align-items: center;
+        gap: 1.3em;
+      }
+      header,
+      .bar,
+      .status {
+        justify-content: space-between;
+      }
+      header {
+        padding: 1.4rem 0;
+        flex-wrap: wrap;
+      }
+      a,
+      button,
+      summary,
+      select {
+        color: #ff485f;
+        cursor: pointer;
+        font: inherit;
+        text-decoration: none;
+      }
+      a:hover,
+      button:hover,
+      summary:hover {
+        color: #fff;
+      }
+      button {
+        background: none;
+        border: 0;
+        padding: 0;
+      }
+      .brand {
+        font: 26px Anton;
+        gap: 6px;
+        color: #fff;
+      }
+      img {
+        width: 1.4em;
+      }
+      .title {
+        margin: 3vh 0 4vh;
+        gap: 2.2em;
+      }
+      h1 {
+        font: 400 clamp(76px, 8vw, 126px)/1.14 Anton;
+        letter-spacing: -0.025em;
+        margin: 0;
+      }
+      h1 span,
+      .error {
+        color: #ff3753;
+      }
+      p {
+        color: #bfb5b7;
+        margin: 0.35em 0;
+        max-width: 74ch;
+      }
+      @media (max-width: 760px) {
+        .title,
+        nav {
+          gap: 0.85em;
+        }
+        .title {
+          margin: 1em 0 2em;
+        }
+        .title p {
+          font-size: 0.85em;
+        }
+        .brand {
+          font-size: 20px;
+        }
+      }
+    </style>
+  </body>
+</html>

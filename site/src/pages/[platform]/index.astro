@@ -1,6 +1,9 @@
 ---
-import Home from '../index.astro'
 import { platformPaths } from '../../benchmarks'
-export function getStaticPaths() { return platformPaths() }
+import Home from '../index.astro'
+export function getStaticPaths() {
+  return platformPaths()
+}
 ---
+
 <Home />

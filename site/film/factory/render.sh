@@ -11,6 +11,10 @@ if [[ -z "$sdk" ]]; then
 fi
 mkdir "$work/app" "$work/pkg"
 cp "$here"/*.blood "$work/app/"
+case "${FACTORY_CARD:-1}" in
+  [1-5]) sed "s/treatment()->u64 {1}/treatment()->u64 {${FACTORY_CARD:-1}}/" "$here/management.blood" > "$work/app/management.blood" ;;
+  *) echo "FACTORY_CARD must be 1 through 5" >&2; exit 1 ;;
+esac
 for dep in motion timeline svg xml color; do
   cp -R "$sdk/pkg/$dep" "$work/pkg/"
 done

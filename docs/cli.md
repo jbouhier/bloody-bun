@@ -10,6 +10,33 @@ Build the [Blood engine](../bbun/README.md) from source. Run `bbun --help` for t
 | `bbun build entry` | Bundle one entry to stdout, `--outfile path` or `--outdir dir`. |
 | `bbun test [paths...]` | Discover and run JS, TS, JSX and TSX suites. Each file uses a fresh JavaScript context. |
 
+## Project configuration
+
+`bbun` looks for `bunfig.toml` in the working directory. To select another file, use `bbun --config ./dev.toml run app.ts` or `bbun --config=./dev.toml test`.
+
+```toml
+preload = ["./setup.ts"]
+
+[test]
+root = "./tests"
+preload = "./tests/setup.ts"
+
+[install]
+registry = "https://registry.npmjs.org"
+```
+
+Scripts and eval commands load the top-level preload modules in order. Tests use `test.preload` in each file’s fresh runtime. Both settings accept a path or an array of paths relative to the config file. Preload modules execute code with the same permissions as the entry file.
+
+Explicit test paths override `test.root`. The `BBUN_REGISTRY` environment variable overrides `install.registry`. These four keys are supported. Other settings are ignored and global config files are skipped.
+
+## Watch mode
+
+Run `bbun --watch src/app.ts arg` or `bbun test --watch tests -t login`. Each run gets a fresh runtime and keeps the original arguments and test filters. Press Ctrl+C to stop.
+
+The watcher scans the script’s parent directory or the selected test directories recursively. Passing a test file watches its parent directory. JS, TS, JSX, TSX, MJS, CJS, MTS, CTS, JSON, TOML, YAML and YML changes trigger a rerun. The watcher ignores `node_modules`, `.git`, `.blood` and `.bbun-stage`.
+
+On each change, the watcher stops the current process before starting a fresh one. This restarts persistent `Bun.serve` servers and intervals. In-flight requests can be interrupted. Use a fixed port to keep the same URL across restarts. If the script fails, the watcher waits for the next edit. Changes outside the watched directories require a manual rerun.
+
 ## Bundling
 
 Run `bbun build bench/fixtures/esm.mjs --outdir dist` and then `bbun dist/esm.js`. Without an output flag the CLI prints the JavaScript to stdout. Output files use atomic replacement after resolution and validation. The builder checks for collisions with the entry and its dependencies.
@@ -25,6 +52,8 @@ Run `bbun test` in the project root for recursive discovery. Pass directories or
 Use `bbun test -t 'math integer adds' tests` or `--test-name-pattern=adds` to match a case-sensitive regular expression against the suite and case names joined with spaces. Unselected suites skip their hooks. Files still execute their top-level code to register tests. A run with no matching tests fails unless you pass `--pass-with-no-tests`.
 
 The runner also supports `test.each`, `describe.each`, `test.if` and `test.skipIf`. For a working example, run `bbun test ./bench/fixtures/parameterized.ts -t "^lookup"`. Row titles can use `%#` for the zero-based index, `%s` or `%i` for positional fields and `$name` for a named field.
+
+Failed positive `toBe`, `toEqual` and `toMatchObject` assertions print a unified diff when the rendered values differ and total at most 16 KiB. Lines starting with `-` show the expected value. Lines starting with `+` show the received value.
 
 Await promise assertions such as `await expect(load()).resolves.toMatchObject({ready: true})` and `await expect(load()).rejects.toThrow(/missing/)`. Return the assertion promise from a test or await it to propagate failures. New matchers include `toContainEqual`, `toHaveProperty` with array or dotted paths, `toMatchObject` for nested plain objects, `toBeNaN`, `toBeCloseTo` and inclusive numeric comparisons.
 

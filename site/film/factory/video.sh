@@ -6,7 +6,7 @@ for n in 0 1 2 3; do
   ( ./film $((900*n)) $((900*n+900)) 1920 |
     ffmpeg -y -v error -f rawvideo -s 1920x1080 -pix_fmt rgba -r 60 -i - \
       -vf 'scale=out_color_matrix=bt709:out_range=tv' -colorspace bt709 -color_trc bt709 -color_primaries bt709 \
-      -threads 3 -pix_fmt yuv420p -c:v libx264 -crf 19 -preset fast "$n.mp4" ) &
+      -threads 3 -pix_fmt yuv420p -c:v libx264 -crf "${FACTORY_CRF:-19}" -preset fast "$n.mp4" ) &
   pids+=("$!")
 done
 for pid in "${pids[@]}"; do wait "$pid"; done
