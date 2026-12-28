@@ -53,6 +53,9 @@ jobs:
           blood lint
           blood test
 
+      - name: Check streaming and WebSocket frames over loopback
+        run: python tools/test-web.py
+
       - name: Package and smoke-test the extracted CLI
         run: python tools/package-release.py ${{ matrix.target }}
       - name: Verify installer and reject bad checksums

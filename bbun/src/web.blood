@@ -1,6 +1,11 @@
 namespace bbun
 
 struct Web {
+    callbacks:Value=.Undefined
+    current:Value=.Undefined
+    data:Value=.Undefined
+    accept:str=""
+    sockets:Vec<WsPeer>=[]
     listener:i32 = -1
     url:str = ""
     server:Value = Value.Undefined
@@ -60,6 +65,7 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
         vm.web.listener=std.os.into_raw(move fd)
         vm.web.server=server.clone()
         vm.web.handler=handler.clone()
+        vm.web.callbacks=vm.option(a,"websocket")
         vm.web.url=url.clone()
         vm.put(server,"port",.Num(actual.to_f64()))?
         vm.put(server,"url",.Text(move url))?
@@ -112,6 +118,8 @@ fn Vm.stop_server(mut vm:Vm) needs {std.sys.Net} {
 fn Vm.web_method(mut vm:Vm,tree:Vec<Node>,obj:Value,kind:str,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
     let .Ref(i)=obj else {fail web_error("Invalid receiver")}
     if kind=="server" && key=="stop" {vm.stop_server();return .Undefined}
+    if kind=="server" && key=="upgrade" {return vm.upgrade_socket(args)?}
+    if kind=="server" {fail web_error("Unknown server method")}
     if kind=="headers" {
         let field=std.text.ascii_lower_str(vm.text(arg_at(args,0))?)
         let v=vm.get(obj,field)?
@@ -209,6 +217,7 @@ fn Vm.dispatch(mut vm:Vm,tree:Vec<Node>,req:Value) -> Value needs {Runtime} fail
     let server=vm.web.server.clone()
     let pending=vm.invoke(tree,handler,[req.clone(),move server])?
     let r=vm.await_value(tree,pending)?
+    if req==vm.web.current && !vm.web.accept.is_empty() {return .Undefined}
     let .Ref(i)=r else {fail web_error("Expected Response")}
     if vm.heap[i].kind!="response" {fail web_error("Expected Response")}
     if vm.heap[i].items[0] is .Ref(s) && vm.heap[s].kind=="stream" {
@@ -259,7 +268,9 @@ fn Vm.fetch_result(mut vm:Vm,tree:Vec<Node>,i:u64) -> Value needs {Runtime} fail
 }
 
 fn Vm.serve_pending(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
+    defer vm.close_peers()
     while vm.web.listener>=0 {
+        if !vm.web_ready(tree)? {continue}
         let listener=std.os.from_raw(vm.web.listener)
         let peer=std.sys.Net.accept(listener) ?? {
             std.sys.Net.close_quiet(move listener)
@@ -267,7 +278,11 @@ fn Vm.serve_pending(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
             fail web_error("Accept failed")
         }
         vm.web.listener=std.os.into_raw(move listener)
-        defer std.sys.Net.close_quiet(move peer)
+        let upgraded=std.u64.MAX
+        defer {
+            if upgraded==std.u64.MAX {std.sys.Net.close_quiet(move peer)}
+            else {vm.web.sockets[upgraded].fd=std.os.into_raw(move peer)}
+        }
         let data=std.bytes.Bytes.new()
         let scanned=0u64
         while data.len()<1114112 {
@@ -293,7 +308,16 @@ fn Vm.serve_pending(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
                         vm.put(headers,std.text.ascii_lower_str(line[0..colon].clone()),.Text(line[colon+1..line.len()].clone().trim().clone()))?
                     }
                     vm.put(request,"headers",headers)?
+                    vm.web.accept=""
+                    if req.head.method is .Get && head.contains(" HTTP/1.1\r\n") {vm.web.current=request.clone()}
                     let r=vm.dispatch(tree,request)?
+                    vm.web.current=.Undefined
+                    if !vm.web.accept.is_empty() {
+                        let response="HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${vm.web.accept}\r\n\r\n"
+                        std.sys.Net.send(peer,response) ?? {break}
+                        upgraded=vm.ws_open(tree,input[start+req.body.len.to_u64()..input.len])?
+                        break
+                    }
                     let .Ref(i)=r else {break}
                     let status=index_arg(vm.get(r,"status")?,500)
                     let wire="HTTP/1.1 $status ${http.reason(status.to_u16())}\r\nConnection: close\r\n"

@@ -6,7 +6,7 @@ import socket
 import subprocess
 import time
 
-BBUN = os.environ.get("BBUN", "build/bin/bbun")
+BBUN = os.environ.get("BBUN", "build/bin/bbun.exe" if os.name == "nt" else "build/bin/bbun")
 
 
 @contextlib.contextmanager
@@ -46,5 +46,66 @@ def check_stream():
         conn.close()
 
 
+def frame(opcode, data, fin=True):
+    assert len(data) < 126
+    mask = os.urandom(4)
+    header = bytes([(128 if fin else 0) | opcode, 128 | len(data)])
+    return header + mask + bytes(v ^ mask[i % 4] for i, v in enumerate(data))
+
+
+def read_frame(stream):
+    opcode, size = stream.read(2)
+    assert opcode & 128 and size < 126
+    return opcode & 15, stream.read(size)
+
+
+def check_websocket():
+    with server("""
+        const s=Bun.serve({port:0,fetch(req,server){
+            if (server.upgrade(req,{data:"echo:"})) return;
+            if(req.url.endsWith("/stop")) server.stop();
+            return new Response("http");
+        },websocket:{
+            open(ws){ws.send("ready")},
+            message(ws,data){ws.send(typeof data==="string"?ws.data+data:data)},
+            close(ws,code){console.log("closed",code)}
+        }});
+        console.log(s.port);
+    """) as port:
+        def connect():
+            sock = socket.create_connection(("127.0.0.1", port), timeout=4)
+            sock.sendall((
+                f"GET / HTTP/1.1\r\nHost: localhost:{port}\r\n"
+                "Upgrade: websocket\r\nConnection: keep-alive, Upgrade\r\n"
+                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                "Sec-WebSocket-Version: 13\r\n\r\n"
+            ).encode())
+            reader = sock.makefile("rb")
+            assert reader.readline().startswith(b"HTTP/1.1 101")
+            headers = http.client.parse_headers(reader)
+            assert headers["Sec-WebSocket-Accept"] == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+            assert read_frame(reader) == (1, b"ready")
+            return sock, reader
+
+        a, ar = connect()
+        b, br = connect()
+        with a, b, ar, br:
+            a.sendall(frame(1, b"hel", False) + frame(9, b"?") + frame(0, b"lo"))
+            b.sendall(frame(2, bytes([0, 255])))
+            assert read_frame(ar) == (10, b"?")
+            assert read_frame(ar) == (1, b"echo:hello")
+            assert read_frame(br) == (2, bytes([0, 255]))
+            b.sendall(bytes([129, 1, 65]))  # Unmasked client text must fail.
+            assert read_frame(br) == (8, bytes([3, 234]))
+            close = bytes([3, 232]) + b"done"
+            a.sendall(frame(8, close))
+            assert read_frame(ar) == (8, close)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+        conn.request("GET", "/stop")
+        assert conn.getresponse().read() == b"http"
+        conn.close()
+
+
 if __name__ == "__main__":
     check_stream()
+    check_websocket()

@@ -272,6 +272,7 @@ fn Vm.method(mut vm: Vm, tree: Vec<Node>, receiver: Value, key: str, args: Vec<V
     if receiver is .Ref(i) {
         let kind = vm.heap[i].kind.clone()
         if kind=="map" || kind=="set" {return vm.collection_call(tree,i,key,args)?}
+        if kind=="ws" {return vm.ws_method(i,key,args)?}
         if kind=="stream" || kind=="streamReader" || kind=="streamController" {
             return vm.stream_action(tree,i,key,args)?
         }
