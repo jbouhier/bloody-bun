@@ -6,7 +6,11 @@ To try a snippet without installing anything, open the [playground](https://jbou
 
 ## Install bbun
 
-Check [Releases](https://github.com/jbouhier/bloody-bun/releases/latest) for your platform. Download the archive and `SHA256SUMS.txt`, [verify the checksum](development.md#releases), and extract the archive. Run `.\bbun.exe --version` in PowerShell or `./bbun --version` on Linux and macOS. Add the extracted directory to your PATH to use `bbun` from any project.
+The [install selector](https://jbouhier.github.io/bloody-bun/#install) shows the tested development build from main for Windows x64, Linux x64, or macOS ARM64. Check the OS and CPU before installing. Use the buttons to change the target independently of the benchmark selection.
+
+The PowerShell installer places `bbun.exe` in `%LOCALAPPDATA%\bbun\bin`. The Bash installer places `bbun` in `~/.local/bin`. Both check SHA-256 and run `bbun --version`. Add the directory to your PATH for future sessions.
+
+For a tagged build, check [Releases](https://github.com/jbouhier/bloody-bun/releases/latest) for your platform. Download the archive and `SHA256SUMS.txt`, [verify the checksum](development.md#releases), and extract the archive. Run `.\bbun.exe --version` in PowerShell or `./bbun --version` on Linux and macOS. Add the extracted directory to your PATH to use `bbun` from any project.
 
 If your platform is missing from the release, use the source build below.
 

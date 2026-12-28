@@ -14,6 +14,12 @@ import '../styles/poster.css'
 import {repo,benchmarkPlatform} from '../benchmarks'
 const platform=benchmarkPlatform(Astro.params.platform)
 import Benchmarks from '../components/Benchmarks.astro'
+const site='https://jbouhier.github.io/bloody-bun/'
+const targets=[
+  {id:'windows',label:'Windows x64',archive:'bbun-windows-x86_64.zip',script:'install.ps1',command:`Invoke-RestMethod ${site}install.ps1 | Invoke-Expression`},
+  {id:'linux',label:'Linux x64',archive:'bbun-linux-x86_64.tar.gz',script:'install-dev',command:`curl -fsSL ${site}install-dev | bash -s -- linux-x86_64`},
+  {id:'macos',label:'macOS ARM64',archive:'bbun-macos-arm64.tar.gz',script:'install-dev',command:`curl -fsSL ${site}install-dev | bash -s -- macos-arm64`}
+]
 const workflows=[
  ['INSTALL','bbun install','Restore dependencies from package.json and bbun.lock.'],
  ['ADD','bbun add is-odd@3.0.1','Pin a version from npm and install its dependencies.'],
@@ -76,19 +82,32 @@ import '../scripts/blood'
 <dialog id="trailer" aria-label="The Factory trailer"><form method="dialog"><button aria-label="Close">Close ×</button></form><video src={base+'trailer.mp4'} controls playsinline preload="none"><track kind="captions" srclang="en" label="English" src={base+'trailer.vtt'}/></video></dialog>
 <Playground embedded/>
 <section id="install" class="guide">
-<aside><h2>Install bbun</h2><p>Build the experimental CLI for Windows x64, Linux x64, or macOS ARM64.</p></aside>
+<aside>
+<h2>Install bbun</h2>
+<div class="targets" role="group" aria-label="Install platform">
+  {targets.map(({id,label,archive,script,command})=>
+    <button data-target={id} data-archive={archive} data-script={script} data-command={command} aria-pressed="false">{label}</button>
+  )}
+</div>
+<p id="install-status" aria-live="polite">Choose your desktop OS and CPU.</p>
+<noscript><a href={base+'docs/#install-bbun'}>Installation guide</a></noscript>
+</aside>
 <div>
-<div class="choices"><button aria-pressed="true" data-mode="agent">AGENT</button><button aria-pressed="false" data-mode="terminal">macOS 15+</button></div>
+<div id="install-options" hidden>
+<div class="choices"><button aria-pressed="true" data-mode="terminal" id="shell">Terminal</button><button aria-pressed="false" data-mode="agent">Agent</button></div>
 <div class="install-panels">
-<div id="agent">
-<div class="snippet"><code id="prompt">Read skills/bbun/SKILL.md at https://github.com/jbouhier/bloody-bun and set up bbun for my OS and CPU. Verify the installed version and run a TypeScript smoke test.</code><button data-copy="prompt">copy</button></div>
+<div id="terminal">
+<div class="snippet"><code id="installer"></code><button data-copy="installer">copy</button></div>
+<a id="install-source" download>Inspect installer ↓</a>
+</div>
+<div id="agent" inert>
+<div class="snippet"><code id="prompt"></code><button data-copy="prompt">copy</button></div>
 <a href={repo+'/blob/main/skills/bbun/SKILL.md'}>Read the agent skill ↗</a>
 </div>
-<div id="terminal" inert>
-<div class="snippet"><code id="installer">curl -fsSL https://jbouhier.github.io/bloody-bun/install | bash</code><button data-copy="installer">copy</button></div>
-<a href={base+'install'} download>Apple Silicon installer ↓</a></div>
 </div>
-<p><a href={base+'docs/#windows-x64'}>Windows build</a> · <a href={base+'docs/#linux-x64-and-macos-arm64'}>Linux and macOS builds</a></p>
+<div class="binaries"><a id="binary" download></a><a href={site+'downloads/SHA256SUMS.txt'}>SHA-256</a></div>
+</div>
+<p>Development builds from <a href={repo+'/tree/main'}>main</a>. <a href={base+'docs/#install-bbun'}>Setup and source builds</a> · <a href={repo+'/releases/latest'}>Tagged release</a></p>
 <p>The Blood source build passed all 103,970 Test262 scenarios on macOS ARM64. <a href={base+'docs/compatibility/#ecmascript'}>ECMAScript coverage and limits</a></p>
 </div>
 </section>
@@ -106,6 +125,7 @@ import '../scripts/blood'
 </main>
 <script>
 import '../scripts/orbit'
+import '../scripts/install'
 const poster=document.querySelector<HTMLElement>('.poster')!
 poster.addEventListener('splat',()=>{
  if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
@@ -176,6 +196,16 @@ code{font:inherit;overflow-wrap:anywhere}.snippet button{color:var(--muted)}
   #trailer{--player-width:100vw;--player-height:100dvh}
 }
 #install{padding-top:3.6em}
+.targets{display:grid;gap:.45em;justify-items:start}
+.targets button{padding:.45em .75em;color:#fff1df;border:0;transform:none}
+.targets button:hover{box-shadow:inset 0 -2px var(--red)}
+.targets button[aria-pressed=true]{background:var(--red);color:#100709;font-weight:bold;transform:rotate(-1deg)}
+#install-status{font-size:.88em;padding-right:2em;max-width:25em}
+#install code,.binaries a{overflow-wrap:anywhere}
+.binaries{display:flex;flex-wrap:wrap;align-items:center;gap:.7em 1.5em;margin:1.4em 0}
+#binary{color:#fff1df;font-weight:bold;border-bottom:2px solid var(--red)}
+#binary:hover{color:var(--red)}
+@media(max-width:800px){.targets{display:flex;flex-wrap:wrap;font-size:clamp(11px,2.9vw,14px);gap:.1em}.targets button{padding:.7em .43em}#install-status{max-width:none;padding:0}}
 .guide{display:grid;grid-template-columns:30% minmax(0,1fr);padding-bottom:6em;scroll-margin:3em}
 .guide p{color:var(--muted);margin-top:0;max-width:52em}.guide aside p{margin-top:1em}
 .guide .snippet{max-width:100%}.guide code{min-width:0}
@@ -191,7 +221,7 @@ code{font:inherit;overflow-wrap:anywhere}.snippet button{color:var(--muted)}
 .install-panels>[inert]{visibility:hidden}
 .install-panels .snippet{flex:1;margin-top:0}
 .install-panels .snippet code{align-self:flex-start}
-.install-panels .snippet button{flex:0 0 8ch;text-align:right}
+.install-panels .snippet button{flex:0 0 8ch;text-align:right;align-self:flex-start}
 .install-panels a{align-self:flex-start}
 #prompt{color:#ffede9}
 @media(max-width:580px){.choices{font-size:.83em;gap:1em}.guide{padding-bottom:4em}}
