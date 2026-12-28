@@ -48,7 +48,11 @@ fn html_escape(move text:str) -> str {
     move text
 }
 
-// Borrow the source until we know whether a replacement is needed.
+// Borrowed inputs need an owned copy only when the scan finds no entity.
+fn escape_borrowed(text:str) -> str {
+    html_replacement(text) ?? text.clone()
+}
+
 priv fn html_replacement(text:str) -> Option<str> {
     let bytes:[u8]=text
     if bytes.len()>=16 && bytes.len()<32 && (html_half(bytes,0) | html_half(bytes,bytes.len()-16))==0 {return .None}
@@ -105,7 +109,11 @@ priv fn entity_bytes(mut out:std.bytes.Bytes,b:u8) {
     }
 }
 
+@overflow(wrap)
 priv fn dense_html(bytes:[u8],first:u64) -> Option<str> {
+    // Expansion is at most 6x. Reserve two more multiples for block
+    // padding and capped growth, so all offsets fit without wrapping.
+    if first>bytes.len() || bytes.len()>std.u64.MAX/8 {return .None}
     // The five matched characters have distinct low nibbles. Pack the
     // output length in the high byte, overwritten by the following store.
     let entities:Vec<u64>=[
@@ -181,8 +189,7 @@ fn map_html(values:Vec<Value>) -> Option<Vec<Value>> {
     items.reserve(values.len())
     for value in values {
         if value is .Text(text) {
-            let output=html_replacement(text) ?? text.clone()
-            items.push(.Text(move output))
+            items.push(.Text(escape_borrowed(text)))
         }
     }
     .Some(move items)
