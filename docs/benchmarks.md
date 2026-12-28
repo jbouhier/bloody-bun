@@ -2,7 +2,11 @@
 
 The [Blood harness](../bench/src/main.blood) compares Bun 1.5.0 with the
 bbun 0.7.0-dev interpreter built from the [engine source](../engine/src/main.blood).
-The published run used Blood 0.0.22 on an Apple M3 Pro running macOS ARM64.
+Each deployment runs all nine suites on a macOS ARM64 GitHub runner with
+Blood 0.0.22. The [results page](https://jbouhier.github.io/bloody-bun/results/)
+shows the runner CPU, date and raw samples. CI validates the new reports
+before building the site. The README and profiles below use the saved
+Apple M3 Pro measurements.
 Bun runs the comparison workloads and checks generated bundles.
 
 From the repository root on macOS with Blood, Bun and tar on PATH, run
@@ -62,7 +66,7 @@ serialization, the closest phase.
 
 ### What the timer covers
 
-Run `./build-bench json-phases` to repeat the [100 pairs](../site/public/json-phases.json).
+Run `./build-bench json-phases` to repeat the [100 pairs](https://github.com/jbouhier/bloody-bun/blob/eb1db72/site/public/json-phases.json).
 Both CLIs run the same [JavaScript file](../bench/fixtures/json-phases.js).
 Five calls to `Bun.nanoseconds()` mark the boundaries. Total is the median
 elapsed time from the first timestamp to the last on each run.
@@ -118,7 +122,7 @@ including fixture loading. To reproduce the profile, run
 
 ### Full process
 
-The [CLI benchmark](../site/public/results.json) includes startup, loading
+The [CLI benchmark](https://github.com/jbouhier/bloody-bun/blob/eb1db72/site/public/results.json) includes startup, loading
 the input columns, all four phases, printing the checksum and exit.
 bbun won 100 of 100 pairs.
 
