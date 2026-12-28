@@ -1,0 +1,6 @@
+---
+import Results from '../results.astro'
+import { platformPaths } from '../../benchmarks'
+export function getStaticPaths() { return platformPaths() }
+---
+<Results />

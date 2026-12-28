@@ -13,7 +13,7 @@ fn sample(bin:str,cmd:str,url:str) -> f64 needs { Host } fails { Error } {
     defer std.r#test.TempDir.close_quiet(move tmp)
     let env:Vec<str>=["HOME=$dir","LOCALAPPDATA=$dir","BBUN_REGISTRY=$url","BUN_INSTALL_REGISTRY=$url",
         "BUN_INSTALL_CACHE_DIR=$dir/cache","npm_config_registry=$url"]
-    for key in ["PATH","TMPDIR"] {
+    for key in ["PATH","TMPDIR","TEMP","TMP","SystemRoot","ComSpec","PATHEXT"] {
         if std.sys.Env.var(key) is .Some(value) {env.push("$key=$value")}
     }
     let name="bbun-example-pkg"
@@ -54,8 +54,7 @@ fn sample(bin:str,cmd:str,url:str) -> f64 needs { Host } fails { Error } {
 
 fn package_runs(url:str) -> Report needs { Host } fails { Error } {
     let data=report("ms per command")?
-    let root=command("pwd",[])?
-    let bins=["bun","$root/build/bin/bbun"]
+    let bins=["bun",cli()?]
     for cmd in ["install","locked","add","remove","update"] {
         std.sys.Stdio.eprintln(cmd)
         let row=Row {name:cmd.clone()}

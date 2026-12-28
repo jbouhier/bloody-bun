@@ -10,7 +10,8 @@ import Costumes from '../components/Costumes.astro'
 import Ink from '../components/Ink.astro'
 import '../styles/base.css'
 import '../styles/poster.css'
-import {repo} from '../benchmarks'
+import {repo,benchmarkPlatform} from '../benchmarks'
+const platform=benchmarkPlatform(Astro.params.platform)
 import Benchmarks from '../components/Benchmarks.astro'
 const workflows=[
  ['INSTALL','bbun install','Restore dependencies from package.json and bbun.lock.'],
@@ -89,8 +90,8 @@ import '../scripts/blood'
 <p>The Blood source build passed all 103,970 Test262 scenarios on macOS ARM64. <a href={base+'docs/compatibility/#ecmascript'}>ECMAScript coverage and limits</a></p>
 </div>
 </section>
-<Race/>
-<Benchmarks/>
+<Race {platform}/>
+<Benchmarks {platform}/>
 <section id="npm"  class="guide">
 <aside><h2>npm packages</h2><p>One lockfile. Verified downloads.</p></aside>
 <div>

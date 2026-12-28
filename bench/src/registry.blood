@@ -17,7 +17,11 @@ fn registry(url:str) -> Vec<Resource> needs { Host } fails { Error } {
             let fields="\"name\":\"$name\",\"version\":\"$version\",\"dependencies\":$deps,\"main\":\"index.js\""
             save("$dir/package/package.json","{$fields}")?
             save("$dir/package/index.js","module.exports=\"$version\"")?
-            let _=timed("env",["COPYFILE_DISABLE=1","tar","-czf","pkg.tgz","package"],dir)?
+            if std.os.target() is .Windows {
+                let _=timed("tar.exe",["-czf","pkg.tgz","package"],dir)?
+            } else {
+                let _=timed("env",["COPYFILE_DISABLE=1","tar","-czf","pkg.tgz","package"],dir)?
+            }
             let bytes=std.sys.Fs.read("$dir/pkg.tgz") ?? {fail Error {message:"Missing tarball"}}
             let hash=std.enc.base64_str(std.crypto.sha512(bytes),.Standard)
             let path="/$name/-/$name-$version.tgz"

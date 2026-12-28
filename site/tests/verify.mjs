@@ -90,7 +90,7 @@ for(const width of [1300,375]){
  }
  await tabs.last().press('ArrowRight')
  assert.equal(await tabs.first().getAttribute('aria-selected'),'true')
- assert.equal(await page.locator('header nav a[href^="#"],#bench a[href*="results/"]').count(),0)
+ assert.equal(await page.locator('header nav a[href^="#"]').count(),0)
  assert.deepEqual(await page.locator('header nav a').allTextContents(),['Docs','GitHub'])
  await page.locator('header nav').getByText('Docs',{exact:true}).click()
  const docs=page.locator('aside details')

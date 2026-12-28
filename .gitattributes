@@ -1,2 +1,5 @@
 # Preserve embedded multiline test strings on Windows.
 *.blood text eol=lf
+# Keep benchmark sources identical across runners.
+bench/fixtures/** text eol=lf
+README.md text eol=lf

@@ -2,22 +2,19 @@
 
 The [Blood harness](../bench/src/main.blood) compares Bun 1.5.0 with the
 bbun 0.7.0-dev interpreter built from the [engine source](../engine/src/main.blood).
-The CLI targets Windows x64, Linux x64, and macOS ARM64. Each deployment runs all twelve suites on a macOS ARM64 GitHub runner with
-Blood 0.0.22. The [results page](https://jbouhier.github.io/bloody-bun/results/)
-shows the runner CPU, date and raw samples. CI validates the new reports
-before building the site. The README and profiles below use the saved
-Apple M3 Pro measurements.
-Bun runs the comparison workloads and checks generated bundles.
+Each Pages deployment runs all twelve suites on three native GitHub runners with Blood 0.0.22. Choose Windows x64, Linux x64, or macOS ARM64 on the [results page](https://jbouhier.github.io/bloody-bun/results/). Each platform has its own CPU, timestamp, and raw samples. Compare bbun with Bun on the same runner. Hardware and operating systems vary across runners.
 
-From the repository root on macOS with Blood, Bun and tar on PATH, run
+CI validates all three datasets from the same workflow run before deployment. The README and historical profiles below use the saved Apple M3 Pro measurements.
+
+## Run all suites
+
+[Build bbun](getting-started.md#install-bbun) from source. From the repository root with Python 3, Blood, Bun and tar on PATH, run the following in PowerShell or a shell. Use `python3` if needed.
 
 ```sh
-blood pkg fetch
-bash tools/build.sh
-(cd bench && blood test && blood build -o ../build/bin/bench)
-./build/bin/bench
-./build/bin/bench --check
+python tools/run-benchmarks.py
 ```
+
+The script builds the harness and sets the CPU, OS, architecture and UTC timestamp. It runs every suite, checks the reports and stages the files in `build/measurements`. Bun runs the comparison workloads and checks generated bundles.
 
 The default run replaces the twelve data files in `site/public/` and updates
 the generated site statistics and README results. To run one suite, pass `runtime`, `json-phases`, `packages`, `bundles`, `modules`,
@@ -28,7 +25,7 @@ to regenerate `site/src/benchmark-data.json` and the README from saved samples.
 Keep the generated file with the raw data so `task site:build` works without Blood.
 Run `task bench:check` to test the runner and check both outputs for drift.
 Neither command reruns measurements.
-Set `BENCH_CPU` to the machine's model if sysctl is unavailable.
+For individual suites, set `BENCH_CPU`, `BENCH_OS`, `BENCH_ARCH`, and `BENCH_DATE` on systems without sysctl, uname or date. Use `build/bin/bench.exe` on Windows.
 
 ## Timing protocol
 

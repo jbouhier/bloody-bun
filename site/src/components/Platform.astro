@@ -1,0 +1,19 @@
+---
+import { platforms } from '../benchmarks'
+const { platform, section } = Astro.props
+const target = section === 'results' ? 'results/' : '#' + section
+---
+<nav class="platforms" aria-label="Benchmark platform" data-section={section} data-platform={platform.id}>
+  {platforms.map(({id,label,path})=>
+    <a href={path+target} aria-current={platform.id===id?'page':undefined}>{label}</a>
+  )}
+</nav>
+<div class="machine">{platform.arch} · {platform.data.cpu} · <time>{platform.data.date.slice(0,10)}</time></div>
+<style>
+.platforms{display:flex;gap:0;flex-wrap:wrap;margin:.9rem 0 .5rem;font:700 clamp(12px,1.05vw,17px)/1.4 'Space Mono',monospace}
+.platforms a{color:#fff1df;padding:.55em .65em;border-bottom:2px solid #775953}
+.platforms a:hover{border-color:#fa2946}
+.platforms [aria-current]{background:#fa2946;color:#100709;border-color:#fa2946;transform:rotate(-1deg)}
+.machine{font-size:.8rem;line-height:1.5;color:#c3b6b3;overflow-wrap:anywhere;margin-bottom:1em}
+.machine time{color:inherit}
+</style>
