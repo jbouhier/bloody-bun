@@ -347,7 +347,11 @@ TypeScript annotations are erased without type checking. Use explicit type-only 
 
 ## Passwords and hashing
 
-`Bun.password.hash()` and `verify()` run Argon2 work on the worker pool. The synchronous variants are `hashSync()` and `verifySync()`. The default is Argon2id v19 with 65536 KiB of memory, two passes and one lane. Options include `algorithm` (argon2id, argon2i or argon2d), `memoryCost` and `timeCost`. Verification accepts PHC records up to 128 MiB, 10 passes and 16 lanes. Blood labels its cryptography early pre-alpha and unaudited. Use this implementation only in development.
+`Bun.password.hash()` and `verify()` run password work on the worker pool. The synchronous variants are `hashSync()` and `verifySync()`. The default is Argon2id v19 with 65536 KiB of memory, two passes and one lane. Options include `algorithm` (argon2id, argon2i or argon2d), `memoryCost` and `timeCost`. Verification accepts PHC records up to 128 MiB, 10 passes and 16 lanes.
+
+Use `{algorithm: "bcrypt", cost: 10}` for bcrypt. Hashing writes `$2b$` records with a fresh 16-byte salt. Verification accepts `$2a$`, `$2b$` and `$2y$`. The default cost is 10. Costs outside 4 through 15 are rejected to bound work on untrusted hashes. Inputs longer than 72 bytes are first hashed with SHA-512, matching [Bun’s bcrypt behavior](https://bun.com/docs/runtime/hashing).
+
+Blood labels its cryptography early pre-alpha and unaudited. Use this implementation only in development.
 
 `Bun.hash(data, seed)` and `Bun.hash.wyhash` use Wyhash. The other available noncryptographic hashes are `xxHash64`, `crc32` and `adler32`. They accept strings and byte views. The 64-bit results are BigInts.
 

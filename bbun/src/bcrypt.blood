@@ -1,0 +1,125 @@
+namespace bbun
+
+// bcrypt uses its own unpadded alphabet, with the same bit ordering as base64.
+priv fn bcrypt_encode(data:[u8]) -> str {
+    let alphabet="./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+    let out=std.bytes.Bytes.new()
+    let word=0u32
+    let bits=0u32
+    for byte in data {
+        word=(word<<8)|byte.to_u32()
+        bits+=8
+        while bits>=6 {
+            bits-=6
+            out.push_byte(alphabet.byte(((word>>bits)&63).to_u64()))
+        }
+    }
+    if bits>0 {out.push_byte(alphabet.byte(((word<<(6-bits))&63).to_u64()))}
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn bcrypt_decode(text:str) -> Vec<u8> fails {Fault} {
+    let alphabet="./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+    let data:Vec<u8>=[]
+    let word=0u32
+    let bits=0u32
+    for byte in std.bytes.of_str(text) {
+        let n=0u64
+        while n<64 && alphabet.byte(n)!=byte {n+=1}
+        if n==64 {fail web_error("Invalid bcrypt encoding")}
+        word=(word<<6)|n.to_u32()
+        bits+=6
+        if bits>=8 {
+            bits-=8
+            data.push(((word>>bits)&255).to_u8())
+        }
+    }
+    if bcrypt_encode(data.view_of())!=text {fail web_error("Noncanonical bcrypt encoding")}
+    move data
+}
+
+fn PasswordWork.parse_bcrypt(mut w:PasswordWork,s:str) fails {Fault} {
+    if s.len()!=60 || s.byte(6)!=36 || s.byte(4)<48 || s.byte(4)>57 || s.byte(5)<48 || s.byte(5)>57 {fail web_error("Invalid bcrypt hash")}
+    for b in std.bytes.of_str(s) {if b>127 {fail web_error("Invalid bcrypt hash")}}
+    w.algo="bcrypt"
+    w.passes=std.num.parse_u64(s[4..6]) ?? {fail web_error("Invalid bcrypt cost")}
+    w.salt=bcrypt_decode(s[7..29])?
+    w.expected=bcrypt_decode(s[29..60])?
+}
+
+priv fn bcrypt_f(state:[u32;1042],x:u32) -> u32 {
+    let a=state[18+(x>>24).to_u64()]
+    let b=state[274+((x>>16)&255).to_u64()]
+    let c=state[530+((x>>8)&255).to_u64()]
+    let d=state[786+(x&255).to_u64()]
+    (a.wrapping_add(b)^c).wrapping_add(d)
+}
+
+priv fn bcrypt_block(state:[u32;1042],mut left:u32,mut right:u32) {
+    let l=left^state[0]
+    let r=right
+    for i in 0..8 {
+        r=r^bcrypt_f(state,l)^state[2*i+1]
+        l=l^bcrypt_f(state,r)^state[2*i+2]
+    }
+    left=r^state[17]
+    right=l
+}
+
+priv fn bcrypt_word(key:[u8],mut pos:u64) -> u32 {
+    let x=0u32
+    for _ in 0..4 {
+        x=(x<<8)|key[pos].to_u32()
+        pos=(pos+1)%key.len()
+    }
+    x
+}
+
+// ExpandKey replaces P and all four S-boxes with chained encryptions.
+// Only the initial expansion mixes the salt into every input block.
+priv fn bcrypt_expand(mut state:[u32;1042],key:[u8],salt:[u8]) {
+    let pos=0u64
+    for i in 0..18 {state[i]=state[i]^bcrypt_word(key,mut pos)}
+    pos=0
+    let left=0u32
+    let right=0u32
+    for i in 0..521 {
+        if salt.len()>0 {
+            left=left^bcrypt_word(salt,mut pos)
+            right=right^bcrypt_word(salt,mut pos)
+        }
+        bcrypt_block(state,mut left,mut right)
+        state[i*2]=left
+        state[i*2+1]=right
+    }
+}
+
+fn PasswordWork.bcrypt(w:PasswordWork) -> DbResult fails {Fault} {
+    if w.passes<4 || w.passes>15 {fail web_error("bcrypt cost must be between 4 and 15")}
+    let key:Vec<u8>=[]
+    if w.input.len()>72 {
+        let digest=std.crypto.sha512(w.input.view_of())
+        for b in digest {key.push(b)}
+    } else {key=w.input.clone()}
+    key.push(0)
+    let state=bcrypt_pi()
+    bcrypt_expand(mut state,key.view_of(),w.salt.view_of())
+    for _ in 0..(1u64<<w.passes) {
+        bcrypt_expand(mut state,key.view_of(),[])
+        bcrypt_expand(mut state,w.salt.view_of(),[])
+    }
+    let magic=std.bytes.of_str("OrpheanBeholderScryDoubt")
+    let pos=0u64
+    let result=std.bytes.Bytes.new()
+    for _ in 0..3 {
+        let left=bcrypt_word(magic.view_of(),mut pos)
+        let right=bcrypt_word(magic.view_of(),mut pos)
+        for _ in 0..64 {bcrypt_block(state,mut left,mut right)}
+        result.push_u32_be(left)
+        result.push_u32_be(right)
+    }
+    let checksum=result.view_of()[0..23]
+    if !w.expected.is_empty() {return .Verified(std.crypto.ct_eq(checksum,w.expected.view_of()))}
+    let cost=if w.passes<10 {"0${w.passes}"} else {"${w.passes}"}
+    .Encoded("$$2b$$${cost}$$${bcrypt_encode(w.salt.view_of())}${bcrypt_encode(checksum)}")
+}

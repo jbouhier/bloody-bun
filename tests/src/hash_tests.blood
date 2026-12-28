@@ -25,3 +25,23 @@ test "password: Argon2 PHC interoperability, salts and cost bounds" {
         "#)?)=="true false\ntrue true\nTypeError\n"
     }
 }
+
+test "password: bcrypt interoperability, long inputs and cost validation" {
+    provide {std.sys.Host} {
+        for input in ["fixture","café🔑","z".repeat(72),"z".repeat(73)] {
+            let source="console.log(Bun.password.hashSync('$input',{algorithm:'bcrypt',cost:4}))"
+            let reference=output("bun",source,5000)?.trim()
+            let encoded=evaluate(source)?.trim()
+            assert encoded.starts_with("$$2b$$04$$")
+            assert lines(output("bun","console.log(Bun.password.verifySync('$input','$encoded'))",5000)?)=="true\n"
+            assert lines(evaluate("console.log(await Bun.password.verify('$input','$reference'),Bun.password.verifySync('bad','$reference'))")?)=="true false\n"
+        }
+        assert lines(evaluate(r#"
+            const opts={algorithm:'bcrypt',cost:4};
+            const h=await Bun.password.hash('sample',opts);
+            console.log(Bun.password.verifySync('sample',h,'bcrypt'), h!==Bun.password.hashSync('sample',opts));
+            try {await Bun.password.verify('sample',h.replace('$04$', '$31$'))}catch(e){console.log(e.name)}
+            try {Bun.password.hashSync('x',{algorithm:'bcrypt',cost:3})}catch(e){console.log(e.name)}
+        "#)?)=="true true\nTypeError\nTypeError\n"
+    }
+}
