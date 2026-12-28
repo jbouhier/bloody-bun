@@ -44,8 +44,14 @@ priv fn append_entity(mut out:std.text.Builder,b:u8) {
 
 // ASCII entity bytes are always UTF-8 boundaries, even across vector loads.
 fn html_escape(move text:str) -> str {
+    if html_replacement(text) is .Some(result) {return move result}
+    move text
+}
+
+// Borrow the source until we know whether a replacement is needed.
+priv fn html_replacement(text:str) -> Option<str> {
     let bytes:[u8]=text
-    if bytes.len()>=16 && bytes.len()<32 && (html_half(bytes,0) | html_half(bytes,bytes.len()-16))==0 {return move text}
+    if bytes.len()>=16 && bytes.len()<32 && (html_half(bytes,0) | html_half(bytes,bytes.len()-16))==0 {return .None}
     let out=std.text.Builder.new()
     let start=0u64
     let at=0u64
@@ -60,7 +66,7 @@ fn html_escape(move text:str) -> str {
     while at+32<=bytes.len() {
         let mask=html_matches(bytes,at).bitmask()
         if start==0 && mask!=0 {
-            if mask.popcount()>=4 && bytes.len()>=128 && dense_html(bytes,at) is .Some(result) {return move result}
+            if mask.popcount()>=4 && bytes.len()>=128 && dense_html(bytes,at) is .Some(result) {return .Some(move result)}
             out=std.text.Builder.with_capacity(bytes.len()+32)
         }
         while mask!=0 {
@@ -81,9 +87,9 @@ fn html_escape(move text:str) -> str {
         }
         at+=1
     }
-    if start==0 {return move text}
+    if start==0 {return .None}
     out.push_str(text[start..text.len()])
-    out.finish()
+    .Some(out.finish())
 }
 
 // Dense markup has many tiny runs. Copy the original byte ranges
@@ -100,21 +106,42 @@ priv fn entity_bytes(mut out:std.bytes.Bytes,b:u8) {
 }
 
 priv fn dense_html(bytes:[u8],first:u64) -> Option<str> {
-    let out=std.bytes.Bytes.with_capacity(bytes.len()+std.num.min(2*(bytes.len()-first),1048576))
+    // The five matched characters have distinct low nibbles. Pack the
+    // output length in the high byte, overwritten by the following store.
+    let entities:Vec<u64>=[
+        0,0,0x06003b746f757126,0, // &quot;
+        0,0,0x0500003b706d6126,0x06003b3732782326, // &amp; &#x27;
+        0,0,0,0,
+        0x040000003b746c26,0,0x040000003b746726,0 // &lt; &gt;
+    ]
+    let out=std.bytes.Bytes.zeroed(bytes.len()+std.num.min(2*(bytes.len()-first),1048576)+8)
     let at=first
     let start=0u64
+    let pos=0u64
     while at+32<=bytes.len() {
         let mask=html_matches(bytes,at).bitmask()
+        // Include the preceding literal run, six bytes per entity and
+        // room for the last overlapping store. Grow only on matching blocks.
+        if mask!=0 {
+            let needed=pos+(at-start)+32*6+8
+            if needed>out.len() {out.resize(needed+std.num.min(out.len()/2,1048576),0)}
+        }
         while mask!=0 {
             let i=at+mask.trailing_zeros().to_u64()
-            if i==start+1 {out.push_byte(bytes[start])}
-            else if i>start {out.push_bytes(bytes[start..i])}
-            entity_bytes(mut out,bytes[i])
+            let gap=i-start
+            if gap<=8 && start+8<=bytes.len() {
+                out.put_u64_le(pos,std.bytes.load_u64_le(bytes,start))
+            } else {out.copy_from_slice(pos,bytes,start,gap)}
+            pos+=gap
+            let entity=entities[(bytes[i] & 15).to_u64()]
+            out.put_u64_le(pos,entity)
+            pos+=entity>>56
             start=i+1
             mask=mask & (mask-1)
         }
         at+=32
     }
+    out.truncate(pos)
     while at<bytes.len() {
         if html_special(bytes[at]) {
             out.push_bytes(bytes[start..at])
@@ -153,7 +180,27 @@ fn map_html(values:Vec<Value>) -> Option<Vec<Value>> {
     let items:Vec<Value>=[]
     items.reserve(values.len())
     for value in values {
-        if value is .Text(text) {items.push(.Text(html_escape(text.clone())))}
+        if value is .Text(text) {
+            let output=html_replacement(text) ?? text.clone()
+            items.push(.Text(move output))
+        }
     }
     .Some(move items)
+}
+
+test "packed HTML writes preserve UTF-8, long gaps and every block tail" {
+    for pad in 0u64..64u64 {
+        let prefix=std.text.repeat("a",pad)
+        let gap=std.text.repeat("東🙂",pad)
+        let tail=std.text.repeat("z",pad)
+        let chunk="<>&\"'"
+        let escaped="&lt;&gt;&amp;&quot;&#x27;"
+        let run=std.text.repeat(chunk,96)
+        let expanded=std.text.repeat(escaped,96)
+        let source="$prefix$run$gap$chunk$tail"
+        let expected="$prefix$expanded$gap$escaped$tail"
+        let bytes:[u8]=source
+        assert dense_html(bytes,0)==.Some(expected.clone())
+        assert html_escape(source.clone())==expected
+    }
 }

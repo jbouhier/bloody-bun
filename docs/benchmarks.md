@@ -391,11 +391,34 @@ body plus its own suffix. The harness reports median batch time divided by
 string count. Throughput uses original UTF-8 bytes including the suffix,
 divided by elapsed time in seconds and 1,048,576.
 
-On Apple M3 Pro the largest initial gap was Latin-1 plain. Direct native
-mapping cut the median from 14,345.5 to 4,948.8 ns per string. Bun took
-6,034.7 ns in the second run. The engine checks array species and dense
-primitive elements before mapping. Holes, accessors and coercion use the
-general callback path. [Baseline samples](../bench/results/escape-fresh-before.json).
+### Fresh-string results on Apple M3 Pro
+
+The largest initial gap was plain Latin-1 at 2.04× Bun’s time. Direct
+mapping cut it to 4,948.8 ns in the [first pass](https://github.com/jbouhier/bloody-bun/blob/808d38e/site/public/escape-fresh.json).
+The engine checks array species and dense primitive elements first. Holes,
+accessors and coercion use the general callback path. Each string goes
+through the escaper independently.
+
+Dense Latin-1 was then the slowest relative to Bun. Writing packed entities
+and borrowing input strings reduced its median from 86,954.1 to 58,820.8 ns.
+Bun took 63,691.7 ns in the final run. The Latin-1 fixtures contain ASCII.
+The UTF-16 fixtures include Japanese text or emoji.
+
+Median ns per string from 100 pairs per case. The [baseline](../bench/results/escape-fresh-before.json)
+used the engine at `a60bba9`. Bun 1.5.0 and pair counts are from the
+[final run](../bench/results/escape-fresh-after.json). Run-to-run variation
+matters most for the two closest results, Latin-1 plain and dense.
+
+| Input | bbun before | bbun after | Bun | bbun wins |
+|---|---:|---:|---:|---:|
+| short plain | 326.6 | 26.1 | 217.8 | 100/100 |
+| short markup | 406.7 | 78.4 | 258.9 | 100/100 |
+| Latin-1 plain | 14345.5 | 6064.2 | 7156.3 | 77/100 |
+| Latin-1 sparse | 19932.3 | 11618.5 | 38871.1 | 100/100 |
+| Latin-1 dense | 101618.8 | 58820.8 | 63691.7 | 74/100 |
+| UTF-16 plain | 18842.9 | 9309.0 | 21842.0 | 99/100 |
+| UTF-16 sparse | 50644.5 | 33950.5 | 68645.8 | 97/100 |
+| UTF-16 dense | 117514.6 | 71191.6 | 115289.6 | 96/100 |
 
 ## Warm HTML calls
 
