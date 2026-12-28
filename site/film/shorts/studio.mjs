@@ -1,5 +1,5 @@
-import * as T from './three.module.js'
 import { RoundedBoxGeometry } from './RoundedBoxGeometry.js'
+import * as T from './three.module.js'
 const W = +location.search.slice(3),
   H = (W * 9) / 16,
   R = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }),
@@ -226,7 +226,7 @@ for (let s of [-1, 1]) {
   decal(head, pink, (s * 122) / 158, 42 / 158, 0.304, 0.101, 0.009)
 }
 const expression = group(head)
-const mouth = line(
+line(
   expression,
   ink,
   Array.from({ length: 19 }, (_, i) => {
@@ -445,4 +445,54 @@ function finish(t, fade = 1) {
   R.setRenderTarget(null)
   R.render(quad, cam)
   return R.domElement.toDataURL('image/jpeg', 0.966)
+}
+
+export {
+  PI,
+  T,
+  abs,
+  bag,
+  ball,
+  box,
+  chrome,
+  clamp,
+  cos,
+  curve,
+  cyl,
+  dark,
+  drop,
+  ease,
+  ecg,
+  exp,
+  eyes,
+  face,
+  finish,
+  flow,
+  glass,
+  group,
+  head,
+  ink,
+  ivory,
+  lamp,
+  light,
+  line,
+  lit,
+  look,
+  mat,
+  mesh,
+  peak,
+  pulse,
+  rand,
+  red,
+  scene,
+  shade,
+  shadow,
+  sin,
+  skin,
+  start,
+  steel,
+  tex,
+  tubes,
+  v,
+  white,
 }

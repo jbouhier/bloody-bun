@@ -226,7 +226,7 @@ for (let s of [-1, 1]) {
   decal(head, pink, (s * 122) / 158, 42 / 158, 0.304, 0.101, 0.009)
 }
 const expression = group(head)
-const mouth = line(
+line(
   expression,
   ink,
   Array.from({ length: 19 }, (_, i) => {

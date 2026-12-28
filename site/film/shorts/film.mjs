@@ -1,6 +1,7 @@
-import { page, browser } from './browser.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
+
+import { browser, page } from './browser.mjs'
 try {
   page.on('pageerror', (e) => console.error(e))
   page.on('console', (m) => console.log(m.text().slice(-900)))
@@ -10,15 +11,15 @@ try {
       return r.fulfill({ contentType: 'text/html', body: '<script type=module src="/scene.mjs"></script>' })
     let file =
       name == 'scene.mjs'
-        ? 'studio.mjs'
-        : name == 'RoundedBoxGeometry.js'
-          ? 'node_modules/three/examples/jsm/geometries/' + name
-          : 'node_modules/three/build/' + path.basename(name)
+        ? film + '.mjs'
+        : name == 'studio.mjs'
+          ? name
+          : name == 'RoundedBoxGeometry.js'
+            ? 'node_modules/three/examples/jsm/geometries/' + name
+            : 'node_modules/three/build/' + path.basename(name)
     return r.fulfill({
       contentType: 'application/javascript',
-      body: (
-        fs.readFileSync(file, 'utf8') + (name == 'scene.mjs' ? fs.readFileSync(film + '.mjs', 'utf8') : '')
-      ).replaceAll("from 'three'", "from '/three.module.js'"),
+      body: fs.readFileSync(file, 'utf8').replaceAll("from 'three'", "from '/three.module.js'"),
     })
   })
   const [film = 'Transfusion', w = '3840', a = '0', b = 480] = process.argv.slice(2)

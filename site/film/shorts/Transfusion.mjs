@@ -1,6 +1,44 @@
+import {
+  abs,
+  bag,
+  box,
+  clamp,
+  cos,
+  curve,
+  drop,
+  ease,
+  ecg,
+  exp,
+  face,
+  finish,
+  flow,
+  group,
+  head,
+  ivory,
+  lamp,
+  light,
+  lit,
+  look,
+  mesh,
+  peak,
+  PI,
+  pulse,
+  rand,
+  scene,
+  shadow,
+  sin,
+  skin,
+  start,
+  steel,
+  T,
+  tubes,
+  v,
+  white,
+} from './studio.mjs'
+
 const room = scene.children.filter((o) => !o.isLight && o != head)
 const ceiling = group(scene)
-const sky = mesh(ceiling, new T.PlaneGeometry(32, 20), lit(0x73dcff, 2), 0, 0, -6)
+mesh(ceiling, new T.PlaneGeometry(32, 20), lit(0x73dcff, 2), 0, 0, -6)
 for (let i = -5; i <= 5; i++)
   for (let j = -3; j <= 3; j++) {
     if (abs(i) <= 1 && abs(j) <= 1) continue
@@ -167,7 +205,7 @@ window.frame = (t) => {
       o.rotation.set(f * 7, f * 3 * i, 4 * f * j)
       o.visible = i != 0 || j != 0 || f < 0.08
     }
-    for (let { o, a, d, r } of debris) {
+    for (let { o, a, d } of debris) {
       o.visible = f > 0
       let radius = 0.5 + 1.3 * d + f * (1.6 + 4 * d)
       o.position.set(radius * cos(a), radius * sin(a) - f * f, f * (2 + d * 3))
