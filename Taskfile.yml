@@ -56,8 +56,14 @@ tasks:
       - task: bench:build
       - ./build-bench {{.CLI_ARGS}}
 
+  bench:report:
+    desc: Regenerate site statistics and README from saved samples
+    cmds:
+      - task: bench:build
+      - ./build-bench report
+
   bench:check:
-    desc: Test the benchmark runner and validate saved results and README
+    desc: Test the benchmark runner and validate saved samples, site statistics and README
     cmds:
       - (cd bench && blood test)
       - task: bench:build

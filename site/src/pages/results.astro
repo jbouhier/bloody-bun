@@ -2,31 +2,16 @@
 import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
 import '../styles/base.css'
-import {repo,groups,wins,comparisons,profiles,html,packages,data} from '../benchmarks'
-import phases from '../../public/json-phases.json'
-import fresh from '../../public/escape-fresh.json'
-import forLoop from '../../public/escape-for.json'
-import wrapper from '../../public/escape-wrapper.json'
+import {report,repo,groups,wins,comparisons,profiles,html,packages,data} from '../benchmarks'
+const phases=report['json-phases']
+const fresh=report['escape-fresh']
+const forLoop=report['escape-for']
+const wrapper=report['escape-wrapper']
 const freshSuites=[
   {id:'escape-wrapper',source:wrapper,title:'Fresh HTML · JS wrapper',action:'an indexed loop and a JavaScript function call per string',anchor:'wrapper-block-results'},
   {id:'escape-for',source:forLoop,title:'Fresh HTML · for loop',action:'a plain for loop with indexed reads and writes',anchor:'fresh-html-for-loop'},
   {id:'escape-fresh',source:fresh,title:'Fresh HTML · Array.map',action:'array mapping',anchor:'fresh-string-results-on-apple-m3-pro'}
-].map(item=>({...item,rows:item.source.results.map(({name,samples,units})=>{
-  const times=samples.map(series=>{
-    const sorted=series.toSorted((a,b)=>a-b)
-    return (sorted[49]+sorted[50])/2
-  })
-  return {name,times,rates:times.map(ns=>units/ns*1e9/1048576)}
-})}))
-const phaseRows=phases.results.map(({name,samples})=>({
-  name,
-  wins:samples[1].filter((v,i)=>v<samples[0][i]).length,
-  ms:samples.map(series=>{
-    const sorted=series.toSorted((a,b)=>a-b)
-    const mid=sorted.length/2
-    return (sorted[mid-1]+sorted[mid])/2e6
-  })
-}))
+].map(item=>({...item,rows:item.source.rows}))
 const base=import.meta.env.BASE_URL
 ---
 <!doctype html>
@@ -69,7 +54,7 @@ import '../scripts/blood'
 <div class="trace-label"><output></output><input aria-label="Run number" type="range" min="1" max="100" value="1"/></div>
 </div>
 {row.file && <a href={repo+'/blob/main/'+row.file}>{row.file} ↗</a>}
-<p>bbun finished first in {row.samples[1].filter((ms,i)=>ms<row.samples[0][i]).length} of {row.samples[1].length} pairs.</p>
+<p>bbun finished first in {row.pairedWins} of {row.samples[1].length} pairs.</p>
 <pre><code>{row.code}</code></pre><p>{g?'':'Both printed '}{row.expected.trim()}</p>
 </details>)}
 {g?<p class="note">Both CLIs use the same two packages, fresh project directories and a local HTTP registry. Setup runs outside the timer. Each run checks package versions or removal. Public npm uses HTTPS. Its network and TLS costs are excluded.</p>:<p class="note">Each run starts a new process. bbun uses the Blood interpreter. See <a href="#json-phases">JSON without startup</a> and profiles for <a href={base+'results/methodology/#numeric-sort-profile'}>numeric sort (50,000 numbers)</a>, <a href={base+'results/methodology/#regex-profile'}>regex (100,000 matches)</a> and <a href={base+'results/methodology/#map-profile'}>Map (100,000 entries)</a>. JSON, ESM and TypeScript load files. Five scripts use <code>-e</code>. Times include startup, execution and exit. We alternate order, discard {data.warmups} warmups per runtime and check stdout every time. Expand any row to inspect all 100 pairs and the source.</p>}
@@ -81,7 +66,7 @@ import '../scripts/blood'
 <a href={base+'results/methodology/#json-profile'}>JSON profile</a></aside>
 <div class="results">
 <table><thead><tr><th>Phase</th><th>Bun<br/>{phases.versions[0]}</th><th>bbun<br/>{phases.versions[1]}</th><th>bbun<br/>wins</th></tr></thead>
-<tbody>{phaseRows.map(row=><tr><th scope="row">{row.name}</th>{row.ms.map(ms=><td class:list={{fast:ms===Math.min(...row.ms)}}>{ms.toFixed(3)}</td>)}<td>{row.wins}/{phases.runs}</td></tr>)}</tbody></table>
+<tbody>{phases.rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map((ms,i)=><td class:list={{fast:row.winner==='tie'||row.winner===(i?'bbun':'Bun')}}>{ms.toFixed(3)}</td>)}<td>{row.pairedWins}/{phases.runs}</td></tr>)}</tbody></table>
 <p class="note">Both CLIs load the same seeded input columns before timing. Each run creates, serializes and parses 25,000 records with 25,000 nested profiles. The loop weights each ID by position, adds each score and compares each name with the original. Timing ends after verifying 3,898,291,333,121.</p>
 <footer><a href={base+'json-phases.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/fixtures/json-phases.js'}>Workload ↗</a></footer>
 </div></section>
@@ -99,9 +84,9 @@ import '../scripts/blood'
 <p>Median {item.unit} across {item.source.runs} trials. Lower is faster.</p>
 <a href={base+'results/methodology/#'+item.anchor}>{item.link}</a></aside>
 <div class="results">
-<p>bbun had the lower median on <mark>{item.rows.filter(r=>r.times[1]<r.times[0]).length} of {item.rows.length}</mark> {item.caseName}.</p>
+<p>bbun had the lower median on <mark>{item.source.wins} of {item.rows.length}</mark> {item.caseName}.</p>
 <table><thead><tr><th>{item.label}</th>{item.source.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
-<tbody>{item.rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map(t=><td class:list={{fast:t===Math.min(...row.times)}}>{t.toFixed(item.precision)}</td>)}</tr>)}</tbody></table>
+<tbody>{item.rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map((t,i)=><td class:list={{fast:row.winner==='tie'||row.winner===(i?'bbun':'Bun')}}>{t.toFixed(item.precision)}</td>)}</tr>)}</tbody></table>
 <p class="note">{item.note}</p>
 <footer><a href={base+item.id+'s.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/src/'+(item.id==='module'?'warm':'bundles')+'.blood'}>Runner ↗</a></footer>
 </div></section>)}
@@ -111,9 +96,9 @@ import '../scripts/blood'
 <a href={base+'results/methodology/#fresh-html-strings'}>Fresh input methodology</a>
 <a href={base+'results/methodology/#'+anchor}>Before and after →</a></aside>
 <div class="results">
-<p>bbun had the lower median on <mark>{rows.filter(r=>r.times[1]<r.times[0]).length} of {rows.length}</mark> inputs.</p>
+<p>bbun had the lower median on <mark>{source.wins} of {rows.length}</mark> inputs.</p>
 <table><thead><tr><th>Input</th>{source.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
-<tbody>{rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map((ns,i)=><td class:list={{fast:ns===Math.min(...row.times)}}>{ns.toFixed(1)} ns<br/><small>{row.rates[i].toFixed(1)} MiB/s</small></td>)}</tr>)}</tbody></table>
+<tbody>{rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map((ns,i)=><td class:list={{fast:row.winner==='tie'||row.winner===(i?'bbun':'Bun')}}>{ns.toFixed(1)} ns<br/><small>{row.rates[i].toFixed(1)} MiB/s</small></td>)}</tr>)}</tbody></table>
 <p class="note">The timer covers {action}, escaping and output allocation. Warmup uses a separate batch. Every output is checked after timing. Rates use UTF-8 input bytes.</p>
 <footer><a href={base+id+'.json'} download>raw data ↓</a><a href={repo+'/blob/main/bench/fixtures/'+id+'.js'}>Workload ↗</a></footer>
 </div></section>)}
@@ -127,7 +112,7 @@ import '../scripts/blood'
 {profiles.map((p,i)=><div data-profile={i} hidden={i!==0}>
 <p>{p.note} bbun had the lower median on <mark>{p.wins} of {p.rows.length}</mark> inputs.</p>
 <table><thead><tr><th>Input</th>{html.versions.map((version,i)=><th>{i?'bbun':'Bun'}<br/>{version}</th>)}</tr></thead>
-<tbody>{p.rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map(t=><td class:list={{fast:t===Math.min(...row.times)}}>{t.toFixed(1)}</td>)}</tr>)}</tbody></table>
+<tbody>{p.rows.map(row=><tr><th scope="row">{row.name}</th>{row.times.map((t,i)=><td class:list={{fast:row.winner==='tie'||row.winner===(i?'bbun':'Bun')}}>{t.toFixed(1)}</td>)}</tr>)}</tbody></table>
 <p class="note">Each process checks the escaped string and warms up before timing. Startup is excluded.</p>
 <footer><a href={base+p.url} download>raw data ↓</a><a href={repo+'/blob/main/bench/src/warm.blood'}>Runner ↗</a></footer>
 </div>)}

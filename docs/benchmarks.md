@@ -20,10 +20,14 @@ bash tools/build.sh
 ```
 
 The default run replaces the twelve data files in `site/public/` and updates
-the README results. To run one suite, pass `runtime`, `json-phases`, `packages`, `bundles`, `modules`,
-`escape-isolated`, `escape`, `escape-reverse`, `escape-boundary`, `escape-fresh`, `escape-for` or `escape-wrapper`. Use
-`./build-bench report` to validate the results and refresh the README.
-`--check` checks the saved data and README without running either CLI.
+the generated site statistics and README results. To run one suite, pass `runtime`, `json-phases`, `packages`, `bundles`, `modules`,
+`escape-isolated`, `escape`, `escape-reverse`, `escape-boundary`, `escape-fresh`, `escape-for` or `escape-wrapper`. After a single suite, regenerate the report.
+
+Run `task bench:report` (or `./build-bench report` with a current runner)
+to regenerate `site/src/benchmark-data.json` and the README from saved samples.
+Keep the generated file with the raw data so `task site:build` works without Blood.
+Run `task bench:check` to test the runner and check both outputs for drift.
+Neither command reruns measurements.
 Set `BENCH_CPU` to the machine's model if sysctl is unavailable.
 
 ## Timing protocol

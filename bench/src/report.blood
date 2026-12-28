@@ -26,18 +26,12 @@ fn validate(data:Report, reference:Report, name:str, count:u64) fails { Error } 
     }
 }
 
-fn median(values:Vec<f64>) -> f64 {
-    let sorted=values.clone()
-    sorted.sort_by(|a,b| if a<b {.Less} else if a>b {.Greater} else {.Equal})
-    (sorted[(sorted.len()-1)/2]+sorted[sorted.len()/2])/2.0
-}
-
 fn millis(ms:f64) -> str {
     let n=(ms*100.0).round().to_u64()
     "${n/100}.${n/10%10}${n%10}"
 }
 
-fn validate_phases(runtime:Report) needs {Host} fails {Error} {
+fn validate_phases(runtime:Report) -> Report needs {Host} fails {Error} {
     let phases=load_report("json-phases")?
     let names=phase_names()
     validate(phases,runtime,"json-phases",names.len())?
@@ -57,11 +51,13 @@ fn validate_phases(runtime:Report) needs {Host} fails {Error} {
             }
         }
     }
+    phases
 }
 
 fn summary(check:bool) needs { Host } fails { Error } {
     let runtime=load_report("results")?
     let html=load_report("escape-isolated")?
+    let suites:Vec<Suite>=[]
     for (name,count) in [("results",8u64),("packages",5u64),("modules",4u64),("bundles",4u64),
                          ("escape-isolated",8u64),("escape",8u64),("escape-reverse",8u64),("escape-boundary",14u64),("escape-fresh",8u64),("escape-for",8u64),("escape-wrapper",8u64)] {
         let data=load_report(name)?
@@ -85,11 +81,9 @@ fn summary(check:bool) needs { Host } fails { Error } {
                 }
             }
         }
-        let wins=0u64
-        for row in data.results {
-            if median(row.samples[1])<median(row.samples[0]) {wins+=1}
-        }
-        std.sys.Stdio.eprintln("$name: bbun faster in $wins/$count")
+        let suite=summarize(name,data)
+        std.sys.Stdio.eprintln("$name: bbun faster in ${suite.wins}/$count")
+        suites.push(suite)
     }
     let cases=inputs()?
     if cases.len()!=runtime.results.len() {fail Error {message:"Unexpected number of runtime fixtures"}}
@@ -103,10 +97,18 @@ fn summary(check:bool) needs { Host } fails { Error } {
     }
     let startup=runtime.results[0]
     if startup.name!="Startup" {fail Error {message:"Missing startup comparison"}}
-    let base=millis(median(startup.samples[0]))
-    let port=millis(median(startup.samples[1]))
+    let base=millis(suites[0].rows[0].times[0])
+    let port=millis(suites[0].rows[0].times[1])
     let text="**$port ms to start** with bbun ${runtime.versions[1]} vs $base ms with Bun ${runtime.versions[0]}. Median of [${runtime.runs} runs on ${runtime.cpu}](https://jbouhier.github.io/bloody-bun/results/methodology/)."
-    validate_phases(runtime)?
+    suites.push(summarize("json-phases",validate_phases(runtime)?))
+    let path="site/src/benchmark-data.json"
+    let json=std.json.format_pretty(std.json.encode(suites)) ?? {fail Error {message:"Invalid site data"}}
+    let generated="$json\n"
+    if check {
+        if read(path)?!=generated {fail Error {message:"Refresh site data with the report command"}}
+    } else {
+        save(path,generated)?
+    }
     let current=read("README.md")?
     let before=current.split("<!-- startup -->")
     let after=current.split("<!-- /startup -->")
@@ -119,8 +121,8 @@ fn summary(check:bool) needs { Host } fails { Error } {
 }
 
 test "median averages both central values before rounding" {
-    assert millis(median([8.0,1.0,3.125,2.0]))=="2.56"
-    assert millis(median([2.0,1.0,3.0]))=="2.00"
+    assert millis(median(sorted_samples([8.0,1.0,3.125,2.0])))=="2.56"
+    assert millis(median(sorted_samples([2.0,1.0,3.0])))=="2.00"
 }
 
 test "require 100 positive pairs and matching runtime versions" {

@@ -1,35 +1,30 @@
+import reports from './benchmark-data.json'
+import moduleData from '../public/modules.json'
 import data from '../public/results.json'
-import modules from '../public/modules.json'
-import bundles from '../public/bundles.json'
+import packages from '../public/packages.json'
+
+export const report = Object.fromEntries(reports.map(suite=>[suite.file,suite]))
+const {bundles,modules,escape:html}=report
+const isolated=report['escape-isolated']
+const moduleIterations=moduleData.results[0].iterations
 const comparisons=[
   {source:bundles,id:'bundle',title:'Single-file builds',unit:'milliseconds per build',label:'Graph',
     caseName:'graphs',precision:2,anchor:'single-file-builds',link:'Build methodology',
     note:'Each build starts a fresh process and writes a new output file. The chain has 33 TypeScript files. The other graphs have 32 branches sharing one dependency. Every output ran on Bun. Repeated bbun builds produced identical bytes.'},
   {source:modules,id:'module',title:'Repeated imports',unit:'nanoseconds per request',label:'Module',
     caseName:'cached loads',precision:1,anchor:'repeated-module-loads',link:'Import methodology',
-    note:`Each process loads one module before timing ${modules.results[0].iterations} requests from the same file. We check that every request returns the same object. Dynamic import includes awaiting the promise. Startup and the initial load are excluded.`}
-].map(item=>({...item,rows:item.source.results.map(row=>({...row,times:row.samples.map(samples=>{
-  const a=samples.toSorted((x,y)=>x-y)
-  return (a[49]+a[50])/2
-})}))}))
-import html from '../public/escape.json'
-import isolated from '../public/escape-isolated.json'
-import reversed from '../public/escape-reverse.json'
-import boundary from '../public/escape-boundary.json'
-const profiles=[isolated,html,reversed,boundary].map((source,i)=>{
-  const rows=(source===boundary?boundary:html).results.map(({name})=>{
-    const row=source.results.find(r=>r.name===name)!
-    return {name,times:row.samples.map(samples=>{
-      const sorted=samples.toSorted((a,b)=>a-b)
-      return (sorted[49]+sorted[50])/2
-    })}
-  })
-  return {rows,wins:rows.filter(r=>r.times[1]<r.times[0]).length,
+    note:`Each process loads one module before timing ${moduleIterations} requests from the same file. We check that every request returns the same object. Dynamic import includes awaiting the promise. Startup and the initial load are excluded.`}
+].map(item=>({...item,rows:item.source.rows}))
+
+const profiles=[isolated,html,report['escape-reverse'],report['escape-boundary']].map((source,i)=>{
+  // Match the original input order even when the runner measured in reverse.
+  const rows=(source===report['escape-boundary']?source:html).rows.map(({name})=>
+    source.rows.find(row=>row.name===name)!)
+  return {rows,wins:source.wins,
     label:['ISOLATED','ORIGINAL','REVERSED','SHORT'][i],
     url:['escape-isolated.json','escape.json','escape-reverse.json','escape-boundary.json'][i],
     note:['Each input gets a fresh process.','All inputs share a process, starting with short plain text.','All inputs share a process, starting with dense UTF-16.','Separate short-string tests near 16 and 32 UTF-16 units. Wide inputs use non-Latin characters.'][i]}
 })
-import packages from '../public/packages.json'
 const repo='https://github.com/jbouhier/bloody-bun'
 const packageCases: Record<string,[string,string,string]> = {
  install:['Fresh install','bbun install','Start with an empty cache and a manifest that requests one package with one dependency.'],
@@ -38,32 +33,28 @@ const packageCases: Record<string,[string,string,string]> = {
  remove:['Remove','bbun remove bbun-example-pkg','Remove the direct package and verify that its dependency was pruned.'],
  update:['Update','bbun update bbun-example-pkg','Upgrade the installed version from 1.0.0 to 1.1.0 within a caret range.']
 }
-const groups=[data.results,packages.results.map(({name:cmd,samples})=>({
- name:packageCases[cmd][0],code:packageCases[cmd][1],expected:packageCases[cmd][2],samples,file:undefined
-}))].map(entries=>entries.map(({name,code,samples,expected,file})=>({
-  samples,file,peak:Math.max(...samples.flat()),
-  name,code,expected,values:samples.map(s=>{
-    const a=s.toSorted((x,y)=>x-y)
-    return [(a[49]+a[50])/2,a[94],a.reduce((p,q)=>p+q)/a.length]
+const groups=[
+  report.results.rows.map((row,i)=>({...data.results[i],...row})),
+  report.packages.rows.map((row,i)=>{
+    const [name,code,expected]=packageCases[row.name]
+    return {...row,name,code,expected,file:undefined,samples:packages.results[i].samples}
   })
-})))
-const wins=groups.map(rows=>rows.filter(row=>row.values[1][0]<row.values[0][0]).length)
-
-
+]
+const wins=[report.results.wins,report.packages.wins]
 export {repo,groups,wins,comparisons,profiles,html,packages,data}
 
-function suite(label:string, id:string, file:string, source:typeof data | typeof packages | typeof bundles | typeof modules | typeof isolated,
-  unit:string, context:string, rows:{name:string,times:number[]}[]) {
-  const pairs=rows.map(({name,times})=>({name,values:[times.at(-1)!,times[0]]}))
-  return {label,id,file,unit,context,rows:pairs,source,
-    wins:pairs.filter(({values})=>values[0]<values[1]).length}
-}
-
-const medians=(i:number)=>groups[i].map(({name,values})=>({name,times:values.map(v=>v[0])}))
 export const suites=[
-  suite('Runtime','bench','results',data,'ms','runtime tests',medians(0)),
-  suite('Packages','package-bench','packages',packages,'ms','local registry tests',medians(1)),
-  suite('Build','bundle-bench','bundles',bundles,'ms','single-file builds',comparisons[0].rows),
-  suite('Imports','module-bench','modules',modules,'ns','cached imports',comparisons[1].rows),
-  suite('HTML','escape-bench','escape-isolated',isolated,'ns','isolated HTML tests',profiles[0].rows)
-]
+  {label:'Runtime',context:'runtime tests',id:'bench',file:'results',unit:'ms'},
+  {label:'Packages',context:'local registry tests',id:'package-bench',file:'packages',unit:'ms'},
+  {label:'Build',context:'single-file builds',id:'bundle-bench',file:'bundles',unit:'ms'},
+  {label:'Imports',context:'cached imports',id:'module-bench',file:'modules',unit:'ns'},
+  {label:'HTML',context:'isolated HTML tests',id:'escape-bench',file:'escape-isolated',unit:'ns'}
+].map(item=>{
+  const source=report[item.file]
+  const rows=source.rows.map(row=>({
+    ...row,
+    name:item.file==='packages'?packageCases[row.name][0]:row.name,
+    values:[row.times[1],row.times[0]]
+  }))
+  return {...item,source,rows,wins:source.wins}
+})

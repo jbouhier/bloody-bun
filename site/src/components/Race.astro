@@ -1,17 +1,9 @@
 ---
-import runtime from '../../public/results.json'
-import packages from '../../public/packages.json'
-import bundles from '../../public/bundles.json'
-import modules from '../../public/modules.json'
-import html from '../../public/escape-isolated.json'
-const median=(a:number[])=>{
- const sorted=a.toSorted((x,y)=>x-y)
- return (sorted[49]+sorted[50])/2
-}
-const groups=[runtime,packages,bundles,modules,html].map((source,i)=>({
+import {suites,report} from '../benchmarks'
+const runtime=report.results
+const groups=suites.map(({source,unit},i)=>({
  name:['Runtime','Packages','Builds','Imports','Isolated HTML'][i],
- unit:i<3?'ms':'ns',
- rows:source.results.map(row=>({name:row.name,times:[median(row.samples.at(-1)!),median(row.samples[0])]}))
+ unit,rows:source.rows
 }))
 const base=import.meta.env.BASE_URL
 ---
@@ -25,7 +17,7 @@ const base=import.meta.env.BASE_URL
   <div class="controls">
    <select aria-label="Race benchmark">
     {groups.map(g=><optgroup label={g.name}>{g.rows.map(r=>
-      <option data-times={JSON.stringify(r.times)} data-unit={g.unit}>{g.name} / {r.name}</option>)}</optgroup>)}
+      <option data-times={JSON.stringify([r.times[1],r.times[0]])} data-unit={g.unit} data-winner={r.winner} data-saved={r.savedPercent}>{g.name} / {r.name}</option>)}</optgroup>)}
    </select>
    <button class="go" data-fx>Race ▶</button>
   </div>
@@ -69,7 +61,8 @@ go.onclick=()=>{
  const option=select.selectedOptions[0],unit=option.dataset.unit!
  const values:number[]=JSON.parse(option.dataset.times!)
  const limit=Math.max(...values),duration=3000,finish=values.map(n=>duration*n/limit)
- const winner=values[0]===values[1]?-1:values[0]<values[1]?0:1
+ const winner=['bbun','Bun'].indexOf(option.dataset.winner!)
+ const saved=Number(option.dataset.saved)
  const start=performance.now()+1050
  const done=[false,false]
  let last=-1
@@ -114,7 +107,7 @@ go.onclick=()=>{
    }
    if(t>=duration&&go.textContent==='Stop'){
      go.textContent='Replay ↻'
-     verdict.innerText=winner<0?'Dead heat':(winner?'Bun':'bbun')+' wins · '+(100*(1-values[winner]/limit)).toFixed(1)+'% less time'
+     verdict.innerText=winner<0?'Dead heat':(winner?'Bun':'bbun')+' wins · '+saved.toFixed(1)+'% less time'
      tone(550,1150,.28,.07,'triangle')
    }
    if(!reduce.matches&&t<duration+700)frame=requestAnimationFrame(paint)
