@@ -116,7 +116,6 @@ export function wasmMascot(button:HTMLButtonElement,canvas:HTMLCanvasElement,red
    icon.id='cleaver'
    icon.setAttribute('aria-hidden','true')
    icon.style.cssText='position:fixed;top:0;left:0;width:180px;height:auto;pointer-events:none;z-index:9999'
-   icon.style.transformOrigin='2.5% 90.566%'
    icon.hidden=true
    slash=document.createElement('canvas')
    slash.id='slash'
@@ -135,11 +134,6 @@ export function wasmMascot(button:HTMLButtonElement,canvas:HTMLCanvasElement,red
     icon.hidden=true
     button.style.cursor='crosshair'
    }
-   button.addEventListener('pointerup',e=>{
-    if(e.button!==0||!e.isPrimary||reduce.matches||icon.hidden)return
-    icon.animate([{rotate:'-22deg'},{rotate:'14deg',offset:.32},{rotate:'0deg'}],
-      {duration:190,easing:'ease-out'})
-   })
    button.addEventListener('pointerenter',moveKnife)
    button.addEventListener('pointermove',moveKnife)
    button.addEventListener('pointerleave',hideKnife)
