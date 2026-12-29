@@ -1,17 +1,22 @@
 namespace bbun
 
-// An accepted connection owns a single request. The reactor owns the fd and
-// registrations. The VM keeps the JS graph reachable until the last write.
+// Each connection dispatches one request at a time. Bytes for later requests
+// stay in data until the preceding response is completely on the wire.
 struct HttpSlot {
     secure:bool=false
     interest:str="read"
     fd:i32= -1
     token:u64=0
+    epoch:u64=0
     watch:str=""
     deadline:u64=std.u64.MAX
     phase:str="read"
     data:std.bytes.Bytes=std.bytes.Bytes.new()
     scanned:u64=0
+    persistent:bool=false
+    idle:bool=false
+    resume:bool=false
+    head_only:bool=false
     request:Value=.Undefined
     pending:Value=.Undefined
     stream:Value=.Undefined
@@ -36,7 +41,9 @@ fn Vm.parse_http(mut vm:Vm,mut slot:HttpSlot) fails {Fault} {
             let start=req.body.off.to_u64()
             let end=start+req.body.len.to_u64()
             let body=std.text.from_utf8_slice(input[start..end]) ?? {slot.phase="close";return}
-            let head=std.text.from_utf8_slice(input[0..start]) ?? {slot.phase="close";return}
+            let fields=req.head.headers
+            let offset=fields.off.to_u64()
+            let head=std.text.from_utf8_slice(input[offset..offset+fields.len.to_u64()]) ?? {slot.phase="close";return}
             let request=vm.alloc(Object {kind:"request",items:[.Text(body.clone())]})
             vm.put(request,"url",.Text(move url))?
             vm.put(request,"method",.Text(http.method_name(req.head.method).clone()))?
@@ -47,27 +54,39 @@ fn Vm.parse_http(mut vm:Vm,mut slot:HttpSlot) fails {Fault} {
             }
             vm.put(request,"headers",headers)?
             slot.request=move request
-            slot.upgradeable=!slot.secure && req.head.method is .Get && head.contains(" HTTP/1.1\r\n")
-            slot.extra=end
+            slot.head_only=req.head.method is .Head
+            slot.upgradeable=!slot.secure && req.head.method is .Get && req.head.is_upgrade()
+            slot.persistent=req.head.minor==1 && req.head.keep_alive && !req.head.is_upgrade()
+            slot.extra=req.wire_len()
             slot.phase="wait"
             slot.deadline=std.u64.MAX
         }
     }
 }
 
-fn Vm.http_headers(vm:Vm,r:Value,streamed:bool) -> str fails {Fault} {
-    let status=index_arg(vm.get(r,"status")?,500)
-    let wire="HTTP/1.1 $status ${http.reason(status.to_u16())}\r\nConnection: close\r\n"
+// Emit a single framing decision based on the actual response bytes. A JS
+// handler can change headers after constructing the Response.
+priv fn Vm.http_headers(vm:Vm,mut slot:HttpSlot,r:Value,status:u64,streamed:bool,size:u64) -> str fails {Fault} {
+    let wire="HTTP/1.1 $status ${http.reason(status.to_u16())}\r\n"
     if streamed {wire.push("Transfer-Encoding: chunked\r\n")}
+    else if status!=204 && status!=304 {wire.push("Content-Length: $size\r\n")}
     if vm.get(r,"headers")? is .Ref(j) {
         for key in vm.field_keys(j) {
-            if key=="connection" || key=="transfer-encoding" || streamed && key=="content-length" {continue}
+            let name=std.text.ascii_lower_str(key)
+            if name=="transfer-encoding" || name=="content-length" || name=="keep-alive" {continue}
             let value=vm.text(vm.get(.Ref(j),key)?)?
-            if key.contains("\r") || key.contains("\n") || value.contains("\r") || value.contains("\n") {break}
+            if name=="connection" {
+                for part in value.lower().split(",") {if part.trim()=="close" {slot.persistent=false}}
+                continue
+            }
+            if key.is_empty() || http.token_end(std.bytes.of_str(key),0,key.len())!=key.len() ||
+                http.field_value_end(std.bytes.of_str(value),0,value.len())!=value.len() {fail web_error("Invalid HTTP header")}
             wire.push("$key: $value\r\n")
         }
     }
-    wire.push("\r\n")
+    if vm.web.listener<0 || vm.web.listener_epoch!=slot.epoch {slot.persistent=false}
+    if slot.persistent {wire.push("Connection: keep-alive\r\n\r\n")}
+    else {wire.push("Connection: close\r\n\r\n")}
     move wire
 }
 
@@ -81,6 +100,7 @@ fn HttpSlot.queue(mut slot:HttpSlot,text:str) needs {std.sys.Clock} {
 
 priv fn HttpSlot.server_error(mut slot:HttpSlot) needs {std.sys.Clock} {
     slot.upgradeable=false
+    slot.persistent=false
     slot.queue("HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
 }
 
@@ -97,7 +117,12 @@ fn Vm.begin_http(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot) needs {Runtime} fai
         return
     }
     slot.upgradeable=false
-    slot.data=std.bytes.Bytes.new()
+    if !slot.persistent {slot.data=std.bytes.Bytes.new()}
+    else if slot.data.len()>65536 {
+        let tail=std.bytes.Bytes.new()
+        tail.push_bytes(slot.data.view_of()[slot.extra..])
+        slot.data=move tail
+    } else {slot.data.consume(slot.extra)}
     if value is .Ref(i) && vm.heap[i].kind!="response" && !promise_kind(vm.heap[i].kind) {
         let id=vm.alloc_index(Object {kind:"pending"})
         vm.resolve_into(tree,id,move value)
@@ -127,20 +152,32 @@ fn Vm.http_ready_value(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot) -> bool needs
 
 fn Vm.http_response(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot) needs {Runtime} fails {Fault} {
     if !vm.http_ready_value(tree,mut slot)? {return}
-    let response=vm.prepare_response(tree,slot.request,slot.pending)?
+    let response=slot.pending.clone()
     let .Ref(i)=response else {fail web_error("Missing response")}
+    if vm.heap[i].kind!="response" {fail web_error("Expected Response")}
+    let status=index_arg(vm.get(response,"status")?,500)
+    if status<200 || status>599 {fail web_error("Invalid response status")}
+    let empty=status==204 || status==205 || status==304
     let body=vm.heap[i].items[0].clone()
-    let streamed=body is .Ref(s) && vm.heap[s].kind=="stream"
-    slot.queue(vm.http_headers(response,streamed)?)
-    if streamed {
-        vm.put(body,"locked",.Bool(true))?
-        slot.stream=move body
+    if body is .Ref(s) && vm.heap[s].kind=="stream" {
+        let streamed=!slot.head_only && !empty
+        if !streamed {vm.cancel_stream(tree,s,.Undefined)?}
+        let headers=vm.http_headers(mut slot,response,status,streamed,0)?
+        slot.queue(headers)
+        if streamed {
+            vm.put(body,"locked",.Bool(true))?
+            slot.stream=move body
+        }
     } else if body is .Ref(_) {
         let bytes=vm.bytes_of(body)?
-        slot.output.push_bytes(bytes.view_of())
+        let headers=vm.http_headers(mut slot,response,status,false,if empty {0u64} else {bytes.len()})?
+        slot.queue(headers)
+        if !slot.head_only && !empty {slot.output.push_bytes(bytes.view_of())}
     } else {
         let text=vm.text(body)?
-        slot.output.push_bytes(std.bytes.of_str(text))
+        let headers=vm.http_headers(mut slot,response,status,false,if empty {0u64} else {text.len()})?
+        slot.queue(headers)
+        if !slot.head_only && !empty {slot.output.push_bytes(std.bytes.of_str(text))}
     }
     slot.pending=.Undefined
     slot.request=.Undefined
@@ -195,6 +232,18 @@ fn Vm.abort_http(mut vm:Vm,tree:Vec<Node>,slot:HttpSlot) needs {Runtime} {
     if slot.stream is .Ref(id) {vm.cancel_stream(tree,id,.Text("Disconnected")) ?? ()}
 }
 
+// Release the completed JS graph, preserve the registration and reuse small
+// buffers. TLS may have decrypted another record without a new socket event.
+priv fn HttpSlot.next_request(mut slot:HttpSlot) needs {std.sys.Clock} {
+    let idle=slot.data.is_empty()
+    let deadline=std.sys.Clock.now()+if idle {5000000000u64} else {10000000000u64}
+    let data=std.mem.replace(mut slot.data,std.bytes.Bytes.new())
+    let output=std.mem.replace(mut slot.output,std.bytes.Bytes.new())
+    if output.len()>65536 {output=std.bytes.Bytes.new()} else {output.clear()}
+    slot=HttpSlot {fd:slot.fd,secure:slot.secure,token:slot.token,epoch:slot.epoch,watch:slot.watch.clone(),
+        deadline,idle,resume:!idle || slot.secure,data:move data,output:move output}
+}
+
 fn Vm.http_progress(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot,mut transport:SlotTls) needs {Runtime} fails {Fault} {
     if slot.phase=="read" {
         vm.parse_http(mut slot)?
@@ -221,6 +270,8 @@ fn Vm.http_progress(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot,mut transport:Slo
     if slot.stream is .Ref(_) {
         slot.phase="wait"
         slot.deadline=0
+    } else if slot.persistent && vm.web.listener>=0 && vm.web.listener_epoch==slot.epoch {
+        slot.next_request()
     } else if slot.secure {
         slot.phase="shutdown"
         slot.interest=transport.shutdown()?

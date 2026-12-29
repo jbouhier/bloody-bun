@@ -83,9 +83,9 @@ priv fn Vm.take_http(mut vm:Vm,tree:Vec<Node>,mut r:HttpLoop,mut peers:Vec<SlotT
         r.generation+=HTTP_LIMIT
         if !vm.https.is_empty() {
             peers[index].begin(vm.https,std.os.from_raw(raw)) ?? {continue}
-            r.slots[index]=HttpSlot {fd:raw,token,secure:true,phase:"handshake",deadline:std.sys.Clock.now()+5000000000}
+            r.slots[index]=HttpSlot {fd:raw,token,epoch:r.epoch,secure:true,phase:"handshake",deadline:std.sys.Clock.now()+5000000000}
         } else {
-            r.slots[index]=HttpSlot {fd:raw,token,deadline:std.sys.Clock.now()+10000000000}
+            r.slots[index]=HttpSlot {fd:raw,token,epoch:r.epoch,deadline:std.sys.Clock.now()+10000000000}
             // A complete request often arrived with the connection. Only
             // register read interest if this nonblocking read needs more.
             vm.drive_http(tree,mut r.poll,mut r.slots[index],mut peers[index]) ?? {r.slots[index].phase="close"}
@@ -142,6 +142,11 @@ priv fn Vm.drive_http(mut vm:Vm,tree:Vec<Node>,mut poll:std.sys.Poller,mut slot:
         return
     }
     if slot.phase=="read" {
+        if slot.resume {
+            slot.resume=false
+            if !slot.data.is_empty() {vm.http_progress(tree,mut slot,mut transport)?}
+            if slot.phase!="read" || slot.resume || slot.idle && !slot.secure {return}
+        }
         let reads=0u64
         while slot.phase=="read" {
             if slot.secure {
@@ -152,7 +157,13 @@ priv fn Vm.drive_http(mut vm:Vm,tree:Vec<Node>,mut poll:std.sys.Poller,mut slot:
                 if reads>=4 || !slot.receive() {return}
                 reads+=1
             }
+            if slot.idle {
+                slot.idle=false
+                slot.deadline=std.sys.Clock.now()+10000000000
+            }
             vm.http_progress(tree,mut slot,mut transport)?
+            // Dispatch at most one completed request per connection per turn.
+            if slot.resume || slot.idle {return}
         }
     } else if slot.phase=="write" {vm.http_progress(tree,mut slot,mut transport)?}
 }
@@ -203,7 +214,7 @@ priv fn Vm.poll_http(mut vm:Vm,tree:Vec<Node>,mut r:HttpLoop,mut peers:Vec<SlotT
         let id=key%HTTP_LIMIT
         if r.slots[id].token!=key {continue}
         if (r.slots[id].phase=="read" || r.slots[id].phase=="handshake") &&
-            (vm.web.listener<0 || r.epoch!=vm.web.listener_epoch) {r.slots[id].phase="close";continue}
+            (vm.web.listener<0 || r.slots[id].epoch!=vm.web.listener_epoch) {r.slots[id].phase="close";continue}
         vm.drive_http(tree,mut r.poll,mut r.slots[id],mut peers[id]) ?? {r.slots[id].phase="close"}
     }
     if accept && r.epoch==vm.web.listener_epoch && vm.web.listener>=0 {vm.take_http(tree,mut r,mut peers)}
@@ -232,14 +243,20 @@ fn Vm.run_reactor(mut vm:Vm,tree:Vec<Node>,result:Value,nested:Option<u64>) need
         let deadline=std.u64.MAX
         for i in 0..r.slots.len() {
             if r.slots[i].fd<0 {continue}
-            if r.slots[i].phase=="wait" {vm.http_progress(tree,mut r.slots[i],mut peers[i]) ?? {r.slots[i].phase="close"}}
-            if r.slots[i].phase=="close" || (r.slots[i].phase=="read" || r.slots[i].phase=="handshake") && vm.web.listener<0 ||
-                r.slots[i].phase!="wait" && r.slots[i].deadline<=std.sys.Clock.now() {
+            if (r.slots[i].phase=="read" || r.slots[i].phase=="handshake") &&
+                (vm.web.listener<0 || r.slots[i].epoch!=vm.web.listener_epoch) {
+                r.slots[i].phase="close"
+            } else if r.slots[i].phase=="wait" {
+                vm.http_progress(tree,mut r.slots[i],mut peers[i]) ?? {r.slots[i].phase="close"}
+            } else if r.slots[i].resume {
+                vm.drive_http(tree,mut r.poll,mut r.slots[i],mut peers[i]) ?? {r.slots[i].phase="close"}
+            }
+            if r.slots[i].phase=="close" || r.slots[i].phase!="wait" && r.slots[i].deadline<=std.sys.Clock.now() {
                 vm.release_http(tree,mut r.poll,mut r.slots[i],mut peers[i])
                 continue
             }
             active+=1
-            deadline=std.num.min(deadline,r.slots[i].deadline)
+            deadline=if r.slots[i].resume {0u64} else {std.num.min(deadline,r.slots[i].deadline)}
             r.slots[i].arm(mut r.poll)?
             if !r.slots[i].watch.is_empty() {watching=true}
         }
@@ -253,6 +270,22 @@ fn Vm.run_reactor(mut vm:Vm,tree:Vec<Node>,result:Value,nested:Option<u64>) need
             if vm.web.sockets[id].closing {
                 std.sys.Poll.deregister(mut r.poll,vm.web.sockets[id].fd) ?? ()
                 vm.ws_flush(tree,id)?
+            }
+        }
+        // Leave room for an accept when idle keep-alive sockets fill the
+        // table. Pending requests, buffered TLS records and writes stay live.
+        if active==HTTP_LIMIT {
+            let oldest=HTTP_LIMIT
+            let expires=std.u64.MAX
+            for i in 0..r.slots.len() {
+                if r.slots[i].idle && !r.slots[i].resume && r.slots[i].deadline<expires {
+                    oldest=i
+                    expires=r.slots[i].deadline
+                }
+            }
+            if oldest<HTTP_LIMIT {
+                vm.release_http(tree,mut r.poll,mut r.slots[oldest],mut peers[oldest])
+                active-=1
             }
         }
         if active==0 {

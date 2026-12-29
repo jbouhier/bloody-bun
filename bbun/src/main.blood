@@ -257,7 +257,7 @@ fn run_script(args:Vec<str>,config:Bunfig) -> u8 needs { Runtime } {
 }
 
 pub fn main() -> u8 {
-    provide { std.os.Libc, std.sys.Host, http.DnsLookup, std.tasks.PoolTasks, http.Client.Reactor(http.ClientReactorConfig {allow_http:true,allow_private_ips:true}) } { run(std.os.args()) }
+    provide { std.os.Libc, std.sys.Host, http.DnsLookup, std.tasks.PoolTasks, http.Client.Reactor(http.ClientReactorConfig {allow_http:true,allow_private_ips:true,max_idle_per_host:FETCH_LANES}) } { run(std.os.args()) }
 }
 
 fn print_line(s: str) needs { std.sys.Stdio } {

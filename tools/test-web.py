@@ -124,15 +124,100 @@ def check_websocket():
 
 
 
+def check_keep_alive():
+    with server("""
+        const s=Bun.serve({port:0,async fetch(req,server){
+            if(req.url.endsWith("/stop")) server.stop();
+            if(req.url.endsWith("/close")) return new Response("bye",{headers:{Connection:"close"}});
+            if(req.url.endsWith("/empty")) return new Response(null,{status:204});
+            if(req.url.endsWith("/stream")) return new Response(new ReadableStream({
+                start(c){c.enqueue("abc");c.close()}
+            }));
+            if(req.method==="POST"){await Bun.sleep(10);return new Response(await req.text())}
+            return new Response("hello");
+        }});
+        console.log(s.port);
+    """) as port, contextlib.ExitStack() as stack:
+        def connect():
+            sock = stack.enter_context(socket.create_connection(("127.0.0.1", port), timeout=4))
+            return sock, stack.enter_context(sock.makefile("rb"))
+
+        def expect(reader, body, status=200):
+            assert reader.readline().startswith(f"HTTP/1.1 {status} ".encode())
+            headers = http.client.parse_headers(reader)
+            assert reader.read(len(body)) == body
+            return headers
+
+        # A pending POST followed by a complete HEAD and a partial GET.
+        sock, reader = connect()
+        sock.sendall(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 3\r\n\r\none"
+                     b"HEAD / HTTP/1.1\r\nHost: localhost\r\n\r\nGET /em")
+        expect(reader, b"one")
+        assert expect(reader, b"")["Content-Length"] == "5"
+        sock.sendall(b"pty HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                     b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive, ClOsE\r\n\r\n")
+        expect(reader, b"", 204)
+        assert expect(reader, b"hello")["Connection"].lower() == "close"
+        assert reader.read(1) == b""
+
+        with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=4)) as conn:
+            conn.connect()
+            original = conn.sock
+            for path, body in [("/stream", b"abc"), ("/", b"hello"), ("/close", b"bye")]:
+                conn.request("GET", path)
+                assert conn.sock is original
+                assert conn.getresponse().read() == body
+            assert conn.sock is None
+
+        idle, idle_reader = connect()
+        idle.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        assert expect(idle_reader, b"hello").get("Connection", "").lower() != "close"
+        stopper, stop_reader = connect()
+        stopper.sendall(b"GET /stop HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        expect(stop_reader, b"hello")
+        assert idle_reader.read(1) == b""
+
+
+def check_idle_capacity():
+    if os.name == "posix":
+        import resource
+        soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if soft != resource.RLIM_INFINITY and soft < 320:
+            print("Skipping full connection table test, low descriptor limit")
+            return
+    with server("""
+        const s=Bun.serve({port:0,fetch(req,s){
+            if(req.url.endsWith("/stop")) s.stop();
+            return new Response("ok");
+        }});
+        console.log(s.port);
+    """) as port, contextlib.ExitStack() as stack:
+        for i in range(256):
+            conn = stack.enter_context(contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=4)))
+            conn.request("GET", "/")
+            assert conn.getresponse().read() == b"ok"
+            if i == 0:
+                oldest = conn.sock
+        # The oldest idle peer must yield before its five-second expiry.
+        oldest.settimeout(2)
+        assert oldest.recv(1) == b""
+        with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=3)) as fresh:
+            fresh.request("GET", "/stop")
+            assert fresh.getresponse().read() == b"ok"
+
+
 def check_fetch_batch():
-    # No response is sent until all 16 connections are live. Reply out of
-    # order to catch a completion delivered to the wrong JS promise.
+    # Hold the entire burst open, then send replies in reverse order.
+    # A second wave must use exactly the same 16 connections.
     with socket.create_server(("127.0.0.1", 0), backlog=32) as listener:
         listener.settimeout(8)
         source = """
-            const jobs=[];
-            for(let i=0;i<16;i++) jobs.push(fetch("@URL"+i).then(r=>r.text()));
-            console.log((await Promise.all(jobs)).join(","));
+            for(let wave=0;wave<2;wave++){
+                const jobs=[];
+                for(let i=0;i<16;i++) jobs.push(fetch("@URL"+i).then(r=>r.text()));
+                console.log((await Promise.all(jobs)).join(","));
+            }
+            console.log(await (await fetch("@URLend",{keepalive:false})).text());
         """.replace("@URL", f"http://127.0.0.1:{listener.getsockname()[1]}/")
         with contextlib.ExitStack() as stack:
             proc = stack.enter_context(subprocess.Popen([BBUN, "-e", source], stdout=subprocess.PIPE, text=True))
@@ -141,14 +226,25 @@ def check_fetch_batch():
             for _ in range(16):
                 peer = stack.enter_context(listener.accept()[0])
                 peer.settimeout(5)
-                reader = stack.enter_context(peer.makefile("rb"))
-                path = reader.readline().split()[1]
-                http.client.parse_headers(reader)
-                peers.append((peer, path[1:]))
-            for peer, body in reversed(peers):
-                peer.sendall(f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+                peers.append((peer, stack.enter_context(peer.makefile("rb"))))
+            for _ in range(2):
+                replies = []
+                for peer, reader in peers:
+                    line = reader.readline()
+                    assert line.startswith(b"GET /"), line
+                    assert http.client.parse_headers(reader).get("Connection", "").lower() != "close"
+                    replies.append((peer, line.split()[1][1:]))
+                for peer, body in reversed(replies):
+                    peer.sendall(f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+            peer = stack.enter_context(listener.accept()[0])
+            peer.settimeout(5)
+            reader = stack.enter_context(peer.makefile("rb"))
+            assert reader.readline().startswith(b"GET /end ")
+            assert http.client.parse_headers(reader)["Connection"].lower() == "close"
+            peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
             output, _ = proc.communicate(timeout=5)
-            assert proc.returncode == 0 and output.strip() == ",".join(map(str, range(16))), output
+            line = ",".join(map(str, range(16)))
+            assert proc.returncode == 0 and output.splitlines() == [line, line, "ok"], output
 
 
 def check_file_overlap():
@@ -461,6 +557,7 @@ def check_https():
             const gate=new Promise(resolve=>{release=resolve});
             const s=Bun.serve({port:0,tls:{cert:Bun.file(@CERT),key:Bun.file(@KEY)},
                 async fetch(req,server){
+                    if(req.url.endsWith("/ping")) return new Response("pong");
                     if(req.url.endsWith("/release")){
                         if(!waiting) return new Response("early");
                         release();
@@ -485,9 +582,16 @@ def check_https():
             # Leave the TLS record header incomplete while both valid handshakes run.
             with socket.create_connection(("127.0.0.1", port), timeout=4) as stalled, client() as conn:
                 stalled.sendall(b"\x16")
+                conn.connect()
+                original = conn.sock
+                for _ in range(2):
+                    conn.request("GET", "/ping")
+                    assert conn.sock is original
+                    assert conn.getresponse().read() == b"pong"
                 # Span several TLS records in both directions.
                 body = b"0123456789abcdef" * 6144 + b"done"
                 conn.request("POST", "/test", body=body)
+                assert conn.sock is original
                 assert conn.sock.version() == "TLSv1.3"
                 assert conn.sock.selected_alpn_protocol() == "http/1.1"
                 deadline = time.monotonic() + 4
@@ -515,6 +619,8 @@ if __name__ == "__main__":
     check_stream()
     check_websocket()
     check_fetch_reader()
+    check_keep_alive()
+    check_idle_capacity()
     check_fetch_batch()
     check_file_overlap()
     check_outbound_overlap()
