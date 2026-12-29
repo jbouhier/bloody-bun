@@ -1,10 +1,12 @@
 # Conditional sums
 
-Run from the repository root with Bun and bbun on your PATH.
+From the repository root, build bbun and run both engines against the same cases.
 
 ```sh
+bash tools/build.sh
+./build/bin/bbun --version
+./build/bin/bbun tests/fuzz/conditional-sums.js
 bun tests/fuzz/conditional-sums.js
-bbun tests/fuzz/conditional-sums.js
 ```
 
 Each case adds only values greater than zero. The script prints each passing
@@ -19,6 +21,5 @@ sum and throws on the first difference from the hand-calculated expectation.
 | Repeated positives | 6 + 6 | 12 |
 | Last positive | 1 | 1 |
 
-Local run on macOS arm64 passed all six cases on Bun 1.5.0 and installed
-bbun 0.6.9. The checkout at ca63821 declares bbun 0.9.0. To check a local
-build, run `./build/bin/bbun tests/fuzz/conditional-sums.js`.
+On macOS arm64, bbun 0.9.0 built from `13ccd7c` with Blood 0.0.22 and
+Bun 1.5.0 each passed all six cases. Both printed the sums shown above.
