@@ -4,6 +4,7 @@ bundle FetchRuntime = {std.sys.Net,std.sys.Clock,std.sys.Random,std.sys.Poll,std
 
 struct FetchOpen {
     request:http.ClientRequest
+    ca:Option<Vec<u8>>
     addresses:Vec<str>
 }
 
@@ -65,7 +66,13 @@ fn FetchDriver.failed(mut d:FetchDriver,id:u64,message:str) {
 fn FetchDriver.start(mut d:FetchDriver,id:u64,move job:FetchOpen,fresh:bool) needs {FetchRuntime} {
     let cfg=d.core.config()
     if fresh {cfg=cfg.with_max_idle_per_host(0)}
-    let roots:Option<std.sync.Shared<tls.TrustStore>>=if job.request.url.starts_with("https://") {
+    let roots:Option<std.sync.Shared<tls.TrustStore>>=if job.ca is .Some(pem) {
+        // An explicit CA bundle replaces the defaults only for this request.
+        // The HTTP reactor keys pooled sockets by origin and store fingerprint.
+        let store=tls.TrustStore.from_pem(pem.view_of()) ?? {d.failed(id,"Invalid TLS CA bundle");return}
+        if store.len()==0 {d.failed(id,"Empty TLS CA bundle");return}
+        .Some(std.sync.Shared.new<tls.TrustStore>(move store))
+    } else if job.request.url.starts_with("https://") {
         if d.roots.is_empty() {
             let store=tls.TrustStore.system() ?? {d.failed(id,"Cannot load system TLS roots");return}
             d.roots.push_linear(std.sync.Shared.new<tls.TrustStore>(move store))

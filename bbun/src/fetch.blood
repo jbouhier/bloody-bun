@@ -2,10 +2,15 @@ namespace bbun
 
 // One socket owner multiplexes the shared HTTP pool. Commands and replies
 // carry only transport data, never references into the interpreter heap.
+struct FetchRequest {
+    request:http.ClientRequest
+    ca:Option<Vec<u8>>=.None
+}
+
 enum FetchJob {
-    Open(http.ClientRequest,bool)
+    Open(FetchRequest,bool)
     AbortOpen(u64)
-    Start(http.ClientRequest,Vec<str>)
+    Start(FetchRequest,Vec<str>)
     Read(u64)
     Collect(u64,str)
     Cancel(u64)

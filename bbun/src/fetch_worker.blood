@@ -52,7 +52,7 @@ fn FetchDriver.command(mut d:FetchDriver,req:HostRequest) needs {FetchRuntime} {
     let .Fetch(job)=req.work else {return}
     let id=req.promise
     let token=match job {
-        .Start(request,addresses)=>{d.start(id,FetchOpen {request:request.clone(),addresses:addresses.clone()},false);return}
+        .Start(request,addresses)=>{d.start(id,FetchOpen {request:request.request.clone(),ca:request.ca.clone(),addresses:addresses.clone()},false);return}
         .Read(t)=>t
         .Collect(t,_)=>t
         .Clone(t,_)=>t
