@@ -1,0 +1,42 @@
+name: Bug report
+description: Report a reproducible build, installation or runtime failure.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues first. Use the latest release or main with the pinned Blood compiler.
+        [Report vulnerabilities privately](https://github.com/notacatco/bloody-bun/security/advisories/new).
+  - type: input
+    id: version
+    attributes:
+      label: Bloody Bun version or commit
+      description: Run bbun --version or give the release or commit you tried to build. Include blood --version for source builds.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS version and CPU architecture
+      placeholder: Ubuntu 24.04 x86_64
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Include exact commands, code and any required setup. Remove secrets.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the first error and relevant output.
+    validations:
+      required: true

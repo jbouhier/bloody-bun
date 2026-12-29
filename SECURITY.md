@@ -1,0 +1,11 @@
+# Security policy
+
+Bloody Bun and Blood are experimental. Blood's cryptography and TLS are unaudited. Use isolated development environments with test data and disposable credentials. Treat scripts and packages as executable code with access to your machine.
+
+## Report a vulnerability
+
+[Send a private report through GitHub](https://github.com/notacatco/bloody-bun/security/advisories/new). Keep vulnerability details private while we investigate.
+
+Include the affected version or commit, OS and CPU architecture, minimal reproduction steps, and potential impact. Replace secrets and personal data with placeholders.
+
+We support the latest release and `main` with the pinned Blood toolchain. For a vulnerability isolated to Blood, use [Blood's private reporting process](https://github.com/anomalyco/blood/security/policy).

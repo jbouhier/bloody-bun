@@ -25,6 +25,10 @@ files = {
     "BLOOD-LICENSE": compiler / "LICENSE",
     "THIRD-PARTY-NOTICES.md": compiler / "THIRD-PARTY-NOTICES.md",
     "UNICODE-LICENSE.txt": compiler / "UNICODE-LICENSE.txt",
+    "LICENSE": Path("LICENSE"),
+    "NOTICE.md": Path("NOTICE.md"),
+    "CONTRIBUTING.md": Path("CONTRIBUTING.md"),
+    "SECURITY.md": Path("SECURITY.md"),
     "README.md": Path("README.md"),
     # The Unix executable occupies the archive's top-level bbun path.
     "docs/portable-engine.md": Path("bbun/README.md"),

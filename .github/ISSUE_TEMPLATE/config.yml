@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/notacatco/bloody-bun/security/advisories/new
+    about: Share security details privately with the maintainer.
+  - name: Report a Blood compiler bug
+    url: https://github.com/anomalyco/blood/issues/new/choose
+    about: Use this for bugs reproducible in a standalone Blood program.

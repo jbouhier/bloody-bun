@@ -25,4 +25,14 @@ mise exec -- task dev
 With mise active, run `task` to list commands and `task site:check` to verify the site.
 See [site development](docs/development.md#site-and-media) for editing, tests and previews.
 
+## Contributing
+
+[Report a bug or Bun compatibility gap](https://github.com/notacatco/bloody-bun/issues/new/choose) with a minimal reproduction. Feature requests and external pull requests are closed while Bloody Bun and Blood evolve.
+
+See [Contributing](CONTRIBUTING.md) for supported versions and [Security](SECURITY.md) to report vulnerabilities privately.
+
+## License
+
+[MIT](LICENSE) for original code. See [third-party notices](NOTICE.md).
+
 Created and maintained by [JB Bouhier](https://github.com/jbouhier).

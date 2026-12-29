@@ -1,0 +1,48 @@
+name: Bun compatibility gap
+description: Show where the same example works in Bun and behaves differently in bbun.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check [existing coverage](https://github.com/notacatco/bloody-bun/blob/main/docs/runtime.md) and search existing issues first.
+        [Report vulnerabilities privately](https://github.com/notacatco/bloody-bun/security/advisories/new).
+  - type: input
+    id: bbun
+    attributes:
+      label: Bloody Bun version or commit
+      description: Run bbun --version on the latest release or give the main commit built with the pinned Blood compiler.
+    validations:
+      required: true
+  - type: input
+    id: bun
+    attributes:
+      label: Bun version
+      description: Run bun --version.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS version and CPU architecture
+      placeholder: macOS 15 arm64
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal working Bun example
+      description: Paste the same code and both commands. Include dependency versions and remove secrets.
+    validations:
+      required: true
+  - type: textarea
+    id: bun-result
+    attributes:
+      label: Bun output or behavior
+    validations:
+      required: true
+  - type: textarea
+    id: bbun-result
+    attributes:
+      label: bbun output or behavior
+    validations:
+      required: true
