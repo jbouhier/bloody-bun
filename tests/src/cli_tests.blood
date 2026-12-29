@@ -863,7 +863,14 @@ test "cli: watch replaces a live server on the same port and releases it on exit
                     await closed;
                     clearTimeout(deadline);
                 }
-                await assert.rejects(fetch(url,{signal:AbortSignal.timeout(1500)}),error=>error.code==="ECONNREFUSED");
+                // Windows can reset the first connection during process teardown.
+                // A fresh connection must still confirm the listener is gone.
+                const probe=()=>fetch(url,{keepalive:false,signal:AbortSignal.timeout(1500)});
+                await assert.rejects(probe().catch(async error=>{
+                    if(process.platform!=="win32" || error.code!=="ECONNRESET") throw error;
+                    await new Promise(resolve=>setTimeout(resolve,50));
+                    return probe();
+                }),error=>error.code==="ECONNREFUSED");
             }
             check().catch(e=>{console.error(errors,e);process.exitCode=1});
         "#
