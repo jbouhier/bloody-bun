@@ -67,6 +67,8 @@ jobs:
 
       - name: Check fixed JavaScript cases against Bun
         run: bun tests/fuzz/run.mjs
+      - run: bun tests/fuzz/url-pathname.js
+      - run: ./build/bin/bbun tests/fuzz/url-pathname.js
       - name: Check HTTP, HTTPS, streaming and WebSocket frames
         run: python tools/test-web.py
       - run: python tools/test-ws-pressure.py
