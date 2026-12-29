@@ -11,7 +11,7 @@ enum HostWork {
     File(FileJob)
     Dns(DnsJob)
     Fetch(FetchJob)
-    Resolve(http.ClientRequest,str,bool)
+    Resolve(FetchRequest,str,bool)
     Stop
 }
 
@@ -19,7 +19,7 @@ enum HostReply {
     File(FileReply)
     Dns(DnsReply)
     Fetch(FetchReply)
-    Resolved(http.ClientRequest,Vec<str>)
+    Resolved(FetchRequest,Vec<str>)
     Error(str,str)
 }
 
@@ -145,7 +145,7 @@ fn Vm.start_host(mut vm:Vm,lane:u64) fails {Fault} {
 
 fn Vm.submit_host(mut vm:Vm,move work:HostWork) -> Value fails {Fault} {
     if work is .Fetch(.Open(req,watched)) {
-        let parsed=std.url.parse_view(req.url) ?? {fail web_error("Invalid URL")}
+        let parsed=std.url.parse_view(req.request.url) ?? {fail web_error("Invalid URL")}
         let host="${parsed.host}"
         if host.is_empty() || host.contains("\0") {fail web_error("Invalid hostname")}
         vm.start_host(FETCH_START)?

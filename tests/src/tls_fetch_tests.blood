@@ -1,0 +1,62 @@
+namespace integration
+
+// Adapted from oven-sh/bun dab3439b, test/js/web/fetch/fetch-tls-abortsignal-timeout.test.ts.
+// Hold the TLS handshake open. An abort must release the pending connection
+// and leave the next HTTP request on the same worker usable.
+test "TLS fetch: abort a stalled handshake and keep the worker usable" {
+    provide {std.sys.Host,std.tasks.PoolTasks} {
+        let stalled=std.sys.Net.listen(loopback(0),std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move stalled)
+        let good=std.sys.Net.listen(loopback(0),std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move good)
+        let port=std.sys.Net.local_port(stalled)?
+        let plain=std.sys.Net.local_port(good)?
+        let script=r#"
+            for(const ms of [0,50,100]){
+                try {await fetch("https://127.0.0.1:@PORT/",{signal:AbortSignal.timeout(ms)})}
+                catch(e){console.log(e.name)}
+            }
+            console.log(await (await fetch("http://127.0.0.1:@PLAIN/ok")).text());
+        "#.replace("@PORT","$port").replace("@PLAIN","$plain")
+        let bin=bbun()?
+        scope {
+            let server=fork {serve(good,[Resource {path:"/ok",body:[111,107]}])}
+            let result=try launch(bin,["-e",script.clone()],10000)
+            stop(plain)
+            let accepted=std.tasks.Task.join_ok(move server)
+            let output=match result {.Ok(p)=>move p,.Err(e)=>fail e}
+            assert code(output)?==0
+            assert lines(output.stdout)=="TimeoutError\nTimeoutError\nTimeoutError\nok\n"
+            assert accepted==1
+        }
+    }
+}
+
+// See oven-sh/bun dab3439b, test/js/web/fetch/fetch.tls.test.ts.
+// A malformed explicit CA must never silently fall back to the system roots.
+test "TLS fetch: invalid explicit trust bundles fail before dialing" {
+    provide {std.sys.Host} {
+        let output=evaluate(r#"
+            for(const ca of ["",[],new Uint8Array(1),"-----BEGIN CERTIFICATE-----\n"]){
+                try {await fetch("https://127.0.0.1:1/",{tls:{ca}})}
+                catch(e){console.log(e.name,e.message)}
+            }
+        "#)?
+        assert lines(output)=="TypeError Empty TLS CA bundle\nTypeError Empty TLS CA bundle\nTypeError Empty TLS CA bundle\nTypeError Invalid TLS CA bundle\n"
+    }
+}
+
+// See oven-sh/bun dab3439b, test/js/bun/http/tls-client-cert-policy-fixture.mjs.
+// Until client authentication is supported, fail closed rather than serving
+// anonymous clients on a listener configured to require credentials.
+test "TLS listener: unsupported client authentication releases the listener" {
+    provide {std.sys.Host} {
+        let output=evaluate(r#"
+            try {Bun.serve({port:0,tls:{requestCert:true,rejectUnauthorized:true},fetch(){}})}
+            catch(e){console.log(e.name,e.message)}
+            const server=Bun.serve({port:0,fetch(){return new Response("ok")}});
+            try {console.log(await (await fetch(server.url)).text())} finally {server.stop()}
+        "#)?
+        assert lines(output)=="TypeError TLS client authentication is unsupported\nok\n"
+    }
+}

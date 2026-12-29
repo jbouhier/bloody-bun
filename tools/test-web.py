@@ -786,16 +786,17 @@ def check_https():
         local = """
             let called=false;
             const s=Bun.serve({port:0,tls:{cert:Bun.file(@CERT),key:Bun.file(@KEY)},
-                fetch(){ called=true;return new Response("unexpected") }});
+                fetch(){ called=true;return new Response("trusted") }});
             try {
                 for(const url of [s.url,"https://127.0.0.1:"+s.port,"https://localhost:"+s.port+"/"]){
                     try {await fetch(url,{signal:AbortSignal.timeout(5000)})}
                     catch(e) {console.log(e.name,called)}
                 }
+                console.log(await (await fetch(s.url,{tls:{ca:Bun.file(@CERT)}})).text());
             } finally {s.stop()}
         """.replace("@CERT", json.dumps(cert)).replace("@KEY", json.dumps(key))
         outcome = subprocess.check_output([BBUN, "-e", local], text=True, timeout=10)
-        assert outcome.splitlines() == ["TypeError false"] * 3, outcome
+        assert outcome.splitlines() == ["TypeError false"] * 3 + ["trusted"], outcome
         ctx = ssl.create_default_context(cafile=cert)
         ctx.set_alpn_protocols(["http/1.1"])
         with server("""
@@ -820,16 +821,29 @@ def check_https():
             with socket.create_connection(("127.0.0.1", port), timeout=5) as plain:
                 plain.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
 
-            # The outbound client must reject a self-signed identity and
-            # must never retry the request over plaintext.
+            # Ported from Bun dab3439b, test/js/web/fetch/fetch.tls.test.ts.
+            # A pooled socket opened with a pinned leaf must stay isolated
+            # from requests using system roots. Host cannot alter verification.
             probe = """
+                const url="https://127.0.0.1:@PORT/ping";
+                const pem=await Bun.file(@CERT).text();
+                const bytes=new TextEncoder().encode(pem);
+                for(const ca of [undefined,pem,undefined,[bytes],undefined]){
+                    try {
+                        const res=await fetch(url,{tls:{ca},signal:AbortSignal.timeout(5000)});
+                        console.log(await res.text());
+                    } catch(e) {console.log(e.name)}
+                }
                 try {
-                    const res=await fetch("https://127.0.0.1:@PORT/ping",{signal:AbortSignal.timeout(5000)});
+                    const res=await fetch("https://localhost:@PORT/ping",{
+                        tls:{ca:pem}, headers:{Host:"127.0.0.1"}, signal:AbortSignal.timeout(5000)
+                    });
                     console.log("unexpected",res.status);
                 } catch(e) {console.log(e.name)}
-            """.replace("@PORT", str(port))
-            rejected = subprocess.check_output([BBUN, "-e", probe], text=True, timeout=10)
-            assert rejected.strip() == "TypeError", rejected
+            """.replace("@PORT", str(port)).replace("@CERT", json.dumps(cert))
+            checked = subprocess.check_output([BBUN, "-e", probe], text=True, timeout=15)
+            assert checked.splitlines() == ["TypeError", "pong", "TypeError", "pong",
+                                            "TypeError", "TypeError"], checked
 
             def client():
                 return contextlib.closing(http.client.HTTPSConnection(
