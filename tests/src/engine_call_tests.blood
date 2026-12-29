@@ -1,0 +1,70 @@
+namespace integration
+
+test "engine call: direct returns preserve argument order, identity and lexical scope" {
+    provide {std.sys.Host} {
+        compare(r#"
+            function second(x,y){return y}
+            function sub(x,y){return y-x}
+            const obj={},events=[];
+            function arg(x){events.push(x);return x}
+            console.log(second(arg(1),obj)===obj,sub(arg(2),arg(5)),events.join());
+            console.log(sub(...[3,8]),sub(1),sub(2,7,9),second(1,"s"));
+            let current=sub;
+            function swap(){current=second;return 10}
+            console.log(current(2,swap()),current(2,10));
+            function stop(){events.push("stop");throw Error("arg")}
+            try{sub(arg(9),stop())}catch(e){console.log(e.message,events.join())}
+            function make(bias) {
+                const f=(x,y)=>x+bias;
+                return [f,n=>bias=n];
+            }
+            const [f,set]=make(1);
+            function use(bias){return f(3,set(9))}
+            console.log(f(2,0),use(50),f(4,0));
+            set("!");
+            console.log(f(5,0));
+            console.log(Object.is(sub(0,-0),-0),sub(Infinity,Infinity),sub(1n,4n)===3n);
+        "#)?
+    }
+}
+
+test "engine call: effects, exceptions and special parameter forms use full frames" {
+    provide {std.sys.Host} {
+        compare(r#"
+            function add(a,b){return a+b}
+            let calls=0;
+            const x={valueOf(){calls++;return 7}};
+            const y={valueOf(){calls++;throw Error("stop")}};
+            console.log(add(x,1),add(2,"3"),calls);
+            try{add(x,y)}catch(e){console.log(e.message,calls)}
+            try{add(1n,2)}catch(e){console.log(e.name)}
+            function defaults(a,b=++calls){return a+b}
+            function destructure({x},b){return x+b}
+            function rest(...args){return args.length}
+            function arg(a,b){return arguments[1]+a}
+            console.log(defaults(5,undefined),destructure({get x(){return ++calls}},2),rest(1,2),arg(3,4));
+            const dup=Function("x","x","return x+x");
+            console.log(dup(3,5),calls);
+            function read(a){return a+later}
+            try{read(1)}catch(e){console.log(e.name)}
+            let later=10;
+            console.log(read(1));
+        "#)?
+    }
+}
+
+test "engine call: receivers, constructors, generators and short circuits" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const o={base:4,plus(x){return x+this.base}};
+            function Box(x){this.x=x;return x+1}
+            function* gen(x){return x+1}
+            async function asyncAdd(x,y){return x+y}
+            const f=(a,b)=>a+b;
+            let n=0;
+            console.log(o.plus(2),o.plus.call({base:5},2),new Box(7).x,gen(4).next().value);
+            console.log(asyncAdd(1,2) instanceof Promise,f?.(1,2),null?.(++n),n);
+            console.log(f.bind(null,2)(8),new Proxy(f,{apply(){return 42}})(1,2));
+        "#)?
+    }
+}

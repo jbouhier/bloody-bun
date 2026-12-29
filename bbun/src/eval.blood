@@ -604,6 +604,20 @@ priv fn Vm.call(mut vm: Vm, tree: Vec<Node>, kids: Vec<u64>, optional: bool, tai
         vm.binding_read(tree,scope,name,tree[target].strict)?
     } else { vm.eval(tree,target)? }
     if callee is .ShortCircuit || optional && callee is .Null | .Undefined { return .ShortCircuit }
+    // Keep small direct calls on the stack. Evaluate each argument exactly
+    // once, then transfer those values to a full frame if the shortcut fails.
+    if !tail && !vm.has_with && tree[target].op=="id" && tree[target].text!="super" &&
+        (kids.len()==2 || kids.len()==3) && tree[kids[1]].op!="..." &&
+        (kids.len()==2 || tree[kids[2]].op!="...") && callee is .Ref(i) &&
+        vm.heap[i].kind=="fn" && vm.heap[i].realm==vm.realm &&
+        !vm.details(i).is_class && vm.details(i).program==vm.program {
+        let a=vm.eval(tree,kids[1])?
+        let b=if kids.len()==3 {vm.eval(tree,kids[2])?} else {Value.Undefined}
+        if vm.direct_return(tree,i,kids.len()-1,a,b) is .Some(result) {return move result}
+        let values:Vec<Value>=[move a]
+        if kids.len()==3 {values.push(move b)}
+        return vm.local_function(tree,i,callee,move values,receiver,.Undefined)?
+    }
     let args: Vec<Value> = []
     for i in 1..kids.len() {
         let value = vm.eval(tree,kids[i])?
@@ -914,6 +928,13 @@ fn Vm.eval(mut vm: Vm, tree: Vec<Node>, id: u64) -> Value
     }
     vm.depth += 1
     let scope = vm.scope
+    if tree[id].op=="call" {
+        let value=vm.call(tree,tree[id].kids,false,tree[id].tail) catch {
+            e=>{vm.scope=scope;vm.depth-=1;fail e}
+        }
+        vm.depth-=1
+        return move value
+    }
     let result = vm.step(tree,tree[id],id) catch {
         e => { vm.scope = scope; vm.depth -= 1; fail e }
     }
@@ -1195,7 +1216,7 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
         "in" | "of" => vm.each_statement(tree,node)?
         "try" => completion_value(vm.try_statement(tree,node)?)
         "assign" | "update" | "prefix" => vm.assign(tree,node)?
-        "call" | "optionalCall" => vm.call(tree,node.kids,op=="optionalCall",node.tail)?
+        "optionalCall" => vm.call(tree,node.kids,true,node.tail)?
         "chain" => {
             let v = vm.eval(tree,node.kids[0])?
             if v is .ShortCircuit { .Undefined } else { v }

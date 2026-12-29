@@ -1,5 +1,63 @@
 namespace bbun
 
+// Read arithmetic operands without running JS. Resolve captures anew after
+// argument evaluation, since even a later argument can change a binding.
+priv fn Vm.return_number(vm:Vm,tree:Vec<Node>,fn_node:Node,scope:u64,count:u64,a:Value,b:Value,expr:Node) -> Option<f64> {
+    if expr.op=="num" {return .Some(std.num.parse_f64(expr.text) ?? {return .None})}
+    if expr.op!="id" || expr.text=="this" || expr.text=="super" || expr.text=="arguments" {return .None}
+    if tree[fn_node.kids[0]].text==expr.text {
+        let .Num(n)=a else {return .None}
+        return .Some(n)
+    }
+    if count==2 && tree[fn_node.kids[1]].text==expr.text {
+        let .Num(n)=b else {return .None}
+        return .Some(n)
+    }
+    let frame=scope
+    while frame!=0 {
+        if !(vm.frames[frame].with_base is .Undefined) {return .None}
+        if vm.frames[frame].vars.get_view(expr.text) is .Some(value) {
+            let .Num(n)=value else {return .None}
+            return .Some(n)
+        }
+        frame=vm.frames[frame].parent
+    }
+    .None
+}
+
+// No call stack or legacy arguments snapshot is observable until user code
+// can run. Accept only plain parameters and a single side-effect-free return.
+fn Vm.direct_return(vm:Vm,tree:Vec<Node>,i:u64,count:u64,a:Value,b:Value) -> Option<Value> {
+    let fn_node=tree[vm.heap[i].code]
+    if fn_node.kids.len()!=count+1 || fn_node.asynchronous ||
+        fn_node.generator || fn_node.initializer || (fn_node.needs_arguments && fn_node.text!="=>") ||
+        vm.has_with || vm.depth>110 {return .None}
+    for j in 0..count {
+        let param=tree[fn_node.kids[j]]
+        if param.op!="id" || param.text=="arguments" {return .None}
+    }
+    if count==2 && tree[fn_node.kids[0]].text==tree[fn_node.kids[1]].text {return .None}
+    let body=fn_node.kids[count]
+    if tree[body].op=="block" {
+        if tree[body].kids.len()!=1 {return .None}
+        body=tree[body].kids[0]
+    }
+    if tree[body].op!="return" || tree[body].kids.len()!=1 {return .None}
+    let expr=tree[tree[body].kids[0]]
+    if expr.op=="id" {
+        if tree[fn_node.kids[0]].text==expr.text {return .Some(a.clone())}
+        if count==2 && tree[fn_node.kids[1]].text==expr.text {return .Some(b.clone())}
+    }
+    if expr.op!="binary" {return .None}
+    let scope=vm.details(i).scope
+    let .Some(x)=vm.return_number(tree,fn_node,scope,count,a,b,tree[expr.kids[0]]) else {return .None}
+    let .Some(y)=vm.return_number(tree,fn_node,scope,count,a,b,tree[expr.kids[1]]) else {return .None}
+    match expr.text {
+        "+"=>.Some(.Num(x+y)), "-"=>.Some(.Num(x-y)), "*"=>.Some(.Num(x*y)),
+        "/"=>.Some(.Num(x/y)), "%"=>.Some(.Num(x%y)), _=>.None
+    }
+}
+
 // A single immutable argument can stay in the call vector. Only handle
 // expressions whose bindings are known before executing any user code.
 // The caller has already installed the JS call and its argument snapshot.
