@@ -5,7 +5,7 @@ namespace bbun
 // A new HTTP generation prevents a queued event reaching a reused slot.
 // Reserve accept capacity beyond one full outbound pool. HTTP_BASE
 // must be divisible by the slot count for token decoding.
-priv const HTTP_LIMIT:u64=512
+priv const HTTP_LIMIT:u64=1024
 priv const HTTP_BASE:u64=4294967296
 
 priv struct HttpLoop {

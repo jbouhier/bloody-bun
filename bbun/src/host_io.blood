@@ -4,7 +4,7 @@ namespace bbun
 // while unrelated file operations and lookups run on separate workers.
 const FILE_LANES:u64=4
 const DNS_LANES:u64=2
-const FETCH_IDLE:u64=256
+const FETCH_IDLE:u64=512
 const FETCH_START:u64=FILE_LANES+DNS_LANES
 
 enum HostWork {

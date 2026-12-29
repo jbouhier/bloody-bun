@@ -183,7 +183,7 @@ def check_idle_capacity():
     if os.name == "posix":
         import resource
         soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
-        if soft != resource.RLIM_INFINITY and soft < 576:
+        if soft != resource.RLIM_INFINITY and soft < 1088:
             print("Skipping full connection table test, low descriptor limit")
             return
     with server("""
@@ -193,7 +193,7 @@ def check_idle_capacity():
         }});
         console.log(s.port);
     """) as port, contextlib.ExitStack() as stack:
-        for i in range(512):
+        for i in range(1024):
             conn = stack.enter_context(contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=4)))
             conn.request("GET", "/")
             assert conn.getresponse().read() == b"ok"
@@ -209,13 +209,13 @@ def check_idle_capacity():
 
 def check_fetch_batch():
     # Hold the entire burst open, then send replies in reverse order.
-    # A second wave must use exactly the same 256 connections.
+    # A second wave must use exactly the same 512 connections.
     with socket.create_server(("127.0.0.1", 0), backlog=512) as listener:
         listener.settimeout(8)
         source = """
             for(let wave=0;wave<2;wave++){
                 const jobs=[];
-                for(let i=0;i<256;i++) jobs.push(fetch("@URL"+i).then(r=>r.text()));
+                for(let i=0;i<512;i++) jobs.push(fetch("@URL"+i).then(r=>r.text()));
                 console.log((await Promise.all(jobs)).join(","));
             }
             console.log(await (await fetch("@URLend",{keepalive:false})).text());
@@ -224,7 +224,7 @@ def check_fetch_batch():
             proc = stack.enter_context(subprocess.Popen([BBUN, "-e", source], stdout=subprocess.PIPE, text=True))
             stack.callback(proc.kill)
             peers = []
-            for _ in range(256):
+            for _ in range(512):
                 peer = stack.enter_context(listener.accept()[0])
                 peer.settimeout(5)
                 peers.append((peer, stack.enter_context(peer.makefile("rb"))))
@@ -244,7 +244,7 @@ def check_fetch_batch():
             assert http.client.parse_headers(reader)["Connection"].lower() == "close"
             peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
             output, _ = proc.communicate(timeout=5)
-            line = ",".join(map(str, range(256)))
+            line = ",".join(map(str, range(512)))
             assert proc.returncode == 0 and output.splitlines() == [line, line, "ok"], output
 
 
@@ -688,7 +688,7 @@ def check_worker_wakeups():
 
 
 def profile_outbound():
-    for width in (64, 128, 192, 256):
+    for width in (64, 128, 192, 256, 512):
         profile_batch(width)
 
 
@@ -866,9 +866,9 @@ if __name__ == "__main__":
     if os.name == "posix":
         import resource
         soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-        if soft != resource.RLIM_INFINITY and soft < 576:
+        if soft != resource.RLIM_INFINITY and soft < 1088:
             resource.setrlimit(resource.RLIMIT_NOFILE,
-                               (576 if hard == resource.RLIM_INFINITY else min(576, hard), hard))
+                               (1088 if hard == resource.RLIM_INFINITY else min(1088, hard), hard))
 
     if sys.argv[1:] == ["--profile-outbound"]:
         profile_outbound()

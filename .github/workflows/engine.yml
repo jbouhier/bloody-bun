@@ -67,7 +67,7 @@ jobs:
         env:
           BBUN_WAIT_BATCHES: "30"
         run: python tools/test-web.py --profile-waits
-      - name: Check outbound p95 through 256 concurrent requests
+      - name: Check outbound p95 through 512 concurrent requests
         env:
           BBUN_WAIT_BATCHES: "30"
         run: python tools/test-web.py --profile-outbound
