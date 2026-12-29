@@ -82,7 +82,10 @@ fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Ma
     }
     let pins: Map<str,Pin> = Map.new()
     let cursor: u64 = 0
-    std.sys.Fs.make_dir_all(".bbun-stage/node_modules")?
+    // The last removal retires the installed tree and lock together. There
+    // is no replacement directory, marker or empty lockfile to write.
+    let prune = cmd == "remove" && roots.is_empty()
+    if !prune { std.sys.Fs.make_dir_all(".bbun-stage/node_modules")? }
     while cursor < pending.len() {
         let job = pending[cursor].clone()
         cursor += 1
@@ -128,22 +131,26 @@ fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Ma
     let edit = cmd == "add" || cmd == "remove"
     if edit {
         let doc = project.clone()
-        if !prod.is_empty() || doc.contains("dependencies") {
+        if prod.is_empty() && cmd == "remove" {
+            let _ = doc.remove("dependencies")
+        } else if !prod.is_empty() || doc.contains("dependencies") {
             doc.insert("dependencies",std.json.Value.parse(std.json.encode(prod))?)
         }
-        if !dev.is_empty() || doc.contains("devDependencies") {
+        if dev.is_empty() && cmd == "remove" {
+            let _ = doc.remove("devDependencies")
+        } else if !dev.is_empty() || doc.contains("devDependencies") {
             doc.insert("devDependencies",std.json.Value.parse(std.json.encode(dev))?)
         }
         let content = std.json.format_pretty(std.json.encode(doc))?
         stage(".bbun-stage/package.json","$content\n",sync)?
     }
-    let changed = pins != old || !std.sys.Fs.exists("bbun.lock")?
-    if changed {
+    let changed = prune || pins != old || !std.sys.Fs.exists("bbun.lock")?
+    if changed && !prune {
         let lock = std.json.format_pretty(std.json.encode(pins))?
         stage(".bbun-stage/bbun.lock","$lock\n",sync)?
     }
-    stage(".bbun-stage/node_modules/.bbun-managed","bbun\n",sync)?
-    let published = publish(edit,changed) ?? {
+    if !prune { stage(".bbun-stage/node_modules/.bbun-managed","bbun\n",sync)? }
+    let published = publish(edit,changed,prune) ?? {
         std.sys.Stdio.eprintln("Recovery files retained in .bbun-stage")
         return 125
     }
@@ -215,7 +222,14 @@ priv fn displaced(path:str) -> str {
     if std.os.target() is .Windows {".bbun-stage/.previous-$path"} else {".bbun-stage/$path"}
 }
 
-priv fn move_entry(path:str,swap:bool,undo:bool) -> bool needs {std.sys.Fs} fails {Recovery} {
+priv fn move_entry(path:str,swap:bool,undo:bool,prune:bool) -> bool needs {std.sys.Fs} fails {Recovery} {
+    if prune && path != "package.json" {
+        if !swap {return true}
+        let previous=displaced(path)
+        if undo {std.sys.Fs.rename(previous,path) ?? {return false}}
+        else {std.sys.Fs.rename(path,previous) ?? {return false}}
+        return true
+    }
     let staged=".bbun-stage/$path"
     if !swap {
         if undo {std.sys.Fs.rename(path,staged) ?? {return false}}
@@ -241,20 +255,29 @@ fn backup_modules() -> bool needs { std.sys.Fs, std.sys.Stdio } {
     true
 }
 
-priv fn publish(manifest: bool, lock_changed: bool) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { Recovery } {
+// Query once per entry. Missing entries need no backup. Reject links, wrong
+// types and access errors before displacing anything at this path.
+priv fn existing_entry(path:str) -> Option<bool> needs {std.sys.Fs} {
+    let st = std.sys.Fs.lstat(path) catch {
+        e => {
+            if e.kind is .NotFound {return .Some(false)}
+            return .None
+        }
+    }
+    if path == "node_modules" {
+        if !(st.kind is .Dir) {return .None}
+    } else if !(st.kind is .File) {return .None}
+    .Some(true)
+}
+
+priv fn publish(manifest: bool, lock_changed: bool, prune: bool) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { Recovery } {
     let paths: Vec<str> = ["node_modules"]
     if lock_changed { paths.push("bbun.lock") }
     if manifest { paths.push("package.json") }
     let swaps: Vec<bool> = []
     for path in paths {
-        let exists = std.sys.Fs.exists(path) ?? { break }
-        if exists {
-            let st = std.sys.Fs.lstat(path) ?? { break }
-            if path == "node_modules" {
-                if !(st.kind is .Dir) { break }
-            } else if !(st.kind is .File) { break }
-        }
-        if !move_entry(path,exists,false)? { break }
+        let exists = existing_entry(path) ?? { break }
+        if !move_entry(path,exists,false,prune)? { break }
         swaps.push(exists)
     }
     if swaps.len() == paths.len() && (!swaps[0] || backup_modules()) { return true }
@@ -262,7 +285,7 @@ priv fn publish(manifest: bool, lock_changed: bool) -> bool needs { std.sys.Fs, 
     while i > 0 {
         i -= 1
         let path = paths[i].clone()
-        if !move_entry(path,swaps[i],true)? { fail Recovery {} }
+        if !move_entry(path,swaps[i],true,prune)? { fail Recovery {} }
     }
     false
 }
@@ -289,5 +312,27 @@ test "staged replacement preserves previous entries and restores on a failed sec
         assert std.sys.Fs.read_text("$live/value")?=="old"
         assert std.sys.Fs.read_text("$staged/value")?=="new"
         assert !std.sys.Fs.exists(previous)?
+    }
+}
+
+// Bun dab3439b, test/cli/install/bun-remove.test.ts, failed lock publication.
+// Also force a later failure after both the tree and lock moved to staging.
+test "last removal rolls back the entire tree and lock on failed publication" {
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs() } {
+            std.sys.Fs.make_dir_all(".bbun-stage")?
+            std.sys.Fs.make_dir_all("node_modules/foo")?
+            std.sys.Fs.write("node_modules/foo/index.js",b"old")?
+            std.sys.Fs.make_dir_all("bbun.lock")?
+            assert !publish(true,true,true)?
+            assert std.sys.Fs.read_text("node_modules/foo/index.js")? == "old"
+            std.sys.Fs.remove_tree("bbun.lock")?
+            std.sys.Fs.write("bbun.lock",b"pins")?
+            std.sys.Fs.write("package.json",b"manifest")?
+            assert !publish(true,true,true)?
+            assert std.sys.Fs.read_text("node_modules/foo/index.js")? == "old"
+            assert std.sys.Fs.read_text("bbun.lock")? == "pins"
+            assert std.sys.Fs.read_text("package.json")? == "manifest"
+        }
     }
 }

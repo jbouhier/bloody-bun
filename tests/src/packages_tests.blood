@@ -128,3 +128,53 @@ test "packages: a corrupt cache entry is fetched again from the registry and ver
         assert std.sys.Fs.read(cache)?==original
     }
 }
+
+// Bun dab3439b, test/cli/install/bun-remove.test.ts, "should remove existing package".
+// Use the local registry to exercise both production and scoped dev dependencies.
+test "packages: final removal retires the lock and managed tree without registry traffic" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let listener=std.sys.Net.listen(loopback(0),std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let url="http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        let files:Vec<Resource>=[]
+        publish(mut files,url,"foo",["1.0.0"])?
+        publish(mut files,url,"@test/bar",["1.0.0"],r#"{"leaf":"1.0.0"}"#)?
+        publish(mut files,url,"leaf",["1.0.0"])?
+        let manifest="$dir/package.json"
+        save(manifest,r#"{"name":"root","dependencies":{"foo":"1.0.0"},"devDependencies":{"@test/bar":"1.0.0"}}"#)?
+        let _=install(listener,dir,files,["install"])?
+        assert install(listener,dir,files,["remove","foo"])?==0
+        assert field(manifest,"devDependencies","@test/bar")?=="1.0.0"
+        assert field("$dir/bbun.lock","leaf","version")?=="1.0.0"
+        assert !std.sys.Fs.exists("$dir/node_modules/foo")?
+        assert std.sys.Fs.exists("$dir/node_modules/leaf/package.json")?
+        assert install(listener,dir,files,["remove","@test/bar"])?==0
+        let doc=std.json.decode<Map<str,str>>(std.sys.Fs.read_text(manifest)?)?
+        assert doc.len()==1 && doc.contains("name")
+        assert field(manifest,"name")?=="root"
+        for path in ["node_modules","bbun.lock",".bbun-stage"] {
+            assert !std.sys.Fs.exists("$dir/$path")?
+        }
+    }
+}
+
+test "packages: final removal keeps unmanaged files and handles a missing lock" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all("$dir/node_modules")?
+        save("$dir/node_modules/user-file","kept")?
+        save("$dir/package.json",r#"{"dependencies":{"foo":"1.0.0"}}"#)?
+        let p=launch(bbun()?,["remove","foo"],5000,dir,["BBUN_SYNC=stable"])?
+        assert code(p)?==0
+        let words=p.stderr.trim().split(" ")
+        let backup=words[words.len()-1]
+        assert std.sys.Fs.read_text("$dir/$backup/user-file")?=="kept"
+        assert !std.sys.Fs.exists("$dir/bbun.lock")?
+        assert !std.sys.Fs.exists("$dir/.bbun-stage")?
+    }
+}
