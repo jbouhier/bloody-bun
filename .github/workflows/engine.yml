@@ -60,6 +60,8 @@ jobs:
         working-directory: tests
         run: blood test
 
+      - name: Check fixed JavaScript cases against Bun
+        run: bun tests/fuzz/run.mjs
       - name: Check HTTP, HTTPS, streaming and WebSocket frames
         run: python tools/test-web.py
       - run: python tools/test-ws-pressure.py

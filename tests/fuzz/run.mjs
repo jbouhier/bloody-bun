@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { groups } from "./cases.mjs";
 
+const packageVersion = (await Bun.file("package.blood").text()).match(/version: "([^"]+)"/)[1];
+const bbun = process.platform === "win32" ? "./build/bin/bbun.exe" : "./build/bin/bbun";
 const sums = ["empty: 0", "none positive: 0", "all positive: 7", "alternating: 13", "repeated positives: 12", "last positive: 1"];
 const total = sums.length + Object.values(groups).flat().length;
 if (total !== 100) throw new Error("Expected 100 cases, got " + total);
@@ -13,11 +15,11 @@ function run(binary, ...args) {
   if (error || status !== 0) {
     throw new Error([error || signal || status, stderr].join(" ").trim());
   }
-  return stdout.trimEnd();
+  return stdout.replaceAll("\r\n", "\n").trimEnd();
 }
 
 let failed = false;
-for (const [binary, version] of [[process.execPath, "1.5.0"], ["./build/bin/bbun", "0.9.0"]]) {
+for (const [binary, version] of [[process.execPath, "1.5.0"], [bbun, packageVersion]]) {
   const actualVersion = run(binary, "--version");
   if (actualVersion !== version) throw new Error(`${binary} expected ${version}, got ${actualVersion}`);
   console.log(binary, version);

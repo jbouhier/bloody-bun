@@ -14,24 +14,24 @@ expected result. Any mismatch makes the command exit with status 1.
 
 ## Local results
 
-macOS arm64, bbun built from `13ccd7c`. Two consecutive runs agreed.
+macOS ARM64 after integrating the URL pathname fix and guarded loop assignments.
 
-| Group | Bun 1.5.0 | bbun 0.9.0 |
+| Group | Bun 1.5.0 | bbun main |
 | --- | ---: | ---: |
 | Conditional sums | 6/6 | 6/6 |
 | Control flow | 12/12 | 12/12 |
 | Arrays and sparse slots | 16/16 | 16/16 |
 | Strings and Unicode | 16/16 | 16/16 |
 | Numbers and coercion | 16/16 | 16/16 |
-| URL setters | 18/18 | 17/18 |
+| URL setters | 18/18 | 18/18 |
 | Exceptions | 8/8 | 8/8 |
 | Async ordering and promises | 8/8 | 8/8 |
-| **Total** | **100/100** | **99/100** |
+| **Total** | **100/100** | **100/100** |
 
-## URL pathname mismatch
+## URL pathname regression
 
 Assigning one ASCII space to `pathname` on `https://example.org/a` yields
-`"/%20"` on Bun and `"/"` on bbun. Both return `"/%20"` on
+`"/%20"` on both runtimes. Both return `"/%20"` on
 `https://example.org/start?q=1#old`. Both inputs are in the suite.
 
 ```sh
