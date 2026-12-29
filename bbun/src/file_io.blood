@@ -33,8 +33,12 @@ fn FileJob.run(job:FileJob) -> FileReply needs {std.sys.Fs} fails {Fault} {
                 let dirs:Vec<str>=[""]
                 while !dirs.is_empty() {
                     let prefix=dirs.pop() ?? ""
-                    let dir=if prefix.is_empty() {path.clone()} else {std.path.join(path,prefix)}
-                    let entries=std.sys.Fs.list(dir) ?? {fail Fault {message:"Cannot read $dir"}}
+                    let entries=if prefix.is_empty() {
+                        std.sys.Fs.list(path) ?? {fail Fault {message:"Cannot read $path"}}
+                    } else {
+                        let dir=std.path.join(path,prefix)
+                        std.sys.Fs.list(dir) ?? {fail Fault {message:"Cannot read $dir"}}
+                    }
                     for entry in entries {
                         let name=if prefix.is_empty() {entry.name.clone()} else {std.path.join(prefix,entry.name)}
                         if mode=="recursive" && entry.kind is .Dir {dirs.push(name.clone())}
