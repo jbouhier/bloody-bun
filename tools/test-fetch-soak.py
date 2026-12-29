@@ -15,8 +15,28 @@ server, sample, BBUN = (memory[k] for k in ("server", "sample", "BBUN"))
 
 def handles(pid):
     if os.name == "nt":
-        return int(subprocess.check_output(["powershell", "-NoProfile", "-Command",
-                                            f"(Get-Process -Id {pid}).HandleCount"]))
+        # A cold PowerShell startup can outlast the five-second idle
+        # timeout. Count live handles directly while both pools are warm.
+        import ctypes
+        from ctypes import wintypes as win
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = (win.DWORD, win.BOOL, win.DWORD)
+        kernel.OpenProcess.restype = win.HANDLE
+        kernel.GetProcessHandleCount.argtypes = (win.HANDLE, ctypes.POINTER(win.DWORD))
+        kernel.GetProcessHandleCount.restype = win.BOOL
+        kernel.CloseHandle.argtypes = (win.HANDLE,)
+        kernel.CloseHandle.restype = win.BOOL
+        query_limited_information = 0x1000
+        proc = kernel.OpenProcess(query_limited_information, False, pid)
+        if not proc:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            count = win.DWORD()
+            if not kernel.GetProcessHandleCount(proc, ctypes.byref(count)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            return count.value
+        finally:
+            kernel.CloseHandle(proc)
     path = Path(f"/proc/{pid}/fd")
     if path.is_dir():
         return len(list(path.iterdir()))
@@ -87,8 +107,8 @@ def run(count, seconds=0):
                             raise AssertionError(f"client failed before checkpoint {checkpoint}")
                         time.sleep(.1 if seconds else .02)
                     step = int(Path(path).read_text())
-                    sample("mixed fetch", child.pid, step * 100, readings)
                     sizes.append(handles(child.pid))
+                    sample("mixed fetch", child.pid, step * 100, readings)
                     print(f"{step * 10} timeouts, {sizes[-1]} descriptors/handles", flush=True)
                     if sizes[-1] > sizes[0] + 16:
                         raise AssertionError(f"resource growth: {sizes}")

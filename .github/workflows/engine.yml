@@ -51,31 +51,36 @@ jobs:
           exe = "bbun.exe" if os.name == "nt" else "bbun"
           for args in [["pkg", "fetch"], ["check"], ["lint"], ["test"], ["build", "-o", "build/bin/" + exe]]:
               subprocess.run(["blood", *args], check=True)
+      # Separate steps also propagate each native exit code on PowerShell.
+      - run: blood check
+        working-directory: tests
+      - run: blood lint
+        working-directory: tests
       - name: Run all integration suites
         working-directory: tests
-        run: |
-          blood check
-          blood lint
-          blood test
+        run: blood test
 
-      - name: Check concurrent HTTP, HTTPS, streaming and WebSocket frames
+      - name: Check HTTP, HTTPS, streaming and WebSocket frames
+        run: python tools/test-web.py
+      - run: python tools/test-ws-pressure.py
+      - name: Check timer overlap
         env:
           BBUN_WAIT_BATCHES: "30"
-        run: |
-          python tools/test-web.py
-          python tools/test-ws-pressure.py
-          python tools/test-web.py --profile-waits
-          python tools/test-web.py --profile-outbound
+        run: python tools/test-web.py --profile-waits
+      - name: Check outbound p95 through 256 concurrent requests
+        env:
+          BBUN_WAIT_BATCHES: "30"
+        run: python tools/test-web.py --profile-outbound
 
+      - run: bun install --cwd tests/compat --frozen-lockfile --ignore-scripts
       - name: Check pinned npm packages and application fixtures
-        run: |
-          bun install --cwd tests/compat --frozen-lockfile --ignore-scripts
-          python tools/test-compat.py
-          python tools/test-compat.py --install
-      - name: Check fetch recovery, resources and interpreter costs
-        run: |
-          python tools/test-fetch-soak.py
-          python tools/test-loop-cost.py
+        run: python tools/test-compat.py
+      - name: Check clean installs with bbun
+        run: python tools/test-compat.py --install
+      - name: Check fetch recovery and resources
+        run: python tools/test-fetch-soak.py
+      - name: Measure interpreter costs
+        run: python tools/test-loop-cost.py
       - name: Check JSON and script memory after warmup
         run: python tools/test-runtime-memory.py
 
