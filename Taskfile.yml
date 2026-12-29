@@ -67,6 +67,14 @@ tasks:
       - *heading
       - blood test {{.CLI_ARGS}}
 
+  compat:
+    desc: Run pinned npm package smoke tests with Bun and the existing bbun build
+    cmds:
+      - *heading
+      - cd tests/compat && bun install --frozen-lockfile --ignore-scripts
+      - bun tests/compat/smoke.cjs
+      - ./build/bin/bbun tests/compat/smoke.cjs
+
   data:icu:
     desc: Regenerate Intl tables with Bun and the local ICU and time zone data
     cmds:

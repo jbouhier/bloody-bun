@@ -274,13 +274,30 @@ YAML supports scalar keys, nested mappings, sequences, aliases, merge keys and m
 
 `await Bun.write(path, data)` creates missing parent directories by default and returns the number of bytes written. Pass `{createPath: false}` to require an existing parent. Both the destination and the source can be `Bun.file(path)` objects. File handles also expose `name`, `size`, `bytes()`, `arrayBuffer()` and `write(data)`. Copies buffer the entire source before opening the destination.
 
-The `node:fs` adapter supports `writeFileSync`, `appendFileSync` and the matching `node:fs/promises` functions. Use UTF-8 strings, ArrayBuffers or views, and flags `w`, `wx` or `a`. Without a text encoding, reads return a Uint8Array. Node Buffer methods, streams and file descriptors remain open. I/O runs synchronously under the promise wrappers. Ordinary writes can truncate existing files and are not atomic.
+The `node:fs` adapter supports `writeFileSync`, `appendFileSync` and the matching `node:fs/promises` functions. Use UTF-8 strings, ArrayBuffers or views, and flags `w`, `wx` or `a`. Without a text encoding, reads return a Uint8Array. Buffer instance methods, Node streams and file descriptors remain open. I/O runs synchronously under the promise wrappers. Ordinary writes can truncate existing files and are not atomic.
+
+`Buffer.alloc(size, numericFill)` and `Buffer.allocUnsafe(size)` return Uint8Array views. Both initialize their storage. The `node:buffer` module exports the same Buffer object. Use `require("node:crypto").randomFillSync(view, offset, size)` to fill a range with system randomness.
 
 ## HTTP
 
 Run `bbun bench/fixtures/server.ts` and request the printed URL from another process. Use `port: 0` to select a free port. The default is 3000.
 
 The [HTTP implementation](../bbun/src/web.blood) serves IPv4 loopback connections serially. A fetch to the same interpreter’s listener can dispatch directly to its handler. External fetches use Blood’s HTTP client. Use this server for local development.
+
+### Local HTTPS
+
+Pass a PEM certificate chain and matching unencrypted private key as strings, byte views or files. Blood’s TLS library is experimental and unaudited. Use it for local development only.
+
+```js
+const server = Bun.serve({
+  port: 0,
+  tls: { cert: Bun.file("cert.pem"), key: Bun.file("key.pem") },
+  fetch(req) { return new Response(req.url) }
+});
+console.log(server.url);
+```
+
+The listener supports HTTP/1.1 over TLS 1.3. WebSocket upgrades require plain HTTP. A failed handshake closes the peer and leaves the listener running. To exercise TLS, connect from a separate process.
 
 ### Streaming responses
 
@@ -341,7 +358,9 @@ Intl uses generated locale tables. Locale, collation and calendar coverage varie
 
 The Test262 host runs agents cooperatively. Code that depends on parallel execution, weak-reference collection timing or particular job scheduling can behave differently on other engines.
 
-The interpreter retains objects until process exit and limits call depth. Timers can wait behind synchronous work. TLS listeners are unsupported.
+Between server events, the interpreter traces live references and reuses unreachable slots for ordinary objects, arrays, requests, responses and headers. It conservatively retains other kinds, including promises, functions, native resources and weak targets. Captured frames and backing stores can still grow. Scripts outside the server loop retain their heap until exit.
+
+The server processes due timers before polling sockets. Synchronous handlers and slow connections can delay timers and other requests. The interpreter limits call depth.
 
 TypeScript annotations are erased without type checking. Use explicit type-only imports. JSX requires a React binding. Source maps, tsconfig path mappings and full TypeScript syntax remain open.
 

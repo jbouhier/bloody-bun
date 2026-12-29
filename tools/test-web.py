@@ -1,7 +1,11 @@
 """Wire-level checks for bbun's HTTP server, using only Python's standard library."""
 import contextlib
 import http.client
+import json
 import os
+import shutil
+import ssl
+import tempfile
 import socket
 import subprocess
 import time
@@ -140,7 +144,68 @@ def check_fetch_reader():
                     proc.kill()
 
 
+def check_collection_and_timers():
+    with server("""
+        let first, ticks=0;
+        const timer=setInterval(()=>{ticks++},2);
+        const s=Bun.serve({port:0,fetch(req,server){
+            if (!first) first=req;
+            const cycle={req};
+            cycle.self=cycle;
+            if (req.url.endsWith("/stop")) {
+                clearInterval(timer);
+                server.stop();
+            }
+            return new Response(first.url+" "+(ticks>0));
+        }});
+        console.log(s.port);
+    """) as port:
+        for i in range(601):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/stop" if i == 600 else f"/{i}")
+            body = conn.getresponse().read()
+            assert body.startswith(f"http://127.0.0.1:{port}/0 ".encode()), body
+            if i == 600:
+                assert body.endswith(b"true"), body
+            conn.close()
+
+
+def check_https():
+    if not shutil.which("openssl"):
+        print("Skipping HTTPS fixture generation, openssl unavailable")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        cert = os.path.join(tmp, "cert.pem")
+        key = os.path.join(tmp, "key.pem")
+        subprocess.run([
+            "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+            "-nodes", "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=localhost",
+            "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "basicConstraints=CA:FALSE",
+        ], check=True, stderr=subprocess.PIPE)
+        ctx = ssl.create_default_context(cafile=cert)
+        ctx.set_alpn_protocols(["http/1.1"])
+        with server("""
+            const s=Bun.serve({port:0,tls:{cert:Bun.file(@CERT),key:Bun.file(@KEY)},
+                async fetch(req,server){
+                    server.stop();
+                    return new Response(req.url+" "+await req.text());
+                }
+            });
+            console.log(s.port);
+        """.replace("@CERT", json.dumps(cert)).replace("@KEY", json.dumps(key))) as port:
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as plain:
+                plain.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            conn = http.client.HTTPSConnection("127.0.0.1", port, timeout=5, context=ctx)
+            conn.request("POST", "/test", body=b"hello")
+            assert conn.sock.version() == "TLSv1.3"
+            assert conn.sock.selected_alpn_protocol() == "http/1.1"
+            assert conn.getresponse().read() == f"https://127.0.0.1:{port}/test hello".encode()
+            conn.close()
+
+
 if __name__ == "__main__":
+    check_collection_and_timers()
+    check_https()
     check_stream()
     check_websocket()
     check_fetch_reader()

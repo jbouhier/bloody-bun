@@ -42,7 +42,7 @@ The CLI also supports `build`, `test`, `install`, `add`, `update` and `remove`. 
 
 Run `blood test bbun` for native tests. After rebuilding, run `(cd tests && blood test -k ecmascript:)` to compare script output with Bun, execute the same cases as a bundle in both runtimes and check that selected syntax errors fail before execution.
 
-See [ECMAScript coverage](../docs/runtime.md#ecmascript) and [known gaps](../docs/runtime.md#boundaries). The heap retains objects until script exit. Call depth is bounded. Use trusted, short-lived scripts.
+See [ECMAScript coverage](../docs/runtime.md#ecmascript) and [known gaps](../docs/runtime.md#boundaries). The server loop reclaims selected object types between events. Other scripts retain their heap until exit. Call depth is bounded. Use trusted, short-lived scripts.
 
 ## Test262
 

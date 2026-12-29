@@ -97,8 +97,11 @@ fn Vm.run_body(mut vm:Vm,tree:Vec<Node>,root:u64,record:Value,pattern:Option<str
         return (.Undefined,count,failed)
     }
     if record is .Ref(r) {vm.heap[r].code=0}
-    vm.drain(tree)?
-    vm.serve_pending(tree)?
+    loop {
+        vm.pump_jobs(tree,std.u64.MAX,std.u64.MAX,true)?
+        if vm.web.listener<0 && vm.web.clients==0 {break}
+        vm.serve_pending(tree,result)?
+    }
     (move result,0,false)
 }
 

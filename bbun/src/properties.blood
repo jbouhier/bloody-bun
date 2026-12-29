@@ -276,6 +276,7 @@ fn intrinsic_statics(name:str) -> Vec<str> {
     if format_class(name) {return ["supportedLocalesOf"]}
     if element_size(name)>0 {return ["BYTES_PER_ELEMENT"]}
     match name {
+        "Response"=>["json"]
         "RegExp"=>["escape"]
         "Proxy"=>["revocable"]
         "PlainMonthDay"=>["from"]

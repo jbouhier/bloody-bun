@@ -1,0 +1,38 @@
+namespace bbun
+
+bundle SocketIo = {std.sys.Net,std.sys.Poll,std.sys.Clock}
+
+fn socket_ready(fd:std.os.BorrowedFd,want:std.sys.Interest,deadline:u64) needs {SocketIo} fails {Fault} {
+    let poll=std.sys.Poll.open() ?? {fail web_error("Socket poll failed")}
+    defer {std.sys.Poll.close(mut poll) ?? ()}
+    std.sys.Poll.register_fd(mut poll,fd,std.sys.Token {raw:1},want) ?? {fail web_error("Socket poll failed")}
+    let events:Vec<std.sys.PollEvent>=[]
+    let now=std.sys.Clock.now()
+    if now>=deadline {fail web_error("Socket timeout")}
+    let _=std.sys.Poll.wait(mut poll,mut events,.Some(deadline-now)) ?? {fail web_error("Socket poll failed")}
+    if events.is_empty() {fail web_error("Socket timeout")}
+}
+
+fn send_tls(mut secure:Vec<tls.io.Stream>,data:[u8],deadline:u64) needs {SocketIo} fails {Fault} {
+    let at=0u64
+    while at<data.len() || secure[0].wants_write() {
+        if secure[0].wants_write() {
+            match secure[0].flush() {
+                .Done=>continue
+                .Failed(_)=>fail web_error("TLS flush failed")
+                .Pending=>()
+            }
+        } else {
+            let end=std.num.min(data.len(),at+16384)
+            let stream=secure.pop_linear() ?? {fail web_error("Missing TLS stream")}
+            let (next,flow)=stream.write(data[at..end])
+            secure.push_linear(move next)
+            match flow {
+                .Moved(n)=>{if n==0 {fail web_error("TLS write stalled")};at+=n;continue}
+                .Blocked=>()
+                _=>fail web_error("TLS write failed")
+            }
+        }
+        socket_ready(secure[0].borrow_fd(),std.sys.Interest.of(.Writable),deadline)?
+    }
+}

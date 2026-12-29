@@ -37,6 +37,10 @@ Run `blood pkg fetch` first. Use the Bun version in [mise.toml](../mise.toml) to
 | `task test262` | Run [Test262](../bbun/README.md#test262) against the existing build. Select cases with `task test262 -- built-ins/Iterator/`. |
 | `task verify` | Run local CI checks, including benchmark validation and GitHub Pages. |
 
+Run `python3 tools/test-web.py` against a local build for HTTP, HTTPS, streaming and WebSocket checks. The HTTPS test generates a temporary certificate with OpenSSL.
+
+Run `task compat` for an end-to-end check of Hono routing, Nano ID generation, Zod validation, semver ranges and picocolors. The fixture has a separate lockfile under `tests/compat`.
+
 ### Benchmarks
 
 | Command | Purpose |

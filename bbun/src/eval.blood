@@ -559,14 +559,8 @@ priv fn Vm.call(mut vm: Vm, tree: Vec<Node>, kids: Vec<u64>, optional: bool, tai
     let receiver = Value.Undefined
     let key = ""
     let construct = tree[target].op == "constructor" || tree[target].op=="constructExpr"
-    let callee = if tree[target].op=="constructExpr" {
-        vm.eval(tree,tree[target].kids[0])?
-    } else if construct {
-        let name = tree[target].text.clone()
-        let scope=vm.binding_frame(tree,name)?
-        if (name=="Response" || name=="Headers") && (scope==0 || scope==std.u64.MAX) {
-            vm.frames[0].vars.get_cloned("new $name") ?? Value.Undefined
-        } else {vm.binding_read(tree,scope,name,tree[target].strict)?}
+    let callee = if construct {
+        vm.eval(tree,target)?
     } else if tree[target].op == "get" || tree[target].op == "optional" {
         let parent_call=tree[tree[target].kids[0]].op=="id" && tree[tree[target].kids[0]].text=="super"
         if parent_call {let _=vm.this_value()?}
@@ -623,7 +617,7 @@ priv fn Vm.call(mut vm: Vm, tree: Vec<Node>, kids: Vec<u64>, optional: bool, tai
     if !optional && tree[target].op=="id" && tree[target].text=="eval" && callee==Value.Native("eval") {
         return vm.dynamic(args,"direct",tree[target].strict)?
     }
-    if construct && callee is .Native(name) && (name=="Date" || name=="RegExp" || name=="Promise") {
+    if construct && callee is .Native(name) && (name=="Date" || name=="RegExp" || name=="Promise" || name=="Request" || name=="Response" || name=="Headers") {
         return vm.invoke(tree,.Native("new $name"),args)?
     }
     if construct && callee is .Native(name) && (uri_function(name) || name.contains(".") || name=="eval" || name=="parseFloat" || name=="parseInt" || name=="isFinite" || name=="isNaN" || name=="Symbol") {fail Fault {kind:"TypeError",message:"Value is not a constructor"}}
@@ -933,7 +927,9 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
         "quoted" => if node.encoded_source && quoted(s)? is .Text(text) {source_value(text)} else {quoted(s)?}
         "str" => if node.encoded_source {source_value(s)} else {.Text(move s)}
         "with"=>completion_value(vm.with_statement(tree,node)?)
-        "id" | "private" | "newTarget" => {
+        // Constructor targets can be retained before an argument suspends.
+        "constructExpr"=>vm.eval(tree,node.kids[0])?
+        "constructor" | "id" | "private" | "newTarget" => {
             let frame=vm.binding_frame(tree,s)?
             vm.binding_read(tree,frame,s,node.strict)?
         }

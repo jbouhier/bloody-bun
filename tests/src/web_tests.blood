@@ -182,3 +182,33 @@ test "web: same-runtime Brotli fetch accepts typed arrays and skips HEAD bodies"
         "#)?=="1200\n25 0\n1200\n"
     }
 }
+
+test "web: preserve the constructor across a suspended argument and clone requests" {
+    provide {std.sys.Host} {
+        compare(r#"
+            async function echo(req) {
+                return new Response("received "+await req.text());
+            }
+            const req=new Request("http://localhost/echo",{method:"POST",body:"ok"});
+            const copy=req.clone();
+            const res=await echo(req);
+            console.log(copy instanceof Request,copy.method,await copy.text());
+            console.log(res instanceof Response,res.headers instanceof Headers,await res.text());
+            let encoded;
+            encoded ??= /[%+]/.test("a+b");
+            console.log(encoded);
+        "#)?
+    }
+}
+
+test "web: invalid TLS credentials fail before a server starts" {
+    provide {std.sys.Host} {
+        assert evaluate(r#"
+            try {Bun.serve({port:0,tls:{cert:"invalid",key:"invalid"},fetch(){}})}
+            catch(e){console.log(e.name)}
+            const server=Bun.serve({port:0,fetch(){}});
+            console.log(server.url.startsWith("http://"));
+            server.stop();
+        "#)?=="TypeError\ntrue\n"
+    }
+}

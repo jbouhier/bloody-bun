@@ -18,8 +18,11 @@ struct Web {
 fn web_error(message:str) -> Fault { Fault {message:message.clone(),kind:"TypeError"} }
 
 fn Vm.install_web(mut vm:Vm,bun:Value) fails {Fault} {
-    let _=vm.namespace_object("Response",["json"])?
-    for name in ["fetch","new Headers","new Response"] {vm.global(name,.Native(name.clone()))}
+    for name in ["Request","Response","Headers"] {
+        vm.install_prototype(name,[])?
+        vm.global(name,.Native(name.clone()))
+    }
+    vm.global("fetch",.Native("fetch"))
     vm.put(bun,"serve",.Native("serve"))?
 }
 
@@ -62,8 +65,10 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
         let handler=vm.get(a,"fetch")?
         let fd=std.sys.Net.listen(.V4 {ip:std.sys.Ipv4Addr {addr:2130706433},port:port.to_u16()},std.sys.ListenOptions {}) ?? {fail web_error("Listen failed")}
         let actual=std.sys.Net.local_port(fd) ?? {std.sys.Net.close_quiet(move fd);fail web_error("Cannot read port")}
+        vm.configure_https(a) catch {e=>{std.sys.Net.close_quiet(move fd);fail e}}
+        let scheme=if vm.https.is_empty() {"http"} else {"https"}
         let server=vm.alloc(Object {kind:"server"})
-        let url="http://127.0.0.1:$actual/"
+        let url="$scheme://127.0.0.1:$actual/"
         vm.web.listener=std.os.into_raw(move fd)
         vm.web.server=server.clone()
         vm.web.handler=handler.clone()
@@ -73,22 +78,32 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
         vm.put(server,"url",.Text(move url))?
         return server
     }
+    let source=if a is .Ref(r) && vm.heap[r].kind=="request" {a.clone()} else {Value.Undefined}
     let raw=vm.option(b,"headers")
+    if raw is .Undefined {raw=vm.option(source,"headers")}
     let headers=vm.headers(raw)?
-    if name=="fetch" {
-        if vm.option(headers,"accept-encoding") is .Undefined {
+    if name=="fetch" || name=="new Request" {
+        if name=="fetch" && vm.option(headers,"accept-encoding") is .Undefined {
             let encoding=if vm.option(headers,"range") is .Undefined {"br"} else {"identity"}
             vm.put(headers,"accept-encoding",.Text(move encoding))?
         }
-        let url=vm.text(a)?
+        let url=if source is .Undefined {vm.text(a)?} else {vm.text(vm.get(source,"url")?)?}
         if !(url.starts_with("http://") || url.starts_with("https://")) {fail web_error("Unsupported URL")}
         let method=vm.option(b,"method")
         let body=vm.option(b,"body")
+        if source is .Ref(r) {
+            if method is .Undefined {method=vm.get(source,"method")?}
+            if body is .Undefined {
+                if truth(vm.option(source,"bodyUsed")) {fail web_error("Body already consumed")}
+                body=vm.heap[r].items[0].clone()
+            }
+        }
         let req=vm.alloc(Object {kind:"request",items:[if body is .Undefined {Value.Text("")} else {body.clone()}]})
         vm.put(req,"url",.Text(url.clone()))?
         vm.put(req,"method",if method is .Undefined {Value.Text("GET")} else {method.clone()})?
         vm.put(req,"headers",headers)?
         vm.put(req,"bodyUsed",.Bool(false))?
+        if name=="new Request" {return req}
         let id=vm.heap.len()
         if vm.web.listener<0 || !url.starts_with(vm.web.url) {vm.web.pending.push(id)}
         return vm.alloc(Object {kind:"fetch",items:[req.clone()]})
@@ -110,6 +125,10 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
 }
 
 fn Vm.stop_server(mut vm:Vm) needs {std.sys.Net} {
+    loop {
+        let server=vm.https.pop_linear() ?? {break}
+        server.close()
+    }
     if vm.web.listener>=0 {
         let fd=std.os.from_raw(vm.web.listener)
         vm.web.listener= -1
@@ -132,6 +151,7 @@ fn Vm.web_method(mut vm:Vm,tree:Vec<Node>,obj:Value,kind:str,key:str,args:Vec<Va
     let body=vm.heap[i].items[0].clone()
     if key=="clone" {
         if body is .Ref(s) && vm.heap[s].kind=="stream" {fail web_error("Cannot clone a live stream")}
+        if kind=="request" {return vm.web_call("new Request",[obj.clone()])?}
         let raw=vm.get(obj,"headers")?
         let headers=vm.headers(raw)?
         let status=index_arg(vm.get(obj,"status")?,200)
@@ -280,9 +300,17 @@ fn Vm.fetch_result(mut vm:Vm,tree:Vec<Node>,i:u64) -> Value needs {Runtime} fail
     vm.heap[i].items.get_cloned(1) ?? {fail web_error("Fetch failed")}
 }
 
-fn Vm.serve_pending(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
+fn Vm.serve_pending(mut vm:Vm,tree:Vec<Node>,result:Value) needs {Runtime} fails {Fault} {
     defer vm.close_peers()
-    while vm.web.listener>=0 || vm.web.clients>0 {vm.web_step(tree)?}
+    let limit=vm.heap.len()+1024
+    while vm.web.listener>=0 || vm.web.clients>0 {
+        vm.web_step(tree)?
+        if vm.heap.len()-vm.free_objects.len()>=limit {
+            vm.collect_server_heap(result)
+            let used=vm.heap.len()-vm.free_objects.len()
+            limit=used+std.num.max(1024,used/2)
+        }
+    }
 }
 
 fn Vm.web_step(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
@@ -290,21 +318,25 @@ fn Vm.web_step(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
     defer {vm.web.polling=false}
     if !vm.web_ready(tree)? {return}
     let listener=std.os.from_raw(vm.web.listener)
-    let peer=std.sys.Net.accept(listener) ?? {
+    let socket=std.sys.Net.accept(listener) ?? {
         std.sys.Net.close_quiet(move listener)
         vm.web.listener= -1
         fail web_error("Accept failed")
     }
     vm.web.listener=std.os.into_raw(move listener)
+    let peer=HttpPeer {plain:[move socket]}
     let upgraded=std.u64.MAX
     defer {
-        if upgraded==std.u64.MAX {std.sys.Net.close_quiet(move peer)}
-        else {vm.web.sockets[upgraded].fd=std.os.into_raw(move peer)}
+        let raw=peer.finish()
+        if upgraded!=std.u64.MAX {vm.web.sockets[upgraded].fd=raw}
+        else if raw>=0 {std.sys.Net.close_quiet(std.os.from_raw(raw))}
     }
+    peer.open(vm.https) ?? {return}
+    let deadline=std.sys.Clock.now()+10000000000
     let data=std.bytes.Bytes.new()
     let scanned=0u64
     while data.len()<1114112 {
-        let n=std.sys.Net.recv_upto(peer,mut data,8192) ?? 0
+        let n=peer.receive(mut data,deadline) ?? 0
         if n==0 {break}
         let input=data.view_of()
         match http.next_request(input,mut scanned,1048576) {
@@ -327,12 +359,12 @@ fn Vm.web_step(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
                 }
                 vm.put(request,"headers",headers)?
                 vm.web.accept=""
-                if req.head.method is .Get && head.contains(" HTTP/1.1\r\n") {vm.web.current=request.clone()}
+                if peer.secure.is_empty() && req.head.method is .Get && head.contains(" HTTP/1.1\r\n") {vm.web.current=request.clone()}
                 let r=vm.dispatch(tree,request)?
                 vm.web.current=.Undefined
                 if !vm.web.accept.is_empty() {
                     let response="HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${vm.web.accept}\r\n\r\n"
-                    std.sys.Net.send(peer,response) ?? {break}
+                    peer.send(std.bytes.of_str(response)) ?? {break}
                     upgraded=vm.ws_open(tree,input[start+req.body.len.to_u64()..input.len])?
                     break
                 }
@@ -352,15 +384,15 @@ fn Vm.web_step(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
                 }
                 wire.push("\r\n")
                 if vm.heap[i].items[0] is .Ref(s) && streamed {
-                    std.sys.Net.send(peer,wire) ?? {vm.cancel_stream(tree,s,.Text("Disconnected")) ?? ();break}
-                    vm.send_stream(tree,s,peer) ?? ()
+                    peer.send(std.bytes.of_str(wire)) ?? {vm.cancel_stream(tree,s,.Text("Disconnected")) ?? ();break}
+                    vm.send_stream(tree,s,mut peer) ?? ()
                 } else if vm.heap[i].items[0] is .Ref(_) {
                     let bytes=vm.bytes_of(vm.heap[i].items[0])?
-                    std.sys.Net.send(peer,wire) ?? {break}
-                    std.sys.Net.send(peer,bytes) ?? ()
+                    peer.send(std.bytes.of_str(wire)) ?? {break}
+                    peer.send(bytes.view_of()) ?? ()
                 } else {
                     wire.push(vm.text(vm.heap[i].items[0])?)
-                    std.sys.Net.send(peer,wire) ?? ()
+                    peer.send(std.bytes.of_str(wire)) ?? ()
                 }
                 break
             }

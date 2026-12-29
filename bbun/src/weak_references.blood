@@ -27,7 +27,7 @@ fn Vm.init_weak(mut vm:Vm,name:str,arg:Value,receiver:Value) -> Value fails {Fau
     obj
 }
 
-// The VM retains its heap for the lifetime of an agent. Targets can only be
+// Server collection retains weak targets conservatively. They can only be
 // cleared by collection, never by deref or an arbitrary job boundary.
 fn Vm.weak_method(mut vm:Vm,name:str,key:str,obj:Value,args:Vec<Value>) -> Value fails {Fault} {
     let .Ref(i)=obj else {fail Fault {kind:"TypeError",message:"Invalid weak reference receiver"}}
@@ -61,7 +61,7 @@ fn Vm.weak_method(mut vm:Vm,name:str,key:str,obj:Value,args:Vec<Value>) -> Value
 
 // Weak tables have no observable iteration order. Reclaim deleted pairs
 // and rebuild slot indices without moving object handles. The interpreter
-// still keeps heap objects alive until the VM exits.
+// keeps weak entries alive until explicit deletion.
 fn Vm.collect_storage(mut vm:Vm) {
     let dirty=vm.weak_dirty.keys()
     for i in dirty {

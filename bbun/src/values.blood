@@ -120,6 +120,7 @@ struct Vm {
     helpers: Vec<IteratorHelper> = []
     generators: Vec<GeneratorState> = []
     empty_details:ObjectDetails=ObjectDetails {}
+    free_objects:Vec<u64>=[]
     heap: Vec<Object> = []
     frames: Vec<Frame> = []
     scope: u64 = 0
@@ -127,6 +128,7 @@ struct Vm {
     super_depth:u64=0
     depth: u64 = 0
     suite: Suite = Suite {}
+    https:Vec<tls.TlsServer>=Vec.new_linear<tls.TlsServer>()
     web: Web = Web {}
     children:Vec<ChildSlot>=Vec.new_linear<ChildSlot>()
     timers: Vec<Timer> = []
@@ -154,6 +156,9 @@ fn Vm.register_tree(mut vm:Vm,parser:Parser) {
 fn Vm.alloc(mut vm: Vm, move obj: Object) -> Value {
     if obj.prototype is .Null && obj.kind!="bare" {
         let key=match obj.kind {
+            "request"=>"Request.prototype"
+            "response"=>"Response.prototype"
+            "headers"=>"Headers.prototype"
             "Symbol"=>"Symbol.prototype"
             "pending" | "promise" | "rejected" | "fetch"=>"Promise.prototype"
             "elementResolve" | "elementReject" | "resolve" | "reject" | "finallyThunk" | "finallyHandler" | "capability"=>"Function.prototype"
@@ -166,6 +171,11 @@ fn Vm.alloc(mut vm: Vm, move obj: Object) -> Value {
         obj.prototype=vm.core.get_cloned(key) ?? Value.Null
     }
     obj.realm=vm.realm
+    if !vm.free_objects.is_empty() && reusable_object(obj) {
+        let i=vm.free_objects.pop() ?? 0u64
+        vm.heap[i]=move obj
+        return .Ref(i)
+    }
     vm.heap.push(move obj)
     .Ref(vm.heap.len()-1)
 }
@@ -362,6 +372,7 @@ fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
         if key=="\0Symbol.species" && (name=="Array" || name=="Promise" || name=="RegExp" || name=="Map" || name=="Set" || name=="ArrayBuffer" || name=="SharedArrayBuffer" || name=="TypedArray" || element_size(name)>0) {return v.clone()}
         if vm.symbol_keys.contains(key) {return .Undefined}
         if name=="import" && (key=="source" || key=="defer") {return .Native("import.$key")}
+        if name=="Response" && key=="json" {return .Native("Response.json")}
         if name=="RegExp" && key=="escape" {return .Native("RegExp.escape")}
         if name=="Proxy" && key=="revocable" {return .Native("Proxy.revocable")}
         if (format_class(name) || temporal_class(name)) && intrinsic_statics(name).contains(key) {return .Native("$name.$key")}

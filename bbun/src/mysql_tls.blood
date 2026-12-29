@@ -43,7 +43,7 @@ fn MyTls.parse(mut cfg:MyTls,query:str) needs {std.sys.Fs} fails {Fault} {
     }
 }
 
-fn MyConn.upgrade(mut conn:MyConn,host:str,cfg:MyTls) needs {MyIo,std.sys.Random,std.sys.TlsRoots} fails {Fault} {
+fn MyConn.upgrade(mut conn:MyConn,host:str,cfg:MyTls) needs {SocketIo,std.sys.Random,std.sys.TlsRoots} fails {Fault} {
     let server_name=tls.ServerName.parse(if cfg.server_name.is_empty() {host.clone()} else {cfg.server_name.clone()}) ?? {fail my_error("Invalid MySQL TLS hostname")}
     let roots=if cfg.ca.is_empty() {tls.TrustStore.system() ?? {fail my_error("Cannot load system TLS roots")}}
         else {tls.TrustStore.from_pem(std.bytes.of_str(cfg.ca)) ?? {fail my_error("Invalid MySQL CA certificate")}}
@@ -71,7 +71,7 @@ fn MyConn.upgrade(mut conn:MyConn,host:str,cfg:MyTls) needs {MyIo,std.sys.Random
 
 // TLS records and MySQL packet boundaries are independent. Preserve any
 // plaintext beyond the current header or payload for the next read.
-fn MyConn.read_secure(mut conn:MyConn,n:u64) -> std.bytes.Bytes needs {MyIo} fails {Fault} {
+fn MyConn.read_secure(mut conn:MyConn,n:u64) -> std.bytes.Bytes needs {SocketIo} fails {Fault} {
     let out=std.bytes.Bytes.new()
     while out.len()<n {
         if conn.cursor<conn.pending.len() {
@@ -98,26 +98,6 @@ fn MyConn.read_secure(mut conn:MyConn,n:u64) -> std.bytes.Bytes needs {MyIo} fai
     move out
 }
 
-fn MyConn.write_secure(mut conn:MyConn,data:[u8]) needs {MyIo} fails {Fault} {
-    let at=0u64
-    while at<data.len() || conn.secure[0].wants_write() {
-        if conn.secure[0].wants_write() {
-            match conn.secure[0].flush() {
-                .Done=>continue
-                .Failed(_)=>fail my_error("MySQL TLS flush failed")
-                .Pending=>()
-            }
-        } else {
-            let end=std.num.min(data.len(),at+16384)
-            let stream=conn.secure.pop_linear() ?? {fail my_error("Missing MySQL TLS stream")}
-            let (next,flow)=stream.write(data[at..end])
-            conn.secure.push_linear(move next)
-            match flow {
-                .Moved(n)=>{if n==0 {fail my_error("MySQL TLS write stalled")};at+=n;continue}
-                .Blocked=>()
-                _=>fail my_error("MySQL TLS write failed")
-            }
-        }
-        my_wait(conn.secure[0].borrow_fd(),std.sys.Interest.of(.Writable),conn.deadline)?
-    }
+fn MyConn.write_secure(mut conn:MyConn,data:[u8]) needs {SocketIo} fails {Fault} {
+    send_tls(mut conn.secure,data,conn.deadline) ?? {fail my_error("MySQL TLS write failed")}
 }

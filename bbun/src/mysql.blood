@@ -46,7 +46,7 @@ priv fn my_bytes(bytes:[u8],mut pos:u64) -> Vec<u8> fails {Fault} {
     move data
 }
 
-fn MyConn.read_exact(mut conn:MyConn,n:u64) -> std.bytes.Bytes needs {MyIo} fails {Fault} {
+fn MyConn.read_exact(mut conn:MyConn,n:u64) -> std.bytes.Bytes needs {SocketIo} fails {Fault} {
     let buf=std.bytes.Bytes.new()
     if !conn.secure.is_empty() {return conn.read_secure(n)?}
     while buf.len()<n {
@@ -60,7 +60,7 @@ fn MyConn.read_exact(mut conn:MyConn,n:u64) -> std.bytes.Bytes needs {MyIo} fail
     move buf
 }
 
-fn MyConn.packet(mut conn:MyConn) -> std.bytes.Bytes needs {MyIo} fails {Fault} {
+fn MyConn.packet(mut conn:MyConn) -> std.bytes.Bytes needs {SocketIo} fails {Fault} {
     let header=conn.read_exact(4)?
     let n=my_le(header.view_of(),0,3)?
     if n==0 || n==16777215 || header.view_of()[3]!=conn.seq {fail my_error("Unexpected MySQL packet")}
@@ -73,7 +73,7 @@ fn MyConn.packet(mut conn:MyConn) -> std.bytes.Bytes needs {MyIo} fails {Fault} 
     move data
 }
 
-fn MyConn.send_packet(mut conn:MyConn,data:[u8]) needs {MyIo} fails {Fault} {
+fn MyConn.send_packet(mut conn:MyConn,data:[u8]) needs {SocketIo} fails {Fault} {
     let n=data.len()
     if n>=16777215 {fail my_error("MySQL packet too large")}
     let buf=std.bytes.Bytes.new()
@@ -94,17 +94,8 @@ fn MyConn.send_packet(mut conn:MyConn,data:[u8]) needs {MyIo} fails {Fault} {
     }
 }
 
-bundle MyIo = {std.sys.Net,std.sys.Poll,std.sys.Clock}
-
-fn my_wait(fd:std.os.BorrowedFd,want:std.sys.Interest,deadline:u64) needs {MyIo} fails {Fault} {
-    let poll=std.sys.Poll.open() ?? {fail my_error("MySQL poll failed")}
-    defer {std.sys.Poll.close(mut poll) ?? ()}
-    std.sys.Poll.register_fd(mut poll,fd,std.sys.Token {raw:1},want) ?? {fail my_error("MySQL poll failed")}
-    let events:Vec<std.sys.PollEvent>=[]
-    let now=std.sys.Clock.now()
-    if now>=deadline {fail my_error("MySQL timeout")}
-    let _=std.sys.Poll.wait(mut poll,mut events,.Some(deadline-now)) ?? {fail my_error("MySQL poll failed")}
-    if events.is_empty() {fail my_error("MySQL timeout")}
+fn my_wait(fd:std.os.BorrowedFd,want:std.sys.Interest,deadline:u64) needs {SocketIo} fails {Fault} {
+    socket_ready(fd,want,deadline) ?? {fail my_error("MySQL timeout or poll failed")}
 }
 
 priv fn my_decode(raw:str) -> str fails {Fault} {
@@ -114,7 +105,7 @@ priv fn my_decode(raw:str) -> str fails {Fault} {
     move out
 }
 
-priv fn my_open(url:str,timeout:u64,deadline:u64,move cfg:MyTls) -> MyConn needs {MyIo,std.sys.Dns,std.sys.Random,std.sys.TlsRoots,std.sys.Fs} fails {Fault} {
+priv fn my_open(url:str,timeout:u64,deadline:u64,move cfg:MyTls) -> MyConn needs {SocketIo,std.sys.Dns,std.sys.Random,std.sys.TlsRoots,std.sys.Fs} fails {Fault} {
     let parsed=std.url.parse_view(url) ?? {fail my_error("Invalid MySQL URL")}
     if parsed.host.is_empty() {fail my_error("Missing MySQL host")}
     if parsed.query is .Some(q) {cfg.parse("${q}")?}
@@ -193,7 +184,7 @@ priv fn my_open(url:str,timeout:u64,deadline:u64,move cfg:MyTls) -> MyConn needs
 
 // COM_QUERY with the 4.1 text result format. We deliberately leave
 // CLIENT_LOCAL_FILES, CLIENT_MULTI_STATEMENTS and CLIENT_DEPRECATE_EOF off.
-fn MyConn.query(mut conn:MyConn,sql:str) -> pg.QueryResult needs {MyIo} fails {Fault} {
+fn MyConn.query(mut conn:MyConn,sql:str) -> pg.QueryResult needs {SocketIo} fails {Fault} {
     conn.seq=0
     conn.ready=false
     let cmd=std.bytes.Bytes.new()
@@ -254,7 +245,7 @@ fn MyConn.query(mut conn:MyConn,sql:str) -> pg.QueryResult needs {MyIo} fails {F
 
 // Server-side PREPARE parses placeholders, including quoted question marks.
 // Only hex literals and internally generated names enter the SET statement.
-fn MyConn.bound_query(mut conn:MyConn,sql:str,params:Vec<pg.Param>) -> pg.QueryResult needs {MyIo} fails {Fault} {
+fn MyConn.bound_query(mut conn:MyConn,sql:str,params:Vec<pg.Param>) -> pg.QueryResult needs {SocketIo} fails {Fault} {
     if params.is_empty() {return conn.query(sql)?}
     let setup="SET @bbun_sql=CONVERT(X'${std.text.to_hex(std.bytes.of_str(sql))}' USING utf8mb4)"
     let execute="EXECUTE bbun_stmt USING "
@@ -277,7 +268,7 @@ fn MyConn.bound_query(mut conn:MyConn,sql:str,params:Vec<pg.Param>) -> pg.QueryR
     move result
 }
 
-fn ClientSlot.mysql_request(mut slot:ClientSlot,req:DbRequest,sql:str) -> DbResult needs {MyIo,std.sys.Dns,std.sys.Random,std.sys.TlsRoots,std.sys.Fs} fails {Fault} {
+fn ClientSlot.mysql_request(mut slot:ClientSlot,req:DbRequest,sql:str) -> DbResult needs {SocketIo,std.sys.Dns,std.sys.Random,std.sys.TlsRoots,std.sys.Fs} fails {Fault} {
     let deadline=std.sys.Clock.now()+req.timeout*1000000
     if slot.mysql.is_empty() {
         if req.in_tx && sql!="BEGIN" {fail my_error("Lost MySQL transaction")}

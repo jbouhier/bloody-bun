@@ -1,0 +1,179 @@
+namespace bbun
+
+// Objects with native handles, contiguous record storage or implicit heap
+// indices stay pinned. Weak edges are conservatively treated as strong.
+fn reusable_object(obj:Object) -> bool {
+    if obj.code!=0 || obj.record!=0 || obj.series!=0 || !obj.typed.is_empty() {return false}
+    match obj.kind {
+        "object" | "array" | "request" | "response" | "headers"=>true
+        _=>false
+    }
+}
+
+struct HeapTrace {live:Vec<bool>, work:Vec<u64>=[]}
+
+fn HeapTrace.mark(mut t:HeapTrace,v:Value) {
+    if v is .Ref(i) && !t.live[i] {t.live[i]=true;t.work.push(i)}
+}
+
+fn HeapTrace.values(mut t:HeapTrace,items:Vec<Value>) {
+    for v in items {t.mark(v)}
+}
+
+fn HeapTrace.bindings(mut t:HeapTrace,m:Map<str,Value>) {
+    for key in m.keys() {if m.get_view(key) is .Some(v) {t.mark(v)}}
+}
+
+fn HeapTrace.fields(mut t:HeapTrace,m:ObjectTable<str,Value>) {
+    if !m.tables.is_empty() {t.bindings(m.tables[0])}
+}
+
+fn HeapTrace.iterator(mut t:HeapTrace,it:IteratorRecord) {
+    t.mark(it.source)
+    t.mark(it.next)
+}
+
+fn HeapTrace.frame(mut t:HeapTrace,f:Frame) {
+    t.bindings(f.vars)
+    t.mark(f.pattern_source)
+    t.mark(f.with_base)
+    t.mark(f.resources)
+    if f.mapped_arguments>0 {t.mark(.Ref(f.mapped_arguments-1))}
+    for key in f.operands.keys() {if f.operands.get_view(key) is .Some(v) {t.mark(v)}}
+    for p in f.patterns {
+        t.iterator(p.iterator)
+        if p.item is .Some(v) {t.mark(v)}
+    }
+}
+
+fn HeapTrace.object(mut t:HeapTrace,obj:Object) {
+    t.mark(obj.prototype)
+    t.values(obj.items)
+    for d in obj.details {
+        t.mark(d.home)
+        t.values(d.reactions)
+        t.fields(d.fields)
+        t.fields(d.getters)
+        t.fields(d.setters)
+        for key in d.private_slots.keys() {
+            if d.private_slots.get_view(key) is .Some(slot) {
+                t.mark(slot.value)
+                t.mark(slot.getter)
+                t.mark(slot.setter)
+            }
+        }
+        for init in d.initializers {t.mark(init.func);t.values(init.transforms)}
+    }
+}
+
+fn HeapTrace.roots(mut t:HeapTrace,vm:Vm) {
+    for f in vm.frames {t.frame(f)}
+    for args in vm.call_args {t.values(args)}
+    t.values(vm.joining)
+    if vm.tail_call is .Some(call) {t.mark(call.callee);t.mark(call.receiver);t.values(call.args)}
+    t.bindings(vm.core)
+    t.bindings(vm.modules)
+    t.bindings(vm.deferred_modules)
+    t.bindings(vm.registry)
+    t.bindings(vm.symbol_keys)
+    t.bindings(vm.native_objects)
+    t.bindings(vm.template_sites)
+    for key in vm.import_metadata.keys() {if vm.import_metadata.get_view(key) is .Some(v) {t.mark(v)}}
+    for r in vm.realms {
+        t.frame(r.global)
+        t.bindings(r.modules)
+        t.bindings(r.deferred)
+        t.bindings(r.core)
+        t.bindings(r.natives)
+        t.bindings(r.templates)
+    }
+    for rows in vm.records {t.values(rows.values)}
+    for rows in vm.series {t.values(rows.constants);t.mark(rows.prototype)}
+    t.mark(vm.web.server)
+    t.mark(vm.web.handler)
+    t.mark(vm.web.callbacks)
+    t.mark(vm.web.data)
+    t.mark(vm.web.current)
+    for peer in vm.web.sockets {t.mark(peer.socket)}
+    for i in vm.first_timer..vm.timers.len() {
+        if vm.timers[i].active {t.mark(vm.timers[i].callback);t.values(vm.timers[i].args)}
+    }
+    for client in vm.clients {t.mark(client.tx);t.bindings(client.subscriptions)}
+    for i in 0..vm.databases.len() {
+        t.bindings(vm.databases[i].cache)
+        t.bindings(vm.databases[i].hooks)
+        for key in vm.databases[i].functions.keys() {
+            if vm.databases[i].functions.get_view(key) is .Some(f) {
+                t.mark(f.callback);t.mark(f.start);t.mark(f.result);t.mark(f.inverse)
+            }
+        }
+    }
+    for g in vm.generators {
+        t.mark(g.returned)
+        for req in g.requests {t.mark(req.arg)}
+        if g.delegated is .Some(it) {t.iterator(it)}
+        for f in g.stack {
+            if f.step is .Some(v) {t.mark(v)}
+            if f.returning is .Some(v) {t.mark(v)}
+            if f.error is .Some(e) && e.thrown is .Some(v) {t.mark(v)}
+            if f.loop_iter is .Some(it) {t.iterator(it)}
+        }
+    }
+    for a in vm.async_arrays {
+        t.iterator(a.iter)
+        t.mark(a.source);t.mark(a.result);t.mark(a.mapper);t.mark(a.receiver)
+        if a.item is .Some(v) {t.mark(v)}
+    }
+    for h in vm.helpers {
+        t.iterator(h.iter)
+        if h.inner is .Some(it) {t.iterator(it)}
+        t.mark(h.callback);t.values(h.buffer)
+    }
+    for z in vm.zips {for it in z.sources {t.iterator(it)};t.values(z.padding)}
+    for c in vm.suite.cases {t.mark(c.body);t.values(c.args)}
+    for g in vm.suite.groups {t.values(g.before);t.values(g.after);t.values(g.setup);t.values(g.teardown)}
+    for a in vm.agents {t.mark(a.receiver);t.mark(a.continuation);t.mark(a.waiting)}
+    t.values(vm.agent_reports)
+}
+
+// Only the outer server loop has no interpreter temporaries on the native
+// stack. Keep the script completion value until run_body returns it.
+fn Vm.collect_server_heap(mut vm:Vm,result:Value) {
+    let t=HeapTrace {live:Vec.filled<bool>(vm.heap.len(),false)}
+    t.mark(result)
+    t.roots(vm)
+    for i in 0..vm.heap.len() {
+        if vm.heap[i].kind!="free" && !reusable_object(vm.heap[i]) {t.mark(.Ref(i))}
+    }
+    loop {let i=t.work.pop() ?? {break};t.object(vm.heap[i])}
+    for i in 0..vm.heap.len() {
+        if !t.live[i] && vm.heap[i].kind!="free" {
+            vm.heap[i]=Object {kind:"free",details:[]}
+            vm.free_objects.push(i)
+        }
+    }
+}
+
+test "server heap reuses cycles and preserves live responses and queued arguments" {
+    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+        let vm=runtime([])?
+        defer Vm.close_sql(move vm)
+        let kept=vm.response(200,.Text("live"),vm.headers(.Undefined)?)?
+        let saved=vm.alloc(Object {kind:"object"})
+        vm.timers.push(Timer {callback:.Undefined,args:[saved.clone()],due:1})
+        vm.put(saved,"value",.Num(42.0))?
+        let first=vm.heap.len()
+        for _ in 0..3 {
+            for _ in 0..500 {
+                let a=vm.alloc(Object {kind:"array"})
+                let b=vm.alloc(Object {kind:"object",items:[a.clone()]})
+                vm.put(a,"cycle",b)?
+            }
+            vm.collect_server_heap(kept)
+            assert vm.heap.len()==first+1000
+            assert vm.free_objects.len()>=1000
+            assert vm.get(saved,"value")?==Value.Num(42.0)
+            assert vm.get(kept,"status")?==Value.Num(200.0)
+        }
+    }
+}

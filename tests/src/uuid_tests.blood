@@ -17,3 +17,18 @@ test "uuid: Web Crypto, node crypto and Bun UUIDv7 formats" {
         "#)?
     }
 }
+
+test "node crypto: randomFillSync respects byte views and returns its input" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const {randomFillSync}=require("node:crypto");
+            const {Buffer:B}=require("node:buffer");
+            const pool=B.allocUnsafe(64);
+            pool.fill(7);
+            const view=pool.subarray(1,63);
+            console.log(randomFillSync(view,1,60)===view,pool.length);
+            console.log(pool[0],pool[1],pool[62],pool[63],pool.some(x=>x!==7));
+            try {randomFillSync(view,63)}catch(e){console.log(e.name)}
+        "#)?
+    }
+}

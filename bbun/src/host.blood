@@ -40,8 +40,8 @@ fn save_bytes(path: str, bytes: [u8], parents: bool, how: std.sys.OpenHow)
 
 
 fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { Fault } {
-    vm.install_web(bun)?
     vm.intrinsics()?
+    vm.install_web(bun)?
     vm.install_sqlite()?
     vm.install_prototype("AbortController",["abort"])?
     vm.install_prototype("AbortSignal",["throwIfAborted","addEventListener","removeEventListener"])?
@@ -56,9 +56,13 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     vm.put(bun,"spawn",.Native("Bun.spawn"))?
     vm.put(bun,"spawnSync",.Native("Bun.spawnSync"))?
     vm.put(bun,"randomUUIDv7",.Native("Bun.randomUUIDv7"))?
-    let crypto=vm.namespace_object("crypto",["randomUUID"])?
+    let crypto=vm.namespace_object("crypto",["randomUUID","randomFillSync"])?
     vm.core.insert("crypto",move crypto)
     vm.install_typed_arrays()?
+    let buffer=vm.namespace_object("Buffer",["allocUnsafe","alloc"])?
+    let module=vm.alloc(Object {kind:"object"})
+    vm.put(module,"Buffer",buffer)?
+    vm.core.insert("buffer",move module)
     for key in ["Symbol","new String","Proxy","new Proxy"] {vm.global(key,.Native(key.clone()))}
     let api = vm.alloc(Object {kind:"object"})
     for name in ["test","it","expect","describe","beforeAll","beforeEach","afterEach","afterAll"] { vm.put(api,name,.Native(name.clone()))? }
@@ -216,6 +220,14 @@ fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtim
     let a = arg_at(args,0)
     let b = arg_at(args,1)
     let opts = arg_at(args,2)
+    if name=="Buffer.allocUnsafe" || name=="Buffer.alloc" {
+        let .Num(n)=a else {fail Fault {kind:"TypeError",message:"Expected buffer size"}}
+        if !n.is_finite() || n<0.0 || n>buffer_allocation_limit().to_f64() {fail Fault {kind:"RangeError",message:"Invalid buffer size"}}
+        let fill=if name=="Buffer.alloc" && !(b is .Undefined) {typed_number("Uint8Array",number(b)).to_u8()} else {0u8}
+        let data=Vec.filled<u8>(n.to_u64(),fill)
+        return vm.bytes(data.view_of())
+    }
+    if name=="crypto.randomFillSync" {return vm.random_fill(a,b,opts)?}
     if name=="Object" {
         if a is .Null | .Undefined {return vm.alloc(Object {kind:"object"})}
         return a
@@ -268,7 +280,7 @@ fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtim
         if name=="write" { return .Num(data.len().to_f64()) }
         return .Undefined
     }
-    if name=="serve" || name=="fetch" || name=="Response.json" || name=="new Response" || name=="new Headers" {
+    if name=="serve" || name=="fetch" || name=="Response.json" || name=="new Request" || name=="new Response" || name=="new Headers" {
         return vm.web_call(name,args)?
     }
     vm.schedule(name,args)?

@@ -2,7 +2,7 @@ namespace bbun
 
 // Apply the same physical allocation limit to creation, growth and transfer.
 // A resizable buffer's declared maximum can exceed its current allocation.
-priv fn buffer_allocation_limit() -> u64 { 256*1024*1024 }
+fn buffer_allocation_limit() -> u64 { 256*1024*1024 }
 
 // The byte store is authoritative. Each typed view also keeps decoded elements
 // for the ordinary array iteration paths. A write refreshes overlapping elements.
@@ -182,4 +182,25 @@ fn Vm.buffer_method(mut vm:Vm,tree:Vec<Node>,obj:Value,kind:str,key:str,args:Vec
         vm.stores[next].immutable=true
     }
     result
+}
+
+fn checked_byte_count(value:Value,fallback:u64,limit:u64) -> u64 fails {Fault} {
+    if value is .Undefined {return fallback}
+    let .Num(n)=value else {fail Fault {kind:"TypeError",message:"Expected byte count"}}
+    if !n.is_finite() || n<0.0 || n>limit.to_f64() || n.trunc()!=n {fail Fault {kind:"RangeError",message:"Invalid byte count"}}
+    n.to_u64()
+}
+
+fn Vm.random_fill(mut vm:Vm,target:Value,offset:Value,size:Value) -> Value needs {std.sys.Random} fails {Fault} {
+    let .Ref(i)=target else {fail Fault {kind:"TypeError",message:"Expected a byte buffer"}}
+    if !vm.view_valid(i) {fail Fault {kind:"TypeError",message:"Expected a byte buffer"}}
+    let store=vm.details(i).store-1
+    let width=std.num.max(1u64,element_size(vm.heap[i].typed))
+    let count=vm.view_length(i)/width
+    let start=checked_byte_count(offset,0,count)?
+    let length=checked_byte_count(size,count-start,count-start)?
+    let pos=vm.details(i).byte_start+start*width
+    let data=std.sys.Random.bytes(length*width) ?? {fail Fault {message:"Random source unavailable"}}
+    for j in 0..data.len() {vm.write_bytes(store,pos+j,"Uint8Array",.Num(data[j].to_f64()),true)?}
+    target.clone()
 }
