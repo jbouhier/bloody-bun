@@ -302,10 +302,10 @@ fn Vm.fetch_result(mut vm:Vm,tree:Vec<Node>,i:u64) -> Value needs {Runtime} fail
 
 fn Vm.serve_pending(mut vm:Vm,tree:Vec<Node>,result:Value) needs {Runtime} fails {Fault} {
     defer vm.close_peers()
-    let limit=vm.heap.len()+1024
+    let limit=vm.heap.len()-vm.free_objects.len()+1024
     while vm.web.listener>=0 || vm.web.clients>0 {
         vm.web_step(tree)?
-        if vm.heap.len()-vm.free_objects.len()>=limit {
+        if vm.heap.len()-vm.free_objects.len()>=limit || vm.allocated_bytes>=4*1024*1024 {
             vm.collect_server_heap(result)
             let used=vm.heap.len()-vm.free_objects.len()
             limit=used+std.num.max(1024,used/2)

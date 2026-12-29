@@ -497,8 +497,8 @@ priv fn Vm.invoke_body(mut vm:Vm,tree:Vec<Node>,i:u64,callee:Value,move args:Vec
         vm.generators.push(GeneratorState {scope,program,body:tree[code].kids[params],asynchronous:tree[code].asynchronous})
         vm.scope=saved
         if !tree[code].generator {
-            let id=vm.heap.len()
-            let promise=vm.alloc(Object {kind:"pending"})
+            let id=vm.alloc_index(Object {kind:"pending"})
+            let promise=Value.Ref(id)
             vm.generators[index].function_promise=id
             vm.run_request(tree,index,"next",.Undefined)
             return promise

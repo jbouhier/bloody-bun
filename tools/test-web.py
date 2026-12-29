@@ -1,4 +1,5 @@
 """Wire-level checks for bbun's HTTP server, using only Python's standard library."""
+import concurrent.futures
 import contextlib
 import http.client
 import json
@@ -6,6 +7,7 @@ import os
 import shutil
 import ssl
 import tempfile
+import sys
 import socket
 import subprocess
 import time
@@ -14,11 +16,11 @@ BBUN = os.environ.get("BBUN", "build/bin/bbun.exe" if os.name == "nt" else "buil
 
 
 @contextlib.contextmanager
-def server(source):
+def server(source, with_pid=False):
     with subprocess.Popen([BBUN, "-e", source], stdout=subprocess.PIPE, text=True) as proc:
         try:
             port = int(proc.stdout.readline())
-            yield port
+            yield (port, proc.pid) if with_pid else port
             assert proc.wait(timeout=5) == 0
         finally:
             if proc.poll() is None:
@@ -170,6 +172,70 @@ def check_collection_and_timers():
             conn.close()
 
 
+def check_async_collection(profile=False):
+    # Keep the resolver and captured byte view live across multiple collections.
+    with server("""
+        let keep, resolve, wait, live;
+        const s=Bun.serve({port:0,async fetch(req,server){
+            const bytes=new Uint8Array(256);
+            bytes[0]=42;
+            const view=bytes.subarray(0,3);
+            const fn=()=>view[0];
+            if(!keep){
+                keep=fn;
+                live=Promise.resolve(42);
+                wait=new Promise(r=>{resolve=r}).then(n=>n+1);
+            }
+            const n=await Promise.resolve(41).then(x=>x+1);
+            if(req.url.endsWith("/stop")){
+                server.stop();
+                resolve(41);
+                if(await wait!==42) throw Error("lost reaction");
+            }
+            if(await live!==42 || n!==42 || fn()!==42 || keep()!==42)
+                throw Error("lost live value");
+            return new Response("ok");
+        }});
+        console.log(s.port);
+    """, with_pid=True) as (port, pid):
+        count = 3000 if profile else 300
+        for i in range(count + 1):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/stop" if i == count else f"/{i}")
+            assert conn.getresponse().read() == b"ok"
+            conn.close()
+            if profile and i + 1 in (500, 1500, 3000):
+                rss = subprocess.check_output(
+                    ["ps", "-p", str(pid), "-o", "rss="], text=True
+                )
+                print(f"{i + 1} requests, {int(rss) / 1024:.1f} MiB RSS")
+
+
+def profile_waits():
+    with server("""
+        const s=Bun.serve({port:0,async fetch(req,server){
+            if(req.url.endsWith("/stop")) server.stop();
+            await Bun.sleep(50);
+            return new Response("ok");
+        }});
+        console.log(s.port);
+    """) as port:
+        def request(path):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            conn.request("GET", f"/{path}")
+            assert conn.getresponse().read() == b"ok"
+            conn.close()
+
+        with concurrent.futures.ThreadPoolExecutor(16) as pool:
+            for clients in (1, 16):
+                for _ in range(3):
+                    start = time.monotonic()
+                    list(pool.map(request, range(clients)))
+                    elapsed = (time.monotonic() - start) * 1000
+                    print(f"{clients} concurrent requests, {elapsed:.1f} ms")
+        request("stop")
+
+
 def check_https():
     if not shutil.which("openssl"):
         print("Skipping HTTPS fixture generation, openssl unavailable")
@@ -204,7 +270,12 @@ def check_https():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--profile"]:
+        check_async_collection(profile=True)
+        profile_waits()
+        sys.exit(0)
     check_collection_and_timers()
+    check_async_collection()
     check_https()
     check_stream()
     check_websocket()

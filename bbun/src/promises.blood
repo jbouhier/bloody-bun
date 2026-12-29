@@ -20,14 +20,14 @@ fn Vm.promise_executor(mut vm:Vm,tree:Vec<Node>,promise:Value,executor:Value) ne
 
 fn Vm.capability(mut vm:Vm,tree:Vec<Node>,ctor:Value) -> PromiseCapability needs {Runtime} fails {Fault} {
     if ctor==Value.Native("Promise") {
-        let id=vm.heap.len()
-        let promise=vm.alloc(Object {kind:"pending"})
+        let id=vm.alloc_index(Object {kind:"pending"})
+        let promise=Value.Ref(id)
         let pair=vm.promise_pair(id)
         return PromiseCapability {promise:move promise,resolve:pair[0].clone(),reject:pair[1].clone()}
     }
     if !vm.constructible(ctor) {fail Fault {kind:"TypeError",message:"Expected constructor"}}
-    let id=vm.heap.len()
-    let executor=vm.alloc(Object {kind:"capability",items:[.Undefined,.Undefined]})
+    let id=vm.alloc_index(Object {kind:"capability",items:[.Undefined,.Undefined]})
+    let executor=Value.Ref(id)
     vm.promise_function(executor,2.0)
     let list=vm.alloc(Object {kind:"array",items:[move executor]})
     let promise=vm.reflect_call(tree,"Reflect.construct",[ctor.clone(),move list])?
@@ -157,8 +157,7 @@ fn Vm.run_reaction(mut vm:Vm,tree:Vec<Node>,i:u64) needs {Runtime} fails {Fault}
 fn Vm.promise_group(mut vm:Vm,tree:Vec<Node>,ctor:Value,kind:str,source:Value) -> Value needs {Runtime} fails {Fault} {
     let cap=vm.capability(tree,ctor)?
     let output=vm.alloc(Object {kind:"array"})
-    let group=vm.heap.len()
-    let _=vm.alloc(Object {kind:"group",typed:kind.clone(),code:1,items:[cap.resolve.clone(),cap.reject.clone(),move output]})
+    let group=vm.alloc_index(Object {kind:"group",typed:kind.clone(),code:1,items:[cap.resolve.clone(),cap.reject.clone(),move output]})
     vm.subscribe_group(tree,ctor,source,group) catch {
         e=>{
             let reason=vm.exception_value(e)

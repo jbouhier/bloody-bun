@@ -1,6 +1,7 @@
 namespace bbun
 
 struct Timer {
+    indexed:bool=false
     callback: Value
     module_job: Option<ImportJob> = .None
     args: Vec<Value>
@@ -25,7 +26,7 @@ fn Vm.schedule(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtime
         let repeat = if name=="setInterval" { std.num.max(1000000,delay) } else { 0u64 }
         let rest: Vec<Value> = []
         for i in 2..args.len() { rest.push(args[i].clone()) }
-        vm.timers.push(Timer {callback:a.clone(),args:move rest,due,repeat})
+        vm.timers.push(Timer {indexed:true,callback:a.clone(),args:move rest,due,repeat})
         return vm.alloc(Object {kind:"timer",code:id})
     }
     if name=="sleep" {
@@ -40,8 +41,8 @@ fn Vm.await_value(mut vm: Vm, tree: Vec<Node>, value: Value) -> Value needs { Ru
     if vm.is_object(value) && !(value is .Ref(k) && promise_kind(vm.heap[k].kind)) {
         let method=vm.read_property(tree,value,"then")?
         if !vm.callable(method) {return current}
-        let id=vm.heap.len()
-        current=vm.alloc(Object {kind:"pending",typed:"resolving"})
+        let id=vm.alloc_index(Object {kind:"pending",typed:"resolving"})
+        current=Value.Ref(id)
         let job=vm.alloc(Object {kind:"thenable",code:id,items:[value.clone(),move method]})
         vm.timers.push(Timer {callback:move job,args:[],due:0})
     }

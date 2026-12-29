@@ -109,6 +109,8 @@ struct Vm {
     weak_slots:Map<str,u64>=Map.new()
     joining:Vec<Value>=[]
     stores:Vec<ByteStore>=[]
+    free_stores:Vec<u64>=[]
+    allocated_bytes:u64=0
     agents:Vec<HostAgent>=[]
     active_agent:u64=std.u64.MAX
     agent_reports:Vec<Value>=[]
@@ -153,7 +155,12 @@ fn Vm.register_tree(mut vm:Vm,parser:Parser) {
     vm.trees.push(parser.nodes.clone())
 }
 
-fn Vm.alloc(mut vm: Vm, move obj: Object) -> Value {
+fn Vm.alloc(mut vm:Vm,move obj:Object) -> Value {
+    .Ref(vm.alloc_index(move obj))
+}
+
+// Return the actual slot for host tables and jobs that store raw indices.
+fn Vm.alloc_index(mut vm:Vm,move obj:Object) -> u64 {
     if obj.prototype is .Null && obj.kind!="bare" {
         let key=match obj.kind {
             "request"=>"Request.prototype"
@@ -174,10 +181,10 @@ fn Vm.alloc(mut vm: Vm, move obj: Object) -> Value {
     if !vm.free_objects.is_empty() && reusable_object(obj) {
         let i=vm.free_objects.pop() ?? 0u64
         vm.heap[i]=move obj
-        return .Ref(i)
+        return i
     }
     vm.heap.push(move obj)
-    .Ref(vm.heap.len()-1)
+    vm.heap.len()-1
 }
 
 fn Vm.find(vm: Vm, name: str) -> u64 fails { Fault } {

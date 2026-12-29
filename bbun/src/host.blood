@@ -180,12 +180,12 @@ fn Vm.bytes(mut vm: Vm, data: [u8]) -> Value {
     let items: Vec<Value> = []
     let raw:Vec<u8>=[]
     for byte in data {items.push(.Num(byte.to_f64()));raw.push(byte)}
-    let _=vm.make_buffer(move raw,data.len(),false)
-    let store=vm.stores.len()
-    let i=vm.heap.len()
-    vm.stores[store-1].views.push(i)
+    let buffer=vm.make_buffer(move raw,data.len(),false)
+    let store=vm.buffer_store(buffer)
     let proto=vm.core.get_cloned("Uint8Array.prototype") ?? Value.Null
-    vm.alloc(Object {kind:"array",items:move items,code:1,typed:"Uint8Array",prototype:move proto,details:[ObjectDetails {store:store,view_bytes:data.len()}]})
+    let index=vm.alloc_index(Object {kind:"array",items:move items,code:1,typed:"Uint8Array",prototype:move proto,details:[ObjectDetails {store:store,view_bytes:data.len()}]})
+    vm.stores[store-1].views.push(index)
+    .Ref(index)
 }
 
 fn Vm.bytes_of(vm: Vm, v: Value) -> Vec<u8> needs { Runtime } fails { Fault } {

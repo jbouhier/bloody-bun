@@ -358,7 +358,9 @@ Intl uses generated locale tables. Locale, collation and calendar coverage varie
 
 The Test262 host runs agents cooperatively. Code that depends on parallel execution, weak-reference collection timing or particular job scheduling can behave differently on other engines.
 
-Between server events, the interpreter traces live references and reuses unreachable slots for ordinary objects, arrays, requests, responses and headers. It conservatively retains other kinds, including promises, functions, native resources and weak targets. Captured frames and backing stores can still grow. Scripts outside the server loop retain their heap until exit.
+Between server events, the interpreter reclaims unreachable objects, arrays, requests, responses, headers, promises, reaction jobs, closures and byte storage. A surviving typed array or DataView keeps its backing buffer alive. Queued jobs and suspended functions keep their captured bindings. The collector also runs after 4 MiB of backing store allocations at the next server event boundary.
+
+Native resources, class constructors and weak targets remain conservative roots. Live frames and timer handles can keep earlier slots reserved. Scripts outside the server loop retain their heap until exit.
 
 The server processes due timers before polling sockets. Synchronous handlers and slow connections can delay timers and other requests. The interpreter limits call depth.
 

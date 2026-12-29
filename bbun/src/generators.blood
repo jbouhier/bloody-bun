@@ -194,8 +194,8 @@ fn Vm.advance_generator(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,input:Value) -> V
 
 fn Vm.generator_call(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,arg:Value) -> Value needs {Runtime} fails {Fault} {
     if !vm.generators[i].asynchronous {return vm.resume_generator(tree,i,key,arg)?}
-    let id=vm.heap.len()
-    let promise=vm.alloc(Object {kind:"pending"})
+    let id=vm.alloc_index(Object {kind:"pending"})
+    let promise=Value.Ref(id)
     let ready=vm.generators[i].requests.is_empty()
     vm.generators[i].requests.push(GeneratorRequest {key:key.clone(),arg:arg.clone(),promise:id})
     if ready {vm.start_request(tree,i)}
@@ -350,8 +350,8 @@ fn Vm.generator_statement(mut vm:Vm,tree:Vec<Node>,i:u64) -> Option<u64> needs {
                     let value=vm.next_item(tree,mut iter)? ?? Value.Hole
                     iter.asynchronous=async_flag
                     iter.await_items=true
-                    let wrapper=vm.heap.len()
-                    let result=vm.alloc(Object {kind:"pending"})
+                    let wrapper=vm.alloc_index(Object {kind:"pending"})
+                    let result=Value.Ref(wrapper)
                     let promise=vm.promise_static(tree,"Promise.resolve",.Native("Promise"),[move value]) catch {e=>{
                         let reason=vm.exception_value(e)
                         vm.settle(wrapper,true,move reason)

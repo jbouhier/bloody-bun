@@ -196,8 +196,8 @@ fn Vm.array_from(mut vm:Vm,tree:Vec<Node>,ctor:Value,args:Vec<Value>,asynchronou
     } else {vm.alloc(Object {kind:"array"})}
     let iter=if iterable {vm.iterator_method(tree,source,method,asynchronous,sync)?} else {IteratorRecord {source:.Undefined}}
     if asynchronous {
-        let id=vm.heap.len()
-        let promise=vm.alloc(Object {kind:"pending"})
+        let id=vm.alloc_index(Object {kind:"pending"})
+        let promise=Value.Ref(id)
         let job=vm.alloc(Object {kind:"asyncArray",code:vm.async_arrays.len()})
         let first:Option<Value>=if iterable {vm.next_item(tree,mut iter)?}
             else if length>0 {Option.Some(vm.read_property(tree,source,"0")?)} else {.None}

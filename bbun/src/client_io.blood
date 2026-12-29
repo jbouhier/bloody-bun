@@ -235,15 +235,15 @@ fn Vm.submit(mut vm:Vm,move req:DbRequest,done:Value) -> Value needs {std.sys.Cl
             if vm.clients[client].lanes[i].queued<vm.clients[client].lanes[lane].queued {lane=i}
         }
     }
-    let id=vm.heap.len()
+    let id=vm.alloc_index(Object {kind:"pending",code:1,items:[done.clone()]})
+    let promise=Value.Ref(id)
     vm.dispatch_db(move req,id,lane)?
-    let promise=vm.alloc(Object {kind:"pending",code:1,items:[done.clone()]})
     if !control {
         vm.hidden(promise,"cancel",.Native("db.cancel"))?
         let due=std.sys.Clock.now()+vm.clients[client].timeout*1000000
         vm.heap[id].typed="db"
         vm.heap[id].details[0].db_timer=vm.timers.len()
-        vm.timers.push(Timer {due,callback:.Native("db.timeout"),args:[promise.clone()],referenced:false})
+        vm.timers.push(Timer {indexed:true,due,callback:.Native("db.timeout"),args:[promise.clone()],referenced:false})
     }
     move promise
 }
@@ -268,7 +268,7 @@ fn Vm.dispatch_db(mut vm:Vm,move req:DbRequest,id:u64,lane:u64) fails {Fault} {
 
 fn Vm.close_pool(mut vm:Vm,client:u64) -> Value fails {Fault} {
     vm.clients[client].closed=true
-    let id=vm.heap.len()
+    let id=vm.alloc_index(Object {kind:"pending",items:[.Undefined]})
     let count=0u64
     for i in 0..vm.clients[client].lanes.len() {
         if vm.clients[client].lanes[i].connected || vm.clients[client].lanes[i].queued>0 {
@@ -276,7 +276,9 @@ fn Vm.close_pool(mut vm:Vm,client:u64) -> Value fails {Fault} {
             count+=1
         }
     }
-    vm.alloc(Object {kind:if count==0 {"promise"} else {"pending"},code:count,items:[.Undefined]})
+    vm.heap[id].code=count
+    if count==0 {vm.heap[id].kind="promise"}
+    .Ref(id)
 }
 
 fn Vm.complete_io(mut vm:Vm,tree:Vec<Node>,reply:DbCompletion) needs {Runtime} {

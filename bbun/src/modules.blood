@@ -569,8 +569,7 @@ fn Vm.deferred_module(mut vm:Vm,request:str) -> Value needs {Runtime} fails {Fau
             if lib is .Ref(ns) && vm.details(ns).evaluation>0 && vm.heap[vm.details(ns).evaluation-1].kind!="promise" {pending.push(vm.details(ns).evaluation-1)}
         }
         if !pending.is_empty() {
-            let id=vm.heap.len()
-            let _=vm.alloc(Object {kind:"pending",details:[ObjectDetails {scope:pending.len()}]})
+            let id=vm.alloc_index(Object {kind:"pending",details:[ObjectDetails {scope:pending.len()}]})
             vm.heap[i].details[0].evaluation=id+1
             for dep in pending {
                 let job=vm.alloc(Object {kind:"deferredReady",code:id,details:[ObjectDetails {scope:dep}]})
@@ -672,7 +671,8 @@ fn Vm.synthetic_module(mut vm:Vm,tree:Vec<Node>,request:str,kind:str) -> Value n
         let data=std.sys.Fs.read(path) ?? {fail Fault {resolution:true,kind:"TypeError",message:"Cannot read $request"}}
         let size=data.len()
         let buffer=vm.make_buffer(move data,size,false)
-        vm.stores[vm.stores.len()-1].immutable=true
+        let slot=vm.buffer_store(buffer)-1
+        vm.stores[slot].immutable=true
         vm.typed_array(tree,"Uint8Array",[move buffer])?
     } else {
         let text=std.sys.Fs.read_text(path) ?? {fail Fault {resolution:true,kind:"TypeError",message:"Cannot read $request"}}
@@ -773,8 +773,8 @@ fn Vm.start_module(mut vm:Vm,tree:Vec<Node>,root:u64,parent:u64,deps:Vec<u64>) -
     let scope=vm.scope
     vm.frames[scope].captured=true
     let index=vm.generators.len()
-    let id=vm.heap.len()
-    let promise=vm.alloc(Object {kind:"pending",details:[ObjectDetails {program:index,scope:deps.len()}]})
+    let id=vm.alloc_index(Object {kind:"pending",details:[ObjectDetails {program:index,scope:deps.len()}]})
+    let promise=Value.Ref(id)
     let exports=vm.frames[parent].vars.get_cloned("exports") ?? Value.Undefined
     if exports is .Ref(ns) {vm.heap[ns].details[0].evaluation=id+1}
     let stack:Vec<GeneratorFrame>=[GeneratorFrame {node:root,parent,active:scope}]

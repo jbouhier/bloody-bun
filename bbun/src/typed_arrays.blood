@@ -118,13 +118,13 @@ fn Vm.typed_array(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value ne
             for j in 0..width {raw.push(((data>>(8*j))%256).to_u8())}
         }
         size=raw.len()
-        let _=vm.make_buffer(move raw,size,false)
-        store=vm.stores.len()
+        let buffer=vm.make_buffer(move raw,size,false)
+        store=vm.buffer_store(buffer)
     }
     let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
-    let index=vm.heap.len()
+    let index=vm.alloc_index(Object {kind:"array",items:move items,code:width,typed:name.clone(),prototype:move proto,details:[ObjectDetails {store:store,byte_start:start,view_bytes:size}]})
     vm.stores[store-1].views.push(index)
-    vm.alloc(Object {kind:"array",items:move items,code:width,typed:name.clone(),prototype:move proto,details:[ObjectDetails {store:store,byte_start:start,view_bytes:size}]})
+    .Ref(index)
 }
 
 fn Vm.typed_property(vm:Vm,receiver:Value,key:str) -> Value fails {Fault} {

@@ -17,10 +17,18 @@ struct ByteStore {
 }
 
 fn Vm.make_buffer(mut vm:Vm,move data:Vec<u8>,maximum:u64,resizable:bool) -> Value {
-    let owner=vm.heap.len()
     let proto=vm.core.get_cloned("ArrayBuffer.prototype") ?? Value.Null
-    vm.stores.push(ByteStore {owner:owner,bytes:move data,maximum:maximum,resizable:resizable})
-    vm.alloc(Object {kind:"buffer",typed:"ArrayBuffer",prototype:move proto,details:[ObjectDetails {store:vm.stores.len()}]})
+    vm.allocated_bytes+=data.len()
+    let slot=vm.free_stores.pop() ?? vm.stores.len()
+    let owner=vm.alloc_index(Object {kind:"buffer",typed:"ArrayBuffer",prototype:move proto,details:[ObjectDetails {store:slot+1}]})
+    let store=ByteStore {owner,bytes:move data,maximum,resizable}
+    if slot==vm.stores.len() {vm.stores.push(move store)} else {vm.stores[slot]=move store}
+    .Ref(owner)
+}
+
+fn Vm.buffer_store(vm:Vm,buffer:Value) -> u64 {
+    if buffer is .Ref(i) {return vm.details(i).store}
+    0
 }
 
 fn Vm.buffer_index(mut vm:Vm,tree:Vec<Node>,value:Value) -> u64 needs {Runtime} fails {Fault} {
@@ -49,6 +57,7 @@ fn Vm.view_length(vm:Vm,i:u64) -> u64 {
 
 fn Vm.resize_store(mut vm:Vm,id:u64,size:u64) fails {Fault} {
     if size>buffer_allocation_limit() {fail Fault {kind:"RangeError",message:"Buffer too large"}}
+    if size>vm.stores[id].bytes.len() {vm.allocated_bytes+=size-vm.stores[id].bytes.len()}
     while vm.stores[id].bytes.len()>size {let _=vm.stores[id].bytes.pop() ?? 0u8}
     while vm.stores[id].bytes.len()<size {vm.stores[id].bytes.push(0)}
     for i in vm.stores[id].views {
@@ -142,7 +151,7 @@ fn Vm.buffer_method(mut vm:Vm,tree:Vec<Node>,obj:Value,kind:str,key:str,args:Vec
             if vm.stores[id].bytes.len()<end {fail Fault {kind:"RangeError",message:"Source shrank during slice"}}
             let data=vm.stores[id].bytes.slice(std.num.min(start,end),end)
             let result=vm.make_buffer(move data,size,false)
-            let next=vm.stores.len()-1
+            let next=vm.buffer_store(result)-1
             vm.stores[next].immutable=true
             return result
         }
@@ -178,7 +187,7 @@ fn Vm.buffer_method(mut vm:Vm,tree:Vec<Node>,obj:Value,kind:str,key:str,args:Vec
     let _=vm.detach_buffer(obj)?
     let result=vm.make_buffer(move data,if growable {max} else {size},growable)
     if key=="transferToImmutable" {
-        let next=vm.stores.len()-1
+        let next=vm.buffer_store(result)-1
         vm.stores[next].immutable=true
     }
     result
