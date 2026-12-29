@@ -104,8 +104,12 @@ fn Vm.json_member(mut vm:Vm,tree:Vec<Node>,holder:Value,key:str,mut format:JsonF
 }
 
 fn Vm.json_call(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
-    if name=="JSON.parse" && !args.is_empty() && args[0] is .Text(source) &&
-        !vm.callable(arg_at(args,1)) && vm.parse_series(source) is .Some(array) {return array}
+    if name=="JSON.parse" && !args.is_empty() && args[0] is .Text(source) {
+        // Large JSON strings and packed rows can occupy just one heap slot.
+        // Use input bytes as a pressure estimate until the next safe point.
+        if source.len()>=4096 {vm.allocated_bytes+=source.len()}
+        if !vm.callable(arg_at(args,1)) && vm.parse_series(source) is .Some(array) {return array}
+    }
     let input=arg_at(args,0)
     if name=="JSON.stringify" {return vm.stringify(tree,args)?}
     if name=="JSON.isRawJSON" {return .Bool(input is .Ref(i) && vm.details(i).raw_json)}
@@ -122,11 +126,15 @@ fn Vm.json_call(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value need
             if kind is .Array && text.len()>=4096 {
                 let trial=reader
                 let children=Records {keys:[],values:[]}
-                if read_records(mut trial,text.len(),vm.heap.len(),mut children)? is .Some((rows,count)) {
+                if read_records(mut trial,text.len(),mut children)? is .Some((rows,count)) {
                     if !children.keys.is_empty() {
                         let nested=children.values.len()/children.keys.len()
-                        vm.heap.reserve(count+nested+1)
-                        vm.add_records(move children,nested)
+                        // The parser uses child ordinals until heap allocation
+                        // assigns actual slots, which can be noncontiguous.
+                        let refs=vm.record_items(move children,nested)
+                        for i in 0..rows.values.len() {
+                            if rows.values[i] is .Ref(j) {rows.values[i]=refs[j].clone()}
+                        }
                     }
                     let items=vm.record_items(move rows,count)
                     return vm.alloc(Object {kind:"array",items:move items})
@@ -377,10 +385,9 @@ priv fn Vm.pull_json(mut vm:Vm,mut reader:std.json.Pull,kind:std.json.Kind) -> V
     }
 }
 
-// Child references point into the next contiguous heap range. Publish both
-// tables only after validating the whole document, with no intervening allocation.
+// Child references hold ordinals until both tables pass validation.
 // A different layout, duplicate or index key requires ordinary JS key handling.
-priv fn read_records(mut reader:std.json.Pull,size:u64,base:u64,mut children:Records) -> Option<(Records,u64)> fails {std.json.Bad} {
+priv fn read_records(mut reader:std.json.Pull,size:u64,mut children:Records) -> Option<(Records,u64)> fails {std.json.Bad} {
     reader.enter_array()?
     let rows=Records {keys:[],values:[]}
     let count=0u64
@@ -395,7 +402,7 @@ priv fn read_records(mut reader:std.json.Pull,size:u64,base:u64,mut children:Rec
             if field is .Object {
                 if nested==0 {children.values.reserve(std.num.min(size/32,131072))}
                 if !read_child(mut reader,mut children)? {return .None}
-                rows.values.push(.Ref(base+nested))
+                rows.values.push(.Ref(nested))
                 nested+=1
             } else {
                 if rows.values.is_empty() {rows.values.reserve(std.num.min(size/16,262144))}

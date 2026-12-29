@@ -290,7 +290,11 @@ JavaScript runs on one thread. CPU work and synchronous I/O can delay every conn
 
 ### Outbound I/O
 
-External HTTP and HTTPS requests use up to 32 workers, started on demand. New requests go to available workers. When all workers are busy, requests wait in a shared FIFO queue. The workers share a pool of up to 32 idle connections per origin and 64 overall. Idle entries expire after 30 seconds. Use `fetch(url, {keepalive: false})` for a fresh connection that closes after the response. Each response body stays on the worker that opened it. DNS resolution, network waits and Brotli decoding run there. JavaScript callbacks and JSON parsing run on the interpreter thread.
+External HTTP and HTTPS requests share a [nonblocking client](../bbun/src/fetch_reactor.blood). One worker polls sockets across origins. DNS lookups run separately. The client pools up to 64 idle connections in total, with a 30-second idle timeout. Use `fetch(url, {keepalive: false})` for a fresh connection that closes after the response.
+
+Plain fixed-length and chunked responses resolve when headers arrive. Call `response.text()`, `response.json()` or `response.body.getReader()` to consume the body. Cancel an unwanted body with `await response.body.cancel()`. A truncated transfer rejects the read. Brotli responses still require full decoding before delivery.
+
+Clone an unread, unlocked fetch response with `response.clone()`. Each branch reads independently and can be canceled separately. Slow branches retain unread bytes until consumed, canceled or collected. Acquiring a reader locks the stream. Reading or canceling it sets `bodyUsed`, even after the lock is released.
 
 `await Bun.dns.lookup("localhost", {family: 4})` returns an array of records with `address`, `family` and `ttl`. Omit the family for both IPv4 and IPv6. The system resolver supplies addresses without TTLs, so each record reports zero. Two workers handle explicit lookups and WebSocket hostname resolution.
 
@@ -368,9 +372,9 @@ Intl uses generated locale tables. Locale, collation and calendar coverage varie
 
 The Test262 host runs agents cooperatively. Code that depends on parallel execution, weak-reference collection timing or particular job scheduling can behave differently on other engines.
 
-Between server events, the interpreter reclaims unreachable objects, arrays, requests, responses, headers, promises, reaction jobs, closures and byte storage. A surviving typed array or DataView keeps its backing buffer alive. Queued jobs and suspended functions keep their captured bindings. The collector also runs after 4 MiB of backing store allocations at the next server event boundary.
+The collector runs between server events and at [safe points in scripts](../bbun/src/script_gc.blood), including loop iterations, top-level statements and queued jobs. It tracks live objects, arrays, promises, reaction jobs, closures, byte stores and compact JSON records. A surviving view keeps its buffer alive. A retained JSON row can outlive its source array. Large JSON inputs and byte stores contribute to a 4 MiB allocation threshold. This threshold triggers a collection at the next safe point.
 
-Native resources, class constructors and weak targets remain conservative roots. The collector reuses its mark buffers and tracks outstanding worker replies per promise. A cancelled operation retains its promise until the last reply arrives. Scripts outside the server loop retain their heap until exit.
+Native resources, class constructors and weak targets remain conservative roots. Nested loops preserve values held by their callers. A canceled operation retains its promise until the last worker reply arrives. Memory used by live objects and native resources can still grow.
 
 The [timer queue](../bbun/src/timer_queue.blood) uses a FIFO for microtasks and a min-heap for delayed callbacks. Equal deadlines run in insertion order. The server processes up to 128 ready jobs per turn before polling sockets. Worker replies wake the server poller directly. If the platform cannot create a waker, the server checks pending work every millisecond. Synchronous handlers can delay timers and other requests. The interpreter limits call depth.
 

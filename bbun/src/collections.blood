@@ -182,8 +182,8 @@ fn Vm.group_by(mut vm:Vm,tree:Vec<Node>,args:Vec<Value>,map:bool) -> Value needs
     let callback=arg_at(args,1)
     if source is .Null | .Undefined || !vm.callable(callback) {fail Fault {kind:"TypeError",message:"Invalid groupBy arguments"}}
     let iter=vm.iterator(tree,source,false)?
-    let i=vm.heap.len()
-    let result=vm.alloc(Object {kind:if map {"map"} else {"bare"}})
+    let i=vm.alloc_index(Object {kind:if map {"map"} else {"bare"}})
+    let result=Value.Ref(i)
     let index=0u64
     loop {
         let value=vm.next_item(tree,mut iter)? ?? {break}
@@ -325,10 +325,9 @@ fn Vm.set_operation(mut vm:Vm,tree:Vec<Node>,i:u64,method:str,other:Value) -> Va
     let intersection=method=="intersection"
     if subset && own>size || superset && own<size {return .Bool(false)}
     let predicate=subset || superset || disjoint
-    let target=vm.heap.len()
-    if !predicate {
+    let target=if predicate {std.u64.MAX} else {
         let items:Vec<Value>=if difference {vm.heap[i].items.clone()} else {[]}
-        let _=vm.alloc(Object {kind:"set",items:move items})
+        vm.alloc_index(Object {kind:"set",items:move items})
     }
     if subset || (difference || intersection || disjoint) && own<=size {
         // Difference visits a snapshot. Other methods observe changes made by has().

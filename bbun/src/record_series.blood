@@ -22,8 +22,8 @@ struct RecordSeries {
 }
 
 fn Vm.series_items(mut vm:Vm,a:u64,move rows:RecordSeries,count:u64) -> Vec<Value> {
-    vm.series.push(move rows)
-    vm.heap[a].series=vm.series.len()
+    let group=vm.store_series(move rows,count)
+    vm.heap[a].series=group+1
     Vec.filled<Value>(count,.Uninitialized)
 }
 
@@ -31,16 +31,21 @@ fn Vm.load_row(mut vm:Vm,a:u64,j:u64) {
     let group=vm.heap[a].series
     if group==0 || j>=vm.heap[a].items.len() || !(vm.heap[a].items[j] is .Uninitialized | .RowRef {..}) {return}
     if vm.series[group-1].loaded==0 {
-        vm.records.push(Records {keys:vm.series[group-1].keys.clone(),values:[]})
-        vm.series[group-1].loaded=vm.records.len()
+        let keys=vm.series[group-1].keys.clone()
+        let slot=vm.store_records(Records {keys:move keys,values:[]})
+        vm.series[group-1].loaded=slot+1
         if !vm.series[group-1].parents.is_empty() {
-            vm.records.push(Records {keys:vm.series[group-1].inner.clone(),values:[]})
-            vm.series[group-1].child_slot=vm.records.len()
+            let inner=vm.series[group-1].inner.clone()
+            let nested=vm.store_records(Records {keys:move inner,values:[]})
+            vm.series[group-1].child_slot=nested+1
         }
     }
     let rows=vm.series[group-1]
     let slot=rows.loaded-1
     let offset=vm.records[slot].values.len()
+    let realm=vm.heap[a].realm
+    let loaded=rows.loaded
+    let prototype=rows.prototype.clone()
     if !rows.parents.is_empty() {
         let parent=rows.parents[j]
         let child=rows.objects[parent.child]
@@ -49,8 +54,8 @@ fn Vm.load_row(mut vm:Vm,a:u64,j:u64) {
         vm.records[children].values.push(.Text(child.text.clone()))
         vm.records[children].values.push(.Num(child.number))
         vm.records[slot].values.push(.Num(parent.number))
-        vm.records[slot].values.push(.Ref(vm.heap.len()))
-        vm.heap.push(Object {kind:"object",details:[],realm:vm.heap[a].realm,prototype:rows.prototype.clone(),record:children+1,offset:base})
+        let index=vm.store_row(Object {kind:"object",details:[],realm,prototype:prototype.clone(),record:children+1,offset:base})
+        vm.records[slot].values.push(.Ref(index))
     } else if vm.heap[a].items[j] is .RowRef {index,..} {
         let row=rows.objects[index]
         for k in 0..2 {
@@ -62,9 +67,8 @@ fn Vm.load_row(mut vm:Vm,a:u64,j:u64) {
             vm.records[slot].values.push(if k==rows.column {.Num(number.to_f64())} else {rows.constants[k].clone()})
         }
     }
-    let obj=Object {kind:"object",details:[],realm:vm.heap[a].realm,prototype:rows.prototype.clone(),record:rows.loaded,offset}
-    vm.heap[a].items[j]=.Ref(vm.heap.len())
-    vm.heap.push(move obj)
+    let index=vm.store_row(Object {kind:"object",details:[],realm,prototype:move prototype,record:loaded,offset})
+    vm.heap[a].items[j]=.Ref(index)
 }
 
 // Materialize a number/string shape in its own heap arena. Discard the
@@ -95,9 +99,7 @@ fn Vm.expand_fresh(mut vm:Vm,a:u64) -> u64 {
     let realm=vm.heap[a].realm
     let rows=vm.series[group]
     let width=rows.keys.len()
-    let slot=vm.records.len()
     let cells=Vec.with_capacity<Value>(count*width)
-    let start=vm.heap.len()
     let proto=if rows.prototype is .Ref(i) {i} else {std.u64.MAX}
     vm.heap.reserve(count)
     for j in 0..count {
@@ -106,11 +108,12 @@ fn Vm.expand_fresh(mut vm:Vm,a:u64) -> u64 {
             cells.push(if k==rows.column {.Num(number.to_f64())} else {rows.constants[k].clone()})
         }
     }
+    let keys=std.mem.take(mut vm.series[group].keys)
+    let slot=vm.store_records(Records {keys:move keys,values:move cells})
     for j in 0..count {
-        vm.heap.push(Object {kind:"object",details:[],realm,prototype:if proto==std.u64.MAX {.Null} else {.Ref(proto)},record:slot+1,offset:j*width})
+        let index=vm.store_row(Object {kind:"object",details:[],realm,prototype:if proto==std.u64.MAX {.Null} else {.Ref(proto)},record:slot+1,offset:j*width})
+        vm.heap[a].items[j]=.Ref(index)
     }
-    for j in 0..count {vm.heap[a].items[j]=.Ref(start+j)}
-    vm.records.push(Records {keys:std.mem.take(mut vm.series[group].keys),values:move cells})
     vm.heap[a].series=0
     vm.series[group].numbers=[]
     vm.series[group].constants=[]

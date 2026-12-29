@@ -165,6 +165,7 @@ fn Vm.http_response(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot) needs {Runtime} 
         let headers=vm.http_headers(mut slot,response,status,streamed,0)?
         slot.queue(headers)
         if streamed {
+            vm.heap[s].details[0].disturbed=true
             vm.put(body,"locked",.Bool(true))?
             slot.stream=move body
         }

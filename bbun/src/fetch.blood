@@ -1,12 +1,14 @@
 namespace bbun
 
-// Only transport data crosses the worker boundary. Each stream stays on
-// its original lane so reads and cancellation are processed in FIFO order.
+// One socket owner multiplexes the shared HTTP pool. Commands and replies
+// carry only transport data, never references into the interpreter heap.
 enum FetchJob {
     Open(http.ClientRequest)
+    Start(http.ClientRequest,Vec<str>)
     Read(u64)
     Collect(u64,str)
     Cancel(u64)
+    Clone(u64,u64)
 }
 
 enum FetchReply {
@@ -14,99 +16,6 @@ enum FetchReply {
     Chunk(Vec<u8>)
     Body(str,str)
     Closed
-}
-
-linear struct FetchBody {
-    token:u64=0
-    handles:Vec<http.BodyHandle>=Vec.new_linear<http.BodyHandle>()
-}
-
-linear struct FetchState {
-    bodies:Vec<FetchBody>=Vec.new_linear<FetchBody>()
-    next:u64=1
-}
-
-fn FetchState.release(move state:FetchState) needs {http.Client} {
-    let FetchState {bodies,..}=move state
-    Vec.drain_with(move bodies) {move body=>
-        let FetchBody {handles,..}=move body
-        Vec.drain_with(move handles) {move h=>http.BodyHandle.close_quiet(move h)}
-    }
-}
-
-fn FetchBody.close(mut body:FetchBody) needs {http.Client} {
-    body.token=0
-    let h=body.handles.pop_linear() ?? {return}
-    http.BodyHandle.close_quiet(move h)
-}
-
-// A fresh token prevents a late cancel/read after EOF from touching a
-// newer response that reused this slot.
-fn FetchState.store(mut state:FetchState,move handle:http.BodyHandle) -> u64 {
-    let slot:u64=0
-    while slot<state.bodies.len() && state.bodies[slot].token!=0 {slot+=1}
-    if slot==state.bodies.len() {state.bodies.push_linear(FetchBody {})}
-    state.bodies[slot].handles.push_linear(move handle)
-    let token=state.next
-    state.next+=1
-    state.bodies[slot].token=token
-    slot
-}
-
-fn FetchState.find(state:FetchState,token:u64) -> Option<u64> {
-    for i in 0..state.bodies.len() {
-        if state.bodies[i].token==token {return .Some(i)}
-    }
-    .None
-}
-
-fn FetchBody.collect(mut body:FetchBody) -> Vec<u8> needs {http.Client} fails {Fault} {
-    defer body.close()
-    let data:Vec<u8>=[]
-    loop {
-        let chunk=http.Client.read_body(mut body.handles[0],65536) ?? {fail web_error("HTTP body read failed")}
-        if data.len()+chunk.data.len()>fetch_limit() {fail web_error("Response too large")}
-        data.push_bytes(chunk.data.view_of())
-        if chunk.done {return move data}
-    }
-}
-
-fn FetchJob.run(job:FetchJob,mut state:FetchState,lane:u64) -> FetchReply needs {http.Client} fails {Fault} {
-    match job {
-        .Open(req)=>{
-            let opened=http.Client.open(req) ?? {fail web_error("Fetch failed")}
-            let (status,fields,body)=http.OpenedResponse.into_parts(move opened)
-            let slot=state.store(move body)
-            let coding=std.text.join(fields.get_all("content-encoding"),",")
-            let head=req.method is .Head
-            if !head && status!=204 && status!=205 && status!=304 && coding.is_empty() && !fields.contains("content-length") {
-                return .Response(status.to_u64(),move fields,"",lane,state.bodies[slot].token)
-            }
-            let data=state.bodies[slot].collect()?
-            let text=fetch_text(data.view_of(),coding,status.to_u64(),head)?
-            .Response(status.to_u64(),move fields,move text,lane,0)
-        }
-        .Read(token)=>{
-            let slot=state.find(token) ?? {return .Chunk([])}
-            loop {
-                let chunk=http.Client.read_body(mut state.bodies[slot].handles[0],16384) catch {_=>{
-                    state.bodies[slot].close()
-                    fail web_error("HTTP body read failed")
-                }}
-                if chunk.done {state.bodies[slot].close()}
-                if chunk.done || !chunk.data.is_empty() {return .Chunk(move chunk.data)}
-            }
-        }
-        .Collect(token,key)=>{
-            let slot=state.find(token) ?? {return .Body("",key.clone())}
-            let data=state.bodies[slot].collect()?
-            .Body(std.text.from_utf8_lossy(data.view_of()),key.clone())
-        }
-        .Cancel(token)=>{
-            if state.find(token) is .Some(i) {state.bodies[i].close()}
-            .Closed
-        }
-    }
 }
 
 fn Vm.fetch_value(mut vm:Vm,reply:FetchReply) -> Value needs {Runtime} fails {Fault} {
@@ -122,7 +31,6 @@ fn Vm.fetch_value(mut vm:Vm,reply:FetchReply) -> Value needs {Runtime} fails {Fa
             if stream is .Ref(id) {
                 vm.heap[id].details[0].body_slot=token
                 vm.heap[id].details[0].body_lane=lane
-                vm.io.host.fetch_streams[lane-FETCH_START]+=1
             }
             vm.response(status,stream,headers)?
         }
@@ -138,16 +46,33 @@ fn Vm.fetch_value(mut vm:Vm,reply:FetchReply) -> Value needs {Runtime} fails {Fa
     }
 }
 
+fn Vm.clone_body(mut vm:Vm,id:u64) -> Value needs {Runtime} fails {Fault} {
+    let token=vm.details(id).body_slot
+    let lane=vm.details(id).body_lane
+    let stream=vm.new_stream([],.Undefined)?
+    let .Ref(copy)=stream else {fail web_error("Invalid stream")}
+    // Even IDs are allocated by the interpreter, odd IDs by the reactor.
+    let copy_token=vm.io.host.next_clone*2
+    vm.io.host.next_clone+=1
+    vm.heap[copy].details[0].body_slot=copy_token
+    vm.heap[copy].details[0].body_lane=lane
+    vm.post_host_at(.Fetch(.Clone(token,copy_token)),lane)
+    stream
+}
+
 fn Vm.read_body(mut vm:Vm,id:u64) -> Value needs {Runtime} fails {Fault} {
     let token=vm.details(id).body_slot
     let lane=vm.details(id).body_lane
-    vm.submit_host_at(.Fetch(.Read(token)),lane)?
+    let pending=vm.submit_host_at(.Fetch(.Read(token)),lane)?
+    // The read promise may be the only surviving JS reference while the
+    // socket waits. GC must not cancel the stream before this read settles.
+    if pending is .Ref(p) {vm.heap[p].details[0].home=.Ref(id)}
+    pending
 }
 
-fn Vm.detach_body(mut vm:Vm,id:u64,lane:u64) {
+fn Vm.detach_body(mut vm:Vm,id:u64,_lane:u64) {
     vm.heap[id].details[0].body_slot=0
     vm.heap[id].typed="closed"
-    vm.io.host.fetch_streams[lane-FETCH_START]-=1
 }
 
 fn Vm.drop_body(mut vm:Vm,id:u64) {

@@ -1,0 +1,39 @@
+namespace bbun
+
+// Inspired by Bun's gc-controller-cadence.test.ts. Short timer turns with
+// few allocations should not trigger a collection just because time passed.
+test "script collection follows allocation pressure and protects native callers" {
+    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+        let vm=runtime([])?
+        defer Vm.close_sql(move vm)
+        vm.script_gc=true
+        let parent=vm.alloc(Object {kind:"object"})
+        let outer=vm.script_budget(true)
+        for _ in 0..100 {
+            let _=vm.alloc(Object {kind:"array"})
+            assert !vm.script_due(outer)
+        }
+        vm.collect_script(mut outer,parent)
+        let entry=vm.heap.len()
+        let inner=vm.script_budget()
+        for _ in 0..4 {
+            for _ in 0..1024 {let _=vm.alloc(Object {kind:"array"})}
+            assert vm.script_due(inner)
+            vm.collect_script(mut inner,.Undefined)
+            assert vm.heap.len()<=entry+1024
+            if parent is .Ref(i) {assert vm.heap[i].kind=="object"}
+            assert vm.free_objects.len()>=1024
+        }
+        vm.collect_script(mut outer,.Undefined)
+        if parent is .Ref(i) {assert vm.heap[i].kind=="free"}
+    }
+}
+
+test "script GC preserves arguments, iterators, escaped closures and suspended jobs" {
+    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+        assert result_of("function churn(){let f;for(let i=0;i<4200;i++){let t={i};if(i===42)f=()=>t.i}return f()} function add(a,b){return a.n+b} add({n:1},churn())")?=="43"
+        assert result_of("let count=0;for(const x of Array.from({length:3200},(_,i)=>({i}))){const tmp={x};count+=tmp.x.i}count")?=="5118400"
+        assert result_of("async function f(n){let saved;for(let i=0;i<n;i++){let v={i};if(i===5)saved=()=>v.i;await Promise.resolve(v)}return saved()} await f(1600)")?=="5"
+        assert result_of("let n=0;function more(){const a={n};if(++n<3000)queueMicrotask(more)}queueMicrotask(more);[42]")?=="42"
+    }
+}

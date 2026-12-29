@@ -1,0 +1,136 @@
+namespace bbun
+
+// A live series may still append rows to these groups. Once the array is
+// gone, widen sparse survivors so one escaped row cannot pin a large batch.
+struct RecordMark {rows:u64=0,open:bool=false}
+
+fn RecordMark.retain(mark:RecordMark,group:Records) -> bool {
+    mark.open || (mark.rows>0 && mark.rows*group.keys.len()*4>=group.values.len())
+}
+
+fn HeapTrace.mark_series(mut t:HeapTrace,i:u64) {
+    if !t.series_live[i] {t.series_live[i]=true;t.series_work.push(i)}
+}
+
+fn HeapTrace.trace_series(mut t:HeapTrace,series:RecordSeries) {
+    t.mark(series.prototype)
+    t.values(series.constants)
+    if series.loaded!=0 {t.record_marks[series.loaded-1].open=true}
+    if series.child_slot!=0 {t.record_marks[series.child_slot-1].open=true}
+}
+
+fn Vm.sweep_records(mut vm:Vm,mut t:HeapTrace) {
+    t.free_records.clear()
+    t.free_series.clear()
+    for i in 0..vm.records.len() {
+        if !t.record_marks[i].retain(vm.records[i]) {
+            vm.records[i]=Records {keys:[],values:[]}
+            t.free_records.push(i)
+        }
+        t.record_marks[i]=RecordMark {}
+    }
+    for i in 0..vm.series.len() {
+        if !t.series_live[i] {
+            vm.series[i]=RecordSeries {keys:[],constants:[],column:0,prototype:.Null}
+            t.free_series.push(i)
+        }
+        t.series_live[i]=false
+    }
+}
+
+fn Vm.store_records(mut vm:Vm,move rows:Records) -> u64 {
+    if !vm.trace.free_records.is_empty() {
+        let i=vm.trace.free_records.pop() ?? 0u64
+        vm.records[i]=move rows
+        return i
+    }
+    vm.records.push(move rows)
+    vm.records.len()-1
+}
+
+fn Vm.store_series(mut vm:Vm,move rows:RecordSeries,count:u64) -> u64 {
+    // Count at least one word per array item, even before loading any row.
+    vm.allocated_bytes+=8*count
+    if !vm.trace.free_series.is_empty() {
+        let i=vm.trace.free_series.pop() ?? 0u64
+        vm.recycle_series(i,move rows)
+        return i
+    }
+    vm.series.push(move rows)
+    vm.series.len()-1
+}
+
+test "nested JSON rows keep escaped children and recycle noncontiguous slots" {
+    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+        let vm=runtime([])?
+        defer Vm.close_sql(move vm)
+        // Leading whitespace selects the generic record parser. Include
+        // multiple children per row so child ordinals differ from row IDs.
+        let text=" ["
+        for j in 0..96 {
+            if j>0 {text.push(",")}
+            text.push("{\"left\":{\"id\":$j},\"right\":{\"id\":999},\"label\":\"value\"}")
+        }
+        text.push("]")
+        let start=vm.heap.len()
+        for _ in 0..4 {
+            let .Ref(a)=vm.json_call([],"JSON.parse",[.Text(text.clone())])? else {assert false;return}
+            let .Ref(row)=vm.heap[a].items[17] else {assert false;return}
+            let child=vm.get(.Ref(row),"left")?
+            assert vm.heap[row].record!=0
+            assert vm.get(child,"id")?==.Num(17.0)
+            assert vm.get(vm.get(.Ref(row),"right")?,"id")?==.Num(999.0)
+            vm.collect_http_heap(.Ref(row),[])
+            assert vm.heap[row].record==0 && vm.get(.Ref(row),"left")?==child
+            assert vm.get(child,"id")?==.Num(17.0)
+            vm.put(child,"id",.Num(42.0))?
+            vm.collect_http_heap(child,[])
+            assert vm.get(child,"id")?==.Num(42.0)
+            assert vm.heap[row].kind=="free"
+            vm.collect_http_heap(.Undefined,[])
+            assert vm.trace.free_records.len()==2 && vm.records.len()==2
+            assert vm.heap.len()<=start+289
+        }
+    }
+}
+
+test "partly loaded series retain lazy storage and release it after escape" {
+    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+        let vm=runtime([])?
+        defer Vm.close_sql(move vm)
+        for _ in 0..3 {
+            let a=vm.alloc_index(Object {kind:"array"})
+            let rows=RecordSeries {keys:["id","name"],column:0,constants:[.Hole,.Text("ok")],prototype:vm.core.get_cloned("Object.prototype") ?? Value.Null}
+            let items=vm.series_items(a,move rows,10)
+            vm.heap[a].items=move items
+            vm.load_row(a,0)
+            let first=vm.heap[a].items[0].clone()
+            vm.put(first,"name",.Text("changed"))?
+            vm.collect_http_heap(.Ref(a),[])
+            assert vm.get(first,"name")?==.Text("changed")
+            vm.load_row(a,9)
+            let last=vm.heap[a].items[9].clone()
+            vm.collect_http_heap(last,[])
+            assert vm.get(last,"id")?==.Num(9.0) && vm.get(last,"name")?==.Text("ok")
+            assert vm.trace.free_series.len()==1 && vm.series.len()==1
+            vm.collect_http_heap(.Undefined,[])
+            assert vm.trace.free_records.len()==1 && vm.records.len()==1
+        }
+    }
+}
+
+test "packed row values trace their series without an array" {
+    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+        let vm=runtime([])?
+        defer Vm.close_sql(move vm)
+        let a=vm.alloc_index(Object {kind:"array"})
+        let rows=RecordSeries {keys:["id","name"],column:0,constants:[],prototype:.Null,objects:[NumberTextObject {number:1.0,text:"live"}]}
+        let items=vm.object_items(a,move rows)
+        vm.heap[a].items=move items
+        let row=vm.heap[a].items[0].clone()
+        vm.collect_http_heap(row,[])
+        assert vm.heap[a].kind=="free" && vm.series[0].objects[0].text=="live"
+        vm.collect_http_heap(.Undefined,[])
+        assert vm.series[0].objects.is_empty() && vm.trace.free_series.len()==1
+    }
+}

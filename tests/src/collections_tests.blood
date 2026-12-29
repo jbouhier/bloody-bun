@@ -78,3 +78,21 @@ test "collections: getOrInsertComputed rechecks the map after callback changes" 
     const w=new WeakMap(),key={};console.log(w.getOrInsert(key,7),w.getOrInsertComputed(key,()=>8));"#, 5000)?
     }
 }
+
+test "collections: grouped values, errors and map iterators survive heap slot reuse" {
+    provide {std.sys.Host} {
+        compare(r#"
+            let saved;
+            for(let i=0;i<1600;i++){
+                const key={i};
+                const entries=Map.groupBy([key,key],x=>x);
+                const groups=Object.groupBy([key],x=>"row");
+                const keys=new Set([key]).union(new Set([i]));
+                if(i===1234) saved={key,entries,groups,keys,it:entries.keys(),err:new Error("kept",{cause:key})};
+            }
+            for(let i=0;i<2500;i++){const tmp={i};}
+            const {key,entries,groups,keys,it,err}=saved;
+            console.log(key.i,entries.get(key).length,groups.row[0]===key,keys.has(key),it.next().value===key,err.cause===key);
+        "#,10000)?
+    }
+}

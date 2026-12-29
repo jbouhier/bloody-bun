@@ -92,7 +92,9 @@ fn Vm.advance_generator(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,input:Value) -> V
         vm.generator_block(tree,i,body)?
         if vm.frames[parent].split_body {vm.split_variables(tree,body,parent,vm.scope)}
     }
+    let budget=vm.script_budget()
     loop {
+        if vm.script_due(budget) {vm.collect_script(mut budget,arg)}
         if vm.generators[i].delegated is .Some(record) {
             let iter=record.clone()
             vm.generators[i].delegated=.None
@@ -271,8 +273,7 @@ fn Vm.advance_program(mut vm:Vm,tree:Vec<Node>,previous:u64,i:u64,key:str,arg:Va
 
 fn Vm.generator_block(mut vm:Vm,tree:Vec<Node>,i:u64,node:u64) needs {Runtime} fails {Fault} {
     let parent=vm.scope
-    vm.scope=vm.frames.len()
-    vm.frames.push(Frame {parent,block:true})
+    vm.scope=vm.store_frame(Frame {parent,block:true})
     vm.generators[i].stack.push(GeneratorFrame {node,parent,active:vm.scope})
     for kid in tree[node].kids {
         vm.reserve_lexical(tree,kid,vm.scope)
@@ -406,8 +407,7 @@ fn Vm.generator_statement(mut vm:Vm,tree:Vec<Node>,i:u64) -> Option<u64> needs {
                 if vm.frames[vm.scope].captured {
                     let copy=vm.frames[vm.scope].clone()
                     copy.captured=false
-                    vm.scope=vm.frames.len()
-                    vm.frames.push(move copy)
+                    vm.scope=vm.store_frame(move copy)
                     vm.generators[i].stack[top].active=vm.scope
                 }
                 let _=vm.eval(tree,tree[node].kids[2])?
@@ -435,8 +435,7 @@ fn Vm.generator_statement(mut vm:Vm,tree:Vec<Node>,i:u64) -> Option<u64> needs {
                 let base=vm.boxed(vm.eval(tree,tree[stmt].kids[0])?)?
                 let parent=vm.scope
                 vm.has_with=true
-                vm.scope=vm.frames.len()
-                vm.frames.push(Frame {parent,block:true,with_base:move base})
+                vm.scope=vm.store_frame(Frame {parent,block:true,with_base:move base})
                 vm.generators[i].stack.push(GeneratorFrame {node:stmt,parent,active:vm.scope})
             }
             "block"=>vm.generator_block(tree,i,stmt)?
@@ -453,8 +452,7 @@ fn Vm.generator_statement(mut vm:Vm,tree:Vec<Node>,i:u64) -> Option<u64> needs {
             "for" | "while" | "do"=>{
                 let parent=vm.scope
                 if tree[stmt].op=="for" {
-                    vm.scope=vm.frames.len()
-                    vm.frames.push(Frame {parent,block:true})
+                    vm.scope=vm.store_frame(Frame {parent,block:true})
                     vm.generators[i].stack.push(GeneratorFrame {node:stmt,parent,active:vm.scope})
                     let _=vm.eval(tree,tree[stmt].kids[0])?
                 } else {vm.generators[i].stack.push(GeneratorFrame {node:stmt,parent})}
@@ -540,8 +538,7 @@ fn Vm.unwind_generator(mut vm:Vm,tree:Vec<Node>,i:u64,error:Option<Fault>,value:
             let handler=tree[node].kids[1]
             if phase==0 && reason is .Some(e) && tree[handler].op!="empty" {
                 vm.generators[i].stack[top].pc=1
-                vm.scope=vm.frames.len()
-                vm.frames.push(Frame {parent,block:true})
+                vm.scope=vm.store_frame(Frame {parent,block:true})
                 let binding=tree[node].kids[3]
                 if tree[binding].op!="empty" {
                     let caught=vm.exception_value(e)

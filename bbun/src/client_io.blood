@@ -99,6 +99,7 @@ fn Vm.run_with_io(mut vm:Vm,tree:Vec<Node>,root:u64,record:Value,pattern:Option<
 
 fn Vm.run_body(mut vm:Vm,tree:Vec<Node>,root:u64,record:Value,pattern:Option<str>,config:Bunfig) -> (Value,u64,bool) needs {Runtime} fails {Fault} {
     vm.preload(config,pattern is .Some(_))?
+    vm.script_gc=true
     let result=vm.eval(tree,root)?
     if pattern is .Some(filter) {
         let (count,failed)=vm.run_suite(tree,filter)?
@@ -106,7 +107,7 @@ fn Vm.run_body(mut vm:Vm,tree:Vec<Node>,root:u64,record:Value,pattern:Option<str
     }
     if record is .Ref(r) {vm.heap[r].code=0}
     loop {
-        vm.pump_jobs(tree,std.u64.MAX,std.u64.MAX,true)?
+        vm.pump_jobs(tree,std.u64.MAX,std.u64.MAX,true,result)?
         if vm.web.listener<0 && vm.web.clients==0 {break}
         vm.serve_pending(tree,result)?
     }
@@ -304,7 +305,7 @@ fn Vm.complete_io(mut vm:Vm,tree:Vec<Node>,reply:DbCompletion) needs {Runtime} {
     let id=reply.promise
     vm.finish_io(id)
     if reply.result is .Host(_) {
-        if reply.lane>=FETCH_START {vm.finish_fetch(reply.lane)}
+        if reply.lane==FETCH_START {vm.heap[id].details[0].home=.Undefined}
         vm.settle_io(tree,id,reply.result,.Undefined)
         return
     }

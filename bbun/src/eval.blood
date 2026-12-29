@@ -477,8 +477,7 @@ priv fn Vm.invoke_body(mut vm:Vm,tree:Vec<Node>,i:u64,callee:Value,move args:Vec
         }
     }
     let saved = vm.scope
-    vm.scope = vm.frames.len()
-    vm.frames.push(move frame)
+    vm.scope=vm.store_frame(move frame)
     if tree[code].text!="=>" && tree[code].needs_arguments {
         let arguments=vm.arguments_object(tree,code,callee,args) catch {e=>{vm.leave(saved);fail e}}
         vm.frames[vm.scope].vars.insert("arguments",move arguments)
@@ -938,8 +937,7 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
         "fn" => {
             let scope = vm.scope
             if !s.is_empty() && s!="=>" {
-                vm.frames.push(Frame {parent:scope,block:true,function_binding:true})
-                scope=vm.frames.len()-1
+                scope=vm.store_frame(Frame {parent:scope,block:true,function_binding:true})
             }
             let parent = scope
             while !vm.frames[parent].captured {
@@ -1261,9 +1259,8 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
         "while" | "for" | "do" => {
             let parent=vm.scope
             if op!="for" {return vm.run_loop(tree,node,0)?}
-            vm.scope=vm.frames.len()
+            vm.scope=vm.store_frame(Frame {parent,block:true})
             let scope=vm.scope
-            vm.frames.push(Frame {parent,block:true})
             let value=vm.run_loop(tree,node,1) catch {e=>{
                 vm.scope=scope
                 vm.finish_resources(tree,scope,.Some(e.clone())) catch {err=>{vm.leave(parent);fail err}}
@@ -1295,8 +1292,7 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
         "block" | "script" => {
             let saved = vm.scope
             if op=="block" {
-                vm.scope = vm.frames.len()
-                vm.frames.push(Frame { parent: saved, block: true })
+                vm.scope=vm.store_frame(Frame { parent: saved, block: true })
             }
             let scope = vm.scope
             // A lone return or assignment has no declarations to hoist.
@@ -1386,7 +1382,9 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
                 return .Undefined
             }
             let result = Value.Hole
+            let budget=if vm.depth==1 {vm.script_budget()} else {ScriptBudget {}}
             for kid in node.kids {
+                if vm.depth==1 && vm.script_due(budget) {vm.collect_script(mut budget,result)}
                 if tree[kid].op=="declaration" {vm.copy_annex(tree,kid);continue}
                 if tree[kid].op=="localExports" || tree[kid].op=="import" || tree[kid].op=="reexport" {continue}
                 let value = vm.eval(tree,kid) catch {

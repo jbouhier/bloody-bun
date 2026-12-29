@@ -1,0 +1,209 @@
+namespace bbun
+
+bundle FetchRuntime = {std.sys.Net,std.sys.Clock,std.sys.Random,std.sys.Poll,std.sys.TlsRoots}
+
+struct FetchOpen {
+    request:http.ClientRequest
+    addresses:Vec<str>
+}
+
+struct FetchCursor {
+    token:u64
+    offset:u64=0
+    reads:std.VecDeque<u64>=std.VecDeque.new<u64>()
+    method:str=""
+}
+
+// Body storage outlives a socket ticket when one branch of clone() is
+// slower than another. Truncate bytes consumed by every branch.
+struct FetchSlot {
+    ticket:http.ReactorTicket
+    opening:u64=std.u64.MAX
+    retry:Option<FetchOpen>=.None
+    head:bool=false
+    coding:str=""
+    status:u64=0
+    fields:http.ClientHeaders=http.ClientHeaders.new()
+    readers:Vec<FetchCursor>=[]
+    data:std.bytes.Bytes=std.bytes.Bytes.new()
+    reading:bool=false
+    done:bool=false
+}
+
+linear struct FetchHandles {
+    values:Vec<http.BodyHandle>=Vec.new_linear<http.BodyHandle>()
+}
+
+linear struct FetchDriver {
+    core:http.ClientReactorCore
+    roots:Vec<std.sync.Shared<tls.TrustStore>>=Vec.new_linear<std.sync.Shared<tls.TrustStore>>()
+    by_ticket:Map<u64,u64>=Map.new()
+    errors:Map<u64,str>=Map.new()
+    by_token:Map<u64,u64>=Map.new()
+    slots:Vec<FetchSlot>=[]
+    handles:Vec<FetchHandles>=Vec.new_linear<FetchHandles>()
+    free:Vec<u64>=[]
+    next:u64=1
+    replies:Vec<DbCompletion>=[]
+}
+
+// Failed dials may release their slot before the next command is submitted.
+// Include the generation so two failures in one batch settle independently.
+priv fn fetch_ticket(slot:u32,gen:u32) -> u64 {
+    (gen.to_u64()<<32) | slot.to_u64()
+}
+
+fn FetchDriver.complete(mut d:FetchDriver,id:u64,move result:HostReply) {
+    if id==std.u64.MAX {return}
+    d.replies.push(DbCompletion {client:std.u64.MAX,lane:FETCH_START,promise:id,result:.Host(move result),connected:false})
+}
+
+fn FetchDriver.failed(mut d:FetchDriver,id:u64,message:str) {
+    d.complete(id,.Error("TypeError",message.clone()))
+}
+
+fn FetchDriver.start(mut d:FetchDriver,id:u64,move job:FetchOpen,fresh:bool) needs {FetchRuntime} {
+    let cfg=d.core.config()
+    if fresh {cfg=cfg.with_max_idle_per_host(0)}
+    let roots:Option<std.sync.Shared<tls.TrustStore>>=if job.request.url.starts_with("https://") {
+        if d.roots.is_empty() {
+            let store=tls.TrustStore.system() ?? {d.failed(id,"Cannot load system TLS roots");return}
+            d.roots.push_linear(std.sync.Shared.new<tls.TrustStore>(move store))
+        }
+        .Some(d.roots[0].share())
+    } else {.None}
+    let prep=cfg.prepare_request_shared(job.request.clone(),move roots,job.addresses) ?? {d.failed(id,"Fetch failed");return}
+    let ticket=d.core.submit_open(move prep,std.sys.Clock.now())
+    if ticket.gen==0 {d.failed(id,"Fetch failed");return}
+    let i=d.free.pop() ?? {
+        d.slots.push(FetchSlot {ticket})
+        d.handles.push_linear(FetchHandles {})
+        d.slots.len()-1
+    }
+    d.slots[i]=FetchSlot {ticket,opening:id,head:job.request.method is .Head}
+    if !fresh {d.slots[i].retry=.Some(move job)}
+    d.by_ticket.insert(fetch_ticket(ticket.slot,ticket.gen),i)
+}
+
+fn FetchDriver.close_socket(mut d:FetchDriver,i:u64,abort:bool) needs {FetchRuntime} {
+    let ticket=d.slots[i].ticket
+    let _=d.by_ticket.remove(fetch_ticket(ticket.slot,ticket.gen))
+    if !d.handles[i].values.is_empty() {
+        let handle=d.handles[i].values.pop_linear() ?? {return}
+        let _=d.core.submit_close(move handle,abort,std.sys.Clock.now())
+    }
+}
+
+fn FetchDriver.retire(mut d:FetchDriver,i:u64) needs {FetchRuntime} {
+    d.close_socket(i,true)
+    let ticket=d.slots[i].ticket
+    d.slots[i]=FetchSlot {ticket}
+    d.free.push(i)
+}
+
+fn FetchDriver.fail_slot(mut d:FetchDriver,i:u64,message:str) needs {FetchRuntime} {
+    d.failed(d.slots[i].opening,message)
+    for j in 0..d.slots[i].readers.len() {
+        let token=d.slots[i].readers[j].token
+        if d.slots[i].readers[j].method.is_empty() {
+            // A clone may be consumed long after a sibling observed failure.
+            d.errors.insert(token,message.clone())
+        }
+        let _=d.by_token.remove(token)
+        while d.slots[i].readers[j].reads.pop_front() is .Some(id) {d.failed(id,message)}
+    }
+    d.retire(i)
+}
+
+fn FetchDriver.issue(mut d:FetchDriver,i:u64) needs {FetchRuntime} {
+    if d.slots[i].reading || d.slots[i].done {return}
+    d.slots[i].reading=true
+    if d.core.submit_read(d.handles[i].values[0],16384,std.sys.Clock.now()) is .Err(_) {
+        d.fail_slot(i,"HTTP body read failed")
+    }
+}
+
+fn FetchDriver.opened(mut d:FetchDriver,i:u64,move response:http.OpenedResponse) needs {FetchRuntime} {
+    let (status,fields,body)=http.OpenedResponse.into_parts(move response)
+    d.handles[i].values.push_linear(move body)
+    d.slots[i].retry=.None
+    let coding=std.text.join(fields.get_all("content-encoding"),",")
+    // Existing Brotli responses need complete validation before delivery.
+    // Plain bodies, including Content-Length, stay parked until pulled.
+    if d.slots[i].head || status==204 || status==205 || status==304 ||
+        (!coding.is_empty() && std.text.ascii_lower_str(coding.trim())!="identity") {
+        d.slots[i].status=status.to_u64()
+        d.slots[i].fields=move fields
+        d.slots[i].coding=move coding
+        d.issue(i)
+        return
+    }
+    let token=d.next
+    d.next+=2
+    d.by_token.insert(token,i)
+    d.slots[i].readers.push(FetchCursor {token})
+    d.complete(d.slots[i].opening,.Fetch(.Response(status.to_u64(),move fields,"",FETCH_START,token)))
+    d.slots[i].opening=std.u64.MAX
+}
+
+fn FetchDriver.chunk(mut d:FetchDriver,i:u64,move chunk:http.ClientBodyChunk) needs {FetchRuntime} {
+    d.slots[i].reading=false
+    if d.slots[i].data.len()+chunk.data.len()>fetch_limit() {d.fail_slot(i,"Response too large");return}
+    d.slots[i].data.push_bytes(chunk.data.view_of())
+    if chunk.done {
+        d.close_socket(i,false)
+        d.slots[i].done=true
+    }
+    if d.slots[i].opening!=std.u64.MAX {
+        if !chunk.done {d.issue(i);return}
+        let status=d.slots[i].status
+        let text=fetch_text(d.slots[i].data.view_of(),d.slots[i].coding,status,d.slots[i].head) catch {e=>{
+            d.fail_slot(i,e.message)
+            return
+        }}
+        let fields=std.mem.replace(mut d.slots[i].fields,http.ClientHeaders.new())
+        d.complete(d.slots[i].opening,.Fetch(.Response(status,move fields,move text,FETCH_START,0)))
+        d.retire(i)
+        return
+    }
+    d.flush(i)
+}
+
+fn FetchDriver.event(mut d:FetchDriver,move event:http.ReactorEvent) needs {FetchRuntime} {
+    match move event {
+        .Opened {slot,gen,response}=>{
+            if d.by_ticket.get_cloned(fetch_ticket(slot,gen)) is .Some(i) {
+                d.opened(i,move response)
+            } else {
+                let (_,_,body)=http.OpenedResponse.into_parts(move response)
+                let _=d.core.submit_close(move body,true,std.sys.Clock.now())
+            }
+        }
+        .OpenFailed {slot,gen,retryable_stale,..}=>{
+            if d.by_ticket.get_cloned(fetch_ticket(slot,gen)) is .Some(i) {
+                let id=d.slots[i].opening
+                let retry=std.mem.replace(mut d.slots[i].retry,.None)
+                d.retire(i)
+                if retryable_stale && retry is .Some(job) {d.start(id,job.clone(),true)}
+                else {d.failed(id,"Fetch failed")}
+            }
+        }
+        .ReadDone {slot,gen,chunk}=>{
+            if d.by_ticket.get_cloned(fetch_ticket(slot,gen)) is .Some(i) {d.chunk(i,move chunk)}
+        }
+        .ReadFailed {slot,gen,..}=>{
+            if d.by_ticket.get_cloned(fetch_ticket(slot,gen)) is .Some(i) {d.fail_slot(i,"HTTP body read failed")}
+        }
+        .Closed {..}=>()
+    }
+}
+
+fn FetchDriver.release(move d:FetchDriver) needs {FetchRuntime} {
+    let FetchDriver {core,handles,roots,..}=move d
+    for set in move handles {
+        let FetchHandles {values}=move set
+        for body in move values {let _=core.submit_close(move body,true,std.sys.Clock.now())}
+    }
+    for root in move roots {std.sync.Shared.release(move root)}
+    http.ClientReactorCore.shutdown(move core)
+}

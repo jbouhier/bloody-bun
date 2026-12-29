@@ -209,13 +209,13 @@ def check_idle_capacity():
 
 def check_fetch_batch():
     # Hold the entire burst open, then send replies in reverse order.
-    # A second wave must use exactly the same 32 connections.
-    with socket.create_server(("127.0.0.1", 0), backlog=64) as listener:
+    # A second wave must use exactly the same 64 connections.
+    with socket.create_server(("127.0.0.1", 0), backlog=128) as listener:
         listener.settimeout(8)
         source = """
             for(let wave=0;wave<2;wave++){
                 const jobs=[];
-                for(let i=0;i<32;i++) jobs.push(fetch("@URL"+i).then(r=>r.text()));
+                for(let i=0;i<64;i++) jobs.push(fetch("@URL"+i).then(r=>r.text()));
                 console.log((await Promise.all(jobs)).join(","));
             }
             console.log(await (await fetch("@URLend",{keepalive:false})).text());
@@ -224,7 +224,7 @@ def check_fetch_batch():
             proc = stack.enter_context(subprocess.Popen([BBUN, "-e", source], stdout=subprocess.PIPE, text=True))
             stack.callback(proc.kill)
             peers = []
-            for _ in range(32):
+            for _ in range(64):
                 peer = stack.enter_context(listener.accept()[0])
                 peer.settimeout(5)
                 peers.append((peer, stack.enter_context(peer.makefile("rb"))))
@@ -244,8 +244,113 @@ def check_fetch_batch():
             assert http.client.parse_headers(reader)["Connection"].lower() == "close"
             peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
             output, _ = proc.communicate(timeout=5)
-            line = ",".join(map(str, range(32)))
+            line = ",".join(map(str, range(64)))
             assert proc.returncode == 0 and output.splitlines() == [line, line, "ok"], output
+
+
+def check_truncated_clones():
+    # The second branch starts reading only after the first one failed.
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(6)
+        source = """
+            const r=await fetch("http://127.0.0.1:@PORT/");
+            const copy=r.clone();
+            for(const branch of [r,copy]) {
+                try {await branch.text();console.log("unexpected EOF")}
+                catch(e) {console.log(e.name)}
+            }
+        """.replace("@PORT", str(listener.getsockname()[1]))
+        with contextlib.ExitStack() as stack:
+            proc = stack.enter_context(subprocess.Popen([BBUN, "-e", source], stdout=subprocess.PIPE, text=True))
+            stack.callback(proc.kill)
+            with listener.accept()[0] as peer:
+                peer.settimeout(5)
+                with peer.makefile("rb") as request:
+                    assert request.readline().startswith(b"GET / ")
+                    http.client.parse_headers(request)
+                    peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nabc")
+            output, _ = proc.communicate(timeout=6)
+            assert proc.returncode == 0 and output.splitlines() == ["TypeError", "TypeError"], output
+
+
+def check_stalled_bodies():
+    # Hold every response after its headers. Only a request to a second
+    # origin can release these reads, even if all 64 are already pending.
+    with socket.create_server(("127.0.0.1", 0), backlog=128) as listener, \
+            socket.create_server(("127.0.0.1", 0)) as control:
+        listener.settimeout(8)
+        control.settimeout(8)
+        source = """
+            const requests=[];
+            for(let i=0;i<64;i++) requests.push(fetch("http://127.0.0.1:@PORT/"+i));
+            const responses=await Promise.all(requests);
+            const bodies=responses.map(r=>r.text());
+            const fast=await fetch("http://127.0.0.1:@CONTROL/release");
+            if(await fast.text()!=="go") throw Error("control response");
+            const data=await Promise.all(bodies);
+            if(data.join("")!=="ok".repeat(64)) throw Error("body");
+            console.log("done");
+        """.replace("@PORT", str(listener.getsockname()[1])).replace("@CONTROL", str(control.getsockname()[1]))
+        with contextlib.ExitStack() as stack:
+            proc = stack.enter_context(subprocess.Popen([BBUN, "-e", source], stdout=subprocess.PIPE, text=True))
+            stack.callback(proc.kill)
+            peers = []
+            for _ in range(64):
+                peer = stack.enter_context(listener.accept()[0])
+                peer.settimeout(5)
+                request = stack.enter_context(peer.makefile("rb"))
+                assert request.readline().startswith(b"GET /")
+                http.client.parse_headers(request)
+                peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n")
+                peers.append(peer)
+            with control.accept()[0] as fast:
+                fast.settimeout(5)
+                with fast.makefile("rb") as request:
+                    assert request.readline().startswith(b"GET /release ")
+                    http.client.parse_headers(request)
+                    fast.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\ngo")
+            for peer in reversed(peers):
+                peer.sendall(b"ok")
+            output, _ = proc.communicate(timeout=6)
+            assert proc.returncode == 0 and output.strip() == "done", output
+
+
+def check_abandoned_body():
+    # Adapted from Bun's fetch-stream-cancel-leak and response-finalizer
+    # cases. Observe the socket close while the client process is still live.
+    with socket.create_server(("127.0.0.1", 0)) as upstream:
+        upstream.settimeout(5)
+        source = """
+            const s=Bun.serve({port:0,async fetch(req,s){
+                if(req.url.endsWith("/drop")) {
+                    const r=await fetch("http://127.0.0.1:@PORT/");
+                    return new Response(String(r.status));
+                }
+                if(req.url.endsWith("/stop")) s.stop();
+                for(let i=0;i<3000;i++){const obj={i};}
+                return new Response("ok");
+            }});
+            console.log(s.port);
+        """.replace("@PORT", str(upstream.getsockname()[1]))
+        with server(source) as port:
+            with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=6)) as conn:
+                conn.request("GET", "/drop")
+                with upstream.accept()[0] as peer:
+                    peer.settimeout(5)
+                    with peer.makefile("rb") as request:
+                        assert request.readline().startswith(b"GET / ")
+                        http.client.parse_headers(request)
+                        peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 50000\r\n\r\n")
+                        assert conn.getresponse().read() == b"200"
+                        for _ in range(3):
+                            conn.request("GET", "/gc")
+                            assert conn.getresponse().read() == b"ok"
+                        try:
+                            assert request.read(1) == b""
+                        except ConnectionResetError:
+                            pass
+                conn.request("GET", "/stop")
+                assert conn.getresponse().read() == b"ok"
 
 
 def check_file_overlap():
@@ -263,7 +368,7 @@ def check_file_overlap():
         assert output.strip() == "ready", output
 
 
-def check_outbound_overlap():
+def check_outbound_overlap(fixed=False, reader=False):
     # Control the upstream response from this process. The other requests
     # must finish before we send either the headers or the final chunk.
     with socket.create_server(("127.0.0.1", 0)) as upstream, tempfile.TemporaryDirectory() as tmp:
@@ -274,6 +379,15 @@ def check_outbound_overlap():
             let reading=false;
             const s=Bun.serve({port:0,async fetch(req,server){
                 if(req.url.endsWith("/slow")){
+                    if(@READER){
+                        // The read promise is the only remaining owner during GC.
+                        const part=await fetch("@URL").then(r=>{
+                            const pending=r.body.getReader().read();
+                            reading=true;
+                            return pending;
+                        });
+                        return new Response(part.done?"early EOF":part.value);
+                    }
                     const r=await fetch("@URL");
                     reading=true;
                     return new Response(await r.text());
@@ -291,7 +405,8 @@ def check_outbound_overlap():
                 return new Response(reading?"reading":"waiting");
             }});
             console.log(s.port);
-        """.replace("@URL", url).replace("@FILE", json.dumps(os.path.join(tmp, "lookup.txt")))
+        """.replace("@READER", json.dumps(reader)).replace("@URL", url)
+        source = source.replace("@FILE", json.dumps(os.path.join(tmp, "lookup.txt")))
         with server(source) as port:
             def get(path):
                 with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
@@ -310,17 +425,22 @@ def check_outbound_overlap():
                         http.client.parse_headers(request)
                         assert get("/state") == b"waiting"
                         assert get("/file") == b"127.0.0.1/4/0"
-                        peer.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n")
+                        # Withhold every body byte until fetch has resolved.
+                        framing = b"Content-Length: 6" if fixed else b"Transfer-Encoding: chunked"
+                        peer.sendall(b"HTTP/1.1 200 OK\r\n" + framing + b"\r\n\r\n")
                         deadline = time.monotonic() + 5
                         while get("/state") != b"reading":
                             assert time.monotonic() < deadline, "fetch did not deliver headers"
                             time.sleep(0.005)
+                        if reader:
+                            for _ in range(3):
+                                assert get("/state") == b"reading"
                         assert get("/stop") == b"reading"
-                        peer.sendall(b"3\r\ndef\r\n0\r\n\r\n")
+                        peer.sendall(b"abcdef" if fixed else b"3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n")
                         assert slow.getresponse().read() == b"abcdef"
 
 
-def check_fetch_reader():
+def check_fetch_reader(fixed=False):
     with socket.create_server(("127.0.0.1", 0)) as listener:
         listener.settimeout(5)
         url = "http://127.0.0.1:" + str(listener.getsockname()[1])
@@ -342,8 +462,9 @@ def check_fetch_reader():
                         piece = peer.recv(8192)
                         assert piece
                         request += piece
-                    peer.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
-                                 b"3\r\nabc\r\n")
+                    head = b"HTTP/1.1 200 OK\r\n"
+                    peer.sendall(head + (b"Content-Length: 99\r\n\r\nabc" if fixed else
+                                         b"Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n"))
                     # No terminal chunk. The reader must deliver data before EOF
                     # and cancellation must let the process exit on its own.
                     output, _ = proc.communicate(timeout=5)
@@ -568,7 +689,7 @@ def check_worker_wakeups():
 
 def profile_outbound():
     # Separate processes force real HTTP transport. Include dispatch, sockets,
-    # body consumption and all 32 completions, excluding client process startup.
+    # body consumption and all 64 completions, excluding client process startup.
     with server("""
         const s=Bun.serve({port:0,async fetch(req,s){
             if(req.url.endsWith("/stop")) s.stop();
@@ -585,10 +706,10 @@ def profile_outbound():
             for(let n=0;n<=@BATCHES;n++){
                 const jobs=[];
                 const start=Bun.nanoseconds();
-                for(let i=0;i<32;i++) jobs.push(fetch(base+i).then(r=>r.text()));
+                for(let i=0;i<64;i++) jobs.push(fetch(base+i).then(r=>r.text()));
                 const data=await Promise.all(jobs);
                 const elapsed=(Bun.nanoseconds()-start)/1000000;
-                if(data.join("")!=="ok".repeat(32)) throw Error("outbound response");
+                if(data.join("")!=="ok".repeat(64)) throw Error("outbound response");
                 console.log(elapsed);
             }
             await (await fetch(base+"stop")).text();
@@ -598,10 +719,10 @@ def profile_outbound():
         assert len(samples) == batches and all(50 <= n for n in [first, *samples]), output
         median = statistics.median(samples)
         p95 = sorted(samples)[math.ceil(batches * 0.95) - 1]
-        print(f"32 outbound requests, first {first:.1f} ms, {batches} pooled batches, "
+        print(f"64 outbound requests, first {first:.1f} ms, {batches} pooled batches, "
               f"median {median:.1f} ms, p95 {p95:.1f} ms, max {max(samples):.1f} ms")
-        if median >= 100:
-            raise AssertionError("32 outbound requests exceeded the 100 ms median target")
+        if p95 >= 100:
+            raise AssertionError("64 outbound requests exceeded the 100 ms p95 target")
 
 
 def profile_waits():
@@ -727,10 +848,16 @@ if __name__ == "__main__":
     check_stream()
     check_websocket()
     check_fetch_reader()
+    check_fetch_reader(fixed=True)
     check_keep_alive()
     check_idle_capacity()
     check_fetch_batch()
+    check_stalled_bodies()
+    check_truncated_clones()
+    check_abandoned_body()
     check_fetch_scheduling()
     check_worker_wakeups()
     check_file_overlap()
     check_outbound_overlap()
+    check_outbound_overlap(fixed=True)
+    check_outbound_overlap(fixed=True, reader=True)

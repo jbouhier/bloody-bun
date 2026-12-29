@@ -32,6 +32,7 @@ struct Object {
 }
 
 struct ObjectDetails {
+    disturbed:bool=false
     body_slot:u64=0
     body_lane:u64=0
     db_timer:u64=0
@@ -63,6 +64,7 @@ fn Vm.details(vm:Vm,i:u64) -> view ObjectDetails {
 }
 
 struct Frame {
+    recycled:u64=0
     function_binding:bool=false
     eval_body:bool=false
     explicit_arguments:bool=false
@@ -112,6 +114,11 @@ struct Vm {
     stores:Vec<ByteStore>=[]
     free_stores:Vec<u64>=[]
     allocated_bytes:u64=0
+    script_gc:bool=false
+    script_bytes:u64=0
+    recycled:u64=0
+    reused:Vec<u64>=[]
+    reused_series:Vec<u64>=[]
     agents:Vec<HostAgent>=[]
     active_agent:u64=std.u64.MAX
     agent_reports:Vec<Value>=[]
@@ -124,6 +131,7 @@ struct Vm {
     generators: Vec<GeneratorState> = []
     empty_details:ObjectDetails=ObjectDetails {}
     free_objects:Vec<u64>=[]
+    free_frames:Vec<u64>=[]
     heap: Vec<Object> = []
     frames: Vec<Frame> = []
     scope: u64 = 0
@@ -181,7 +189,7 @@ fn Vm.alloc_index(mut vm:Vm,move obj:Object) -> u64 {
     obj.realm=vm.realm
     if !vm.free_objects.is_empty() && reusable_object(obj) {
         let i=vm.free_objects.pop() ?? 0u64
-        vm.heap[i]=move obj
+        vm.recycle_slot(i,move obj)
         return i
     }
     vm.heap.push(move obj)
@@ -436,6 +444,10 @@ fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
     }
     if v is .Native(name) && (name=="test" || name=="it" || name=="describe") { return .Native("$name.$key") }
     if v is .Ref(i) {
+        // Several responses can wrap the same stream. Disturbance belongs
+        // to the stream, independently of whether a reader still holds it.
+        if key=="bodyUsed" && vm.heap[i].kind=="response" && vm.heap[i].items[0] is .Ref(s) &&
+            vm.heap[s].kind=="stream" && vm.details(s).disturbed {return .Bool(true)}
         if vm.heap[i].kind=="new Symbol" && key=="description" {return vm.get(vm.heap[i].items[0],key)?}
         if vm.heap[i].kind=="Symbol" && key=="description" {return vm.heap[i].items[0].clone()}
         if vm.heap[i].kind=="new String" && (key=="length" || property_index(key)<4294967295) && !vm.details(i).fields.contains(key) {

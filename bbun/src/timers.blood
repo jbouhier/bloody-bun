@@ -81,8 +81,10 @@ fn Vm.pump(mut vm: Vm, tree: Vec<Node>, deadline: u64, pending: u64) needs { Run
     vm.pump_jobs(tree,deadline,pending,false)?
 }
 
-fn Vm.pump_jobs(mut vm:Vm,tree:Vec<Node>,deadline:u64,pending:u64,outer:bool) needs {Runtime} fails {Fault} {
+fn Vm.pump_jobs(mut vm:Vm,tree:Vec<Node>,deadline:u64,pending:u64,outer:bool,result:Value=.Undefined) needs {Runtime} fails {Fault} {
+    let budget=vm.script_budget(outer)
     loop {
+        if vm.script_due(budget) {vm.collect_script(mut budget,result)}
         // A live interval must not keep the top-level loop away from accept.
         // The server drains ready jobs before polling sockets.
         if outer && (vm.web.listener>=0 || vm.web.clients>0) {break}

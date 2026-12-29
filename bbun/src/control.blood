@@ -26,8 +26,7 @@ fn Vm.consume_loop_control(mut vm: Vm,node:Node) -> bool {
 fn Vm.switch_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs { Runtime } fails { Fault } {
     let value = vm.eval(tree,node.kids[0])?
     let parent = vm.scope
-    vm.scope = vm.frames.len()
-    vm.frames.push(Frame { parent, block: true })
+    vm.scope=vm.store_frame(Frame { parent, block: true })
     for clause in node.kids {
         if tree[clause].op=="seq" {
             for child in tree[clause].kids {
@@ -63,8 +62,7 @@ fn Vm.loop_iterator(mut vm:Vm,tree:Vec<Node>,node:Node) -> IteratorRecord needs 
     let saved=vm.scope
     let lexical=!node.text.is_empty() && node.text!="var"
     if lexical {
-        vm.scope=vm.frames.len()
-        vm.frames.push(Frame {parent:saved,block:true})
+        vm.scope=vm.store_frame(Frame {parent:saved,block:true})
         vm.reserve_binding(tree,node.kids[2],vm.scope,true)
     }
     let source=vm.eval(tree,node.kids[0]) catch {e=>{vm.scope=saved;fail e}}
@@ -84,8 +82,7 @@ fn Vm.loop_binding(mut vm:Vm,tree:Vec<Node>,node:Node,item:Value) needs {Runtime
     else if node.text=="var" {
         scope=std.u64.MAX
     } else {
-        vm.scope=vm.frames.len()
-        vm.frames.push(Frame {parent:scope,block:true})
+        vm.scope=vm.store_frame(Frame {parent:scope,block:true})
         scope=vm.scope
         vm.reserve_binding(tree,pattern,scope,true)
         if resource {vm.register_resource(tree,item,node.text=="await using")?}
@@ -95,9 +92,11 @@ fn Vm.loop_binding(mut vm:Vm,tree:Vec<Node>,node:Node,item:Value) needs {Runtime
 
 fn Vm.each_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs { Runtime } fails { Fault } {
     let iter=vm.loop_iterator(tree,node)?
+    let budget=vm.script_budget()
     let last=Value.Undefined
     let saved=vm.scope
     loop {
+        if vm.script_due(budget) {vm.collect_script(mut budget,last,iter.source)}
         let item=vm.next_item(tree,mut iter)? ?? {break}
         vm.loop_binding(tree,node,item) catch {e=>{vm.scope=saved;vm.close_iterator(tree,iter) ?? ();fail e}}
         let scope=vm.scope
@@ -131,8 +130,7 @@ fn Vm.try_body(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs { Runtime
         e => {
             if tree[node.kids[1]].op == "empty" { fail e }
             let parent = vm.scope
-            vm.scope = vm.frames.len()
-            vm.frames.push(Frame {parent,block:true})
+            vm.scope=vm.store_frame(Frame {parent,block:true})
             let binding=node.kids[3]
             if tree[binding].op!="empty" {
                 if tree[binding].op=="id" {vm.frames[vm.scope].catch_name=tree[binding].text.clone()}
@@ -311,13 +309,13 @@ fn Vm.run_loop(mut vm:Vm,tree:Vec<Node>,node:Node,index:u64) -> Value needs {Run
         if tree[first_decl].op=="let" && vm.frames[vm.scope].captured {
             let frame=vm.frames[vm.scope].clone()
             frame.captured=false
-            vm.scope=vm.frames.len()
-            vm.frames.push(move frame)
+            vm.scope=vm.store_frame(move frame)
         }
         if (try vm.numeric_loop(tree,node)) is .Ok(value) {return value}
     }
     let last=Value.Undefined
     let first = op == "do"
+    let budget=vm.script_budget()
     let body=node.kids[node.kids.len()-1]
     let block=tree[body]
     let transparent=block.op=="block" && !block.body && !block.eval_root && block.kids.len()==1 &&
@@ -325,6 +323,7 @@ fn Vm.run_loop(mut vm:Vm,tree:Vec<Node>,node:Node,index:u64) -> Value needs {Run
     let cond=tree[node.kids[index]]
     let less=cond.op=="binary" && cond.text=="<" && tree[cond.kids[0]].op=="id"
     loop {
+        if vm.script_due(budget) {vm.collect_script(mut budget,last)}
         if !first {
             let known:Option<bool>=if less {vm.local_less(tree,cond)} else {.None}
             if !(known ?? truth(vm.eval(tree,node.kids[index])?)) {break}
@@ -346,8 +345,7 @@ fn Vm.run_loop(mut vm:Vm,tree:Vec<Node>,node:Node,index:u64) -> Value needs {Run
             if vm.frames[vm.scope].captured {
                 let frame = vm.frames[vm.scope].clone()
                 frame.captured = false
-                vm.scope = vm.frames.len()
-                vm.frames.push(move frame)
+                vm.scope=vm.store_frame(move frame)
             }
             let _ = vm.eval(tree,node.kids[2])?
         }

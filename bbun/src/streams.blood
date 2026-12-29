@@ -43,6 +43,7 @@ fn Vm.stream_action(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,args:Vec<Value>) -> V
             return .Undefined
         }
         if key=="read" {
+            vm.heap[id].details[0].disturbed=true
             if vm.details(id).body_slot>0 {return vm.read_body(id)?}
             let item=vm.next_chunk(tree,id) catch {e=>{return vm.rejection(e)}}
             let result=vm.alloc(Object {kind:"object"})
@@ -59,6 +60,7 @@ fn Vm.stream_action(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,args:Vec<Value>) -> V
 }
 
 fn Vm.cancel_stream(mut vm:Vm,tree:Vec<Node>,id:u64,reason:Value) needs {Runtime} fails {Fault} {
+    vm.heap[id].details[0].disturbed=true
     vm.drop_body(id)
     let open=vm.heap[id].typed=="open"
     vm.heap[id].typed="closed"
@@ -103,6 +105,7 @@ fn Vm.next_chunk(mut vm:Vm,tree:Vec<Node>,id:u64) -> Option<Value> needs {Runtim
 
 fn Vm.collect_stream(mut vm:Vm,tree:Vec<Node>,id:u64) -> str needs {Runtime} fails {Fault} {
     if truth(vm.option(.Ref(id),"locked")) {fail web_error("Stream already locked")}
+    vm.heap[id].details[0].disturbed=true
     vm.put(.Ref(id),"locked",.Bool(true))?
     let data=std.bytes.Bytes.new()
     while vm.next_chunk(tree,id)? is .Some(chunk) {

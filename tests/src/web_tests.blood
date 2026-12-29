@@ -227,3 +227,51 @@ test "web: DNS lookups settle asynchronously and select the requested address fa
         "#)?)=="function\ntrue\ntrue\ninvalid family\n"
     }
 }
+
+// Bun's test/js/web/fetch/body-clone.test.ts exercises independent branches.
+// Use real HTTP here so stream ownership crosses the worker boundary.
+test "web: fixed-length clones read independently and cancellation only closes its branch" {
+    provide {std.sys.Host,std.tasks.PoolTasks} {
+        let listener=std.sys.Net.listen(loopback(0),std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port=std.sys.Net.local_port(listener)?
+        let source=r#"
+            const r=await fetch("http://127.0.0.1:@PORT/item");
+            const copy=r.clone(), cancelled=copy.clone();
+            await cancelled.body.cancel();
+            console.log(cancelled.bodyUsed,copy.bodyUsed,r.bodyUsed);
+            const reader=r.body.getReader();
+            console.log(r.body.locked,r.bodyUsed);
+            try {r.clone()} catch(e){console.log(e.name)}
+            const part=await reader.read();
+            console.log(part.value[0],r.bodyUsed,(await copy.json()).id,copy.bodyUsed);
+            while(!(await reader.read()).done){}
+            reader.releaseLock();
+            try {await r.text()} catch(e){console.log(e.name)}
+        "#.replace("@PORT","$port")
+        let files:Vec<Resource>=[Resource {path:"/item",body:std.bytes.of_str(r#"{"id":42}"#)}]
+        let (result,count)=served(listener,port,files,bbun()?,["-e",source],project()?,[])?
+        assert code(result)?==0
+        assert result.stderr==""
+        assert count==1
+        assert result.stdout=="true false false\ntrue false\nTypeError\n123 true 42 true\nTypeError\n"
+    }
+}
+
+test "web: releasing an unread body allows consumption and disturbed streams stay used" {
+    provide {std.sys.Host} {
+        assert evaluate(r#"
+            const stream=new ReadableStream({start(c){c.enqueue("ok");c.close()}});
+            const r=new Response(stream);
+            const reader=r.body.getReader();
+            try{await r.text()}catch(e){console.log(e.name,r.bodyUsed)}
+            reader.releaseLock();
+            console.log(await r.text(),r.bodyUsed);
+            const other=new Response(new ReadableStream({start(c){c.close()}}));
+            const empty=other.body.getReader();
+            console.log((await empty.read()).done,other.bodyUsed);
+            empty.releaseLock();
+            try{new Response(other.body)}catch(e){console.log(e.name)}
+        "#,4000)?=="TypeError false\nok true\ntrue true\nTypeError\n"
+    }
+}

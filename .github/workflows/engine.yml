@@ -67,6 +67,9 @@ jobs:
           python tools/test-web.py --profile-waits
           python tools/test-web.py --profile-outbound
 
+      - name: Check JSON and script memory after warmup
+        run: python tools/test-runtime-memory.py
+
       - name: Package and smoke-test the extracted CLI
         run: python tools/package-release.py ${{ matrix.target }}
       - name: Verify installer and reject bad checksums

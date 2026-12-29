@@ -121,7 +121,7 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
         vm.put(headers,"content-type",.Text("application/json"))?
         Value.Text(vm.render(a,true,0)?)
     } else if a is .Ref(i) && vm.heap[i].kind=="stream" {
-        if truth(vm.option(a,"locked")) || status==204 || status==205 || status==304 {fail web_error("Invalid response stream")}
+        if vm.details(i).disturbed || truth(vm.option(a,"locked")) || status==204 || status==205 || status==304 {fail web_error("Invalid response stream")}
         a.clone()
     } else if a is .Ref(i) && vm.details(i).store!=0 {
         // Snapshot binary response bodies before a handler can mutate its view.
@@ -158,8 +158,14 @@ fn Vm.web_method(mut vm:Vm,tree:Vec<Node>,obj:Value,kind:str,key:str,args:Vec<Va
     }
     if truth(vm.option(obj,"bodyUsed")) {fail web_error("Body already consumed")}
     let body=vm.heap[i].items[0].clone()
+    if body is .Ref(s) && vm.heap[s].kind=="stream" && truth(vm.option(body,"locked")) {
+        fail web_error("Stream already locked")
+    }
     if key=="clone" {
-        if body is .Ref(s) && vm.heap[s].kind=="stream" {fail web_error("Cannot clone a live stream")}
+        if body is .Ref(s) && vm.heap[s].kind=="stream" {
+            if vm.details(s).body_slot==0 {fail web_error("Cannot clone a live stream")}
+            body=vm.clone_body(s)?
+        }
         if kind=="request" {return vm.web_call("new Request",[obj.clone()])?}
         let raw=vm.get(obj,"headers")?
         let headers=vm.headers(raw)?
@@ -168,7 +174,7 @@ fn Vm.web_method(mut vm:Vm,tree:Vec<Node>,obj:Value,kind:str,key:str,args:Vec<Va
     }
     vm.put(obj,"bodyUsed",.Bool(true))?
     if body is .Ref(s) && vm.heap[s].kind=="stream" && vm.details(s).body_slot>0 {
-        if truth(vm.option(body,"locked")) {fail web_error("Stream already locked")}
+        vm.heap[s].details[0].disturbed=true
         vm.put(body,"locked",.Bool(true))?
         let lane=vm.details(s).body_lane
         let token=vm.details(s).body_slot

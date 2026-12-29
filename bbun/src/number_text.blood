@@ -28,10 +28,9 @@ fn matches_index(text:str,prefix:str,index:u64) -> bool {
 
 fn Vm.object_items(mut vm:Vm,a:u64,move rows:RecordSeries) -> Vec<Value> {
     let count=rows.objects.len()
-    let group=vm.series.len()
+    let group=vm.store_series(move rows,count)
     let items=Vec.with_capacity<Value>(count)
     for i in 0..count {items.push(.RowRef {group,index:i})}
-    vm.series.push(move rows)
     vm.heap[a].series=group+1
     items
 }

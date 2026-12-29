@@ -1,0 +1,105 @@
+namespace bbun
+
+// A nested loop may have a native caller holding temporaries that do not
+// appear in a JS frame. Keep everything that existed when this loop started.
+// Objects allocated by later iterations can still be collected.
+struct ScriptBarrier {
+    recycled:u64=0
+    source:Value=.Undefined
+    heap:u64=0
+    frames:u64=0
+    generators:u64=0
+    series:u64=0
+}
+
+fn HeapTrace.script_roots(mut t:HeapTrace,vm:Vm,barrier:ScriptBarrier) {
+    t.mark(barrier.source)
+    for i in 0..barrier.heap {
+        if i<vm.reused.len() && vm.reused[i]>barrier.recycled {continue}
+        if vm.heap[i].kind!="free" {t.mark(.Ref(i))}
+    }
+    for i in 0..std.num.min(barrier.frames,vm.frames.len()) {
+        if vm.frames[i].recycled<=barrier.recycled {t.scope(i)}
+    }
+    for i in 0..barrier.series {
+        if i<vm.reused_series.len() && vm.reused_series[i]>barrier.recycled {continue}
+        if !vm.series[i].keys.is_empty() {t.mark_series(i)}
+    }
+}
+
+// Slots below a caller's high-water mark may have been empty at entry.
+// Keep their reuse generation separately so the barrier doesn't retain
+// large, short-lived buffers subsequently allocated into old holes.
+fn Vm.recycle_slot(mut vm:Vm,i:u64,move obj:Object) {
+    if vm.script_gc && !vm.web.polling {
+        vm.recycled+=1
+        while vm.reused.len()<=i {vm.reused.push(0)}
+        vm.reused[i]=vm.recycled
+    }
+    vm.heap[i]=move obj
+}
+
+struct ScriptBudget {
+    barrier:ScriptBarrier=ScriptBarrier {}
+    objects:u64=std.u64.MAX
+    frames:u64=std.u64.MAX
+    bytes:u64=std.u64.MAX
+}
+
+// Pace by allocation volume. A nested collection resets allocated_bytes,
+// so account for those bytes in enclosing loops too.
+fn Vm.script_budget(vm:Vm,outer:bool=false) -> ScriptBudget {
+    if !vm.script_gc || vm.web.polling {return ScriptBudget {}}
+    let barrier=if outer {ScriptBarrier {}} else {
+        ScriptBarrier {heap:vm.heap.len(),frames:vm.frames.len(),generators:vm.generators.len(),series:vm.series.len(),recycled:vm.recycled}
+    }
+    let used=vm.heap.len()-vm.free_objects.len()
+    ScriptBudget {barrier,objects:used+std.num.max(1024,used/2),frames:vm.frames.len()+1024,bytes:vm.script_bytes+vm.allocated_bytes+4*1024*1024}
+}
+
+fn Vm.script_due(vm:Vm,budget:ScriptBudget) -> bool {
+    vm.heap.len()-vm.free_objects.len()>=budget.objects || vm.frames.len()>=budget.frames ||
+        vm.script_bytes+vm.allocated_bytes>=budget.bytes
+}
+
+fn Vm.collect_script(mut vm:Vm,mut budget:ScriptBudget,result:Value,source:Value=.Undefined) {
+    budget.barrier.source=source.clone()
+    vm.script_bytes+=vm.allocated_bytes
+    vm.collect_http_heap(result,[],budget.barrier)
+    let used=vm.heap.len()-vm.free_objects.len()
+    budget.objects=used+std.num.max(1024,used/2)
+    budget.frames=vm.frames.len()+std.num.max(1024,vm.frames.len()/2)
+    budget.bytes=vm.script_bytes+4*1024*1024
+}
+
+fn Vm.recycle_series(mut vm:Vm,i:u64,move rows:RecordSeries) {
+    if vm.script_gc && !vm.web.polling {
+        vm.recycled+=1
+        while vm.reused_series.len()<=i {vm.reused_series.push(0)}
+        vm.reused_series[i]=vm.recycled
+    }
+    vm.series[i]=move rows
+}
+
+// Escaped closures can leave many dead frames below one live binding.
+// Reuse these holes without changing the frame IDs held by live functions.
+fn Vm.sweep_frames(mut vm:Vm,mut t:HeapTrace) {
+    vm.free_frames.clear()
+    for i in 0..vm.frames.len() {
+        if t.scopes[i] {t.scopes[i]=false;continue}
+        vm.frames[i]=Frame {recycled:std.u64.MAX}
+        vm.free_frames.push(i)
+    }
+}
+
+fn Vm.store_frame(mut vm:Vm,move frame:Frame) -> u64 {
+    if vm.script_gc && !vm.web.polling && !vm.free_frames.is_empty() {
+        let i=vm.free_frames.pop() ?? 0u64
+        vm.recycled+=1
+        frame.recycled=vm.recycled
+        vm.frames[i]=move frame
+        return i
+    }
+    vm.frames.push(move frame)
+    vm.frames.len()-1
+}

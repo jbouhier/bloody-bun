@@ -5,22 +5,29 @@ namespace bbun
 struct Records {keys:Vec<str>, values:Vec<Value>}
 
 fn Vm.record_items(mut vm:Vm,move rows:Records,count:u64) -> Vec<Value> {
-    let base=vm.heap.len()
-    vm.add_records(move rows,count)
+    let width=rows.keys.len()
+    let group=vm.store_records(move rows)+1
+    let proto=vm.core.get_cloned("Object.prototype") ?? Value.Null
+    let realm=vm.realm
     let items=Vec.with_capacity<Value>(count)
-    for j in 0..count {items.push(.Ref(base+j))}
+    if count>=vm.free_objects.len() {vm.heap.reserve(count+1-vm.free_objects.len())}
+    for j in 0..count {
+        let index=vm.store_row(Object {kind:"object",details:[],prototype:proto.clone(),realm,record:group,offset:j*width})
+        items.push(.Ref(index))
+    }
     items
 }
 
-fn Vm.add_records(mut vm:Vm,move rows:Records,count:u64) {
-    let width=rows.keys.len()
-    vm.records.push(move rows)
-    let group=vm.records.len()
-    let proto=vm.core.get_cloned("Object.prototype") ?? Value.Null
-    vm.heap.reserve(count+1)
-    for j in 0..count {
-        vm.heap.push(Object {kind:"object",details:[],prototype:proto.clone(),realm:vm.realm,record:group,offset:j*width})
+// The series provides the original realm and prototype. Never overwrite
+// them with the realm active when a lazy row is read.
+fn Vm.store_row(mut vm:Vm,move row:Object) -> u64 {
+    if !vm.free_objects.is_empty() {
+        let i=vm.free_objects.pop() ?? 0u64
+        vm.recycle_slot(i,move row)
+        return i
     }
+    vm.heap.push(move row)
+    vm.heap.len()-1
 }
 
 fn Vm.field_keys(vm:Vm,i:u64) -> Vec<str> {
