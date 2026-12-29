@@ -1,16 +1,50 @@
-# Conditional sums
+# 100 fixed JavaScript conformance cases
 
-From the repository root, build bbun and run both engines against the same cases.
+Run from the repository root with Bun 1.5.0 and Blood 0.0.22.
 
 ```sh
 bash tools/build.sh
-./build/bin/bbun --version
-./build/bin/bbun tests/fuzz/conditional-sums.js
-bun tests/fuzz/conditional-sums.js
+bun tests/fuzz/run.mjs
 ```
 
-Each case adds only values greater than zero. The script prints each passing
-sum and throws on the first difference from the hand-calculated expectation.
+The runner checks both runtime versions and uses the worktree's bbun binary.
+It runs the six conditional sums together, then runs each of the other 94
+cases in a fresh process with a five-second timeout. Each case has a fixed
+expected result. Any mismatch makes the command exit with status 1.
+
+## Local results
+
+macOS arm64, bbun built from `13ccd7c`. Two consecutive runs agreed.
+
+| Group | Bun 1.5.0 | bbun 0.9.0 |
+| --- | ---: | ---: |
+| Conditional sums | 6/6 | 6/6 |
+| Control flow | 12/12 | 12/12 |
+| Arrays and sparse slots | 16/16 | 16/16 |
+| Strings and Unicode | 16/16 | 16/16 |
+| Numbers and coercion | 16/16 | 16/16 |
+| URL setters | 18/18 | 17/18 |
+| Exceptions | 8/8 | 8/8 |
+| Async ordering and promises | 8/8 | 8/8 |
+| **Total** | **100/100** | **99/100** |
+
+## URL pathname mismatch
+
+Assigning one ASCII space to `pathname` on `https://example.org/a` yields
+`"/%20"` on Bun and `"/"` on bbun. Both return `"/%20"` on
+`https://example.org/start?q=1#old`. Both inputs are in the suite.
+
+```sh
+for engine in bun ./build/bin/bbun; do
+  "$engine" -e 'const u=new URL("https://example.org/a"); u.pathname=" "; console.log(JSON.stringify(u.pathname))'
+done
+```
+
+## Conditional sums
+
+Run the original six cases separately with `bun tests/fuzz/conditional-sums.js`
+or `./build/bin/bbun tests/fuzz/conditional-sums.js`. Each sums only positive
+values and throws on the first difference from the hand-calculated result.
 
 | Case | Calculation | Expected |
 | --- | --- | ---: |
@@ -20,6 +54,3 @@ sum and throws on the first difference from the hand-calculated expectation.
 | Alternating | 5 + 8 | 13 |
 | Repeated positives | 6 + 6 | 12 |
 | Last positive | 1 | 1 |
-
-On macOS arm64, bbun 0.9.0 built from `13ccd7c` with Blood 0.0.22 and
-Bun 1.5.0 each passed all six cases. Both printed the sums shown above.
