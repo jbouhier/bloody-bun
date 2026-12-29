@@ -1,0 +1,199 @@
+namespace bbun
+
+struct Timer {
+    callback:Value
+    module_job:Option<ImportJob>=.None
+    args:Vec<Value>
+    due:u64
+    repeat:u64=0
+    referenced:bool=true
+    exposed:bool=false
+    handle:u64=std.u64.MAX
+    order:u64=0
+    position:u64=0
+}
+
+// Ready promise reactions and queueMicrotask share a FIFO. For delayed
+// work, only slot indices move when the heap is repaired. Handles never
+// repeat, so stale JS objects and late worker replies cannot cancel a new
+// timer that happened to reuse a slot.
+struct TimerQueue {
+    jobs:std.VecDeque<Timer>=std.VecDeque.new<Timer>()
+    entries:Vec<Timer>=[]
+    heap:Vec<u64>=[]
+    free:Vec<u64>=[]
+    handles:Map<u64,u64>=Map.new()
+    next_handle:u64=1
+    sequence:u64=0
+    referenced:u64=0
+}
+
+priv fn TimerQueue.before(q:TimerQueue,a:u64,b:u64) -> bool {
+    let left=q.heap[a]
+    let right=q.heap[b]
+    q.entries[left].due<q.entries[right].due ||
+        q.entries[left].due==q.entries[right].due && q.entries[left].order<q.entries[right].order
+}
+
+priv fn TimerQueue.exchange(mut q:TimerQueue,a:u64,b:u64) {
+    q.heap.swap(a,b)
+    q.entries[q.heap[a]].position=a
+    q.entries[q.heap[b]].position=b
+}
+
+priv fn TimerQueue.rise(mut q:TimerQueue,start:u64) {
+    let i=start
+    while i>0 {
+        let parent=(i-1)/2
+        if !q.before(i,parent) {break}
+        q.exchange(i,parent)
+        i=parent
+    }
+}
+
+priv fn TimerQueue.sink(mut q:TimerQueue,start:u64) {
+    let i=start
+    while i*2+1<q.heap.len() {
+        let child=i*2+1
+        if child+1<q.heap.len() && q.before(child+1,child) {child+=1}
+        if !q.before(child,i) {break}
+        q.exchange(i,child)
+        i=child
+    }
+}
+
+priv fn TimerQueue.insert(mut q:TimerQueue,move timer:Timer) {
+    let slot=q.free.pop() ?? q.entries.len()
+    timer.position=q.heap.len()
+    timer.order=q.sequence
+    q.sequence+=1
+    if timer.referenced {q.referenced+=1}
+    if timer.handle!=std.u64.MAX {q.handles.insert(timer.handle,slot)}
+    if slot==q.entries.len() {q.entries.push(move timer)}
+    else {q.entries[slot]=move timer}
+    q.heap.push(slot)
+    q.rise(q.heap.len()-1)
+}
+
+// Unaddressed jobs don't allocate handle IDs or map entries.
+fn TimerQueue.push(mut q:TimerQueue,move timer:Timer) {
+    if timer.due==0 {q.jobs.push_back(move timer)}
+    else {q.insert(move timer)}
+}
+
+fn TimerQueue.add(mut q:TimerQueue,move timer:Timer) -> u64 {
+    let id=q.next_handle
+    q.next_handle+=1
+    timer.handle=id
+    q.insert(move timer)
+    id
+}
+
+priv fn TimerQueue.remove_slot(mut q:TimerQueue,slot:u64) -> Option<Timer> {
+    let at=q.entries[slot].position
+    let _=q.heap.swap_remove(at) ?? {return .None}
+    if at<q.heap.len() {
+        q.entries[q.heap[at]].position=at
+        if at>0 && q.before(at,(at-1)/2) {q.rise(at)}
+        else {q.sink(at)}
+    }
+    let timer=q.entries.replace(slot,Timer {callback:.Undefined,args:[],due:0}) ?? {return .None}
+    q.free.push(slot)
+    if timer.referenced {q.referenced-=1}
+    if timer.handle!=std.u64.MAX {let _=q.handles.remove(timer.handle)}
+    .Some(move timer)
+}
+
+fn TimerQueue.clear_slot(mut q:TimerQueue,slot:u64) {
+    let _=q.remove_slot(slot)
+}
+
+fn TimerQueue.cancel(mut q:TimerQueue,id:u64) {
+    if q.handles.get_cloned(id) is .Some(slot) {q.clear_slot(slot)}
+}
+
+fn TimerQueue.deadline(q:TimerQueue,id:u64) -> u64 {
+    let slot=q.handles.get_cloned(id) ?? {return std.u64.MAX}
+    q.entries[slot].due
+}
+
+fn TimerQueue.has_ref(q:TimerQueue,id:u64) -> bool {
+    let slot=q.handles.get_cloned(id) ?? {return false}
+    q.entries[slot].referenced
+}
+
+fn TimerQueue.set_ref(mut q:TimerQueue,id:u64,referenced:bool) {
+    let slot=q.handles.get_cloned(id) ?? {return}
+    if q.entries[slot].referenced==referenced {return}
+    q.entries[slot].referenced=referenced
+    if referenced {q.referenced+=1} else {q.referenced-=1}
+}
+
+fn TimerQueue.next_due(q:TimerQueue) -> u64 {
+    if !q.jobs.is_empty() {return 0}
+    if q.heap.is_empty() {return std.u64.MAX}
+    q.entries[q.heap[0]].due
+}
+
+// Re-arm before invoking JS so an interval can cancel itself.
+fn TimerQueue.take(mut q:TimerQueue) -> Option<Timer> needs {std.sys.Clock} {
+    if !q.jobs.is_empty() {return q.jobs.pop_front()}
+    if q.heap.is_empty() {return .None}
+    let slot=q.heap[0]
+    if q.entries[slot].repeat==0 {return q.remove_slot(slot)}
+    q.entries[slot].due=std.sys.Clock.now()+q.entries[slot].repeat
+    q.entries[slot].order=q.sequence
+    q.sequence+=1
+    q.sink(0)
+    .Some(q.entries[slot].clone())
+}
+
+test "timer heap preserves FIFO ties after mixed cancellation and slot reuse" {
+    provide {std.sys.Host} {
+        let q=TimerQueue {}
+        let ids:Vec<u64>=[]
+        for i in 0..512 {
+            let due=1+(i*37)%13
+            ids.push(q.add(Timer {callback:.Num(i.to_f64()),args:[],due}))
+        }
+        for i in 0..512 {
+            if i%3==0 {q.cancel(ids[i])}
+        }
+        let extra=q.add(Timer {callback:.Num(512.0),args:[],due:1})
+        q.cancel(ids[0])
+        assert q.deadline(extra)==1 && q.entries.len()==512
+        for due in 1..14 {
+            for i in 0..513 {
+                if i==512 && due==1 || i<512 && i%3!=0 && 1+(i*37)%13==due {
+                    assert q.next_due()==due
+                    let timer=q.take() ?? {assert false;return}
+                    assert timer.callback is .Num(x) && x==i.to_f64()
+                }
+            }
+        }
+        assert q.heap.is_empty() && q.referenced==0 && q.free.len()==512
+        assert q.handles.is_empty() && q.next_due()==std.u64.MAX
+    }
+}
+
+test "timer microtasks preempt intervals and unref is idempotent" {
+    provide {std.sys.Host} {
+        let q=TimerQueue {}
+        let id=q.add(Timer {callback:.Num(3.0),args:[],due:1,repeat:1000000})
+        q.set_ref(id,false)
+        q.set_ref(id,false)
+        assert q.referenced==0 && !q.has_ref(id)
+        q.set_ref(id,true)
+        q.set_ref(id,true)
+        assert q.referenced==1 && q.has_ref(id)
+        for i in 1..3 {q.push(Timer {callback:.Num(i.to_f64()),args:[],due:0})}
+        for i in 1..4 {
+            let timer=q.take() ?? {assert false;return}
+            assert timer.callback is .Num(x) && x==i.to_f64()
+        }
+        assert q.deadline(id)>1 && q.referenced==1
+        q.cancel(id)
+        q.set_ref(id,true)
+        assert q.next_due()==std.u64.MAX && q.referenced==0 && !q.has_ref(id)
+    }
+}

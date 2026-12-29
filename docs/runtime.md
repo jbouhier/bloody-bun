@@ -284,11 +284,13 @@ Run `bbun bench/fixtures/server.ts` and request the printed URL from another pro
 
 The [server loop](../bbun/src/reactor.blood) polls up to 256 active IPv4 loopback HTTP or HTTPS connections. It can accept another request while a client sends a partial body, a handler awaits a promise, or a stream waits for its next chunk. Each connection holds its own request and response state across garbage collection. A rejected handler returns HTTP 500. Calling `stop()` stops new accepts and allows running handlers to finish.
 
+HTTP/1.1 connections stay open across requests, including HTTPS. The server processes pipelined requests in order and closes idle connections after five seconds. At capacity, the oldest idle connection yields its slot for a new client. HTTP/1.0, a `Connection: close` header on either side, or a stopped listener closes the connection after the current response.
+
 JavaScript runs on one thread. CPU work and synchronous I/O can delay every connection. A fetch to the same interpreter’s listener can dispatch directly to its handler. External fetches use Blood’s HTTP client. Use this server for local development.
 
 ### Outbound I/O
 
-External HTTP and HTTPS requests use up to 16 workers. Each response body stays on the worker that opened it. DNS resolution, network waits and Brotli decoding run there. JavaScript callbacks and JSON parsing run on the interpreter thread.
+External HTTP and HTTPS requests use up to 16 workers. The workers share a pool of up to 16 idle connections per origin and 64 overall. Idle entries expire after 30 seconds. Use `fetch(url, {keepalive: false})` for a fresh connection that closes after the response. Each response body stays on the worker that opened it. DNS resolution, network waits and Brotli decoding run there. JavaScript callbacks and JSON parsing run on the interpreter thread.
 
 `await Bun.dns.lookup("localhost", {family: 4})` returns an array of records with `address`, `family` and `ttl`. Omit the family for both IPv4 and IPv6. The system resolver supplies addresses without TTLs, so each record reports zero. Two workers handle explicit lookups and WebSocket hostname resolution. WebSocket TCP connection setup is still synchronous.
 
@@ -368,9 +370,9 @@ The Test262 host runs agents cooperatively. Code that depends on parallel execut
 
 Between server events, the interpreter reclaims unreachable objects, arrays, requests, responses, headers, promises, reaction jobs, closures and byte storage. A surviving typed array or DataView keeps its backing buffer alive. Queued jobs and suspended functions keep their captured bindings. The collector also runs after 4 MiB of backing store allocations at the next server event boundary.
 
-Native resources, class constructors and weak targets remain conservative roots. Live frames and timer handles can keep earlier slots reserved. Scripts outside the server loop retain their heap until exit.
+Native resources, class constructors and weak targets remain conservative roots. The collector reuses its mark buffers and tracks outstanding worker replies per promise. A cancelled operation retains its promise until the last reply arrives. Scripts outside the server loop retain their heap until exit.
 
-The server processes due timers before polling sockets. Synchronous handlers and slow connections can delay timers and other requests. The interpreter limits call depth.
+The [timer queue](../bbun/src/timer_queue.blood) uses a FIFO for microtasks and a min-heap for delayed callbacks. Equal deadlines run in insertion order. The server processes up to 128 ready jobs per turn before polling sockets. Synchronous handlers can delay timers and other requests. The interpreter limits call depth.
 
 TypeScript annotations are erased without type checking. Use explicit type-only imports. JSX requires a React binding. Source maps, tsconfig path mappings and full TypeScript syntax remain open.
 

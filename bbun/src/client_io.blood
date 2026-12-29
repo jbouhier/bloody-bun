@@ -245,10 +245,21 @@ fn Vm.submit(mut vm:Vm,move req:DbRequest,done:Value) -> Value needs {std.sys.Cl
         vm.hidden(promise,"cancel",.Native("db.cancel"))?
         let due=std.sys.Clock.now()+vm.clients[client].timeout*1000000
         vm.heap[id].typed="db"
-        vm.heap[id].details[0].db_timer=vm.timers.len()
-        vm.timers.push(Timer {indexed:true,due,callback:.Native("db.timeout"),args:[promise.clone()],referenced:false})
+        vm.heap[id].details[0].db_timer=vm.timers.add(Timer {due,callback:.Native("db.timeout"),args:[promise.clone()],referenced:false})
     }
     move promise
+}
+
+// Worker replies use raw heap indices. Keep even a cancelled promise alive
+// through its last reply (a pool close submits once per connected lane).
+fn Vm.track_io(mut vm:Vm,id:u64) {
+    vm.heap[id].details[0].worker_refs+=1
+    vm.io.active+=1
+}
+
+fn Vm.finish_io(mut vm:Vm,id:u64) {
+    vm.heap[id].details[0].worker_refs-=1
+    vm.io.active-=1
 }
 
 fn Vm.dispatch_db(mut vm:Vm,move req:DbRequest,id:u64,lane:u64) fails {Fault} {
@@ -265,7 +276,7 @@ fn Vm.dispatch_db(mut vm:Vm,move req:DbRequest,id:u64,lane:u64) fails {Fault} {
         if vm.io.requests[worker].send(move req) is .Err(_) {fail Fault {message:"Database worker stopped"}}
         vm.io.workers[worker].busy=true
     }
-    vm.io.active+=1
+    vm.track_io(id)
     vm.clients[client].lanes[lane].queued+=1
 }
 
@@ -285,8 +296,8 @@ fn Vm.close_pool(mut vm:Vm,client:u64) -> Value fails {Fault} {
 }
 
 fn Vm.complete_io(mut vm:Vm,tree:Vec<Node>,reply:DbCompletion) needs {Runtime} {
-    vm.io.active-=1
     let id=reply.promise
+    vm.finish_io(id)
     if reply.result is .Host(_) {
         vm.settle_io(tree,id,reply.result,.Undefined)
         return
@@ -297,7 +308,7 @@ fn Vm.complete_io(mut vm:Vm,tree:Vec<Node>,reply:DbCompletion) needs {Runtime} {
     let worker=(reply.client+reply.lane)%DB_WORKERS
     vm.io.workers[worker].busy=false
     while vm.io.workers[worker].waiting.pop_front() is .Some(next) {
-        if vm.heap[next.promise].typed=="db" && vm.timers[vm.heap[next.promise].details[0].db_timer].due<=std.sys.Clock.now() {
+        if vm.heap[next.promise].typed=="db" && vm.timers.deadline(vm.heap[next.promise].details[0].db_timer)<=std.sys.Clock.now() {
             let _=vm.cancel_query(.Ref(next.promise),true)
         }
         if vm.heap[next.promise].kind=="pending" {
@@ -305,11 +316,11 @@ fn Vm.complete_io(mut vm:Vm,tree:Vec<Node>,reply:DbCompletion) needs {Runtime} {
             vm.io.workers[worker].busy=true
             break
         }
-        vm.io.active-=1
+        vm.finish_io(next.promise)
         vm.clients[next.client].lanes[next.lane].queued-=1
     }
     if vm.heap[id].kind!="pending" {return}
-    if vm.heap[id].typed=="db" {vm.timers[vm.heap[id].details[0].db_timer].active=false}
+    if vm.heap[id].typed=="db" {vm.timers.cancel(vm.heap[id].details[0].db_timer)}
     vm.heap[id].code-=1
     if vm.heap[id].code>0 {return}
     let done=vm.heap[id].items.pop() ?? Value.Undefined
@@ -345,7 +356,7 @@ fn Vm.pg_control(mut vm:Vm,tree:Vec<Node>,id:u64,sql:str) needs {Runtime} fails 
 
 fn Vm.cancel_query(mut vm:Vm,promise:Value,timeout:bool) -> Value {
     if promise is .Ref(id) && vm.heap[id].typed=="db" && vm.heap[id].kind=="pending" {
-        vm.timers[vm.heap[id].details[0].db_timer].active=false
+        vm.timers.cancel(vm.heap[id].details[0].db_timer)
         vm.heap[id].items=[]
         let reason=vm.exception_value(if timeout {Fault {kind:"TimeoutError",message:"Database deadline exceeded"}}
             else {Fault {kind:"AbortError",message:"Database request cancelled"}})

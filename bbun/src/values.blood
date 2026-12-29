@@ -42,6 +42,7 @@ struct ObjectDetails {
     byte_start:u64=0
     view_bytes:u64=std.u64.MAX
     raw_json: bool = false
+    worker_refs:u32=0
     reactions: Vec<Value> = []
     private_slots: ObjectTable<str,PrivateSlot> = ObjectTable {}
     initializers: Vec<FieldInitializer> = []
@@ -117,7 +118,7 @@ struct Vm {
     report_index:u64=0
     waiters:Vec<AtomicWaiter>=[]
     can_block:bool=true
-    first_timer:u64=0
+    trace:HeapTrace=HeapTrace {}
     async_arrays: Vec<AsyncArray> = []
     helpers: Vec<IteratorHelper> = []
     generators: Vec<GeneratorState> = []
@@ -133,7 +134,7 @@ struct Vm {
     https:Vec<tls.TlsServer>=Vec.new_linear<tls.TlsServer>()
     web: Web = Web {}
     children:Vec<ChildSlot>=Vec.new_linear<ChildSlot>()
-    timers: Vec<Timer> = []
+    timers:TimerQueue=TimerQueue {}
     started: u64 = 0
     program: u64 = 0
     sources:Vec<str>=[]

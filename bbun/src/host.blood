@@ -301,8 +301,8 @@ fn Vm.method(mut vm: Vm, tree: Vec<Node>, receiver: Value, key: str, args: Vec<V
         }
         if kind=="timer" {
             let id = vm.heap[i].code
-            if key=="hasRef" { return .Bool(vm.timers[id].referenced) }
-            vm.timers[id].referenced = key=="ref"
+            if key=="hasRef" {return .Bool(vm.timers.has_ref(id))}
+            if key=="ref" || key=="unref" {vm.timers.set_ref(id,key=="ref")}
             return receiver.clone()
         }
     }

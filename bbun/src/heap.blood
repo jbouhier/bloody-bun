@@ -9,7 +9,7 @@ fn reusable_object(obj:Object) -> bool {
         "fn"=>!obj.details[0].is_class
         "array" | "buffer" | "view" | "arguments" | "request" | "response" | "headers" |
         "promise" | "rejected" | "pending" | "resolve" | "reject" | "reaction" | "thenable" |
-        "file" | "stream" | "streamReader" | "streamController" |
+        "timer" | "file" | "stream" | "streamReader" | "streamController" |
         "group" | "elementResolve" | "elementReject" | "capability" | "finallyHandler" |
         "finallyThunk" | "generatorPromise" | "generatorComplete"=>true
         _=>false
@@ -17,8 +17,8 @@ fn reusable_object(obj:Object) -> bool {
 }
 
 struct HeapTrace {
-    live:Vec<bool>
-    scopes:Vec<bool>
+    live:Vec<bool>=[]
+    scopes:Vec<bool>=[]
     work:Vec<u64>=[]
     frames:Vec<u64>=[]
 }
@@ -37,7 +37,7 @@ fn HeapTrace.values(mut t:HeapTrace,items:Vec<Value>) {
 }
 
 fn HeapTrace.bindings(mut t:HeapTrace,m:Map<str,Value>) {
-    for key in m.keys() {if m.get_view(key) is .Some(v) {t.mark(v)}}
+    for v in m.values_view() {t.mark(v)}
 }
 
 fn HeapTrace.fields(mut t:HeapTrace,m:ObjectTable<str,Value>) {
@@ -57,7 +57,7 @@ fn HeapTrace.frame(mut t:HeapTrace,f:Frame) {
     t.mark(f.with_base)
     t.mark(f.resources)
     if f.mapped_arguments>0 {t.mark(.Ref(f.mapped_arguments-1))}
-    for key in f.operands.keys() {if f.operands.get_view(key) is .Some(v) {t.mark(v)}}
+    for v in f.operands.values_view() {t.mark(v)}
     for p in f.patterns {
         t.iterator(p.iterator)
         if p.item is .Some(v) {t.mark(v)}
@@ -90,8 +90,8 @@ fn HeapTrace.object(mut t:HeapTrace,vm:Vm,obj:Object) {
         t.fields(d.fields)
         t.fields(d.getters)
         t.fields(d.setters)
-        for key in d.private_slots.keys() {
-            if d.private_slots.get_view(key) is .Some(slot) {
+        if !d.private_slots.tables.is_empty() {
+            for slot in d.private_slots.tables[0].values_view() {
                 t.mark(slot.value)
                 t.mark(slot.getter)
                 t.mark(slot.setter)
@@ -99,6 +99,12 @@ fn HeapTrace.object(mut t:HeapTrace,vm:Vm,obj:Object) {
         }
         for init in d.initializers {t.mark(init.func);t.values(init.transforms)}
     }
+}
+
+fn HeapTrace.timer(mut t:HeapTrace,timer:Timer) {
+    t.mark(timer.callback)
+    t.values(timer.args)
+    if timer.module_job is .Some(job) {t.mark(.Ref(job.promise))}
 }
 
 fn HeapTrace.roots(mut t:HeapTrace,vm:Vm) {
@@ -120,7 +126,7 @@ fn HeapTrace.roots(mut t:HeapTrace,vm:Vm) {
     t.bindings(vm.symbol_keys)
     t.bindings(vm.native_objects)
     t.bindings(vm.template_sites)
-    for key in vm.import_metadata.keys() {if vm.import_metadata.get_view(key) is .Some(v) {t.mark(v)}}
+    for v in vm.import_metadata.values_view() {t.mark(v)}
     for r in vm.realms {
         t.frame(r.global)
         t.bindings(r.modules)
@@ -137,21 +143,16 @@ fn HeapTrace.roots(mut t:HeapTrace,vm:Vm) {
     t.mark(vm.web.data)
     t.mark(vm.web.current)
     for peer in vm.web.sockets {t.mark(peer.socket)}
-    for i in vm.first_timer..vm.timers.len() {
-        if vm.timers[i].active {
-            t.mark(vm.timers[i].callback)
-            t.values(vm.timers[i].args)
-            if vm.timers[i].module_job is .Some(job) {t.mark(.Ref(job.promise))}
-        }
+    for i in vm.timers.heap {t.timer(vm.timers.entries[i])}
+    for i in 0..vm.timers.jobs.len() {
+        if vm.timers.jobs.get(i) is .Some(job) {t.timer(job)}
     }
     for client in vm.clients {t.mark(client.tx);t.bindings(client.subscriptions)}
     for i in 0..vm.databases.len() {
         t.bindings(vm.databases[i].cache)
         t.bindings(vm.databases[i].hooks)
-        for key in vm.databases[i].functions.keys() {
-            if vm.databases[i].functions.get_view(key) is .Some(f) {
-                t.mark(f.callback);t.mark(f.start);t.mark(f.result);t.mark(f.inverse)
-            }
+        for f in vm.databases[i].functions.values_view() {
+            t.mark(f.callback);t.mark(f.start);t.mark(f.result);t.mark(f.inverse)
         }
     }
     for g in vm.generators {
@@ -192,7 +193,12 @@ fn HeapTrace.roots(mut t:HeapTrace,vm:Vm) {
 // Only the outer server loop has no interpreter temporaries on the native
 // stack. Keep the script completion value until run_body returns it.
 fn Vm.collect_http_heap(mut vm:Vm,result:Value,slots:Vec<HttpSlot>) {
-    let t=HeapTrace {live:Vec.filled<bool>(vm.heap.len(),false),scopes:Vec.filled<bool>(vm.frames.len(),false)}
+    // Retain scratch capacity between collections. Sweep clears marks as
+    // it consumes them, so only newly allocated slots need initialization.
+    let t=std.mem.replace(mut vm.trace,HeapTrace {})
+    while t.live.len()<vm.heap.len() {t.live.push(false)}
+    if t.scopes.len()>vm.frames.len() {t.scopes.truncate(vm.frames.len())}
+    while t.scopes.len()<vm.frames.len() {t.scopes.push(false)}
     t.mark(result)
     for slot in slots {
         t.mark(slot.request)
@@ -202,9 +208,8 @@ fn Vm.collect_http_heap(mut vm:Vm,result:Value,slots:Vec<HttpSlot>) {
     }
     t.roots(vm)
     for i in 0..vm.heap.len() {
-        if vm.heap[i].kind=="free" {continue}
-        // Worker replies can still arrive after cancellation.
-        if !reusable_object(vm.heap[i]) || vm.io.active>0 && (vm.heap[i].kind=="pending" || vm.heap[i].typed=="db") {
+        if t.live[i] || vm.heap[i].kind=="free" {continue}
+        if !reusable_object(vm.heap[i]) || vm.io.active>0 && vm.details(i).worker_refs>0 {
             t.mark(.Ref(i))
         }
     }
@@ -216,16 +221,10 @@ fn Vm.collect_http_heap(mut vm:Vm,result:Value,slots:Vec<HttpSlot>) {
     let end=vm.frames.len()
     while end>0 && !t.scopes[end-1] {end-=1}
     vm.frames.truncate(end)
-    for i in 0..end {if !t.scopes[i] {vm.frames[i]=Frame {}}}
+    for i in 0..end {if t.scopes[i] {t.scopes[i]=false} else {vm.frames[i]=Frame {}}}
     end=vm.generators.len()
     while end>0 && vm.generators[end-1].done && vm.generators[end-1].function_promise!=std.u64.MAX {end-=1}
     vm.generators.truncate(end)
-    // Drop completed internal promise jobs without renumbering any timer
-    // exposed to JS, the database workers or an atomic waiter.
-    end=vm.timers.len()
-    while end>0 && !vm.timers[end-1].active && !vm.timers[end-1].indexed {end-=1}
-    vm.timers.truncate(end)
-    vm.first_timer=std.num.min(vm.first_timer,end)
     // A view keeps its owner alive. The owner's update list is a weak
     // reverse index and must lose dead entries before heap slots are reused.
     for i in 0..vm.stores.len() {
@@ -235,19 +234,27 @@ fn Vm.collect_http_heap(mut vm:Vm,result:Value,slots:Vec<HttpSlot>) {
             vm.stores[i]=ByteStore {owner:std.u64.MAX,bytes:[]}
             vm.free_stores.push(i)
         } else {
-            let kept:Vec<u64>=[]
-            for v in vm.stores[i].views {if t.live[v] {kept.push(v)}}
-            vm.stores[i].views=move kept
+            let kept=0u64
+            for j in 0..vm.stores[i].views.len() {
+                let v=vm.stores[i].views[j]
+                if t.live[v] {
+                    if kept!=j {vm.stores[i].views[kept]=v}
+                    kept+=1
+                }
+            }
+            vm.stores[i].views.truncate(kept)
         }
     }
     vm.allocated_bytes=0
     for i in 0..vm.heap.len() {
-        if !t.live[i] && vm.heap[i].kind!="free" {
+        if t.live[i] {t.live[i]=false;continue}
+        if vm.heap[i].kind!="free" {
             if vm.heap[i].kind=="stream" && vm.details(i).body_slot!=0 {vm.drop_body(i)}
             vm.heap[i]=Object {kind:"free",details:[]}
             vm.free_objects.push(i)
         }
     }
+    vm.trace=move t
 }
 
 test "server heap reuses cycles and preserves live responses and queued arguments" {
@@ -301,7 +308,7 @@ test "server collection follows pending reactions, closure frames and surviving 
         vm.settle(source,false,.Num(42.0))
         vm.collect_http_heap(.Undefined,[])
         assert vm.frames.len()==base+1
-        vm.timers[vm.timers.len()-1].active=false
+        vm.timers.jobs.clear()
         vm.collect_http_heap(.Undefined,[])
         assert vm.heap[source].kind=="free" && vm.frames.len()==base
         assert vm.stores[slot].bytes.is_empty() && vm.free_stores.contains(slot)
@@ -329,5 +336,62 @@ test "a reader keeps its stream alive and a recycled controller points at the ne
                 assert vm.heap[n].kind=="stream"
             } else {assert false}
         } else {assert false}
+    }
+}
+
+test "server heap pins only promises with outstanding worker replies through cancellation" {
+    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+        let vm=runtime([])?
+        defer Vm.close_sql(move vm)
+        let host=vm.alloc_index(Object {kind:"pending"})
+        let unused=vm.alloc_index(Object {kind:"pending"})
+        let closing=vm.alloc_index(Object {kind:"pending"})
+        let query=vm.alloc_index(Object {kind:"pending",typed:"db"})
+        vm.heap[query].details[0].db_timer=vm.timers.add(Timer {due:1,callback:.Native("db.timeout"),args:[.Ref(query)],referenced:false})
+        vm.track_io(host)
+        vm.track_io(query)
+        vm.track_io(closing)
+        vm.track_io(closing)
+        let _=vm.cancel_query(.Ref(query),false)
+        vm.finish_io(closing)
+        vm.collect_http_heap(.Undefined,[])
+        assert vm.heap[host].kind=="pending" && vm.heap[closing].kind=="pending"
+        assert vm.heap[query].kind=="rejected" && vm.heap[unused].kind=="free"
+        vm.finish_io(query)
+        vm.finish_io(closing)
+        vm.collect_http_heap(.Undefined,[])
+        assert vm.heap[query].kind=="free" && vm.heap[closing].kind=="free"
+        assert vm.heap[host].kind=="pending" && vm.io.active==1
+        vm.finish_io(host)
+        vm.collect_http_heap(.Undefined,[])
+        assert vm.heap[host].kind=="free" && vm.io.active==0
+    }
+}
+
+test "server heap resets marks across recycled slots and compacts live views in order" {
+    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+        let vm=runtime([])?
+        defer Vm.close_sql(move vm)
+        let bytes:Vec<u8>=[1,2,3]
+        let first=vm.bytes(bytes.view_of())
+        let slot=vm.buffer_store(first)-1
+        let owner=vm.stores[slot].owner
+        let second=vm.typed_array([],"Uint8Array",[.Ref(owner)])?
+        let _=vm.typed_array([],"Uint8Array",[.Ref(owner)])?
+        let fourth=vm.typed_array([],"Uint8Array",[.Ref(owner)])?
+        let saved=vm.alloc(Object {kind:"object"})
+        vm.put(saved,"second",second)?
+        vm.put(saved,"fourth",fourth)?
+        vm.collect_http_heap(saved,[])
+        let capacity=vm.trace.live.cap()
+        assert vm.stores[slot].views.len()==2
+        assert Value.Ref(vm.stores[slot].views[0])==second && Value.Ref(vm.stores[slot].views[1])==fourth
+        vm.collect_http_heap(fourth,[])
+        assert vm.stores[slot].views.len()==1 && Value.Ref(vm.stores[slot].views[0])==fourth
+        vm.collect_http_heap(.Undefined,[])
+        assert vm.stores[slot].owner==std.u64.MAX
+        let recycled=vm.alloc_index(Object {kind:"array"})
+        vm.collect_http_heap(.Undefined,[])
+        assert vm.trace.live.cap()==capacity && vm.heap[recycled].kind=="free"
     }
 }

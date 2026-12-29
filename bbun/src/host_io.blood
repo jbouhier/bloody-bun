@@ -130,7 +130,7 @@ fn Vm.submit_host_at(mut vm:Vm,move work:HostWork,lane:u64) -> Value fails {Faul
     if vm.io.host.queues[lane].send(HostRequest {promise:id,work:move work}) is .Err(_) {
         fail Fault {message:"I/O worker stopped"}
     }
-    vm.io.active+=1
+    vm.track_io(id)
     .Ref(id)
 }
 

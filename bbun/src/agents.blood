@@ -124,7 +124,7 @@ fn Vm.poll_agents(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
     let now=std.sys.Clock.now()
     for j in 0..vm.waiters.len() {
         let timer=vm.waiters[j].timer
-        if vm.waiters[j].active && timer<vm.timers.len() && vm.timers[timer].due<=now {vm.wake_waiter(j,"timed-out")}
+        if vm.waiters[j].active && vm.timers.deadline(timer)<=now {vm.wake_waiter(j,"timed-out")}
     }
     for j in 0..vm.agents.len() {
         if vm.active_agent!=j && (vm.agents[j].spinning || vm.agents[j].waiting is .Ref(p) && vm.heap[p].kind!="pending") {

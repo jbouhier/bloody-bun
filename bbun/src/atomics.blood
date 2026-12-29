@@ -101,7 +101,7 @@ fn Vm.wake_waiter(mut vm:Vm,j:u64,status:str) {
     if j>=vm.waiters.len() || !vm.waiters[j].active {return}
     vm.waiters[j].active=false
     let timer=vm.waiters[j].timer
-    if timer<vm.timers.len() {vm.timers[timer].active=false}
+    vm.timers.cancel(timer)
     let id=vm.waiters[j].promise
     vm.settle(id,false,.Text(status.clone()))
 }
@@ -124,9 +124,8 @@ priv fn Vm.atomic_wait(mut vm:Vm,store:u64,address:u64,equal:bool,timeout:f64,as
     let j=vm.waiters.len()
     let timer=std.u64.MAX
     if timeout<=2147483647.0 {
-        timer=vm.timers.len()
         let due=std.sys.Clock.now()+(timeout*1000000.0).ceil().to_u64()
-        vm.timers.push(Timer {indexed:true,callback:.Native("expireAtomicWait"),args:[.Num(j.to_f64())],due:due,referenced:false})
+        timer=vm.timers.add(Timer {callback:.Native("expireAtomicWait"),args:[.Num(j.to_f64())],due:due,referenced:false})
     }
     vm.waiters.push(AtomicWaiter {store:store,address:address,promise:id,timer:timer})
     vm.put(result,"value",promise)?
