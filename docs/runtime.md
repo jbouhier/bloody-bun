@@ -282,7 +282,9 @@ The `node:fs` adapter supports `writeFileSync`, `appendFileSync` and the matchin
 
 Run `bbun bench/fixtures/server.ts` and request the printed URL from another process. Use `port: 0` to select a free port. The default is 3000.
 
-The [HTTP implementation](../bbun/src/web.blood) serves IPv4 loopback connections serially. A fetch to the same interpreter’s listener can dispatch directly to its handler. External fetches use Blood’s HTTP client. Use this server for local development.
+The [server loop](../bbun/src/reactor.blood) polls up to 256 active IPv4 loopback HTTP or HTTPS connections. It can accept another request while a client sends a partial body, a handler awaits a promise, or a stream waits for its next chunk. Each connection holds its own request and response state across garbage collection. A rejected handler returns HTTP 500. Calling `stop()` stops new accepts and allows running handlers to finish.
+
+JavaScript runs on one thread. CPU work and synchronous I/O can delay every connection. A fetch to the same interpreter’s listener can dispatch directly to its handler. External fetches use Blood’s HTTP client. Use this server for local development.
 
 ### Local HTTPS
 

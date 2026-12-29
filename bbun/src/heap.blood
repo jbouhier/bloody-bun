@@ -190,9 +190,15 @@ fn HeapTrace.roots(mut t:HeapTrace,vm:Vm) {
 
 // Only the outer server loop has no interpreter temporaries on the native
 // stack. Keep the script completion value until run_body returns it.
-fn Vm.collect_server_heap(mut vm:Vm,result:Value) {
+fn Vm.collect_http_heap(mut vm:Vm,result:Value,slots:Vec<HttpSlot>) {
     let t=HeapTrace {live:Vec.filled<bool>(vm.heap.len(),false),scopes:Vec.filled<bool>(vm.frames.len(),false)}
     t.mark(result)
+    for slot in slots {
+        t.mark(slot.request)
+        t.mark(slot.pending)
+        t.mark(slot.stream)
+        t.mark(slot.upgrade_data)
+    }
     t.roots(vm)
     for i in 0..vm.heap.len() {
         if vm.heap[i].kind=="free" {continue}
@@ -257,7 +263,7 @@ test "server heap reuses cycles and preserves live responses and queued argument
                 let b=vm.alloc(Object {kind:"object",items:[a.clone()]})
                 vm.put(a,"cycle",b)?
             }
-            vm.collect_server_heap(kept)
+            vm.collect_http_heap(kept,[])
             assert vm.heap.len()==first+1000
             assert vm.free_objects.len()>=1000
             assert vm.get(saved,"value")?==Value.Num(42.0)
@@ -284,17 +290,17 @@ test "server collection follows pending reactions, closure frames and surviving 
         let job=vm.alloc(Object {kind:"reaction",items:[closure.clone()],details:[ObjectDetails {scope:source}]})
         vm.enqueue_reaction(source,move job)
         let resolve=vm.alloc(Object {kind:"resolve",code:source})
-        vm.collect_server_heap(resolve)
+        vm.collect_http_heap(resolve,[])
         assert vm.heap[source].kind=="pending"
         assert vm.frames[base].vars.get_cloned("view")==.Some(view.clone())
         assert vm.heap[owner].kind=="buffer" && vm.stores[slot].views.len()==1
         vm.write_bytes(slot,0,"Uint8Array",.Num(99.0),true)?
         assert vm.bytes_of(view)?[0]==99
         vm.settle(source,false,.Num(42.0))
-        vm.collect_server_heap(.Undefined)
+        vm.collect_http_heap(.Undefined,[])
         assert vm.frames.len()==base+1
         vm.timers[vm.timers.len()-1].active=false
-        vm.collect_server_heap(.Undefined)
+        vm.collect_http_heap(.Undefined,[])
         assert vm.heap[source].kind=="free" && vm.frames.len()==base
         assert vm.stores[slot].bytes.is_empty() && vm.free_stores.contains(slot)
         let again=vm.bytes(data.view_of())

@@ -39,6 +39,8 @@ Run `blood pkg fetch` first. Use the Bun version in [mise.toml](../mise.toml) to
 
 Run `python3 tools/test-web.py` against a local build for HTTP, HTTPS, streaming and WebSocket checks. The HTTPS test generates a temporary certificate with OpenSSL.
 
+Run `python3 tools/test-web.py --profile-waits` on macOS, Linux or Windows to time request overlap alone. The target is a median below 100 ms for sixteen concurrent requests. CI reports timings and tests overlap with a shared promise.
+
 On macOS or Linux, run `python3 tools/test-web.py --profile` to measure server memory and request overlap. Set `BBUN` to compare another binary. The first workload samples resident memory after 500, 1,500 and 3,000 sequential requests that allocate promises, closures and typed arrays. It also checks that a retained closure and an unresolved promise survive. The second workload times three batches each at one and sixteen concurrent connections. Each handler waits 50 ms before responding. The timings include connection setup and client scheduling.
 
 Run `task compat` for an end-to-end check of Hono routing, Nano ID generation, Zod validation, semver ranges and picocolors. The fixture has a separate lockfile under `tests/compat`.

@@ -1,0 +1,227 @@
+namespace bbun
+
+// An accepted connection owns a single request. The reactor owns the fd and
+// registrations. The VM keeps the JS graph reachable until the last write.
+struct HttpSlot {
+    secure:bool=false
+    interest:str="read"
+    fd:i32= -1
+    token:u64=0
+    watch:str=""
+    deadline:u64=std.u64.MAX
+    phase:str="read"
+    data:std.bytes.Bytes=std.bytes.Bytes.new()
+    scanned:u64=0
+    request:Value=.Undefined
+    pending:Value=.Undefined
+    stream:Value=.Undefined
+    pulled:bool=false
+    output:std.bytes.Bytes=std.bytes.Bytes.new()
+    sent:u64=0
+    upgradeable:bool=false
+    upgrade_data:Value=.Undefined
+    extra:u64=0
+    upgraded:u64=std.u64.MAX
+}
+
+fn Vm.parse_http(mut vm:Vm,mut slot:HttpSlot) fails {Fault} {
+    let input=slot.data.view_of()
+    match http.next_request(input,mut slot.scanned,1048576) {
+        .More=>{if input.len>=1114112 {slot.phase="close"}}
+        .Refused {..}=>{slot.phase="close"}
+        .Whole {req}=>{
+            let path=http.target(input,req.head)
+            if !path.starts_with("/") {slot.phase="close";return}
+            let url="${vm.web.url}${path[1..path.len()]}"
+            let start=req.body.off.to_u64()
+            let end=start+req.body.len.to_u64()
+            let body=std.text.from_utf8_slice(input[start..end]) ?? {slot.phase="close";return}
+            let head=std.text.from_utf8_slice(input[0..start]) ?? {slot.phase="close";return}
+            let request=vm.alloc(Object {kind:"request",items:[.Text(body.clone())]})
+            vm.put(request,"url",.Text(move url))?
+            vm.put(request,"method",.Text(http.method_name(req.head.method).clone()))?
+            let headers=vm.alloc(Object {kind:"headers"})
+            for line in head.split("\r\n") {
+                let colon=line.find(":") ?? {continue}
+                vm.put(headers,std.text.ascii_lower_str(line[0..colon].clone()),.Text(line[colon+1..line.len()].clone().trim().clone()))?
+            }
+            vm.put(request,"headers",headers)?
+            slot.request=move request
+            slot.upgradeable=!slot.secure && req.head.method is .Get && head.contains(" HTTP/1.1\r\n")
+            slot.extra=end
+            slot.phase="wait"
+            slot.deadline=std.u64.MAX
+        }
+    }
+}
+
+fn Vm.http_headers(vm:Vm,r:Value,streamed:bool) -> str fails {Fault} {
+    let status=index_arg(vm.get(r,"status")?,500)
+    let wire="HTTP/1.1 $status ${http.reason(status.to_u16())}\r\nConnection: close\r\n"
+    if streamed {wire.push("Transfer-Encoding: chunked\r\n")}
+    if vm.get(r,"headers")? is .Ref(j) {
+        for key in vm.field_keys(j) {
+            if key=="connection" || key=="transfer-encoding" || streamed && key=="content-length" {continue}
+            let value=vm.text(vm.get(.Ref(j),key)?)?
+            if key.contains("\r") || key.contains("\n") || value.contains("\r") || value.contains("\n") {break}
+            wire.push("$key: $value\r\n")
+        }
+    }
+    wire.push("\r\n")
+    move wire
+}
+
+fn HttpSlot.queue(mut slot:HttpSlot,text:str) needs {std.sys.Clock} {
+    slot.output.clear()
+    slot.output.push_bytes(std.bytes.of_str(text))
+    slot.sent=0
+    slot.phase="write"
+    slot.deadline=std.sys.Clock.now()+10000000000
+}
+
+priv fn HttpSlot.server_error(mut slot:HttpSlot) needs {std.sys.Clock} {
+    slot.upgradeable=false
+    slot.queue("HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+}
+
+fn Vm.begin_http(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot) needs {Runtime} fails {Fault} {
+    vm.web.accept=""
+    if slot.upgradeable {vm.web.current=slot.request.clone()}
+    defer {vm.web.current=.Undefined;vm.web.accept="";vm.web.data=.Undefined}
+    let handler=vm.web.handler.clone()
+    let server=vm.web.server.clone()
+    let value=vm.invoke(tree,handler,[slot.request.clone(),move server])?
+    if !vm.web.accept.is_empty() {
+        slot.queue("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${vm.web.accept}\r\n\r\n")
+        slot.upgrade_data=vm.web.data.clone()
+        return
+    }
+    slot.upgradeable=false
+    slot.data=std.bytes.Bytes.new()
+    if value is .Ref(i) && vm.heap[i].kind!="response" && !promise_kind(vm.heap[i].kind) {
+        let id=vm.alloc_index(Object {kind:"pending"})
+        vm.resolve_into(tree,id,move value)
+        slot.pending=.Ref(id)
+    } else {slot.pending=move value}
+}
+
+// Never recursively pump a pending handler. Its continuation runs from
+// server_jobs and the slot is checked again before the next poll.
+fn Vm.http_ready_value(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot) -> bool needs {Runtime} fails {Fault} {
+    slot.deadline=std.u64.MAX
+    for _ in 0..256 {
+        let .Ref(i)=slot.pending else {return true}
+        match vm.heap[i].kind {
+            "pending"=>return false
+            "rejected"=>fail web_error("Handler rejected")
+            "fetch"=>{slot.pending=vm.fetch_result(tree,i)?}
+            "promise"=>{
+                if vm.heap[i].code>std.sys.Clock.now() {slot.deadline=vm.heap[i].code;return false}
+                slot.pending=vm.heap[i].items[0].clone()
+            }
+            _=>return true
+        }
+    }
+    fail web_error("Promise cycle")
+}
+
+fn Vm.http_response(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot) needs {Runtime} fails {Fault} {
+    if !vm.http_ready_value(tree,mut slot)? {return}
+    let response=vm.prepare_response(tree,slot.request,slot.pending)?
+    let .Ref(i)=response else {fail web_error("Missing response")}
+    let body=vm.heap[i].items[0].clone()
+    let streamed=body is .Ref(s) && vm.heap[s].kind=="stream"
+    slot.queue(vm.http_headers(response,streamed)?)
+    if streamed {
+        vm.put(body,"locked",.Bool(true))?
+        slot.stream=move body
+    } else if body is .Ref(_) {
+        let bytes=vm.bytes_of(body)?
+        slot.output.push_bytes(bytes.view_of())
+    } else {
+        let text=vm.text(body)?
+        slot.output.push_bytes(std.bytes.of_str(text))
+    }
+    slot.pending=.Undefined
+    slot.request=.Undefined
+}
+
+fn Vm.http_chunk(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot,id:u64) needs {Runtime} fails {Fault} {
+    if !vm.http_ready_value(tree,mut slot)? {return}
+    slot.pending=.Undefined
+    let source=vm.heap[id].items[0].clone()
+    let pull=vm.option(source,"pull")
+    if vm.details(id).body_slot==0 && vm.heap[id].typed=="open" && vm.heap[id].code==vm.heap[id].items.len() {
+        if !slot.pulled && vm.callable(pull) {
+            slot.pulled=true
+            let controller=vm.heap[id].items[1].clone()
+            slot.pending=vm.invoke_with(tree,pull,[move controller],source)?
+            if !vm.http_ready_value(tree,mut slot)? {return}
+            slot.pending=.Undefined
+        }
+        if vm.heap[id].typed=="open" && vm.heap[id].code==vm.heap[id].items.len() {return}
+    }
+    slot.pulled=false
+    let chunk=vm.next_chunk(tree,id)?
+    if chunk is .Some(value) {
+        let bytes=vm.bytes_of(value)?
+        if bytes.is_empty() {slot.deadline=0;return}
+        let size=std.bigint.BigInt.from_u64(bytes.len()).to_str_radix(16)
+        slot.queue("$size\r\n")
+        slot.output.push_bytes(bytes.view_of())
+        slot.output.push_bytes(std.bytes.of_str("\r\n"))
+    } else {
+        slot.stream=.Undefined
+        slot.queue("0\r\n\r\n")
+    }
+}
+
+fn Vm.abort_http(mut vm:Vm,tree:Vec<Node>,slot:HttpSlot) needs {Runtime} {
+    if slot.stream is .Ref(id) {vm.cancel_stream(tree,id,.Text("Disconnected")) ?? ()}
+}
+
+fn Vm.http_progress(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot,mut transport:SlotTls) needs {Runtime} fails {Fault} {
+    if slot.phase=="read" {
+        vm.parse_http(mut slot)?
+        if slot.phase!="wait" {return}
+        vm.begin_http(tree,mut slot) ?? {slot.server_error();return}
+    }
+    if slot.phase=="wait" {
+        if slot.stream is .Ref(id) {
+            vm.http_chunk(tree,mut slot,id) ?? {slot.phase="close"}
+        } else {
+            vm.http_response(tree,mut slot) ?? {slot.server_error()}
+        }
+    }
+    if slot.phase!="write" {return}
+    if slot.secure {
+        slot.interest=transport.send(mut slot)?
+        if slot.interest!="done" {return}
+    } else if !slot.flush_plain() {return}
+    if slot.upgradeable {
+        vm.web.data=slot.upgrade_data.clone()
+        defer {vm.web.data=.Undefined}
+        slot.upgraded=vm.ws_open(tree,slot.data.view_of()[slot.extra..])?
+    }
+    if slot.stream is .Ref(_) {
+        slot.phase="wait"
+        slot.deadline=0
+    } else if slot.secure {
+        slot.phase="shutdown"
+        slot.interest=transport.shutdown()?
+        if slot.interest=="close" {slot.phase="close"}
+    } else {slot.phase="close"}
+}
+
+priv fn HttpSlot.flush_plain(mut slot:HttpSlot) -> bool needs {std.sys.Net} {
+    let fd=std.os.from_raw(slot.fd)
+    defer {slot.fd=std.os.into_raw(move fd)}
+    let empty:[u8;0]=[]
+    let n=std.sys.Net.send_vectored2(fd,slot.output.view_of()[slot.sent..],empty) catch {e=>{
+        if !(e.kind is .WouldBlock) {slot.phase="close"}
+        return false
+    }}
+    if n==0 {slot.phase="close";return false}
+    slot.sent+=n
+    slot.sent==slot.output.len()
+}

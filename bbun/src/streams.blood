@@ -115,20 +115,6 @@ fn Vm.collect_stream(mut vm:Vm,tree:Vec<Node>,id:u64) -> str needs {Runtime} fai
     std.text.from_utf8_lossy(data.view_of())
 }
 
-fn Vm.send_stream(mut vm:Vm,tree:Vec<Node>,id:u64,mut peer:HttpPeer) needs {Runtime} fails {Fault} {
-    vm.put(.Ref(id),"locked",.Bool(true))?
-    errdefer vm.cancel_stream(tree,id,.Text("Disconnected")) ?? ()
-    while vm.next_chunk(tree,id)? is .Some(chunk) {
-        let bytes=vm.bytes_of(chunk)?
-        if bytes.is_empty() {continue}
-        let size=std.bigint.BigInt.from_u64(bytes.len()).to_str_radix(16)
-        peer.send(std.bytes.of_str("$size\r\n")) ?? {fail web_error("Disconnected")}
-        peer.send(bytes.view_of()) ?? {fail web_error("Disconnected")}
-        peer.send(std.bytes.of_str("\r\n")) ?? {fail web_error("Disconnected")}
-    }
-    peer.send(std.bytes.of_str("0\r\n\r\n")) ?? ()
-}
-
 // A live HTTP response transfers its linear body handle to the VM. EOF,
 // cancellation and VM teardown all release the same slot exactly once.
 linear struct FetchBody {

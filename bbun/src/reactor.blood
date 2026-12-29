@@ -1,0 +1,257 @@
+namespace bbun
+
+// Level-triggered readiness lets each turn bound accept and read work.
+// Token zero names the listener, low tokens are append-only WebSocket IDs.
+// A new HTTP generation prevents a queued event reaching a reused slot.
+priv const HTTP_LIMIT:u64=256
+priv const HTTP_BASE:u64=4294967296
+
+priv struct HttpLoop {
+    poll:std.sys.Poller
+    events:Vec<std.sys.PollEvent>=[]
+    slots:Vec<HttpSlot>=[]
+    listener:i32= -1
+    epoch:u64=0
+    retry:u64=0
+    generation:u64=HTTP_BASE
+}
+
+priv fn socket_mode(raw:i32,nonblocking:bool) -> bool needs {std.sys.Net} {
+    let fd=std.os.from_raw(raw)
+    defer {let _=std.os.into_raw(move fd)}
+    std.sys.Net.set_nonblocking(fd,nonblocking) ?? {return false}
+    true
+}
+
+// Stop watching pending handlers until their promise settles. A peer that
+// half-closes its write side must still receive the completed response.
+priv fn HttpSlot.arm(mut slot:HttpSlot,mut poll:std.sys.Poller) needs {std.sys.Poll} fails {Fault} {
+    let next=if slot.phase=="wait" {""} else if slot.secure {slot.interest.clone()} else {slot.phase.clone()}
+    if slot.watch==next {return}
+    if next.is_empty() {
+        std.sys.Poll.deregister(mut poll,slot.fd) ?? {fail web_error("Cannot suspend HTTP socket")}
+    } else {
+        let token=std.sys.Token {raw:slot.token}
+        let interest=if next=="read" {std.sys.Interest.of(.Readable)} else {std.sys.Interest.of(.Writable)}
+        if slot.watch.is_empty() {
+            std.sys.Poll.register(mut poll,slot.fd,token,interest) ?? {fail web_error("Cannot watch HTTP socket")}
+        } else {
+            std.sys.Poll.modify(mut poll,slot.fd,token,interest) ?? {fail web_error("Cannot modify HTTP socket")}
+        }
+    }
+    slot.watch=move next
+}
+
+priv fn Vm.release_http(mut vm:Vm,tree:Vec<Node>,mut poll:std.sys.Poller,mut slot:HttpSlot,mut transport:SlotTls) needs {Runtime} {
+    if slot.fd<0 {return}
+    if !slot.watch.is_empty() {std.sys.Poll.deregister(mut poll,slot.fd) ?? ()}
+    vm.abort_http(tree,slot)
+    if slot.secure {transport.reset()}
+    else if slot.upgraded!=std.u64.MAX && socket_mode(slot.fd,false) {
+        vm.web.sockets[slot.upgraded].fd=slot.fd
+    } else {std.sys.Net.close_quiet(std.os.from_raw(slot.fd))}
+    slot=HttpSlot {}
+}
+
+priv fn http_accept(raw:i32) -> i32 needs {std.sys.Net} {
+    let listener=std.os.from_raw(raw)
+    defer {let _=std.os.into_raw(move listener)}
+    let socket=std.sys.Net.accept_nonblocking(listener) catch {e=>{
+        if e.kind is .WouldBlock {return -1}
+        return -2
+    }}
+    std.os.into_raw(move socket)
+}
+
+priv fn Vm.take_http(mut vm:Vm,mut r:HttpLoop,mut peers:Vec<SlotTls>) needs {Runtime} {
+    for _ in 0..32 {
+        let index=for i in 0..r.slots.len() {if r.slots[i].fd<0 {break i}} else {r.slots.len()}
+        if index==HTTP_LIMIT {break}
+        let raw=http_accept(r.listener)
+        if raw<0 {
+            // A reset during accept or temporary descriptor exhaustion must
+            // neither take down the server nor spin on the readable listener.
+            if raw== -2 {r.retry=std.sys.Clock.now()+10000000}
+            break
+        }
+        if index==r.slots.len() {
+            r.slots.push(HttpSlot {})
+            peers.push_linear(SlotTls {})
+        }
+        let token=r.generation+index
+        r.generation+=HTTP_LIMIT
+        if !vm.https.is_empty() {
+            peers[index].begin(vm.https,std.os.from_raw(raw)) ?? {continue}
+            r.slots[index]=HttpSlot {fd:raw,token,secure:true,phase:"handshake",deadline:std.sys.Clock.now()+5000000000}
+        } else {
+            r.slots[index]=HttpSlot {fd:raw,token,deadline:std.sys.Clock.now()+10000000000}
+        }
+    }
+}
+
+priv fn HttpSlot.receive(mut slot:HttpSlot) -> bool needs {std.sys.Net} {
+    let fd=std.os.from_raw(slot.fd)
+    defer {slot.fd=std.os.into_raw(move fd)}
+    let n=std.sys.Net.recv_upto(fd,mut slot.data,16384) catch {e=>{
+        if e.kind is .WouldBlock {return false}
+        0u64
+    }}
+    if n==0 {slot.phase="close";return false}
+    true
+}
+
+priv fn HttpLoop.watch_listener(mut r:HttpLoop,web:Web,full:bool) needs {std.sys.Net,std.sys.Poll,std.sys.Clock} fails {Fault} {
+    let changed=r.epoch!=web.listener_epoch
+    if changed {r.retry=0}
+    let enabled=web.listener>=0 && !full && std.sys.Clock.now()>=r.retry
+    if r.listener>=0 && (changed || !enabled) {
+        // stop() may have closed this listener during a JS callback.
+        std.sys.Poll.deregister(mut r.poll,r.listener) ?? ()
+        r.listener= -1
+    }
+    if enabled && r.listener<0 {
+        if !socket_mode(web.listener,true) {fail web_error("Cannot set nonblocking listener")}
+        std.sys.Poll.register(mut r.poll,web.listener,std.sys.Token {raw:0},std.sys.Interest.of(.Readable)) ?? {fail web_error("Cannot watch listener")}
+        r.listener=web.listener
+        r.epoch=web.listener_epoch
+        r.retry=0
+    }
+}
+
+// TLS can need a write during a read. Keep the logical phase separate
+// from the next readiness interest. Never park with buffered plaintext.
+priv fn Vm.drive_http(mut vm:Vm,tree:Vec<Node>,mut poll:std.sys.Poller,mut slot:HttpSlot,mut transport:SlotTls) needs {Runtime} fails {Fault} {
+    if slot.phase=="handshake" {
+        // The handshake consumes its descriptor on protocol failure.
+        std.sys.Poll.deregister(mut poll,slot.fd) ?? {fail web_error("Cannot suspend TLS handshake")}
+        slot.watch=""
+        slot.interest=transport.handshake()?
+        if slot.interest!="open" {return}
+        slot.phase="read"
+        slot.deadline=std.sys.Clock.now()+10000000000
+    }
+    if slot.phase=="shutdown" {
+        slot.interest=transport.shutdown()?
+        if slot.interest=="close" {slot.phase="close"}
+        return
+    }
+    if slot.phase=="read" {
+        let reads=0u64
+        while slot.phase=="read" {
+            if slot.secure {
+                slot.interest=transport.read(mut slot.data)?
+                if slot.interest=="close" {slot.phase="close";return}
+                if slot.interest!="progress" {return}
+            } else {
+                if reads>=4 || !slot.receive() {return}
+                reads+=1
+            }
+            vm.http_progress(tree,mut slot,mut transport)?
+        }
+    } else if slot.phase=="write" {vm.http_progress(tree,mut slot,mut transport)?}
+}
+
+priv fn Vm.poll_http(mut vm:Vm,tree:Vec<Node>,mut r:HttpLoop,mut peers:Vec<SlotTls>,deadline:u64,watching:bool) needs {Runtime} fails {Fault} {
+    let delay=vm.server_wait()
+    if deadline!=std.u64.MAX {
+        let now=std.sys.Clock.now()
+        let left=if deadline>now {deadline-now} else {0u64}
+        if delay is .None || delay is .Some(ns) && left<ns {delay=.Some(left)}
+    }
+    // WSAPoll requires at least one socket. After stop(), only a timer
+    // or a worker reply may remain before the final response is writable.
+    if !watching {
+        let .Some(ns)=delay else {return}
+        if ns>0 {std.sys.Clock.sleep(std.time.millis(((ns+999999)/1000000).to_i64()))}
+        return
+    }
+    let _=std.sys.Poll.wait(mut r.poll,mut r.events,delay) ?? {fail web_error("Socket wait failed")}
+    let accept=false
+    for event in r.events {
+        let key=event.token.raw
+        if key==0 {accept=true;continue}
+        if key<HTTP_BASE {
+            if vm.web.sockets[key-1].fd>=0 {vm.ws_read(tree,key-1)?}
+            continue
+        }
+        let id=key%HTTP_LIMIT
+        if r.slots[id].token!=key {continue}
+        if (r.slots[id].phase=="read" || r.slots[id].phase=="handshake") &&
+            (vm.web.listener<0 || r.epoch!=vm.web.listener_epoch) {r.slots[id].phase="close";continue}
+        vm.drive_http(tree,mut r.poll,mut r.slots[id],mut peers[id]) ?? {r.slots[id].phase="close"}
+    }
+    if accept && r.epoch==vm.web.listener_epoch && vm.web.listener>=0 {vm.take_http(mut r,mut peers)}
+}
+
+// Nested JS waits can service a WebSocket client on the same listener.
+// Only the outermost event loop is a safe point for collection.
+fn Vm.run_reactor(mut vm:Vm,tree:Vec<Node>,result:Value,nested:Option<u64>) needs {Runtime} fails {Fault} {
+    vm.web.polling=true
+    defer {vm.web.polling=false}
+    let poll=std.sys.Poll.open() ?? {fail web_error("Cannot poll listener")}
+    let r=HttpLoop {poll:move poll}
+    let peers=Vec.new_linear<SlotTls>()
+    defer {Vec.drain_with(move peers) {move state=>state.release()}}
+    defer {
+        for i in 0..r.slots.len() {vm.release_http(tree,mut r.poll,mut r.slots[i],mut peers[i])}
+        for i in 0..vm.web.sockets.len() {vm.web.sockets[i].watched=false}
+        std.sys.Poll.close(mut r.poll) ?? ()
+    }
+    let limit=vm.heap.len()-vm.free_objects.len()+1024
+    loop {
+        let epoch=vm.web.listener_epoch
+        vm.server_jobs(tree)?
+        let active=0u64
+        let watching=false
+        let deadline=std.u64.MAX
+        for i in 0..r.slots.len() {
+            if r.slots[i].fd<0 {continue}
+            if r.slots[i].phase=="wait" {vm.http_progress(tree,mut r.slots[i],mut peers[i]) ?? {r.slots[i].phase="close"}}
+            if r.slots[i].phase=="close" || (r.slots[i].phase=="read" || r.slots[i].phase=="handshake") && vm.web.listener<0 ||
+                r.slots[i].phase!="wait" && r.slots[i].deadline<=std.sys.Clock.now() {
+                vm.release_http(tree,mut r.poll,mut r.slots[i],mut peers[i])
+                continue
+            }
+            active+=1
+            deadline=std.num.min(deadline,r.slots[i].deadline)
+            r.slots[i].arm(mut r.poll)?
+            if !r.slots[i].watch.is_empty() {watching=true}
+        }
+        for id in 0..vm.web.sockets.len() {
+            if vm.web.sockets[id].fd<0 {continue}
+            if !vm.web.sockets[id].accept.is_empty() {
+                if std.sys.Clock.now()>=vm.web.sockets[id].deadline {vm.web.sockets[id].closing=true}
+                else {deadline=std.num.min(deadline,vm.web.sockets[id].deadline)}
+            }
+            vm.ws_send_pending(id)
+            if vm.web.sockets[id].closing {
+                std.sys.Poll.deregister(mut r.poll,vm.web.sockets[id].fd) ?? ()
+                vm.ws_flush(tree,id)?
+            }
+        }
+        if active==0 {
+            if vm.web.listener<0 && vm.web.clients==0 {break}
+            if nested is .Some(pending) && (vm.web.clients==0 || pending!=std.u64.MAX && vm.heap[pending].kind!="pending") {break}
+        }
+        if epoch!=vm.web.listener_epoch {continue}
+        r.watch_listener(vm.web,active==HTTP_LIMIT)?
+        if r.listener>=0 {watching=true}
+        else if r.retry>0 && active<HTTP_LIMIT {deadline=std.num.min(deadline,r.retry)}
+        for id in 0..vm.web.sockets.len() {
+            let fd=vm.web.sockets[id].fd
+            if fd<0 {continue}
+            if !vm.web.sockets[id].watched {
+                std.sys.Poll.register(mut r.poll,fd,std.sys.Token {raw:id+1},std.sys.Interest.of(.Readable)) ?? {fail web_error("Cannot watch WebSocket")}
+                vm.web.sockets[id].watched=true
+            }
+            watching=true
+        }
+        if nested is .None && (vm.heap.len()-vm.free_objects.len()>=limit || vm.allocated_bytes>=4*1024*1024) {
+            vm.collect_http_heap(result,r.slots)
+            let used=vm.heap.len()-vm.free_objects.len()
+            limit=used+std.num.max(1024,used/2)
+        }
+        if !watching && deadline==std.u64.MAX && vm.server_wait() is .None {break}
+        vm.poll_http(tree,mut r,mut peers,deadline,watching)?
+    }
+}

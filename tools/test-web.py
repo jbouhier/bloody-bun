@@ -5,11 +5,12 @@ import http.client
 import json
 import os
 import shutil
-import ssl
-import tempfile
-import sys
 import socket
+import ssl
+import statistics
 import subprocess
+import sys
+import tempfile
 import time
 
 BBUN = os.environ.get("BBUN", "build/bin/bbun.exe" if os.name == "nt" else "build/bin/bbun")
@@ -29,11 +30,18 @@ def server(source, with_pid=False):
 
 def check_stream():
     with server("""
+        let release;
+        const gate=new Promise(resolve=>{release=resolve});
         const s=Bun.serve({port:0,fetch(req,server){
-            server.stop();
+            if(req.url.endsWith("/release")){
+                release();
+                server.stop();
+                return new Response("released");
+            }
             let n=0;
             return new Response(new ReadableStream({async pull(c){
                 if(n++===0){c.enqueue("first");return}
+                await gate;
                 await Bun.sleep(350);
                 c.enqueue(new Uint8Array([0,255]));
                 c.close();
@@ -47,6 +55,9 @@ def check_stream():
         assert response.chunked and response.getheader("content-length") is None
         assert response.read(5) == b"first"
         start = time.monotonic()
+        with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as fast:
+            fast.request("GET", "/release")
+            assert fast.getresponse().read() == b"released"
         assert response.read() == bytes([0, 255])
         assert time.monotonic() - start > 0.15, "response was buffered"
         conn.close()
@@ -211,6 +222,88 @@ def check_async_collection(profile=False):
                 print(f"{i + 1} requests, {int(rss) / 1024:.1f} MiB RSS")
 
 
+def check_partial_request():
+    with server("""
+        const s=Bun.serve({port:0,async fetch(req,server){
+            if(req.method==="POST"){
+                const body=await req.text();
+                server.stop();
+                return new Response(body);
+            }
+            return new Response("fast");
+        }});
+        console.log(s.port);
+    """) as port:
+        # Leave the first POST incomplete until a later GET has finished.
+        with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as slow:
+            slow.putrequest("POST", "/slow")
+            slow.putheader("Content-Length", "6")
+            slow.endheaders(b"abc")
+            with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as fast:
+                fast.request("GET", "/fast")
+                assert fast.getresponse().read() == b"fast"
+            slow.send(b"def")
+            assert slow.getresponse().read() == b"abcdef"
+
+
+def check_overlapping_requests():
+    # A later request opens the gate. A serial server cannot pass this test,
+    # regardless of host speed or timer resolution.
+    with server("""
+        let release, started=0;
+        const gate=new Promise(resolve=>{release=resolve});
+        const s=Bun.serve({port:0,async fetch(req,server){
+            if(req.url.endsWith("/count")) return new Response(String(started));
+            if(req.url.endsWith("/collect")){
+                const garbage=[];
+                for(let i=0;i<2000;i++) garbage.push({i});
+                return new Response(String(garbage.length));
+            }
+            if(req.url.endsWith("/reject")){
+                await Bun.sleep(1);
+                throw Error("expected test rejection");
+            }
+            if(req.url.endsWith("/release")){
+                server.stop();
+                release();
+                return new Response("draining");
+            }
+            const body=await req.text();
+            started++;
+            await gate;
+            await Bun.sleep(5);
+            return new Response(body,{headers:{"X-Id":req.headers.get("x-id")}});
+        }});
+        console.log(s.port);
+    """) as port, contextlib.ExitStack() as stack:
+        def control(path, status=200):
+            with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
+                conn.request("GET", path)
+                response = conn.getresponse()
+                assert response.status == status, (path, response.status)
+                return response.read()
+
+        held = []
+        for i in range(16):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            stack.callback(conn.close)
+            conn.request("POST", f"/hold/{i}", body=f"body-{i}", headers={"X-Id": str(i)})
+            held.append(conn)
+
+        deadline = time.monotonic() + 5
+        while control("/count") != b"16":
+            assert time.monotonic() < deadline, "handlers failed to overlap"
+            time.sleep(0.005)
+        assert control("/collect") == b"2000"
+        control("/reject", 500)
+        assert control("/release") == b"draining"
+        for i, conn in enumerate(held):
+            response = conn.getresponse()
+            assert response.status == 200
+            assert response.getheader("X-Id") == str(i)
+            assert response.read() == f"body-{i}".encode()
+
+
 def profile_waits():
     with server("""
         const s=Bun.serve({port:0,async fetch(req,server){
@@ -228,11 +321,14 @@ def profile_waits():
 
         with concurrent.futures.ThreadPoolExecutor(16) as pool:
             for clients in (1, 16):
+                samples = []
                 for _ in range(3):
                     start = time.monotonic()
                     list(pool.map(request, range(clients)))
                     elapsed = (time.monotonic() - start) * 1000
+                    samples.append(elapsed)
                     print(f"{clients} concurrent requests, {elapsed:.1f} ms")
+                print(f"Median for {clients} clients, {statistics.median(samples):.1f} ms")
         request("stop")
 
 
@@ -251,9 +347,18 @@ def check_https():
         ctx = ssl.create_default_context(cafile=cert)
         ctx.set_alpn_protocols(["http/1.1"])
         with server("""
+            let release, waiting=false;
+            const gate=new Promise(resolve=>{release=resolve});
             const s=Bun.serve({port:0,tls:{cert:Bun.file(@CERT),key:Bun.file(@KEY)},
                 async fetch(req,server){
-                    server.stop();
+                    if(req.url.endsWith("/release")){
+                        if(!waiting) return new Response("early");
+                        release();
+                        server.stop();
+                        return new Response("released");
+                    }
+                    waiting=true;
+                    await gate;
                     return new Response(req.url+" "+await req.text());
                 }
             });
@@ -261,19 +366,39 @@ def check_https():
         """.replace("@CERT", json.dumps(cert)).replace("@KEY", json.dumps(key))) as port:
             with socket.create_connection(("127.0.0.1", port), timeout=5) as plain:
                 plain.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
-            conn = http.client.HTTPSConnection("127.0.0.1", port, timeout=5, context=ctx)
-            conn.request("POST", "/test", body=b"hello")
-            assert conn.sock.version() == "TLSv1.3"
-            assert conn.sock.selected_alpn_protocol() == "http/1.1"
-            assert conn.getresponse().read() == f"https://127.0.0.1:{port}/test hello".encode()
-            conn.close()
+
+            def client():
+                return contextlib.closing(http.client.HTTPSConnection(
+                    "127.0.0.1", port, timeout=4, context=ctx
+                ))
+
+            # Leave the TLS record header incomplete while both valid handshakes run.
+            with socket.create_connection(("127.0.0.1", port), timeout=4) as stalled, client() as conn:
+                stalled.sendall(b"\x16")
+                # Span several TLS records in both directions.
+                body = b"0123456789abcdef" * 6144 + b"done"
+                conn.request("POST", "/test", body=body)
+                assert conn.sock.version() == "TLSv1.3"
+                assert conn.sock.selected_alpn_protocol() == "http/1.1"
+                deadline = time.monotonic() + 4
+                while True:
+                    with client() as fast:
+                        fast.request("GET", "/release")
+                        result = fast.getresponse().read()
+                    if result == b"released":
+                        break
+                    assert result == b"early" and time.monotonic() < deadline, result
+                assert conn.getresponse().read() == f"https://127.0.0.1:{port}/test ".encode() + body
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--profile"]:
-        check_async_collection(profile=True)
+    if sys.argv[1:] in (["--profile"], ["--profile-waits"]):
+        if sys.argv[1:] == ["--profile"]:
+            check_async_collection(profile=True)
         profile_waits()
         sys.exit(0)
+    check_partial_request()
+    check_overlapping_requests()
     check_collection_and_timers()
     check_async_collection()
     check_https()

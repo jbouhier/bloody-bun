@@ -1,0 +1,116 @@
+namespace bbun
+
+// A TLS slot owns its descriptor from begin until reset, including while the
+// peer is awaiting a handler. The raw descriptor in HttpSlot is for polling.
+linear struct SlotTls {
+    opening:Vec<tls.io.Handshake>=Vec.new_linear<tls.io.Handshake>()
+    streams:Vec<tls.io.Stream>=Vec.new_linear<tls.io.Stream>()
+    closing:Vec<tls.io.Wire>=Vec.new_linear<tls.io.Wire>()
+}
+
+fn SlotTls.begin(mut state:SlotTls,servers:Vec<tls.TlsServer>,move socket:std.os.Fd) needs {Runtime} fails {Fault} {
+    errdefer std.sys.Net.close_quiet(move socket)
+    if servers.is_empty() {fail web_error("Missing TLS listener")}
+    let seed:[u8;32]=[0u8;32]
+    defer std.mem.volatile_zero(mut seed)
+    let entropy=std.sys.Random.bytes(32) ?? {fail web_error("TLS entropy unavailable")}
+    defer std.crypto.Wipe.wipe_in_place(mut entropy)
+    let _=std.slice.copy_bytes(mut seed,entropy.view_of())
+    state.opening.push_linear(tls.io.Handshake.server_manual(servers[0],move socket,seed))
+}
+
+// advance consumes and closes the socket on failure. Call this with the
+// descriptor unregistered, and rearm only when it returns a waiting state.
+fn SlotTls.handshake(mut state:SlotTls) -> str needs {Runtime} fails {Fault} {
+    let hs=state.opening.pop_linear() ?? {fail web_error("Missing TLS handshake")}
+    let step=hs.advance() ?? {fail web_error("TLS handshake failed")}
+    match step {
+        .Waiting(next)=>{
+            let interest=if next.wants_write() {"write"} else {"read"}
+            state.opening.push_linear(move next)
+            move interest
+        }
+        .Open(stream)=>{
+            state.streams.push_linear(move stream)
+            "open"
+        }
+    }
+}
+
+// One read returns at most one record. After progress the caller may already
+// have another record buffered, even if the socket is no longer readable.
+fn SlotTls.read(mut state:SlotTls,mut data:std.bytes.Bytes) -> str needs {Runtime} fails {Fault} {
+    let stream=state.streams.pop_linear() ?? {fail web_error("Missing TLS stream")}
+    let (next,flow)=stream.read(mut data)
+    state.streams.push_linear(move next)
+    match flow {
+        .Moved(_)=>"progress"
+        .Blocked=>if state.streams[0].wants_write() {"write"} else {"read"}
+        .Ended=>"close"
+        .Failed(_)=>fail web_error("TLS read failed")
+    }
+}
+
+// A write can consume all plaintext while leaving ciphertext queued. Advance
+// sent exactly once and flush before reporting completion or sealing more.
+fn SlotTls.send(mut state:SlotTls,mut slot:HttpSlot) -> str needs {Runtime} fails {Fault} {
+    if state.streams.is_empty() {fail web_error("Missing TLS stream")}
+    for _ in 0..4 {
+        if state.streams[0].wants_write() {
+            match state.streams[0].flush() {
+                .Pending=>return "write"
+                .Failed(_)=>fail web_error("TLS flush failed")
+                .Done=>()
+            }
+        }
+        if slot.sent==slot.output.len() {return "done"}
+        let end=std.num.min(slot.output.len(),slot.sent+16384)
+        let stream=state.streams.pop_linear() ?? {fail web_error("Missing TLS stream")}
+        let (next,flow)=stream.write(slot.output.view_of()[slot.sent..end])
+        state.streams.push_linear(move next)
+        match flow {
+            .Moved(n)=>{
+                if n==0 {fail web_error("TLS write stalled")}
+                slot.sent+=n
+            }
+            .Blocked=>return "write"
+            _=>fail web_error("TLS write failed")
+        }
+    }
+    if slot.sent==slot.output.len() && !state.streams[0].wants_write() {"done"} else {"write"}
+}
+
+// Keep the descriptor until poll deregistration, even after the alert drains.
+fn SlotTls.shutdown(mut state:SlotTls) -> str needs {Runtime} fails {Fault} {
+    if state.closing.is_empty() {
+        let stream=state.streams.pop_linear() ?? {fail web_error("Missing TLS stream")}
+        state.closing.push_linear(stream.close_notify())
+    }
+    match state.closing[0].flush() {
+        .Pending=>"write"
+        .Done=>"close"
+        .Failed(_)=>fail web_error("TLS shutdown failed")
+    }
+}
+
+fn SlotTls.reset(mut state:SlotTls) needs {std.sys.Net} {
+    loop {
+        let hs=state.opening.pop_linear() ?? {break}
+        hs.close()
+    }
+    loop {
+        let stream=state.streams.pop_linear() ?? {break}
+        stream.close()
+    }
+    loop {
+        let wire=state.closing.pop_linear() ?? {break}
+        wire.close()
+    }
+}
+
+fn SlotTls.release(move state:SlotTls) needs {std.sys.Net} {
+    let SlotTls {opening,streams,closing}=move state
+    Vec.drain_with(move opening) {move hs=>hs.close()}
+    Vec.drain_with(move streams) {move stream=>stream.close()}
+    Vec.drain_with(move closing) {move wire=>wire.close()}
+}

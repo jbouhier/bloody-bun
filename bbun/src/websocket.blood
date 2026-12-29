@@ -2,6 +2,7 @@ namespace bbun
 
 // Slots remain stable for JS references. Only the server loop owns the fd.
 struct WsPeer {
+    watched:bool=false
     client:bool=false
     accept:str=""
     deadline:u64=0
@@ -164,7 +165,7 @@ fn Vm.ws_read(mut vm:Vm,tree:Vec<Node>,id:u64) needs {Runtime} fails {Fault} {
     vm.ws_frames(tree,id)?
 }
 
-fn Vm.ws_flush(mut vm:Vm,tree:Vec<Node>,id:u64) needs {Runtime} fails {Fault} {
+fn Vm.ws_send_pending(mut vm:Vm,id:u64) needs {std.sys.Net} {
     if vm.web.sockets[id].fd<0 {return}
     if !vm.web.sockets[id].output.is_empty() {
         let fd=std.os.from_raw(vm.web.sockets[id].fd)
@@ -172,6 +173,11 @@ fn Vm.ws_flush(mut vm:Vm,tree:Vec<Node>,id:u64) needs {Runtime} fails {Fault} {
         vm.web.sockets[id].fd=std.os.into_raw(move fd)
         vm.web.sockets[id].output=[]
     }
+}
+
+fn Vm.ws_flush(mut vm:Vm,tree:Vec<Node>,id:u64) needs {Runtime} fails {Fault} {
+    if vm.web.sockets[id].fd<0 {return}
+    vm.ws_send_pending(id)
     if vm.web.sockets[id].closing {
         std.sys.Net.close_quiet(std.os.from_raw(vm.web.sockets[id].fd))
         vm.web.sockets[id].fd= -1
@@ -183,37 +189,6 @@ fn Vm.ws_flush(mut vm:Vm,tree:Vec<Node>,id:u64) needs {Runtime} fails {Fault} {
         let args:Vec<Value>=[Value.Num(vm.web.sockets[id].status.to_f64()),Value.Text(vm.web.sockets[id].reason.clone())]
         vm.ws_callback(tree,id,"close",args)?
     }
-}
-
-// Share the listener with upgraded peers. Rebuild registrations after callbacks
-// so a closed descriptor cannot be mistaken for a newly accepted connection.
-fn Vm.web_ready(mut vm:Vm,tree:Vec<Node>) -> bool needs {Runtime} fails {Fault} {
-    vm.run_until(tree,std.sys.Clock.now())?
-    let handshaking=false
-    for id in 0..vm.web.sockets.len() {
-        if vm.web.sockets[id].fd>=0 && !vm.web.sockets[id].accept.is_empty() {
-            handshaking=true
-            if std.sys.Clock.now()>=vm.web.sockets[id].deadline {vm.web.sockets[id].closing=true}
-        }
-        vm.ws_flush(tree,id)?
-    }
-    if vm.web.listener<0 && vm.web.clients==0 {return false}
-    let poll=std.sys.Poll.open() ?? {fail web_error("Cannot poll listener")}
-    defer {std.sys.Poll.close(mut poll) ?? ()}
-    if vm.web.listener>=0 {std.sys.Poll.register(mut poll,vm.web.listener,std.sys.Token {raw:0},std.sys.Interest.of(.Readable)) ?? {fail web_error("Cannot watch listener")}}
-    for id in 0..vm.web.sockets.len() {
-        let raw=vm.web.sockets[id].fd
-        if raw>=0 {std.sys.Poll.register(mut poll,raw,std.sys.Token {raw:id+1},std.sys.Interest.of(.Readable)) ?? {fail web_error("Cannot watch socket")}}
-    }
-    let events:Vec<std.sys.PollEvent>=[]
-    let timeout:Option<u64>=if handshaking || vm.first_timer<vm.timers.len() || vm.io.active>0 {.Some(5000000)} else {.None}
-    let _=std.sys.Poll.wait(mut poll,mut events,timeout) ?? {fail web_error("Socket wait failed")}
-    let accept=false
-    for event in events {
-        if event.token.raw==0 {accept=true}
-        else {vm.ws_read(tree,event.token.raw-1)?}
-    }
-    accept && vm.web.listener>=0
 }
 
 fn Vm.close_peers(mut vm:Vm) needs {std.sys.Net} {
