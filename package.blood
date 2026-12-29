@@ -1,6 +1,6 @@
 Package {
     name: "bbun"
-    version: "0.7.0"
+    version: "0.7.1"
     src: "bbun/src"
     entry: "bbun.main"
     ffi: Ffi { symbols: [] }
