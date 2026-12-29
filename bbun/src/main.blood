@@ -223,7 +223,7 @@ fn configured_run(args:Vec<str>,config:Bunfig) -> u8 needs {Runtime,WatchHost} {
         print_line("bbun install | add [-D] packages... | update [packages...] | remove packages...")
         return 0
     }
-    if cmd == "-v" || cmd == "--version" { print_line("0.7.2"); return 0 }
+    if cmd == "-v" || cmd == "--version" { print_line("0.7.3"); return 0 }
     let first=if cmd=="run" {1u64} else {0u64}
     if args.get_cloned(first)==.Some("--watch") {
         if first+1>=args.len() {std.sys.Stdio.eprintln("Missing script"); return 2}
