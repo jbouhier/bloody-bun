@@ -10,7 +10,7 @@ struct Graph {
 }
 
 fn Graph.edge(mut g:Graph,name:str,esm:bool) -> str needs {std.sys.Process,http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
-    if name=="bun" || name=="bun:sqlite" || name.starts_with("node:") || name=="path" || name=="fs" {
+    if name=="bun" || name=="bun:sqlite" || name.starts_with("node:") || name=="path" || name=="fs" || name=="fs/promises" || node_module(name) {
         return "require(${std.json.encode(name)})"
     }
     let found=resolve_source(name,g.paths[g.cursor],esm)?

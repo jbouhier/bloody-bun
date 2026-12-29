@@ -284,9 +284,27 @@ fn Parser.annotation(mut p: Parser) fails { Fault } {
         p.type_name()?
     }
 }
-fn Parser.type_name(mut p: Parser) fails { Fault } {
+fn Parser.type_name(mut p: Parser,depth:u64=0) fails { Fault } {
+    if depth>64 {fail Fault {message:"Type nesting limit"}}
     loop {
-        let _ = p.name()?
+        if p.take("{") {
+            while !p.take("}") {
+                let _=p.name()?
+                let _=p.take("?")
+                p.expect(":")?
+                p.type_name(depth+1)?
+                if !p.take(",") && !p.take(";") && p.peek()!="}" {fail Fault {message:"Expected type separator"}}
+            }
+        } else {
+            let _=p.name()?
+            if p.take("<") {
+                loop {
+                    p.type_name(depth+1)?
+                    if !p.take(",") {break}
+                }
+                p.expect(">")?
+            }
+        }
         while p.take("[") { p.expect("]")? }
         if !p.take("|") { break }
     }

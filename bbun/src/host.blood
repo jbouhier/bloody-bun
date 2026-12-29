@@ -59,7 +59,8 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     let crypto=vm.namespace_object("crypto",["randomUUID","randomFillSync"])?
     vm.core.insert("crypto",move crypto)
     vm.install_typed_arrays()?
-    let buffer=vm.namespace_object("Buffer",["allocUnsafe","alloc"])?
+    vm.install_web_codecs()?
+    let buffer=Value.Native("Buffer")
     let module=vm.alloc(Object {kind:"object"})
     vm.put(module,"Buffer",buffer)?
     vm.core.insert("buffer",move module)
@@ -76,14 +77,23 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     vm.put(bun,"env",env)?
     vm.put(proc,"env",env)?
     vm.put(proc,"cwd",.Native("cwd"))?
+    for fd in 0..3 {
+        let name=if fd==0 {"stdin"} else if fd==1 {"stdout"} else {"stderr"}
+        let stream=vm.alloc(Object {kind:"object"})
+        vm.put(stream,"fd",.Num(fd.to_f64()))?
+        if std.sys.Stdio.is_tty(fd.to_i32()) {vm.put(stream,"isTTY",.Bool(true))?}
+        if fd>0 {vm.put(stream,"write",.Native("process.${name}.write"))?}
+        vm.put(proc,name,stream)?
+    }
     for key in ["file","write","sleep"] { vm.put(bun,key,.Native(key.clone()))? }
     for name in ["new Promise","new SharedArrayBuffer","new ArrayBuffer","new DataView"] {
         vm.global(name,.Native(name.clone()))
     }
     let fs = vm.alloc(Object { kind:"object" })
-    for key in ["existsSync","readFileSync","writeFileSync","appendFileSync","readFile","writeFile","appendFile"] {
+    for key in ["existsSync","readdirSync","readdir","readFileSync","writeFileSync","appendFileSync","readFile","writeFile","appendFile"] {
         vm.put(fs,key,.Native(key.clone()))?
     }
+    vm.put(fs,"promises",fs.clone())?
     vm.core.insert("fs",fs.clone())
     vm.core.insert("fs/promises",move fs)
     let path = vm.alloc(Object { kind:"object" })
@@ -225,7 +235,8 @@ fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtim
         if !n.is_finite() || n<0.0 || n>buffer_allocation_limit().to_f64() {fail Fault {kind:"RangeError",message:"Invalid buffer size"}}
         let fill=if name=="Buffer.alloc" && !(b is .Undefined) {typed_number("Uint8Array",number(b)).to_u8()} else {0u8}
         let data=Vec.filled<u8>(n.to_u64(),fill)
-        return vm.bytes(data.view_of())
+        let bytes=vm.bytes(data.view_of())
+        return vm.as_node_buffer(bytes)
     }
     if name=="crypto.randomFillSync" {return vm.random_fill(a,b,opts)?}
     if name=="Object" {
@@ -259,6 +270,33 @@ fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtim
         return file
     }
     if name=="existsSync" { return .Bool(std.sys.Fs.exists(path_of(vm,a)?) ?? false) }
+    if name=="process.stdout.write" || name=="process.stderr.write" {
+        let text=vm.text(a)?
+        if name=="process.stdout.write" {std.sys.Stdio.write_out(text) ?? {return .Bool(false)}}
+        else {std.sys.Stdio.write_err_bytes(text) ?? {return .Bool(false)}}
+        return .Bool(true)
+    }
+    if name=="context.current" {
+        if vm.async_context==0 {return .Undefined}
+        return .Ref(vm.async_context-1)
+    }
+    if name=="context.enter" {
+        vm.async_context=if a is .Ref(index) {index+1} else {0u64}
+        return .Undefined
+    }
+    if name=="readdir" || name=="readdirSync" {
+        let encoding=if b is .Ref(_) {vm.get(b,"encoding")?} else {b.clone()}
+        if (b is .Ref(_) && vm.get(b,"withFileTypes")?==Value.Bool(true)) ||
+            (encoding is .Text(enc) && enc!="utf8" && enc!="utf-8") {
+            let err=Fault {kind:"TypeError",message:"readdir supports UTF-8 names only"}
+            if name=="readdir" {return vm.rejection(err)}
+            fail err
+        }
+        let mode=if b is .Ref(_) && vm.get(b,"recursive")?==Value.Bool(true) {"recursive"} else {"directory"}
+        if name=="readdir" {return vm.read_file(a,mode) catch {e=>vm.rejection(e)}}
+        let job=FileJob.Read(path_of(vm,a)?,mode)
+        return vm.file_value(job.run()?)?
+    }
     if name=="readFile" {
         return vm.read_file(a,if b is .Text(_) {"text"} else {"bytes"}) catch {e=>vm.rejection(e)}
     }

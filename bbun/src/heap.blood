@@ -7,9 +7,10 @@ fn reusable_object(obj:Object) -> bool {
         "object"=>obj.code==0 && obj.typed.is_empty()
         "fn"=>!obj.details[0].is_class
         "map" | "set" | "collection iterator" | "bare" | "error" | "fetch" |
+        "url" | "urlParams" | "TextEncoder" | "TextDecoder" |
         "array" | "buffer" | "view" | "arguments" | "request" | "response" | "headers" |
         "promise" | "rejected" | "pending" | "resolve" | "reject" | "reaction" | "thenable" |
-        "timer" | "file" | "ws" | "stream" | "streamReader" | "streamController" |
+        "abortSignal" | "abortController" | "timer" | "file" | "ws" | "stream" | "streamReader" | "streamController" |
         "group" | "elementResolve" | "elementReject" | "capability" | "finallyHandler" |
         "finallyThunk" | "generatorPromise" | "generatorComplete"=>true
         _=>false
@@ -98,7 +99,10 @@ fn HeapTrace.object(mut t:HeapTrace,vm:Vm,obj:Object) {
         if d.store>0 {t.mark(.Ref(vm.stores[d.store-1].owner))}
         if d.evaluation>0 {t.mark(.Ref(d.evaluation-1))}
         t.mark(d.home)
-        t.values(d.reactions)
+        for reaction in d.reactions {
+            t.mark(reaction.callback)
+            if reaction.context>0 {t.mark(.Ref(reaction.context-1))}
+        }
         t.fields(d.fields)
         t.fields(d.getters)
         t.fields(d.setters)
@@ -114,12 +118,14 @@ fn HeapTrace.object(mut t:HeapTrace,vm:Vm,obj:Object) {
 }
 
 fn HeapTrace.timer(mut t:HeapTrace,timer:Timer) {
+    if timer.context>0 {t.mark(.Ref(timer.context-1))}
     t.mark(timer.callback)
     t.values(timer.args)
     if timer.module_job is .Some(job) {t.mark(.Ref(job.promise))}
 }
 
 fn HeapTrace.roots(mut t:HeapTrace,vm:Vm) {
+    if vm.async_context>0 {t.mark(.Ref(vm.async_context-1))}
     t.scope(0)
     t.scope(vm.scope)
     for waiter in vm.waiters {
@@ -343,19 +349,25 @@ test "server collection follows pending reactions, closure frames and surviving 
         let closure=vm.alloc(Object {kind:"fn",details:[ObjectDetails {scope:base}]})
         let source=vm.alloc_index(Object {kind:"pending"})
         let job=vm.alloc(Object {kind:"reaction",items:[closure.clone()],details:[ObjectDetails {scope:source}]})
+        let context=vm.alloc_index(Object {kind:"object"})
+        vm.async_context=context+1
         vm.enqueue_reaction(source,move job)
+        vm.async_context=0
         let resolve=vm.alloc(Object {kind:"resolve",code:source})
         vm.collect_http_heap(resolve,[])
         assert vm.heap[source].kind=="pending"
+        assert vm.heap[context].kind=="object"
         assert vm.frames[base].vars.get_cloned("view")==.Some(view.clone())
         assert vm.heap[owner].kind=="buffer" && vm.stores[slot].views.len()==1
         vm.write_bytes(slot,0,"Uint8Array",.Num(99.0),true)?
         assert vm.bytes_of(view)?[0]==99
         vm.settle(source,false,.Num(42.0))
         vm.collect_http_heap(.Undefined,[])
+        assert vm.heap[context].kind=="object"
         assert vm.frames.len()==base+1
         vm.timers.jobs.clear()
         vm.collect_http_heap(.Undefined,[])
+        assert vm.heap[context].kind=="free"
         assert vm.heap[source].kind=="free" && vm.frames.len()==base
         assert vm.stores[slot].bytes.is_empty() && vm.free_stores.contains(slot)
         let again=vm.bytes(data.view_of())

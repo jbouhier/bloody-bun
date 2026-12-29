@@ -11,7 +11,7 @@ fn Vm.schedule(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtime
         return .Undefined
     }
     if name=="queueMicrotask" {
-        vm.timers.push(Timer {callback:a.clone(),args:[],due:0})
+        vm.timers.push(Timer {context:vm.async_context,callback:a.clone(),args:[],due:0})
         return .Undefined
     }
     if name=="setTimeout" || name=="setInterval" {
@@ -20,7 +20,7 @@ fn Vm.schedule(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtime
         let repeat = if name=="setInterval" { std.num.max(1000000,delay) } else { 0u64 }
         let rest: Vec<Value> = []
         for i in 2..args.len() { rest.push(args[i].clone()) }
-        let id=vm.timers.add(Timer {exposed:true,callback:a.clone(),args:move rest,due,repeat})
+        let id=vm.timers.add(Timer {context:vm.async_context,exposed:true,callback:a.clone(),args:move rest,due,repeat})
         return vm.alloc(Object {kind:"timer",code:id})
     }
     if name=="sleep" {
@@ -38,7 +38,7 @@ fn Vm.await_value(mut vm: Vm, tree: Vec<Node>, value: Value) -> Value needs { Ru
         let id=vm.alloc_index(Object {kind:"pending",typed:"resolving"})
         current=Value.Ref(id)
         let job=vm.alloc(Object {kind:"thenable",code:id,items:[value.clone(),move method]})
-        vm.timers.push(Timer {callback:move job,args:[],due:0})
+        vm.timers.push(Timer {context:vm.async_context,callback:move job,args:[],due:0})
     }
     for _ in 0..256 {
         let result=vm.await_step(tree,current)?
@@ -95,7 +95,9 @@ fn Vm.pump_jobs(mut vm:Vm,tree:Vec<Node>,deadline:u64,pending:u64,outer:bool,res
             vm.run_reactor(tree,.Undefined,.Some(pending))?
             continue
         }
-        if vm.io.active>0 {
+        // A backlog of completions must not starve expired deadlines.
+        // Drain queued reactions before taking the next I/O completion.
+        if vm.io.active>0 && (due==std.u64.MAX || due>std.sys.Clock.now()) {
             if vm.io.replies.try_recv() is .Ok(reply) {vm.complete_io(tree,reply);continue}
             let now=std.sys.Clock.now()
             if due>now {
@@ -115,6 +117,9 @@ fn Vm.pump_jobs(mut vm:Vm,tree:Vec<Node>,deadline:u64,pending:u64,outer:bool,res
 
 priv fn Vm.fire_timer(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
     let timer=vm.timers.take() ?? {return}
+    let previous=vm.async_context
+    vm.async_context=timer.context
+    defer {vm.async_context=previous}
     if timer.module_job is .Some(job) {vm.import_job(tree,job,timer.args)?}
     else {let _=vm.invoke(tree,timer.callback,timer.args)?}
 }

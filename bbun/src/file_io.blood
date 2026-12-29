@@ -15,6 +15,7 @@ struct FileWrite {
 }
 
 enum FileReply {
+    Directory(Vec<str>)
     Text(str)
     Json(str)
     Bytes(Vec<u8>)
@@ -27,6 +28,21 @@ enum FileReply {
 fn FileJob.run(job:FileJob) -> FileReply needs {std.sys.Fs} fails {Fault} {
     match job {
         .Read(path,mode)=>{
+            if mode=="directory" || mode=="recursive" {
+                let names:Vec<str>=[]
+                let dirs:Vec<str>=[""]
+                while !dirs.is_empty() {
+                    let prefix=dirs.pop() ?? ""
+                    let dir=if prefix.is_empty() {path.clone()} else {std.path.join(path,prefix)}
+                    let entries=std.sys.Fs.list(dir) ?? {fail Fault {message:"Cannot read $dir"}}
+                    for entry in entries {
+                        let name=if prefix.is_empty() {entry.name.clone()} else {std.path.join(prefix,entry.name)}
+                        if mode=="recursive" && entry.kind is .Dir {dirs.push(name.clone())}
+                        names.push(move name)
+                    }
+                }
+                return .Directory(move names)
+            }
             if mode=="exists" {return .Exists(std.sys.Fs.exists(path) ?? false)}
             if mode=="text" || mode=="json" {
                 let text=std.sys.Fs.read_text(path) ?? {fail Fault {message:"Cannot read $path"}}
@@ -55,6 +71,11 @@ fn FileWrite.save(write:FileWrite,data:[u8]) -> FileReply needs {std.sys.Fs} fai
 
 fn Vm.file_value(mut vm:Vm,reply:FileReply) -> Value fails {Fault} {
     match reply {
+        .Directory(names)=>{
+            let items:Vec<Value>=[]
+            for name in names {items.push(.Text(name.clone()))}
+            vm.alloc(Object {kind:"array",items:move items})
+        }
         .Text(text)=>.Text(text.clone())
         .Json(text)=>vm.json_value(std.json.Value.parse(text) ?? {fail Fault {message:"Invalid JSON"}})?
         .Bytes(data)=>vm.bytes(data)

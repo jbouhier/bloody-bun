@@ -1,0 +1,112 @@
+namespace bbun
+
+// This registry is weak. A worker pins the pending promise until its final
+// reply. A stream is removed on detach (including collection by the GC).
+struct FetchWatch {
+    signal:u64
+    token:u64
+    stream:bool
+}
+
+fn Vm.watch_fetch(mut vm:Vm,id:u64,signal:Value,token:u64,stream:bool) {
+    if signal is .Ref(s) {
+        vm.heap[id].details[0].home=signal.clone()
+        vm.io.host.watches.insert(id,FetchWatch {signal:s,token,stream})
+    }
+}
+
+fn Vm.collect_body(mut vm:Vm,id:u64,key:str) -> Value needs {Runtime} fails {Fault} {
+    let lane=vm.details(id).body_lane
+    let token=vm.details(id).body_slot
+    let signal=vm.details(id).home.clone()
+    let pending=vm.submit_host_at(.Fetch(.Collect(token,key.clone())),lane)?
+    if pending is .Ref(p) {vm.watch_fetch(p,signal,token,false)}
+    vm.detach_body(id,lane)
+    pending
+}
+
+fn Vm.check_fetch_signal(vm:Vm,signal:Value) fails {Fault} {
+    if signal is .Ref(s) && vm.heap[s].code!=0 {
+        fail Fault {message:"Fetch aborted",thrown:.Some(vm.option(signal,"reason"))}
+    }
+}
+
+fn Vm.abort_fetches(mut vm:Vm,signal:u64,why:Value) {
+    let ids=vm.io.host.watches.keys()
+    for id in ids {
+        let watch=vm.io.host.watches.get_cloned(id) ?? {continue}
+        if watch.signal!=signal {continue}
+        if watch.stream {
+            vm.drop_body(id)
+            vm.heap[id].typed="error"
+            vm.heap[id].items[3]=why.clone()
+            continue
+        }
+        // An in-flight read is cancelled by its owning stream above.
+        // Collection transfers ownership to the promise itself.
+        if watch.token==std.u64.MAX {
+            vm.settle(id,true,why.clone())
+            continue
+        }
+        if watch.token==0 {vm.post_host_at(.Fetch(.AbortOpen(id)),FETCH_START)}
+        else if vm.details(id).home==Value.Ref(signal) {
+            vm.post_host_at(.Fetch(.Cancel(watch.token)),FETCH_START)
+        }
+        vm.settle(id,true,why.clone())
+    }
+}
+
+fn Vm.complete_fetch(mut vm:Vm,tree:Vec<Node>,id:u64,result:DbResult) needs {Runtime} {
+    if vm.heap[id].kind=="pending" && result is .Host(.Resolved(request,addresses)) {
+        let work=HostWork.Fetch(.Start(request.clone(),addresses.clone()))
+        if vm.io.host.queues[FETCH_START].send(HostRequest {lane:FETCH_START,promise:id,work:move work}) is .Ok(_) {
+            vm.track_io(id)
+            notify_fetch(vm.io.host.fetch_wake)
+            return
+        }
+    }
+    let home=vm.details(id).home.clone()
+    vm.heap[id].details[0].home=.Undefined
+    if home is .Ref(_) {let _=vm.io.host.watches.remove(id)}
+    if vm.heap[id].kind!="pending" {
+        // Headers may have crossed the abort in transit. No JS response
+        // will ever own this cursor, so release it here.
+        if result is .Host(.Fetch(.Response(_,_,_,lane,token))) && token!=0 {
+            vm.post_host_at(.Fetch(.Cancel(token)),lane)
+        }
+        return
+    }
+    vm.settle_io(tree,id,result,.Undefined)
+    if home is .Ref(s) {
+        if result is .Host(.Fetch(.Chunk(data))) && data.is_empty() {
+            vm.detach_body(s,FETCH_START)
+        } else if result is .Host(.Fetch(.Response(_,_,_,_,token))) &&
+            vm.heap[id].kind=="promise" && vm.heap[id].items[0] is .Ref(response) {
+            if token==0 {vm.heap[response].details[0].home=home.clone()}
+            else if vm.heap[response].items[0] is .Ref(stream) {
+                vm.watch_fetch(stream,home,token,true)
+            }
+        }
+    }
+}
+
+// Self-fetch dispatches directly to a Bun.serve handler. Race a separate
+// promise so cancellation cannot reject a promise owned by the handler.
+fn Vm.await_handler(mut vm:Vm,tree:Vec<Node>,pending:Value,signal:Value) -> Value needs {Runtime} fails {Fault} {
+    if !(signal is .Ref(_)) || !(pending is .Ref(p) && vm.heap[p].kind=="pending") {
+        return vm.await_value(tree,pending)?
+    }
+    vm.check_fetch_signal(signal)?
+    let id=vm.alloc_index(Object {kind:"pending"})
+    vm.watch_fetch(id,signal,std.u64.MAX,false)
+    defer {let _=vm.io.host.watches.remove(id)}
+    vm.resolve_into(tree,id,pending.clone())
+    // An AbortSignal.timeout timer is unreferenced. Keep it runnable while
+    // this direct dispatch has no underlying socket to keep the loop alive.
+    while vm.heap[id].kind=="pending" {
+        let due=vm.timers.next_due()
+        if due==std.u64.MAX {break}
+        vm.pump(tree,due+1,id)?
+    }
+    vm.await_value(tree,.Ref(id))?
+}

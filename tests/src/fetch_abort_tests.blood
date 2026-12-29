@@ -1,0 +1,127 @@
+namespace integration
+
+// Adapted from Bun's fetch-abort-queued.test.ts. A listener with no accept
+// loop keeps the first request stuck waiting for headers throughout.
+test "fetch abort: queued, resolving and opening requests settle independently" {
+    provide { std.sys.Host } {
+        let listener=std.sys.Net.listen(loopback(0),std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port=std.sys.Net.local_port(listener)?
+        let script=r#"
+            const url="http://127.0.0.1:@PORT/";
+            const hung=new AbortController();
+            const first=fetch(url,{signal:hung.signal}).catch(e=>e.name);
+            const shared=new AbortController();
+            const why=new Error("stopped");
+            const a=fetch(url,{signal:shared.signal}).catch(e=>e===why);
+            const b=fetch("http://localhost:@PORT/",{signal:shared.signal}).catch(e=>e===why);
+            shared.abort(why);
+            shared.abort("again");
+            console.log(await a,await b);
+            try {await fetch(url,{signal:AbortSignal.timeout(20)})} catch(e){console.log(e.name)}
+            hung.abort();
+            console.log(await first);
+        "#.replace("@PORT","$port")
+        assert evaluate(script,4000)?=="true true\nTimeoutError\nAbortError\n"
+    }
+}
+
+test "fetch abort: Request and clones inherit a signal, override and validate it before opening" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener=std.sys.Net.listen(loopback(0),std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port=std.sys.Net.local_port(listener)?
+        let script=r#"
+            const url="http://127.0.0.1:@PORT/";
+            const signal=AbortSignal.abort("offline");
+            const req=new Request(url,{signal});
+            try {await fetch(req.clone())} catch(e){console.log(e,req.signal.aborted)}
+            try {await fetch(url,{signal:{}})} catch(e){console.log(e.name)}
+            const response=await fetch(req,{signal:null});
+            console.log(await response.text());
+        "#.replace("@PORT","$port")
+        let (result,count)=served(listener,port,[],bbun()?,["-e",script.clone()],project()?,[])?
+        assert code(result)?==0
+        assert result.stdout=="offline true\nTypeError\nmissing\n"
+        assert count==1
+    }
+}
+
+// Bun's fetch-stream-cancel-leak.test.ts leaves chunked responses open.
+// This origin cannot accept the next request until the client releases the
+// previous socket, so a leaked connection stalls the test.
+priv fn stalled_bodies(listener:std.os.Fd) -> u64 needs {std.sys.Net} {
+    let closed=0u64
+    loop {
+        let peer=std.sys.Net.accept(listener) ?? {return closed}
+        defer std.sys.Net.close_quiet(move peer)
+        let request=std.bytes.Bytes.new()
+        while !(request.to_str() ?? "").contains("\r\n\r\n") {
+            if (std.sys.Net.recv_upto(peer,mut request,4096) ?? 0)==0 {return closed}
+            if (request.to_str() ?? "")=="stop\n\n" {return closed}
+        }
+        std.sys.Net.send(peer,"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n") ?? {return closed}
+        if (std.sys.Net.recv_upto(peer,mut request,1) ?? 0)==0 {closed+=1}
+    }
+}
+
+test "fetch abort: release stalled body readers, clones and buffered consumers" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener=std.sys.Net.listen(loopback(0),std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port=std.sys.Net.local_port(listener)?
+        let script=r#"
+            const url="http://127.0.0.1:@PORT/";
+            const c=new AbortController();
+            const r=await fetch(url,{signal:c.signal});
+            const clone=r.clone();
+            const reader=r.body.getReader();
+            const pending=reader.read().catch(e=>e);
+            c.abort("read");
+            console.log(await pending);
+            try {await clone.text()} catch(e){console.log(e)}
+            const d=new AbortController();
+            const other=await fetch(url,{signal:d.signal});
+            const body=other.text().catch(e=>e);
+            setTimeout(()=>d.abort("collect"),5);
+            console.log(await body);
+            const last=await fetch(url);
+            await last.body.cancel();
+        "#.replace("@PORT","$port")
+        let bin=bbun()?
+        let cwd=project()?
+        scope {
+            let server=fork {stalled_bodies(listener)}
+            let result=try launch(bin,["-e",script.clone()],5000,cwd,[])
+            stop(port)
+            let count=std.tasks.Task.join_ok(move server)
+            let output=match result {.Ok(p)=>move p,.Err(e)=>fail e}
+            assert code(output)?==0
+            assert output.stdout=="read\nread\ncollect\n"
+            assert count==3
+        }
+    }
+}
+
+test "fetch abort: direct dispatch timeout leaves the handler promise untouched" {
+    provide {std.sys.Host} {
+        assert evaluate(r#"
+            let release;
+            const held=new Promise(resolve=>{release=resolve});
+            const server=Bun.serve({port:0,fetch(req){
+                if(req.url.endsWith("/held"))return held;
+                return new Response("done");
+            }});
+            try {await fetch(server.url+"held",{signal:AbortSignal.timeout(15)})}
+            catch(e){console.log(e.name)}
+            release("released");
+            console.log(await held);
+            const controller=new AbortController();
+            const response=await fetch(server.url,{signal:controller.signal});
+            const copy=response.clone();
+            controller.abort("late");
+            try {await copy.text()} catch(e){console.log(e)}
+            server.stop();
+        "#,4000)?=="TimeoutError\nreleased\nlate\n"
+    }
+}

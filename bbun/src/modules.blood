@@ -1,15 +1,24 @@
 namespace bbun
 
-// Exact export keys and string targets. Unknown conditions stay private.
-fn target(value: std.json.Cursor, importing: bool) -> str {
-    let direct = value.as_str() ?? ""
-    if !direct.is_empty() { return direct }
-    let key = if importing { "import" } else { "require" }
-    let branch = value.field(key) ?? value
-    let selected = branch.as_str() ?? ""
-    if !selected.is_empty() { return selected }
-    let fallback = value.field("default") ?? value
-    fallback.as_str() ?? ""
+// Select the first applicable export condition or array fallback. Bound
+// recursion even for untrusted package manifests.
+fn target(value:std.json.Cursor,importing:bool,depth:u64=0) -> str {
+    if depth>=32 {return ""}
+    let direct=value.as_str() ?? ""
+    if !direct.is_empty() {return direct}
+    let i=0u64
+    while true {
+        let candidate=value.index(i) ?? {break}
+        let path=target(candidate,importing,depth+1)
+        if path.starts_with("./") && !path.split("/").contains("..") {return move path}
+        i+=1
+    }
+    for key in [if importing {"import"} else {"require"},"node","default"] {
+        let branch=value.field(key) ?? {continue}
+        let path=target(branch,importing,depth+1)
+        if !path.is_empty() {return move path}
+    }
+    ""
 }
 
 fn entry(manifest: str, subpath: str, importing: bool) -> str {
@@ -265,6 +274,14 @@ fn resolve_source(request: str, parent: str, importing: bool) -> ModuleSource ne
 fn Vm.load(mut vm: Vm, request: str, importing: bool) -> Value needs { Runtime } fails { Fault } {
     let key = if request.starts_with("node:") { request[5..request.len()].clone() } else { request.clone() }
     if vm.core.get_cloned(key) is .Some(lib) { return lib.clone() }
+    // Core modules are compiled once per realm by the same VM that runs
+    // user packages. Restricted realms do not install the host core.
+    if vm.core.contains("fs") && node_module(key) {
+        let value=vm.load_file(ModuleSource {path:"node:${key}.cjs",source:node_source(key)},false)?
+        if key=="async_hooks" {value=vm.invoke([],value,[.Native("context.current"),.Native("context.enter")])?}
+        vm.core.insert(key.clone(),value.clone())
+        return value
+    }
     // An exact local hit already has a canonical path. Reuse its record
     // before checking the filesystem. Extension and package lookup stay
     // with the resolver so newly created higher-priority files can win.
@@ -473,7 +490,7 @@ fn Vm.queue_import(mut vm:Vm,move specifier:Value,move kind:Value,phase:str) -> 
     let promise=vm.alloc(Object {kind:"pending"})
     if promise is .Ref(id) {
         let job=ImportJob {promise:id,program:vm.program,phase:phase.clone()}
-        vm.timers.push(Timer {callback:.Undefined,module_job:.Some(move job),args:[move specifier,move kind],due:0})
+        vm.timers.push(Timer {context:vm.async_context,callback:.Undefined,module_job:.Some(move job),args:[move specifier,move kind],due:0})
     }
     promise
 }
@@ -648,7 +665,7 @@ fn Vm.resolve_deferred(vm:Vm,file:ModuleSource,mut seen:Map<str,bool>,mut eager:
     for kid in parser.nodes[root].kids {
         if parser.nodes[kid].op!="import" && parser.nodes[kid].op!="reexport" {continue}
         let request=parser.nodes[kid].text.clone()
-        if vm.core.contains(request) || request.starts_with("node:") {continue}
+        if vm.core.contains(request) || node_module(request) || request.starts_with("node:") {continue}
         let dep=resolve_source(request,file.path,true)?
         vm.resolve_deferred(dep,mut seen,mut eager,depth+1)?
     }

@@ -44,7 +44,7 @@ struct ObjectDetails {
     view_bytes:u64=std.u64.MAX
     raw_json: bool = false
     worker_refs:u32=0
-    reactions: Vec<Value> = []
+    reactions: Vec<Reaction> = []
     private_slots: ObjectTable<str,PrivateSlot> = ObjectTable {}
     initializers: Vec<FieldInitializer> = []
     home: Value = .Undefined
@@ -92,6 +92,8 @@ struct Frame {
 }
 
 struct Vm {
+    // Zero denotes the empty async context. Otherwise this is a heap index + 1.
+    async_context:u64=0
     uuid_sequence:std.uuid.Sequence=std.uuid.Sequence {}
     clients:Vec<ClientHandle>=[]
     io:DbIo=DbIo {}
@@ -326,6 +328,8 @@ fn Vm.render(vm: Vm, v: Value, json: bool, depth: u64) -> str fails { Fault } {
                 if desc is .Undefined {return "Symbol()"}
                 return "Symbol(${vm.text(desc)?})"
             }
+            if vm.heap[i].kind=="url" {return vm.render(.Text(vm.url_href(i)?),json,depth+1)?}
+            if vm.heap[i].kind=="urlParams" && !json {return vm.form_string(i)?}
             if vm.heap[i].kind=="date" {
                 let ms=number(vm.heap[i].items[0])
                 if ms.is_nan() {return if json {"null"} else {"Invalid Date"}}

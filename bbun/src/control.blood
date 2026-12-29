@@ -23,9 +23,7 @@ fn Vm.consume_loop_control(mut vm: Vm,node:Node) -> bool {
     stop
 }
 
-fn Vm.switch_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs { Runtime } fails { Fault } {
-    let value = vm.eval(tree,node.kids[0])?
-    let parent = vm.scope
+fn Vm.switch_scope(mut vm:Vm,tree:Vec<Node>,node:Node,parent:u64) needs {Runtime} fails {Fault} {
     vm.scope=vm.store_frame(Frame { parent, block: true })
     for clause in node.kids {
         if tree[clause].op=="seq" {
@@ -35,6 +33,12 @@ fn Vm.switch_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs {
             }
         }
     }
+}
+
+fn Vm.switch_statement(mut vm: Vm, tree: Vec<Node>, node: Node) -> Value needs { Runtime } fails { Fault } {
+    let value = vm.eval(tree,node.kids[0])?
+    let parent = vm.scope
+    vm.switch_scope(tree,node,parent)?
     let start = node.kids.len()
     let i = 1u64
     while i < node.kids.len() {

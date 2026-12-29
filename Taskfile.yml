@@ -72,8 +72,7 @@ tasks:
     cmds:
       - *heading
       - cd tests/compat && bun install --frozen-lockfile --ignore-scripts
-      - bun tests/compat/smoke.cjs
-      - ./build/bin/bbun tests/compat/smoke.cjs
+      - python3 tools/test-compat.py
 
   data:icu:
     desc: Regenerate Intl tables with Bun and the local ICU and time zone data

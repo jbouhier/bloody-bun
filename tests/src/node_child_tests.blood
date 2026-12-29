@@ -1,0 +1,22 @@
+namespace integration
+
+test "node: child process status, UTF-8 output and exit listeners" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const cp=require("node:child_process");
+            const p=cp.spawnSync("bun",["-e","console.log('ok');process.exit(7)"],{encoding:"utf8"});
+            console.log(p.status,p.stdout.trim(),p.stderr.length);
+            const c=cp.spawn("bun",["-e","process.exit(2)"],{stdio:"ignore"});
+            const code=await new Promise(resolve=>c.once("exit",resolve));
+            console.log(code,c.exitCode,c.pid>0);
+        "#,10000)?
+    }
+}
+
+test "node: require process and global alias the runtime objects" {
+    provide {std.sys.Host} {
+        compare(r#"
+            console.log(require("process")===process,require("node:process")===process,global===globalThis);
+        "#)?
+    }
+}

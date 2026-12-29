@@ -283,6 +283,9 @@ fn regexp_atoms(s:str,flags:str) -> str fails {Fault} {
         }
         if !unicode && fold && c>=128 && legacy_class(mut out,s,start,i,std.text.scalar_at(s,start).to_u64(),bracket) {continue}
         if bracket {
+            // A legacy JS character class treats a second opening bracket
+            // literally. The regex backend otherwise parses a nested set.
+            if !unicode && c==91 {out.push(r#"\["#);continue}
             if c==93 {bracket=false}
             out.push(s[start..i])
             continue

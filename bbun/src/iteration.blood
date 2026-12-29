@@ -203,7 +203,7 @@ fn Vm.array_from(mut vm:Vm,tree:Vec<Node>,ctor:Value,args:Vec<Value>,asynchronou
             else if length>0 {Option.Some(vm.read_property(tree,source,"0")?)} else {.None}
         vm.async_arrays.push(AsyncArray {id,iter:move iter,iterable,length,source:move source,
             result:move result,mapper:move mapper,receiver:move this_arg,custom,item:move first})
-        vm.timers.push(Timer {callback:move job,args:[],due:0})
+        vm.timers.push(Timer {context:vm.async_context,callback:move job,args:[],due:0})
         return promise
     }
     if !iterable && !custom && result is .Ref(r) && vm.index_array(tree,source,mapper,length,r) is .Some(items) {
@@ -264,7 +264,7 @@ fn Vm.resume_array(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} {
     if state.closing {return}
     if more {
         vm.async_arrays[slot]=move state
-        vm.timers.push(Timer {callback:.Ref(job),args:[],due:0})
+        vm.timers.push(Timer {context:vm.async_context,callback:.Ref(job),args:[],due:0})
     } else {vm.resolve_into(tree,id,state.result.clone())}
 }
 

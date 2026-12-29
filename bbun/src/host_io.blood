@@ -4,14 +4,14 @@ namespace bbun
 // while unrelated file operations and lookups run on separate workers.
 const FILE_LANES:u64=4
 const DNS_LANES:u64=2
-const FETCH_IDLE:u64=64
+const FETCH_IDLE:u64=128
 const FETCH_START:u64=FILE_LANES+DNS_LANES
 
 enum HostWork {
     File(FileJob)
     Dns(DnsJob)
     Fetch(FetchJob)
-    Resolve(http.ClientRequest,str)
+    Resolve(http.ClientRequest,str,bool)
     Stop
 }
 
@@ -19,6 +19,7 @@ enum HostReply {
     File(FileReply)
     Dns(DnsReply)
     Fetch(FetchReply)
+    Resolved(http.ClientRequest,Vec<str>)
     Error(str,str)
 }
 
@@ -29,6 +30,7 @@ struct HostRequest {
 }
 
 linear struct HostPool {
+    watches:Map<u64,FetchWatch>=Map.new()
     start:Vec<std.sync.Sink<u64>>=Vec.new_linear<std.sync.Sink<u64>>()
     queues:Vec<std.sync.Sink<HostRequest>>=Vec.new_linear<std.sync.Sink<HostRequest>>()
     started:Vec<bool>=[]
@@ -66,10 +68,16 @@ fn host_worker(lane:u64,queues:Vec<std.sync.Channel<HostRequest>>,output:std.syn
     }
     loop {
         let request=queues[lane].recv() ?? {break}
-        if request.work is .Resolve(req,host) {
+        if request.work is .Resolve(req,host,watched) {
             // DNS may block. Hand the resolved request to the socket owner
             // directly so it needs no intermediate interpreter turn.
             let addresses=std.sys.Dns.resolve(host) ?? {[]}
+            // With a signal, let the VM check cancellation before dialing.
+            if watched {
+                let result=HostReply.Resolved(req.clone(),move addresses)
+                send_completion(output,wake,DbCompletion {client:std.u64.MAX,lane,promise:request.promise,result:.Host(move result),connected:false})
+                continue
+            }
             let job=FetchJob.Start(req.clone(),move addresses)
             if queues[FETCH_START].send(HostRequest {lane:FETCH_START,promise:request.promise,work:.Fetch(move job)}) is .Ok(_) {
                 notify_fetch(fetch_wake)
@@ -136,7 +144,7 @@ fn Vm.start_host(mut vm:Vm,lane:u64) fails {Fault} {
 }
 
 fn Vm.submit_host(mut vm:Vm,move work:HostWork) -> Value fails {Fault} {
-    if work is .Fetch(.Open(req)) {
+    if work is .Fetch(.Open(req,watched)) {
         let parsed=std.url.parse_view(req.url) ?? {fail web_error("Invalid URL")}
         let host="${parsed.host}"
         if host.is_empty() || host.contains("\0") {fail web_error("Invalid hostname")}
@@ -144,7 +152,7 @@ fn Vm.submit_host(mut vm:Vm,move work:HostWork) -> Value fails {Fault} {
         if http.parse_ip(host) is .Some(_) {
             return vm.submit_host_at(.Fetch(.Start(req.clone(),[move host])),FETCH_START)?
         }
-        work=.Resolve(req.clone(),move host)
+        work=.Resolve(req.clone(),move host,watched)
     }
     let lane=match work {
         .File(_)=>{
@@ -152,7 +160,7 @@ fn Vm.submit_host(mut vm:Vm,move work:HostWork) -> Value fails {Fault} {
             vm.io.host.file=(n+1)%FILE_LANES
             n
         }
-        .Dns(_) | .Resolve(_,_)=>{
+        .Dns(_) | .Resolve(_,_,_)=>{
             let n=vm.io.host.dns
             vm.io.host.dns=(n+1)%DNS_LANES
             FILE_LANES+n
@@ -185,6 +193,7 @@ fn Vm.host_value(mut vm:Vm,tree:Vec<Node>,reply:HostReply) -> Value needs {Runti
     match reply {
         .File(result)=>vm.file_value(result)?
         .Dns(result)=>vm.dns_value(tree,result)?
+        .Resolved(_,_)=>fail web_error("HTTP worker stopped")
         .Fetch(result)=>vm.fetch_value(result)?
         .Error(kind,msg)=>fail Fault {kind:kind.clone(),message:msg.clone()}
     }

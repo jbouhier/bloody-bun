@@ -1,0 +1,198 @@
+namespace bbun
+
+fn node_stream_source() -> str {
+    r#"
+const EventEmitter = require("node:events")
+const {inherits} = require("node:util")
+
+function Stream() { EventEmitter.call(this) }
+inherits(Stream, EventEmitter)
+Stream.prototype.destroy = function(error) {
+    if (this.destroyed) return this
+    this.destroyed = true
+    queueMicrotask(() => {
+        if (error) this.emit("error", error)
+        this.emit("close")
+    })
+    return this
+}
+Stream.prototype.pipe = function(dest, options) {
+    const send = chunk => {
+        if (!dest.write(chunk)) {
+            this.pause()
+            dest.once("drain", () => this.resume())
+        }
+    }
+    this.on("data", send)
+    this.once("end", () => {
+        this.off("data", send)
+        if (options?.end !== false && dest !== process.stdout && dest !== process.stderr) dest.end()
+    })
+    dest.emit("pipe", this)
+    return dest
+}
+function Readable(options = {}) {
+    Stream.call(this)
+    this.readable = true
+    this.readableEnded = false
+    this.readableFlowing = null
+    this._chunks = []
+    this._eof = false
+    this._scheduled = false
+    this._reading = false
+    if (options.read) this._read = options.read
+}
+inherits(Readable, Stream)
+Readable.prototype._read = function() {}
+Readable.prototype.push = function(chunk) {
+    this._reading = false
+    if (chunk === null) this._eof = true
+    else this._chunks.push(chunk)
+    schedule(this)
+    return this.readableFlowing !== false
+}
+function schedule(source) {
+    if (source._scheduled || source.destroyed || source.readableEnded) return
+    source._scheduled = true
+    queueMicrotask(() => {
+        source._scheduled = false
+        if (source.destroyed || source.readableEnded) return
+        if (source._chunks.length || source._eof) source.emit("readable")
+        while (source.readableFlowing && source._chunks.length) source.emit("data", source._chunks.shift())
+        if (source._eof && !source._chunks.length) {
+            source.readableEnded = true
+            source.readable = false
+            source.emit("end")
+        } else if (!source._reading && !source._eof && !source._chunks.length &&
+            (source.readableFlowing || source.listenerCount("readable"))) {
+            source._reading = true
+            try { source._read(16384) }
+            catch (error) { source.destroy(error) }
+        }
+    })
+}
+Readable.prototype.read = function() {
+    const chunk = this._chunks.length ? this._chunks.shift() : null
+    schedule(this)
+    return chunk
+}
+Readable.prototype.resume = function() { this.readableFlowing = true; schedule(this); return this }
+Readable.prototype.pause = function() { this.readableFlowing = false; return this }
+Readable.prototype.on = Readable.prototype.addListener = function(name, fn) {
+    Stream.prototype.on.call(this, name, fn)
+    if (name === "data" && this.readableFlowing !== false) this.resume()
+    if (name === "readable") schedule(this)
+    return this
+}
+Readable.from = function(iterable, options) {
+    const values = typeof iterable === "string" || iterable instanceof Uint8Array ? [iterable] : iterable
+    const it = values[Symbol.asyncIterator] ? values[Symbol.asyncIterator]() : values[Symbol.iterator]()
+    return new Readable({...options, async read() {
+        try {
+            const next = await it.next()
+            this.push(next.done ? null : await next.value)
+        } catch (error) { this.destroy(error) }
+    }})
+}
+Readable.prototype[Symbol.asyncIterator] = async function*() {
+    while (!this.readableEnded && !this.destroyed) {
+        if (this._chunks.length) yield this.read()
+        else {
+            const ready = EventEmitter.once(this, "readable")
+            schedule(this)
+            await ready
+        }
+    }
+}
+function initWritable(dest, options) {
+    dest.writable = true
+    dest.writableEnded = false
+    dest.writableFinished = false
+    dest._writes = []
+    dest._busy = false
+    dest._highWaterMark = options.highWaterMark ?? 16384
+    if (options.write) dest._write = options.write
+    if (options.final) dest._final = options.final
+}
+function Writable(options = {}) {
+    Stream.call(this)
+    initWritable(this, options)
+}
+inherits(Writable, Stream)
+function flush(dest) {
+    if (dest._busy || dest.destroyed || dest.writableFinished) return
+    const item = dest._writes.shift()
+    if (!item && !dest.writableEnded) {
+        if (dest._draining) { dest._draining = false; dest.emit("drain") }
+        return
+    }
+    dest._busy = true
+    const done = error => queueMicrotask(() => {
+        dest._busy = false
+        if (item && item.cb) item.cb(error)
+        if (error) return dest.destroy(error)
+        if (item) flush(dest)
+        else {
+            dest.writableFinished = true
+            dest.emit("finish")
+        }
+    })
+    try {
+        if (item) dest._write(item.chunk, item.encoding, done)
+        else if (dest._final) dest._final(done)
+        else done()
+    } catch (error) { done(error) }
+}
+Writable.prototype.write = function(chunk, encoding, cb) {
+    if (this.writableEnded) throw new Error("write after end")
+    if (typeof encoding === "function") { cb = encoding; encoding = undefined }
+    this._writes.push({chunk, encoding:encoding || "utf8", cb})
+    if (this._writes.length >= this._highWaterMark) this._draining = true
+    flush(this)
+    return !this._draining
+}
+Writable.prototype.end = function(chunk, encoding, cb) {
+    if (typeof chunk === "function") { cb = chunk; chunk = undefined }
+    if (typeof encoding === "function") { cb = encoding; encoding = undefined }
+    if (cb) this.once("finish", cb)
+    if (chunk !== undefined && chunk !== null) this.write(chunk, encoding)
+    this.writableEnded = true
+    this.writable = false
+    flush(this)
+    return this
+}
+function Duplex(options = {}) {
+    Readable.call(this, options)
+    initWritable(this, options)
+}
+inherits(Duplex, Readable)
+Duplex.prototype.write = Writable.prototype.write
+Duplex.prototype.end = Writable.prototype.end
+function Transform(options = {}) {
+    Duplex.call(this, options)
+    if (options.transform) this._transform = options.transform
+    if (options.flush) this._flush = options.flush
+}
+inherits(Transform, Duplex)
+Transform.prototype._write = function(chunk, encoding, done) {
+    this._transform(chunk, encoding, (error, value) => {
+        if (!error && value != null) this.push(value)
+        done(error)
+    })
+}
+Transform.prototype._final = function(done) {
+    const finish = (error, value) => {
+        if (!error && value != null) this.push(value)
+        this.push(null)
+        done(error)
+    }
+    if (this._flush) this._flush(finish)
+    else finish()
+}
+function PassThrough(options) { Transform.call(this, options) }
+inherits(PassThrough, Transform)
+PassThrough.prototype._transform = (chunk, encoding, done) => done(null, chunk)
+Object.assign(Stream, {Stream, Readable, Writable, Duplex, Transform, PassThrough})
+module.exports = Stream
+"#
+}

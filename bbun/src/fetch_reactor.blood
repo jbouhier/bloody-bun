@@ -142,7 +142,7 @@ fn FetchDriver.opened(mut d:FetchDriver,i:u64,move response:http.OpenedResponse)
     d.next+=2
     d.by_token.insert(token,i)
     d.slots[i].readers.push(FetchCursor {token})
-    d.complete(d.slots[i].opening,.Fetch(.Response(status.to_u64(),move fields,"",FETCH_START,token)))
+    d.complete(d.slots[i].opening,.Fetch(.Response(status.to_u64(),move fields,[],FETCH_START,token)))
     d.slots[i].opening=std.u64.MAX
 }
 
@@ -157,7 +157,7 @@ fn FetchDriver.chunk(mut d:FetchDriver,i:u64,move chunk:http.ClientBodyChunk) ne
     if d.slots[i].opening!=std.u64.MAX {
         if !chunk.done {d.issue(i);return}
         let status=d.slots[i].status
-        let text=fetch_text(d.slots[i].data.view_of(),d.slots[i].coding,status,d.slots[i].head) catch {e=>{
+        let text=fetch_bytes(d.slots[i].data.view_of(),d.slots[i].coding,status,d.slots[i].head) catch {e=>{
             d.fail_slot(i,e.message)
             return
         }}

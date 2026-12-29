@@ -103,7 +103,7 @@ fn Vm.next_chunk(mut vm:Vm,tree:Vec<Node>,id:u64) -> Option<Value> needs {Runtim
     .Some(move chunk)
 }
 
-fn Vm.collect_stream(mut vm:Vm,tree:Vec<Node>,id:u64) -> str needs {Runtime} fails {Fault} {
+fn Vm.collect_stream(mut vm:Vm,tree:Vec<Node>,id:u64) -> Vec<u8> needs {Runtime} fails {Fault} {
     if truth(vm.option(.Ref(id),"locked")) {fail web_error("Stream already locked")}
     vm.heap[id].details[0].disturbed=true
     vm.put(.Ref(id),"locked",.Bool(true))?
@@ -113,5 +113,5 @@ fn Vm.collect_stream(mut vm:Vm,tree:Vec<Node>,id:u64) -> str needs {Runtime} fai
         if data.len()+bytes.len()>16*1024*1024 {fail web_error("Stream exceeds body limit")}
         data.push_bytes(bytes)
     }
-    std.text.from_utf8_lossy(data.view_of())
+    data.into_vec()
 }

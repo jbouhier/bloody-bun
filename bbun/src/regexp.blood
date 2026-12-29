@@ -33,6 +33,7 @@ fn regex_position(tokens:Vec<Token>) -> bool {
         }
         return i>=2 && tokens[i-2].word=="class" && (i==2 || tokens[i-3].word!="=")
     }
+    if tokens.len()>=2 && tokens[tokens.len()-2].word=="export" && tokens[tokens.len()-1].word=="default" {return true}
     if tokens[tokens.len()-1].word=="yield" {
         let j=tokens.len()-1
         while j>0 {

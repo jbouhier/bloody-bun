@@ -20,8 +20,13 @@ fn FetchDriver.flush(mut d:FetchDriver,i:u64) needs {FetchRuntime} {
                 offset=next
             }
         } else if d.slots[i].done && d.slots[i].readers[j].reads.pop_front() is .Some(id) {
-            let text=std.text.from_utf8_lossy(d.slots[i].data.view_of()[offset..end])
-            d.complete(id,.Fetch(.Body(move text,method.clone())))
+            if method=="arrayBuffer" || method=="bytes" {
+                let data=d.slots[i].data.view_of()[offset..end].to_vec()
+                d.complete(id,.Fetch(.Bytes(move data,method.clone())))
+            } else {
+                let text=std.text.from_utf8_lossy(d.slots[i].data.view_of()[offset..end])
+                d.complete(id,.Fetch(.Body(move text,method.clone())))
+            }
             offset=end
         }
         if d.slots[i].done && offset==end {
@@ -52,7 +57,18 @@ fn FetchDriver.command(mut d:FetchDriver,req:HostRequest) needs {FetchRuntime} {
         .Collect(t,_)=>t
         .Clone(t,_)=>t
         .Cancel(t)=>t
-        .Open(_)=>{d.failed(id,"Unresolved request");return}
+        .AbortOpen(pending)=>{
+            for i in 0..d.slots.len() {
+                if d.slots[i].opening!=pending {continue}
+                if d.handles[i].values.is_empty() {
+                    let _=d.core.submit_cancel(d.slots[i].ticket,std.sys.Clock.now())
+                }
+                d.fail_slot(i,"Fetch aborted")
+                break
+            }
+            return
+        }
+        .Open(_,_)=>{d.failed(id,"Unresolved request");return}
     }
     if d.errors.get_cloned(token) is .Some(error) {
         if job is .Clone(_,copy) {d.errors.insert(copy,error.clone())}
@@ -62,7 +78,10 @@ fn FetchDriver.command(mut d:FetchDriver,req:HostRequest) needs {FetchRuntime} {
     }
     let .Some(i)=d.by_token.get_cloned(token) else {
         if job is .Read(_) {d.complete(id,.Fetch(.Chunk([])))}
-        else if job is .Collect(_,method) {d.complete(id,.Fetch(.Body("",method.clone())))}
+        else if job is .Collect(_,method) {
+            if method=="arrayBuffer" || method=="bytes" {d.complete(id,.Fetch(.Bytes([],method.clone())))}
+            else {d.complete(id,.Fetch(.Body("",method.clone())))}
+        }
         return
     }
     for j in 0..d.slots[i].readers.len() {
@@ -88,7 +107,7 @@ fn FetchDriver.command(mut d:FetchDriver,req:HostRequest) needs {FetchRuntime} {
 fn fetch_worker(queue:std.sync.Channel<HostRequest>,output:std.sync.Sink<DbCompletion>,wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>,fetch_wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) needs {FetchRuntime} {
     // The transport owns one poller for all origins. Separate VM and fetch
     // wakers let each side sleep until a command or a completion arrives.
-    let config=http.ClientReactorConfig {allow_http:true,allow_private_ips:true,max_idle_per_host:FETCH_IDLE,max_stream_body_bytes:.Some(fetch_limit())}
+    let config=http.ClientReactorConfig {allow_http:true,allow_private_ips:true,max_idle_per_host:FETCH_IDLE,max_idle_total:FETCH_IDLE,max_stream_body_bytes:.Some(fetch_limit())}
     if (try http.ClientReactorCore.open(config)) is .Ok(core) {
         let d=FetchDriver {core:move core}
         defer FetchDriver.release(move d)

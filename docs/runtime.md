@@ -4,9 +4,26 @@ The [Blood interpreter](../bbun/README.md) runs on Windows x64, Linux x64 and ma
 
 See the [CLI](cli.md) for running files, bundling and tests. Use the [package manager](packages.md) to install dependencies.
 
+## Development build
+
+The changes below are available from source after 0.8.0. The stable download still contains 0.8.0.
+
+- Pass an `AbortSignal` to `fetch` or `Request`. A clone inherits cancellation. Use `signal: null` to detach a new request. A pre-aborted request rejects before dispatch. Cancellation during DNS lookup rejects the request while a blocking resolver can finish in the background.
+- Use `AbortSignal.timeout(ms)` for a deadline. A shared controller can cancel several requests, including pending response body reads.
+- Use `bytes()` and `arrayBuffer()` for binary bodies. The text codecs support UTF-8. The development build adds `Buffer.from`, `Buffer.concat`, `Buffer.isBuffer` and `Buffer.byteLength`.
+- The Node adapters cover event listeners, basic stream pipelines, buffered HTTP, `util` helpers, `AsyncLocalStorage`, and UTF-8 directory listings. HTTP listeners use loopback. `readdir` returns names only. Child processes use direct command arrays and Bun streams. See the [behavior tests](../tests/src/node_compat_tests.blood) for the supported subset.
+- `URL` resolves relative paths and exposes live `searchParams`. Parameter iterators use a snapshot. Some component setters differ from Bun.
+
+```js
+const url = new URL("/items", "http://127.0.0.1:3000");
+url.searchParams.set("limit", "10");
+const response = await fetch(url.href, { signal: AbortSignal.timeout(1500) });
+console.log((await response.bytes()).length);
+```
+
 ## ECMAScript
 
-The Blood interpreter passed **103,970 of 103,970 scenarios (100%)** from [Test262 revision 3bdf15a6](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7) on December 26, 2026. The run covered every test file in that checkout, including Intl and staging. Each applicable mode counts separately. All 54,111 files ran with zero skips, failures, crashes or timeouts.
+The Blood interpreter passed **103,970 of 103,970 scenarios (100%)** from [Test262 revision 3bdf15a6](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7) on December 29, 2026 with bbun 0.8.0 on macOS ARM64. The run covered every test file in that checkout, including Intl and staging. Each applicable mode counts separately. All 54,111 files ran with zero skips, failures, crashes or timeouts.
 
 | Suite directory | Scenarios passed |
 | --- | ---: |
@@ -290,7 +307,7 @@ JavaScript runs on one thread. CPU work and synchronous I/O can delay every conn
 
 ### Outbound I/O
 
-External HTTP and HTTPS requests share a [nonblocking client](../bbun/src/fetch_reactor.blood). One worker polls sockets across origins. DNS lookups run separately. The client pools up to 64 idle connections in total, with a 30-second idle timeout. Use `fetch(url, {keepalive: false})` for a fresh connection that closes after the response.
+External HTTP and HTTPS requests share a [nonblocking client](../bbun/src/fetch_reactor.blood). One worker polls sockets across origins. DNS lookups run separately. The development build pools up to 128 idle connections in total (64 in 0.8.0), with a 30-second idle timeout. Use `fetch(url, {keepalive: false})` for a fresh connection that closes after the response.
 
 Plain fixed-length and chunked responses resolve when headers arrive. Call `response.text()`, `response.json()` or `response.body.getReader()` to consume the body. Cancel an unwanted body with `await response.body.cancel()`. A truncated transfer rejects the read. Brotli responses still require full decoding before delivery.
 

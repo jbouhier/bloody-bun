@@ -4,6 +4,12 @@ The site starts with your desktop operating system when it can identify it. Choo
 
 The [benchmark chart](https://notacatco.github.io/bloody-bun/#bench) compares median times for bbun and Bun. A **2×** result means bbun took half as long as Bun. The bars show elapsed time, so shorter is faster. Each pair uses its own scale.
 
+## Outbound HTTP
+
+In the [0.8.0 native run](https://github.com/notacatco/bloody-bun/actions/runs/52597022804), 64 concurrent fetches completed in **52.9 ms p95 on Linux x64**, **64.6 ms on macOS ARM64** and **54.3 ms on Windows x64**. Each upstream request waited 50 ms in a separate loopback process. The timer includes dispatch through the last body read. The first batch is reported separately, followed by 30 pooled batches.
+
+The development suite targets under 100 ms p95 at both 64 and 128 concurrent requests. These timings measure local HTTP. Public DNS, remote latency and TLS handshakes change the result.
+
 ## Results by workload
 
 | Suite | What the timer measures |

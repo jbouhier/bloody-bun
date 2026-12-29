@@ -3,12 +3,27 @@ namespace bbun
 // A loop-local string is private to one iteration. Resolve only ordinary
 // data bindings. A getter, coercion or custom method needs the interpreter.
 priv fn Vm.escape_method(vm:Vm,tree:Vec<Node>,callee:u64,local:str) -> bool {
+    if tree[callee].op=="id" {
+        if tree[callee].text==local {return false}
+        let call=vm.loop_return(tree,callee) ?? {return false}
+        let expr=tree[call.expr]
+        if expr.op!="call" || expr.kids.len()!=2 {return false}
+        let arg=tree[expr.kids[1]]
+        if arg.op!="id" || arg.text!=call.param {return false}
+        return vm.escape_binding(tree,expr.kids[0],call.param,call.scope)
+    }
+    vm.escape_binding(tree,callee,local,vm.scope)
+}
+
+priv fn Vm.escape_binding(vm:Vm,tree:Vec<Node>,callee:u64,local:str,scope:u64) -> bool {
     if tree[callee].op!="get" {return false}
     let base=tree[tree[callee].kids[0]]
     let key=tree[tree[callee].kids[1]]
     if base.op!="id" || base.text==local || base.text=="super" || key.op!="str" ||
         key.encoded_source || key.text!="escapeHTML" {return false}
-    let frame=vm.find(base.text) ?? {return false}
+    if base.text=="this" || base.text=="arguments" {return false}
+    let frame=scope
+    while frame!=0 && !vm.frames[frame].vars.contains(base.text) {frame=vm.frames[frame].parent}
     if frame==0 {
         let .Some(.Ref(g))=vm.frames[0].vars.get_cloned("globalThis") else {return false}
         if vm.heap[g].kind!="global" || vm.details(g).getters.contains(base.text) {return false}
@@ -187,12 +202,17 @@ priv fn Vm.plain_store_chain(vm:Vm,dest:u64,len:u64) -> bool {
     false
 }
 
-priv fn Vm.loop_indexed_array(vm:Vm,tree:Vec<Node>,expr:Node,counter:str) -> u64 fails {SlowLoop} {
+fn Vm.loop_indexed_array(vm:Vm,tree:Vec<Node>,expr:Node,counter:str) -> u64 fails {SlowLoop} {
     if expr.op!="get" {fail SlowLoop {}}
     let base=tree[expr.kids[0]]
     let index=tree[expr.kids[1]]
     if base.op!="id" || base.text=="arguments" || base.text=="this" || base.text=="super" ||
         index.op!="id" || index.text!=counter {fail SlowLoop {}}
+    vm.dense_loop_array(base)?
+}
+
+fn Vm.dense_loop_array(vm:Vm,base:Node) -> u64 fails {SlowLoop} {
+    if base.op!="id" || base.text=="arguments" || base.text=="this" || base.text=="super" {fail SlowLoop {}}
     let frame=vm.loop_local(base.text)?
     let .Some(.Ref(a))=vm.frames[frame].vars.get_cloned(base.text) else {fail SlowLoop {}}
     if vm.heap[a].kind!="array" || vm.heap[a].realm!=vm.realm || vm.heap[a].code!=0 ||

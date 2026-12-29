@@ -107,6 +107,10 @@ test "package exports select import, require and exact subpaths" {
     assert entry(manifest,".",false) == "./cjs.js"
     assert entry(manifest,"./sub",true) == "./child.js"
     assert entry(manifest,"./private",true) == ""
+    let alternatives=r#"{"exports":{".":[{"unknown":"./unused.js"},{"import":"./esm.js","default":"./index.js"}]}}"#
+    assert entry(alternatives,".",true) == "./esm.js"
+    assert entry(alternatives,".",false) == "./index.js"
+    assert entry(alternatives,"./private",true) == ""
 }
 
 test "language control transfers and lexical scope" {

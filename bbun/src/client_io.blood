@@ -305,8 +305,9 @@ fn Vm.complete_io(mut vm:Vm,tree:Vec<Node>,reply:DbCompletion) needs {Runtime} {
     let id=reply.promise
     vm.finish_io(id)
     if reply.result is .Host(_) {
-        if reply.lane==FETCH_START {vm.heap[id].details[0].home=.Undefined}
-        vm.settle_io(tree,id,reply.result,.Undefined)
+        if reply.lane==FETCH_START || reply.result is .Host(.Resolved(_,_)) {
+            vm.complete_fetch(tree,id,reply.result)
+        } else {vm.settle_io(tree,id,reply.result,.Undefined)}
         return
     }
     vm.clients[reply.client].lanes[reply.lane].queued-=1

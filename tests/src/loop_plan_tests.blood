@@ -1,0 +1,80 @@
+namespace integration
+
+// Adapted from oven-sh/bun dab3439b, test/js/bun/jsc/array-literals-of-numbers.test.ts.
+test "runtime: literal boundaries, nulls, array reads and arithmetic calls" {
+    provide {std.sys.Host} {
+        compare(r#"
+            function score(x){return x*3+1}
+            function sum(a){
+                let s=0;
+                for(let i=0;i<a.length;i++) s+=score(a[i]);
+                return s;
+            }
+            for(const n of [0,1,2,31,32,33,34,35,64,959,960,961,991,992,993,994,1952,1953,1954,3000]){
+                const a=Array.from({length:n},(_,i)=>i%97===13?null:(i*7919)%10**(1+i%7));
+                const src="["+a.map(String).join(",")+"]";
+                const b=(0,eval)(src);
+                if(b.length!==n || b.some((v,i)=>v!==a[i]))throw Error("literal");
+                console.log(n,sum(b),sum(new Function("return "+src)()));
+            }
+        "#,15000)?
+    }
+}
+
+// Adapted from oven-sh/bun dab3439b, test/js/bun/util/escapeHTML.test.js.
+test "runtime: wrapped escaper resolves its receiver in the defining scope" {
+    provide {std.sys.Host} {
+        compare(r#"
+            function escapeOne(x){return Bun.escapeHTML(x)}
+            function run(a,Bun){
+                const b=new Array(a.length);
+                for(let i=0;i<a.length;i++) b[i]=escapeOne(a[i]);
+                return b;
+            }
+            for(const ch of ["a","ç","字","🎂"]){
+                for(const n of [1,1024]){
+                    const x=ch.repeat(n);
+                    const a=[x,"<"+x,x+"&"+x,x+">",x+"'",'"'+x];
+                    const b=run(a,null);
+                    console.log(b.every((v,i)=>v===Bun.escapeHTML(a[i])),b[2].length);
+                }
+            }
+            escapeOne=x=>x+"!";
+            console.log(run(["a","b"],null).join());
+        "#)?
+    }
+}
+
+test "runtime: bail out before accessors, inherited slots, coercion and exceptions" {
+    provide {std.sys.Host} {
+        compare(r#"
+            function plus(x){return x+1}
+            function sum(a,f){
+                let s=0;
+                for(let i=0;i<a.length;i++) s+=f(a[i]);
+                return s;
+            }
+            function fields(a){
+                let s=0;
+                for(let i=0;i<a.length;i++) s+=a[i].x+a[i].y;
+                return s;
+            }
+            const a=[1,2,,4];
+            let calls=0;
+            Object.setPrototypeOf(a,{get 2(){calls++;return 3}});
+            console.log(sum(a,plus),calls,sum([2,3,"x",5],plus));
+            console.log(fields([{x:1,y:2},{y:9,x:4},{get x(){calls++;return 7},y:8}]),calls);
+            console.log(sum([1,2,3],x=>++calls+x),calls);
+            try{sum([1,2,{valueOf(){calls++;throw Error("stop")}}],plus)}catch(e){console.log(e.message,calls)}
+        "#)?
+    }
+}
+
+test "runtime: regex after export default and division after member default" {
+    provide {std.sys.Host} {
+        compare(r#"
+            export default /[0-9a-f]/i;
+            console.log(({default:12}).default / 3);
+        "#)?
+    }
+}

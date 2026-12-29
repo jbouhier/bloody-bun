@@ -1,0 +1,198 @@
+namespace bbun
+
+fn web_constructor(name:str) -> bool {
+    name=="URL" || name=="URLSearchParams" || name=="TextEncoder" || name=="TextDecoder"
+}
+
+fn Vm.install_web_codecs(mut vm:Vm) fails {Fault} {
+    vm.install_prototype("TextEncoder",["encode","encodeInto"])?
+    vm.install_prototype("TextDecoder",["decode"])?
+    vm.install_prototype("URL",["toString","toJSON"])?
+    vm.install_prototype("URLSearchParams",["get","getAll","has","set","append","delete","sort","keys","values","entries","forEach","toJSON","toString"])?
+    let params=vm.core.get_cloned("URLSearchParams.prototype") ?? Value.Null
+    vm.hidden(params,"\0Symbol.iterator",.Native("URLSearchParams.prototype.entries"))?
+    for field in ["size","length"] {vm.accessor(params,field,"get",.Native("URLSearchParams.prototype.$field"),true)?}
+    let url=vm.core.get_cloned("URL.prototype") ?? Value.Null
+    for field in ["href","origin","protocol","username","password","host","hostname","port","pathname","search","hash","searchParams"] {
+        vm.accessor(url,field,"get",.Native("URL.get.$field"),true)?
+        if field!="searchParams" && field!="origin" {vm.accessor(url,field,"set",.Native("URL.set.$field"),true)?}
+    }
+    vm.install_prototype("Buffer",["toString"])?
+    if vm.core.get_cloned("Buffer.prototype") is .Some(.Ref(i)) {
+        vm.heap[i].prototype=vm.core.get_cloned("Uint8Array.prototype") ?? Value.Null
+    }
+    for name in ["TextEncoder","TextDecoder","URL","URLSearchParams","Buffer"] {vm.global(name,.Native(name.clone()))}
+    for key in ["from","alloc","allocUnsafe","isBuffer","byteLength","concat"] {vm.put(.Native("Buffer"),key,.Native("Buffer.$key"))?}
+    for key in ["parse","canParse"] {vm.put(.Native("URL"),key,.Native("URL.$key"))?}
+}
+
+fn Vm.as_node_buffer(mut vm:Vm,value:Value) -> Value {
+    if value is .Ref(i) {vm.heap[i].prototype=vm.core.get_cloned("Buffer.prototype") ?? Value.Null}
+    value.clone()
+}
+
+priv fn Vm.encode_buffer(vm:Vm,input:Value,encoding:str) -> Vec<u8> fails {Fault} {
+    if encoding=="utf8" || encoding=="utf-8" || encoding=="" {return std.bytes.of_str(vm.text(input)?)}
+    let units=vm.units_of(input)?
+    if encoding=="hex" {
+        if units.len()%2!=0 {let _=units.pop() ?? 0u16}
+        return decode_bytes(units,std.u64.MAX,true,false,"loose").data.clone()
+    }
+    if encoding=="base64" || encoding=="base64url" {
+        let data:Vec<u16>=[]
+        for c in units {
+            if c==61 {break}
+            if c==45 {data.push(43)}
+            else if c==95 {data.push(47)}
+            else if uri_alnum(c) || c==43 || c==47 {data.push(c)}
+        }
+        return decode_bytes(data,std.u64.MAX,false,false,"loose").data.clone()
+    }
+    if encoding=="latin1" || encoding=="binary" || encoding=="ascii" {
+        let data:Vec<u8>=[]
+        for unit in units {data.push((unit%256).to_u8())}
+        return move data
+    }
+    fail web_error("Unknown Buffer encoding")
+}
+
+fn Vm.node_buffer(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let a=arg_at(args,0)
+    let b=arg_at(args,1)
+    if name=="Buffer.isBuffer" {
+        let proto=vm.core.get_cloned("Buffer.prototype") ?? Value.Null
+        return .Bool(a is .Ref(i) && vm.heap[i].typed=="Uint8Array" && vm.heap[i].prototype==proto)
+    }
+    if name=="Buffer.prototype.toString" {
+        let raw=vm.bytes_of(receiver)?
+        let end=std.num.min(index_arg(arg_at(args,2),raw.len()),raw.len())
+        let data=raw.slice(std.num.min(index_arg(b,0),end),end)
+        let encoding=if a is .Text(s) {std.text.ascii_lower_str(s)} else {"utf8"}
+        if encoding=="hex" || encoding=="base64" || encoding=="base64url" {
+            return .Text(encode_bytes(data,encoding=="hex",encoding=="base64url",encoding=="base64"))
+        }
+        if encoding=="latin1" || encoding=="binary" || encoding=="ascii" {
+            let text=""
+            for c in data {text.push(std.text.from_scalar(if encoding=="ascii" {c.to_u32()%128} else {c.to_u32()}))}
+            return .Text(move text)
+        }
+        if encoding!="utf8" && encoding!="utf-8" && encoding!="" {fail web_error("Unknown Buffer encoding")}
+        return .Text(std.text.from_utf8_lossy(data.view_of()))
+    }
+    if name=="Buffer.concat" {
+        let .Ref(i)=a else {fail web_error("Expected buffer list")}
+        if vm.heap[i].kind!="array" {fail web_error("Expected buffer list")}
+        let bytes=std.bytes.Bytes.new()
+        for part in vm.heap[i].items {
+            if !(part is .Ref(j) && vm.heap[j].typed=="Uint8Array") {fail web_error("Expected Uint8Array")}
+            let chunk=vm.bytes_of(part)?
+            if bytes.len()+chunk.len()>buffer_allocation_limit() {fail web_error("Buffer too large")}
+            bytes.push_bytes(chunk)
+        }
+        let length=index_arg(b,bytes.len())
+        if length>buffer_allocation_limit() {fail web_error("Buffer too large")}
+        let data=bytes.into_vec()
+        while data.len()<length {data.push(0)}
+        let result=vm.bytes(data[0..length])
+        return vm.as_node_buffer(result)
+    }
+    if a is .Text(_) | .Units(_) {
+        let encoding=if b is .Text(s) {std.text.ascii_lower_str(s)} else {"utf8"}
+        let data=vm.encode_buffer(a,encoding)?
+        if name=="Buffer.byteLength" {return .Num(data.len().to_f64())}
+        let value=vm.bytes(data.view_of())
+        return vm.as_node_buffer(value)
+    }
+    if !(a is .Ref(i) && (vm.heap[i].kind=="array" || vm.details(i).store!=0)) {fail web_error("Expected text or bytes")}
+    if name=="Buffer.byteLength" {return .Num(vm.bytes_of(a)?.len().to_f64())}
+    let view=vm.typed_array(tree,"Uint8Array",args)?
+    vm.as_node_buffer(view)
+}
+
+// Only a valid but unfinished scalar can cross a decode({stream:true}) boundary.
+priv fn utf8_prefix(data:Vec<u8>) -> u64 {
+    let n=data.len()
+    let i=n
+    while i>0 && n-i<3 {
+        i-=1
+        let c=data[i]
+        if c>=128 && c<192 {continue}
+        if c<194 || c>244 {return n}
+        let width=if c<224 {2u64} else if c<240 {3u64} else {4u64}
+        if n-i>=width {return n}
+        if i+1<n {
+            let next=data[i+1]
+            if c==224 && next<160 || c==237 && next>=160 || c==240 && next<144 || c==244 && next>=144 {return n}
+        }
+        return i
+    }
+    n
+}
+
+fn Vm.text_codec(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let a=arg_at(args,0)
+    let b=arg_at(args,1)
+    if name=="TextEncoder" || name=="TextDecoder" {
+        let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
+        let obj=vm.alloc(Object {kind:name.clone(),prototype:move proto})
+        vm.hidden(obj,"encoding",.Text("utf-8"))?
+        if name=="TextDecoder" {
+            let label=if a is .Undefined {"utf-8"} else {
+                let input=vm.string_arg(tree,a,false)?
+                std.text.ascii_lower_str(vm.text(input)?.trim())
+            }
+            let labels:Vec<str>=["utf8","utf-8","unicode-1-1-utf-8","unicode11utf8","unicode20utf8","x-unicode20utf8"]
+            if !labels.contains(label) {fail Fault {kind:"RangeError",message:"Unsupported encoding"}}
+            vm.hidden(obj,"fatal",.Bool(truth(vm.option(b,"fatal"))))?
+            vm.hidden(obj,"ignoreBOM",.Bool(truth(vm.option(b,"ignoreBOM"))))?
+        }
+        return move obj
+    }
+    let .Ref(i)=receiver else {fail web_error("Invalid codec receiver")}
+    if name=="TextDecoder.prototype.decode" {
+        if vm.heap[i].kind!="TextDecoder" {fail web_error("Invalid TextDecoder receiver")}
+        let streaming=truth(vm.option(b,"stream"))
+        let data:Vec<u8>=[]
+        for byte in vm.heap[i].items {data.push(number(byte).to_u8())}
+        if !(a is .Undefined) {
+            if !(a is .Ref(j) && vm.details(j).store!=0) {fail web_error("Expected BufferSource")}
+            let bytes=vm.bytes_of(a)?
+            for byte in bytes {data.push(byte)}
+        }
+        let end=if streaming {utf8_prefix(data)} else {data.len()}
+        vm.heap[i].items=[]
+        let first=vm.heap[i].code==0
+        vm.heap[i].code=0
+        let start=if first && !truth(vm.option(receiver,"ignoreBOM")) && end>=3 && data[0]==239 && data[1]==187 && data[2]==191 {3u64} else {0u64}
+        let text=if truth(vm.option(receiver,"fatal")) {
+            std.text.from_utf8_slice(data[start..end]) ?? {fail web_error("Malformed UTF-8")}
+        } else {std.text.from_utf8_lossy(data[start..end])}
+        if streaming {
+            if !first || end!=0 {vm.heap[i].code=1}
+            for j in end..data.len() {vm.heap[i].items.push(.Num(data[j].to_f64()))}
+        }
+        return .Text(move text)
+    }
+    if vm.heap[i].kind!="TextEncoder" {fail web_error("Invalid TextEncoder receiver")}
+    let text=if a is .Undefined && name=="TextEncoder.prototype.encode" {""} else {
+        let input=vm.string_arg(tree,a,false)?
+        vm.text(input)?
+    }
+    if name=="TextEncoder.prototype.encode" {return vm.bytes(text)}
+    let .Ref(j)=b else {fail web_error("Expected Uint8Array")}
+    if vm.heap[j].typed!="Uint8Array" || !vm.view_valid(j) {fail web_error("Expected Uint8Array")}
+    let store=vm.details(j).store-1
+    let offset=vm.details(j).byte_start
+    let raw:[u8]=text
+    let n=std.num.min(vm.view_length(j),text.len())
+    while n<text.len() && raw[n]>=128 && raw[n]<192 {n-=1}
+    let read=0u64
+    for k in 0..n {
+        if raw[k]>=240 {read+=2} else if raw[k]<128 || raw[k]>=192 {read+=1}
+        vm.write_bytes(store,offset+k,"Uint8Array",.Num(raw[k].to_f64()),true)?
+    }
+    let result=vm.alloc(Object {kind:"object"})
+    vm.put(result,"read",.Num(read.to_f64()))?
+    vm.put(result,"written",.Num(n.to_f64()))?
+    result
+}

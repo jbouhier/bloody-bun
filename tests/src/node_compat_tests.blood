@@ -1,0 +1,176 @@
+namespace integration
+
+// Behavior ports from oven-sh/bun@dab3439b11934ae6b0d43a7aa57f18eb7a420723,
+// test/js/node/events/event-emitter.test.ts and events-object-identity.test.ts.
+test "node-compat: emit snapshots and stable event tables" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import EventEmitter, {listenerCount, getEventListeners} from "node:events"
+            const e = new EventEmitter()
+            const table = e._events, tag = Symbol("key"), seen = []
+            const record = n => seen.push(n)
+            e.on(tag, record).prependOnceListener(tag, n => { e.off(tag, record); seen.push(n+1) })
+            e.on("extra", record)
+            console.log(EventEmitter === require("events"), listenerCount(e,tag), getEventListeners(e,tag).length)
+            console.log(e.emit(tag,1), e.emit(tag,2), JSON.stringify(seen))
+            console.log(table === e._events, tag in table, e.eventNames().length)
+            e.removeAllListeners("extra")
+            console.log(e.listenerCount("extra"))
+        "#)?
+    }
+}
+
+test "node-compat: events.once resolves all arguments and cleans up on abort" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import {EventEmitter,once} from "node:events"
+            const e = new EventEmitter()
+            const result = once(e,"hello")
+            e.emit("hello",4,8)
+            console.log(JSON.stringify(await result),e.listenerCount("error"))
+            const controller = new AbortController()
+            const stopped = once(e,"hello",{signal:controller.signal})
+            controller.abort()
+            try { await stopped } catch (err) { console.log(err.name,e.listenerCount("hello")) }
+        "#)?
+    }
+}
+
+// test/js/node/util/util-promisify.test.js (symbol identity and re-wrapping).
+test "node-compat: util callback conversion preserves the receiver and custom implementations" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import {promisify,callbackify,inherits,format} from "node:util"
+            function Base() {}
+            function Child() {}
+            inherits(Child, Base)
+            const obj = new Child()
+            obj.delta = 6
+            obj.add = promisify(function(n,done){ done(null, this.delta+n) })
+            console.log(obj instanceof Base, Child.super_ === Base, await obj.add(2))
+            console.log(promisify(obj.add) === obj.add, promisify.custom === Symbol.for("nodejs.util.promisify.custom"))
+            function fn() {}
+            fn[promisify.custom] = async n => n+1
+            console.log(promisify(fn) === fn[promisify.custom])
+            callbackify(promisify(fn))(1,(err,n) => console.log(format("%s %d",String(err),n)))
+        "#)?
+    }
+}
+
+// test/js/node/async_hooks/AsyncLocalStorage.test.ts.
+test "node-compat: async stores isolate concurrent continuations and unwind throws" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import {AsyncLocalStorage} from "node:async_hooks"
+            const a = new AsyncLocalStorage(), b = new AsyncLocalStorage()
+            let resolve
+            const shared = new Promise(done => {resolve = done})
+            const all = b.run("outer", () => [1,2].map(n => a.run(n, async () => {
+                await shared
+                const first = a.getStore()
+                const second = await new Promise(done => setTimeout(() => done(a.getStore()),1))
+                const third = await new Promise(done => queueMicrotask(() => done(a.getStore())))
+                return [first,second,third,b.getStore()]
+            })))
+            try { a.run(9, () => { throw new Error("boom") }) }
+            catch (err) { console.log(err.message, a.getStore(), b.getStore()) }
+            resolve()
+            console.log(JSON.stringify(await Promise.all(all)))
+        "#)?
+    }
+}
+
+// test/js/node/fs/readdirSync-recursive-error-leak.test.ts.
+test "node-compat: readdir rejects missing directories and recovers" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import {readdir} from "node:fs/promises"
+            const fs = require("node:fs")
+            try { await readdir("./no-such-bbun-directory",{recursive:true}) } catch { console.log("rejected") }
+            const names = await fs.promises.readdir(".")
+            console.log(names.includes("package.blood"),fs.readdirSync(".").includes("package.blood"))
+        "#)?
+    }
+}
+
+test "node-compat: os and tty expose platform and standard descriptors" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import {platform,arch,EOL} from "node:os"
+            import {isatty} from "node:tty"
+            console.log(platform() === process.platform, arch() === process.arch, EOL.length)
+            console.log(process.stdout.fd, process.stderr.fd, isatty(2), isatty(-1))
+            process.stdout.write("done")
+        "#)?
+    }
+}
+
+// test/js/node/stream/node-stream.test.js (custom reads, pipes and iterables).
+test "node-compat: streams carry chunks through asynchronous writes" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import {Readable,Writable,PassThrough,Transform} from "node:stream"
+            import {once} from "node:events"
+            const chunks = []
+            const input = new Readable({read() {this.push("ab");this.push("cd");this.push(null)}})
+            const sink = new Writable({write(chunk,enc,done) {queueMicrotask(()=>{chunks.push(chunk.toString());done()})}})
+            const finish = once(sink,"finish")
+            input.pipe(new PassThrough()).pipe(new Transform({
+                transform(chunk,enc,done){done(null,chunk.toString().toUpperCase())}
+            })).pipe(sink)
+            await finish
+            console.log(chunks.join(""), sink.writableFinished, input.readableEnded)
+            async function collect() {
+                const result = []
+                for await (const n of Readable.from([1,Promise.resolve(2),3])) result.push(n)
+                return result
+            }
+            console.log(JSON.stringify(await collect()))
+        "#)?
+    }
+}
+
+// Package subkeys must resolve without treating the inner '[' as a nested set.
+test "node-compat: bracketed query key captures keep both delimiters" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const re = /(\[[^[\]]*])/g
+            const key = "a[b][c]"
+            console.log(re.exec(key)[1],re.exec(key)[1],re.exec(key))
+        "#)?
+    }
+}
+
+// test/js/node/http/node-http-request-body-order.test.ts and
+// node-http-request-end-callback.test.ts. Check the public event contract
+// over a loopback listener, without relying on internal Node socket fields.
+test "node-compat: HTTP request data precedes end and headers survive split writes" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const http = require("node:http")
+            const server = http.createServer((req,res)=>{
+                let body = ""
+                req.on("data",chunk=>body += chunk)
+                req.on("end",()=>{
+                    res.writeHead(201,{"X-Reply":"ok"})
+                    res.write(req.method+":"+req.url+":"+req.headers["x-tag"]+":")
+                    res.end(body)
+                })
+            })
+            server.listen(0,"127.0.0.1",()=>{
+                const r = http.request({hostname:"127.0.0.1",port:server.address().port,path:"/echo",method:"POST",headers:{"X-Tag":"abc"}}, res=>{
+                    let result = ""
+                    res.setEncoding("utf8")
+                    res.on("data",x=>result += x)
+                    res.on("end",()=>{
+                        console.log(res.statusCode,res.headers["x-reply"],result)
+                        server.close()
+                    })
+                })
+                r.on("error",e=>{console.log(e.name,e.message);server.close()})
+                r.write("hi")
+                r.end("🙂")
+            })
+        "#, 8000)?
+    }
+}

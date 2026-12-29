@@ -1,0 +1,44 @@
+namespace integration
+
+// Mirrors yaml's lexer dispatch. Only the chosen state may yield, and
+// its generator return value selects the next state.
+test "generator-switch: delegate from one selected case and resume the caller" {
+    provide {std.sys.Host} {
+        assert evaluate(r#"
+            function* token(s){yield s;return s==="one"?"two":null}
+            function* step(s){
+                switch(s){
+                    case "one": return yield* token("one");
+                    case "two": return yield* token("two");
+                    default: throw Error("unknown");
+                }
+            }
+            function* lex(){let state="one";while(state)state=yield* step(state)}
+            console.log([...lex()].join(","));
+        "#,4000)?=="one,two\n"
+    }
+}
+
+test "generator-switch: labels suspend in order, default falls through and break exits only the switch" {
+    provide {std.sys.Host} {
+        assert evaluate(r#"
+            function* f() {
+                switch(yield "pick") {
+                    case yield "first": yield "wrong";break;
+                    default: const n=42;yield n;
+                    case yield "second": yield "ok";break;
+                }
+                yield "done";
+            }
+            const g=f();
+            console.log(g.next().value,g.next(1).value,g.next(2).value,g.next(3).value,g.next().value,g.next().value);
+            async function next(){
+                switch(await Promise.resolve(2)){
+                    case 1: throw Error("wrong case");
+                    case 2: return await Promise.resolve(7);
+                }
+            }
+            console.log(await next());
+        "#,4000)?=="pick first second 42 ok done\n7\n"
+    }
+}

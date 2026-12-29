@@ -1,0 +1,144 @@
+namespace bbun
+
+fn node_http_source() -> str {
+    r#"
+const EventEmitter = require("node:events")
+const {Readable, Writable} = require("node:stream")
+const {inherits} = require("node:util")
+
+// The host fetch API owns transport, timeouts and connection reuse. Buffer
+// each message until end, then present it through the Node stream interface.
+function IncomingMessage(message) {
+    Readable.call(this)
+    this.headers = {}
+    for (const key of Object.keys(message.headers)) this.headers[key] = message.headers.get(key)
+    this.statusCode = message.status
+    this.method = message.method
+    if (message.url) this.url = message.url.replace(/^https?:\/\/[^/]+/, "")
+    this.complete = false
+    this._message = message
+}
+inherits(IncomingMessage, Readable)
+IncomingMessage.prototype.setEncoding = function(encoding) {
+    this._encoding = encoding
+    return this
+}
+IncomingMessage.prototype._read = async function() {
+    if (this.complete) return
+    try {
+        const bytes = Buffer.from(await this._message.arrayBuffer())
+        this.complete = true
+        if (bytes.length) this.push(this._encoding ? bytes.toString(this._encoding) : bytes)
+        this.push(null)
+    } catch (error) { this.destroy(error) }
+}
+function OutgoingMessage() {
+    Writable.call(this)
+    this.headersSent = false
+    this._headers = Object.create(null)
+    this._body = []
+}
+inherits(OutgoingMessage, Writable)
+OutgoingMessage.prototype.setHeader = function(name, value) {
+    if (this.headersSent) throw new Error("Headers already sent")
+    this._headers[name.toLowerCase()] = value
+    return this
+}
+OutgoingMessage.prototype.getHeader = function(name) { return this._headers[name.toLowerCase()] }
+OutgoingMessage.prototype.getHeaders = function() { return {...this._headers} }
+OutgoingMessage.prototype.hasHeader = function(name) { return this.getHeader(name) !== undefined }
+OutgoingMessage.prototype.removeHeader = function(name) {
+    if (this.headersSent) throw new Error("Headers already sent")
+    delete this._headers[name.toLowerCase()]
+}
+OutgoingMessage.prototype._write = function(chunk, encoding, done) {
+    this.headersSent = true
+    this._body.push(typeof chunk === "string" ? Buffer.from(chunk,encoding) : chunk)
+    done()
+}
+function ServerResponse(req, resolve) {
+    OutgoingMessage.call(this)
+    this.req = req
+    this.statusCode = 200
+    this._resolve = resolve
+}
+inherits(ServerResponse, OutgoingMessage)
+ServerResponse.prototype.writeHead = function(status, reason, headers) {
+    this.statusCode = status
+    if (typeof reason === "object") headers = reason
+    if (headers) for (const key of Object.keys(headers)) this.setHeader(key,headers[key])
+    this.headersSent = true
+    return this
+}
+ServerResponse.prototype._final = function(done) {
+    this.headersSent = true
+    const body = this._body.length ? Buffer.concat(this._body) : null
+    this._resolve(new Response(body, {status:this.statusCode, headers:this._headers}))
+    done()
+}
+function Server(options, listener) {
+    EventEmitter.call(this)
+    if (typeof options === "function") listener = options
+    if (listener) this.on("request", listener)
+    this.listening = false
+}
+inherits(Server, EventEmitter)
+Server.prototype.listen = function(port, host, callback) {
+    if (typeof host === "function") {callback = host; host = undefined}
+    if (typeof port === "object") {host = port.host; port = port.port}
+    if (host && host !== "127.0.0.1" && host !== "localhost") throw new Error("Only localhost is supported")
+    if (callback) this.once("listening", callback)
+    this._server = Bun.serve({port:port ?? 0, fetch: request => new Promise((resolve,reject) => {
+        const req = new IncomingMessage(request)
+        const res = new ServerResponse(req,resolve)
+        res.once("error",reject)
+        this.emit("request",req,res)
+    })})
+    this.listening = true
+    queueMicrotask(() => this.emit("listening"))
+    return this
+}
+Server.prototype.address = function() {
+    return this.listening ? {address:"127.0.0.1",family:"IPv4",port:this._server.port} : null
+}
+Server.prototype.close = function(callback) {
+    if (callback) this.once("close",callback)
+    if (this.listening) this._server.stop()
+    this.listening = false
+    queueMicrotask(() => this.emit("close"))
+    return this
+}
+function ClientRequest(input, options, callback) {
+    OutgoingMessage.call(this)
+    if (typeof options === "function") { callback = options; options = undefined }
+    if (callback) this.once("response",callback)
+    if (typeof input === "string" || input instanceof URL) {
+        this._url = String(input)
+        options = options || {}
+    } else {
+        options = input
+        const host = options.hostname || options.host || "localhost"
+        const port = options.port ? ":" + options.port : ""
+        this._url = "http://" + host + port + (options.path || "/")
+    }
+    if (!this._url.startsWith("http://") || options.protocol && options.protocol !== "http:") throw new TypeError("Expected HTTP URL")
+    this.method = options.method || "GET"
+    if (options.headers) for (const key of Object.keys(options.headers)) this.setHeader(key,options.headers[key])
+    this._signal = options.signal
+}
+inherits(ClientRequest, OutgoingMessage)
+ClientRequest.prototype._final = function(done) {
+    this.headersSent = true
+    const body = this._body.length ? Buffer.concat(this._body) : undefined
+    fetch(this._url,{method:this.method,headers:this._headers,body,signal:this._signal}).then(
+        response => this.emit("response",new IncomingMessage(response)),
+        error => this.destroy(error)
+    )
+    done()
+}
+function request(input,options,callback) { return new ClientRequest(input,options,callback) }
+function get(input,options,callback) { return request(input,options,callback).end() }
+function createServer(options,listener) { return new Server(options,listener) }
+module.exports = {get,request,createServer,Server,ClientRequest,IncomingMessage,OutgoingMessage,ServerResponse}
+"#
+}

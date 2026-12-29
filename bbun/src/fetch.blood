@@ -3,7 +3,8 @@ namespace bbun
 // One socket owner multiplexes the shared HTTP pool. Commands and replies
 // carry only transport data, never references into the interpreter heap.
 enum FetchJob {
-    Open(http.ClientRequest)
+    Open(http.ClientRequest,bool)
+    AbortOpen(u64)
     Start(http.ClientRequest,Vec<str>)
     Read(u64)
     Collect(u64,str)
@@ -12,21 +13,25 @@ enum FetchJob {
 }
 
 enum FetchReply {
-    Response(u64,http.ClientHeaders,str,u64,u64)
+    Response(u64,http.ClientHeaders,Vec<u8>,u64,u64)
     Chunk(Vec<u8>)
     Body(str,str)
+    Bytes(Vec<u8>,str)
     Closed
 }
 
 fn Vm.fetch_value(mut vm:Vm,reply:FetchReply) -> Value needs {Runtime} fails {Fault} {
     match reply {
-        .Response(status,fields,text,lane,token)=>{
+        .Response(status,fields,data,lane,token)=>{
             let headers=vm.alloc(Object {kind:"headers"})
             for field in fields.entries() {
                 let v=std.text.from_utf8_slice(field.value) ?? ""
                 vm.put(headers,std.text.ascii_lower_str(field.name),.Text(v.clone()))?
             }
-            if token==0 {return vm.response(status,.Text(text.clone()),headers)?}
+            if token==0 {
+                let body=vm.make_buffer(data.clone(),data.len(),false)
+                return vm.response(status,body,headers)?
+            }
             let stream=vm.new_stream([],.Undefined)?
             if stream is .Ref(id) {
                 vm.heap[id].details[0].body_slot=token
@@ -41,6 +46,7 @@ fn Vm.fetch_value(mut vm:Vm,reply:FetchReply) -> Value needs {Runtime} fails {Fa
             vm.put(result,"value",value)?
             result
         }
+        .Bytes(data,key)=>vm.binary_body(data.clone(),key)?
         .Body(text,key)=>vm.body_value(text.clone(),key)?
         .Closed=>.Undefined
     }
@@ -56,6 +62,8 @@ fn Vm.clone_body(mut vm:Vm,id:u64) -> Value needs {Runtime} fails {Fault} {
     vm.io.host.next_clone+=1
     vm.heap[copy].details[0].body_slot=copy_token
     vm.heap[copy].details[0].body_lane=lane
+    let signal=vm.details(id).home.clone()
+    vm.watch_fetch(copy,signal,copy_token,true)
     vm.post_host_at(.Fetch(.Clone(token,copy_token)),lane)
     stream
 }
@@ -66,11 +74,19 @@ fn Vm.read_body(mut vm:Vm,id:u64) -> Value needs {Runtime} fails {Fault} {
     let pending=vm.submit_host_at(.Fetch(.Read(token)),lane)?
     // The read promise may be the only surviving JS reference while the
     // socket waits. GC must not cancel the stream before this read settles.
-    if pending is .Ref(p) {vm.heap[p].details[0].home=.Ref(id)}
+    if pending is .Ref(p) {
+        let signal=vm.details(id).home.clone()
+        vm.watch_fetch(p,signal,token,false)
+        vm.heap[p].details[0].home=.Ref(id)
+    }
     pending
 }
 
 fn Vm.detach_body(mut vm:Vm,id:u64,_lane:u64) {
+    if vm.details(id).home is .Ref(_) {
+        let _=vm.io.host.watches.remove(id)
+        vm.heap[id].details[0].home=.Undefined
+    }
     vm.heap[id].details[0].body_slot=0
     vm.heap[id].typed="closed"
 }

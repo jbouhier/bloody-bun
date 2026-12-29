@@ -1,0 +1,306 @@
+namespace bbun
+
+// Form decoding is forgiving. A stray '%' stays literal, and malformed
+// sequences are replaced only after collecting all the percent-decoded bytes.
+priv fn form_decode(text:str) -> Value {
+    let data:Vec<u8>=[]
+    let bytes:[u8]=text
+    let i=0u64
+    while i<text.len() {
+        if bytes[i]==37 && i+2<text.len() {
+            let a=uri_hex(bytes[i+1].to_u16())
+            let b=uri_hex(bytes[i+2].to_u16())
+            if a<16 && b<16 {data.push((16*a+b).to_u8());i+=3;continue}
+        }
+        data.push(if bytes[i]==43 {32u8} else {bytes[i]})
+        i+=1
+    }
+    .Text(std.text.from_utf8_lossy(data.view_of()))
+}
+
+priv fn form_pairs(query:str) -> Vec<Value> {
+    let pairs:Vec<Value>=[]
+    for part in query.split("&") {
+        if part.is_empty() {continue}
+        let eq=part.find("=") ?? part.len()
+        pairs.push(form_decode(part[0..eq]))
+        pairs.push(if eq==part.len() {.Text("")} else {form_decode(part[eq+1..part.len()])})
+    }
+    move pairs
+}
+
+fn Vm.form_string(vm:Vm,i:u64) -> str fails {Fault} {
+    let text=""
+    for k in 0..vm.heap[i].items.len()/2 {
+        if k!=0 {text.push("&")}
+        if vm.heap[i].items[k*2] is .Text(name) {std.url.encode_form(mut text,name)}
+        text.push("=")
+        if vm.heap[i].items[k*2+1] is .Text(value) {std.url.encode_form(mut text,value)}
+    }
+    move text
+}
+
+priv fn Vm.url_text(mut vm:Vm,tree:Vec<Node>,v:Value) -> str needs {Runtime} fails {Fault} {
+    let p=vm.primitive(tree,v,"string")?
+    if p is .Ref(_) {fail web_error("Expected string")}
+    vm.text(p)?
+}
+
+priv fn Vm.new_params(mut vm:Vm,tree:Vec<Node>,arg:Value) -> Value needs {Runtime} fails {Fault} {
+    let pairs:Vec<Value>=[]
+    if arg is .Ref(i) && vm.heap[i].kind=="urlParams" {pairs=vm.heap[i].items.clone()}
+    else if arg is .Ref(_) {
+        let method=vm.read_property(tree,arg,"\0Symbol.iterator")?
+        if method is .Null | .Undefined {
+            let keys=vm.own_keys(arg)?
+            for key in keys {
+                let item=vm.read_property(tree,arg,key)?
+                pairs.push(.Text(key.clone()))
+                pairs.push(.Text(vm.url_text(tree,item)?))
+            }
+        } else {
+            let iter=vm.sync_iterator(tree,arg,method)?
+            let entries=vm.drain_iterator(tree,mut iter)?
+            for pair in entries {
+                let row=vm.iterator(tree,pair,false)?
+                let fields=vm.drain_iterator(tree,mut row)?
+                if fields.len()!=2 {fail web_error("Expected a name and value")}
+                for item in fields {pairs.push(.Text(vm.url_text(tree,item)?))}
+            }
+        }
+    } else if !(arg is .Undefined | .Null) {
+        let text=vm.url_text(tree,arg)?
+        pairs=if text.starts_with("?") {form_pairs(text[1..text.len()])} else {form_pairs(text)}
+    }
+    let proto=vm.core.get_cloned("URLSearchParams.prototype") ?? Value.Null
+    vm.alloc(Object {kind:"urlParams",items:move pairs,prototype:move proto})
+}
+
+// Keep searchParams identity across URL setters. Its dirty bit lets repeated
+// appends stay linear until the owner actually needs the serialized query.
+fn Vm.url_href(vm:Vm,i:u64) -> str fails {Fault} {
+    let .Text(href)=vm.heap[i].items[0] else {fail web_error("Invalid URL")}
+    let .Ref(p)=vm.heap[i].items[1] else {fail web_error("Invalid URL")}
+    if vm.heap[p].code==0 {return href.clone()}
+    let hash=href.find("#") ?? href.len()
+    let end=std.num.min(href.find("?") ?? hash,hash)
+    let text=href[0..end].clone()
+    let query=vm.form_string(p)?
+    if !query.is_empty() {text.push("?");text.push(query)}
+    text.push(href[hash..href.len()])
+    move text
+}
+
+priv fn Vm.update_url(mut vm:Vm,i:u64,key:str,text:str) fails {Fault} {
+    let href=vm.url_href(i)?
+    let url=std.url.parse(href) ?? {fail web_error("Invalid URL")}
+    let hash=href.find("#") ?? href.len()
+    let query=std.num.min(href.find("?") ?? hash,hash)
+    let out=""
+    if key=="href" {out=text.clone()}
+    else if key=="hash" {
+        out=href[0..hash].clone()
+        if !text.is_empty() && !text.starts_with("#") {out.push("#")}
+        out.push(text)
+    } else if key=="search" {
+        out=href[0..query].clone()
+        if !text.is_empty() && !text.starts_with("?") {out.push("?")}
+        out.push(text.replace("#","%23"))
+        out.push(href[hash..href.len()])
+    } else if key=="protocol" {
+        let scheme=if text.ends_with(":") {text[0..text.len()-1].clone()} else {text.clone()}
+        if scheme.contains("/") || scheme.contains(":") {return}
+        out=scheme
+        out.push(href[url.scheme.len()..href.len()])
+    } else {
+        if !href.starts_with("${url.scheme}://") {return}
+        let path=query-url.path.len()
+        if key=="pathname" {
+            out=href[0..path].clone()
+            if !text.starts_with("/") {out.push("/")}
+            out.push(text.replace("?","%3F").replace("#","%23"))
+            out.push(href[query..href.len()])
+        } else {
+            let user="${url.username()}"
+            let password="${url.password()}"
+            let host=url.host.clone()
+            let port=if url.port is .Some(number) {"$number"} else {""}
+            if key=="username" || key=="password" {
+                if host.is_empty() || url.scheme=="file" {return}
+                let encoded=""
+                std.url.encode_component(mut encoded,text)
+                if key=="username" {user=move encoded} else {password=move encoded}
+            } else if key=="port" {
+                if url.scheme=="file" || host.is_empty() {return}
+                if !text.is_empty() {let _=std.num.parse_u64(text) ?? {return}}
+                port=text.clone()
+            } else {
+                if text.contains("/") || text.contains("\\") || text.contains("#") || text.contains("?") || text.contains("@") {return}
+                if key=="hostname" && text.contains(":") && !text.starts_with("[") {return}
+                if key=="host" && text.contains(":") && !text.ends_with("]") {port=""}
+                host=text.clone()
+            }
+            out="${url.scheme}://"
+            if !user.is_empty() || !password.is_empty() {
+                out.push(user)
+                if !password.is_empty() {out.push(":");out.push(password)}
+                out.push("@")
+            }
+            out.push(host)
+            if !port.is_empty() {out.push(":");out.push(port)}
+            out.push(href[path..href.len()])
+        }
+    }
+    let parsed=std.url.parse(out) ?? {if key=="href" {fail web_error("Invalid URL")};return}
+    vm.heap[i].items[0]=.Text(parsed.href())
+    if vm.heap[i].items[1] is .Ref(p) && (key=="href" || key=="search") {
+        vm.heap[p].items=form_pairs(parsed.query ?? "")
+        vm.heap[p].code=0
+    }
+}
+
+priv fn url_key_before(a:Vec<u16>,b:Vec<u16>,x:u64,y:u64) -> bool {
+    for k in 0..std.num.min(a.len(),b.len()) {if a[k]!=b[k] {return a[k]<b[k]}}
+    if a.len()==b.len() {x<y} else {a.len()<b.len()}
+}
+
+priv fn Vm.params_method(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let a=arg_at(args,0)
+    let b=arg_at(args,1)
+    let size=vm.heap[i].items.len()/2
+    if key=="size" || key=="length" {return .Num(size.to_f64())}
+    if key=="toString" {return .Text(vm.form_string(i)?)}
+    if key=="toJSON" {
+        let obj=vm.alloc(Object {kind:"bare"})
+        for k in 0..size {
+            let name=vm.text(vm.heap[i].items[k*2])?
+            let value=vm.heap[i].items[k*2+1].clone()
+            let prior=vm.option(obj,name)
+            if prior is .Ref(j) {vm.heap[j].items.push(move value)}
+            else if prior is .Undefined {vm.put(obj,name,value)?}
+            else {
+                let list=vm.alloc(Object {kind:"array",items:[move prior,move value]})
+                vm.put(obj,name,list)?
+            }
+        }
+        return obj
+    }
+    if key=="forEach" {
+        if !vm.callable(a) {fail web_error("Expected callback")}
+        let k=0u64
+        while k<vm.heap[i].items.len() {
+            let pair:Vec<Value>=[vm.heap[i].items[k+1].clone(),vm.heap[i].items[k].clone(),Value.Ref(i)]
+            let _=vm.invoke_with(tree,a,pair,b)?
+            k+=2
+        }
+        return .Undefined
+    }
+    if key=="keys" || key=="values" || key=="entries" {
+        let list:Vec<Value>=[]
+        for k in 0..size {
+            if key=="entries" {
+                let pair=vm.heap[i].items.slice(k*2,k*2+2)
+                list.push(vm.alloc(Object {kind:"array",items:move pair}))
+            } else {list.push(vm.heap[i].items[k*2+if key=="keys" {0u64} else {1u64}].clone())}
+        }
+        let array=vm.alloc(Object {kind:"array",items:move list})
+        return vm.iterator_builtin(tree,"Iterator.values",array,[])?
+    }
+    if key=="sort" {
+        let indices:Vec<u64>=[]
+        let names:Vec<Vec<u16>>=[]
+        for k in 0..size {indices.push(k);names.push(vm.units_of(vm.heap[i].items[2*k])?)}
+        indices.sort_by(|x,y| if x==y {.Equal} else if url_key_before(names[x],names[y],x,y) {.Less} else {.Greater})
+        let items:Vec<Value>=[]
+        for k in indices {items.push(vm.heap[i].items[k*2].clone());items.push(vm.heap[i].items[k*2+1].clone())}
+        vm.heap[i].items=move items
+        vm.heap[i].code=1
+        return .Undefined
+    }
+    let write=key=="append" || key=="set"
+    if args.is_empty() || write && args.len()<2 {fail web_error("Missing parameter")}
+    let field=Value.Text(vm.url_text(tree,a)?)
+    let filter=(key=="has" || key=="delete") && !(b is .Undefined)
+    let value=if write || filter {Value.Text(vm.url_text(tree,b)?)} else {Value.Undefined}
+    if key=="append" {
+        vm.heap[i].items.push(move field)
+        vm.heap[i].items.push(move value)
+        vm.heap[i].code=1
+        return .Undefined
+    }
+    let items:Vec<Value>=[]
+    let found=false
+    for k in 0..vm.heap[i].items.len()/2 {
+        if vm.heap[i].items[k*2]==field && (!filter || vm.heap[i].items[k*2+1]==value) {
+            if key=="has" {return .Bool(true)}
+            if key=="get" {return vm.heap[i].items[k*2+1].clone()}
+            if key=="getAll" {items.push(vm.heap[i].items[k*2+1].clone())}
+            if key=="set" && !found {items.push(field.clone());items.push(value.clone())}
+            found=true
+        } else if key=="delete" || key=="set" {
+            items.push(vm.heap[i].items[k*2].clone())
+            items.push(vm.heap[i].items[k*2+1].clone())
+        }
+    }
+    if key=="get" {return .Null}
+    if key=="has" {return .Bool(false)}
+    if key=="getAll" {return vm.alloc(Object {kind:"array",items:move items})}
+    if key=="set" && !found {items.push(move field);items.push(move value)}
+    vm.heap[i].items=move items
+    vm.heap[i].code=1
+    .Undefined
+}
+
+fn Vm.url_call(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let a=arg_at(args,0)
+    if name=="URLSearchParams" {return vm.new_params(tree,a)?}
+    if name=="URL" || name=="URL.parse" || name=="URL.canParse" {
+        if args.is_empty() {fail web_error("Missing URL")}
+        let input=vm.url_text(tree,a)?
+        let base=arg_at(args,1)
+        let parsed=if base is .Undefined {std.url.parse(input) ?? {
+            if name=="URL" {fail web_error("Invalid URL")}
+            return if name=="URL.parse" {.Null} else {.Bool(false)}
+        }} else {
+            let base_text=vm.url_text(tree,base)?
+            std.url.resolve(base_text,input) ?? {
+                if name=="URL" {fail web_error("Invalid URL")}
+                return if name=="URL.parse" {.Null} else {.Bool(false)}
+            }
+        }
+        if name=="URL.canParse" {return .Bool(true)}
+        let params=vm.new_params(tree,.Undefined)?
+        if params is .Ref(p) {vm.heap[p].items=form_pairs(parsed.query ?? "")}
+        let proto=vm.core.get_cloned("URL.prototype") ?? Value.Null
+        return vm.alloc(Object {kind:"url",items:[.Text(parsed.href()),move params],prototype:move proto})
+    }
+    let .Ref(i)=receiver else {fail web_error("Invalid URL receiver")}
+    if name.starts_with("URLSearchParams.prototype.") {
+        if vm.heap[i].kind!="urlParams" {fail web_error("Invalid URLSearchParams receiver")}
+        return vm.params_method(tree,i,name[26..name.len()],args)?
+    }
+    if vm.heap[i].kind!="url" {fail web_error("Invalid URL receiver")}
+    if name.starts_with("URL.set.") {
+        let value=vm.url_text(tree,a)?
+        vm.update_url(i,name[8..name.len()],value)?
+        return .Undefined
+    }
+    if name=="URL.get.searchParams" {return vm.heap[i].items[1].clone()}
+    let href=vm.url_href(i)?
+    if !name.starts_with("URL.get.") || name=="URL.get.href" {return .Text(move href)}
+    let u=std.url.parse(href) ?? {fail web_error("Invalid URL")}
+    let result=match name[8..name.len()].clone() {
+        "origin"=>u.origin()
+        "protocol"=>"${u.scheme}:"
+        "username"=>"${u.username()}"
+        "password"=>"${u.password()}"
+        "hostname"=>u.host.clone()
+        "host"=>if u.port is .Some(port) {"${u.host}:$port"} else {u.host.clone()}
+        "port"=>if u.port is .Some(port) {"$port"} else {""}
+        "pathname"=>u.path.clone()
+        "search"=>if u.query is .Some(query) && !query.is_empty() {"?$query"} else {""}
+        "hash"=>if u.fragment is .Some(hash) && !hash.is_empty() {"#$hash"} else {""}
+        _=>""
+    }
+    .Text(move result)
+}

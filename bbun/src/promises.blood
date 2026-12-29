@@ -1,5 +1,7 @@
 namespace bbun
 
+struct Reaction {callback:Value,context:u64}
+
 struct PromiseCapability {promise:Value, resolve:Value, reject:Value}
 
 fn Vm.promise_executor(mut vm:Vm,tree:Vec<Node>,promise:Value,executor:Value) needs {Runtime} fails {Fault} {
@@ -73,10 +75,10 @@ fn Vm.promise_static(mut vm:Vm,tree:Vec<Node>,name:str,ctor:Value,args:Vec<Value
 // order alongside queueMicrotask callbacks, before ordinary timers.
 fn Vm.enqueue_reaction(mut vm:Vm,source:u64,move job:Value) {
     if vm.heap[source].kind=="pending" {
-        vm.heap[source].details[0].reactions.push(move job)
+        vm.heap[source].details[0].reactions.push(Reaction {callback:move job,context:vm.async_context})
     } else {
         let due=if vm.heap[source].kind=="promise" {vm.heap[source].code} else {0u64}
-        vm.timers.push(Timer {callback:move job,args:[],due})
+        vm.timers.push(Timer {callback:move job,context:vm.async_context,args:[],due})
     }
 }
 
@@ -89,7 +91,7 @@ fn Vm.settle(mut vm:Vm,id:u64,rejected:bool,move result:Value) {
     }
     vm.heap[id].kind=if rejected {"rejected"} else {"promise"}
     vm.heap[id].items.push(move result)
-    for job in vm.heap[id].details[0].reactions {vm.timers.push(Timer {callback:job.clone(),args:[],due:0})}
+    for job in vm.heap[id].details[0].reactions {vm.timers.push(Timer {callback:job.callback.clone(),context:job.context,args:[],due:0})}
     vm.heap[id].details[0].reactions=[]
 }
 
@@ -279,7 +281,7 @@ fn Vm.resolve_into(mut vm:Vm,tree:Vec<Node>,id:u64,move value:Value) needs {Runt
         return
     }
     let job=vm.alloc(Object {kind:"thenable",code:id,items:[move value,move method]})
-    vm.timers.push(Timer {callback:move job,args:[],due:0})
+    vm.timers.push(Timer {context:vm.async_context,callback:move job,args:[],due:0})
 }
 
 fn Vm.run_thenable(mut vm:Vm,tree:Vec<Node>,job:u64) needs {Runtime} {

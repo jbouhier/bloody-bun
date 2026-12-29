@@ -13,7 +13,7 @@ priv fn codec_digit(c:u16,hex:bool,url:bool) -> u64 {
 
 priv fn codec_space(c:u16) -> bool {c==9 || c==10 || c==12 || c==13 || c==32}
 
-priv fn decode_bytes(input:Vec<u16>,limit:u64,hex:bool,url:bool,mode:str) -> DecodedBytes {
+fn decode_bytes(input:Vec<u16>,limit:u64,hex:bool,url:bool,mode:str) -> DecodedBytes {
     let result=DecodedBytes {}
     if hex {
         if input.len()%2!=0 {return DecodedBytes {invalid:true}}
@@ -68,7 +68,7 @@ priv fn decode_bytes(input:Vec<u16>,limit:u64,hex:bool,url:bool,mode:str) -> Dec
     result
 }
 
-priv fn encode_bytes(data:Vec<u8>,hex:bool,url:bool,pad:bool) -> str {
+fn encode_bytes(data:Vec<u8>,hex:bool,url:bool,pad:bool) -> str {
     let alphabet=if hex {"0123456789abcdef"} else if url {"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"} else {"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"}
     let out=""
     let size=if hex {4u64} else {6u64}

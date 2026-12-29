@@ -1,0 +1,131 @@
+namespace integration
+
+// Behavioral ports of oven-sh/bun test/js/web at dab3439b11934ae6b0d43a7aa57f18eb7a420723.
+// encoding/text-encoder.test.js, encodeInto astral characters and buffer sizing.
+test "web codecs: encodeInto writes whole scalars and preserves remaining bytes" {
+    provide { std.sys.Host } {
+        compare(r#"
+            for(const ctor of [TextEncoder,TextDecoder,URL,URLSearchParams]){try{ctor("https://example.com/")}catch(e){console.log(e.name)}}
+            const e=new TextEncoder();
+            console.log(e.encode({toString(){return "ok"}}).join());
+            for(const [text,size] of [["😀",3],["😀",4],["\ud800",3],["\udc00",2],["a😀",3],["a😀",5]]){
+                const bytes=new Uint8Array(size+2).fill(170);
+                const result=e.encodeInto(text,bytes.subarray(1,size+1));
+                console.log(result.read,result.written,bytes.join());
+            }
+            console.log(e.encoding,e.encode().length,e.encode("café\ud800").join());
+        "#)?
+    }
+}
+
+// encoding/text-decoder.test.js, split BOM, streaming and fatal flush.
+test "web codecs: split BOM and Unicode boundaries reset after flush" {
+    provide { std.sys.Host } {
+        compare(r#"
+            const d=new TextDecoder("UTF8");
+            for(const parts of [[[239],[187,191,65]],[[239,187],[191,65]],[[239],[187],[191],[65]],[[240],[159,152],[128]]]){
+                let out="";
+                for(const part of parts) out+=d.decode(new Uint8Array(part),{stream:true});
+                console.log(out+d.decode());
+            }
+            const fatal=new TextDecoder("utf-8",{fatal:true});
+            fatal.decode(new Uint8Array([226,130]),{stream:true});
+            try{fatal.decode()}catch(e){console.log(e.name)}
+            console.log(d.encoding,d.fatal,d.ignoreBOM,new TextDecoder("utf8",{ignoreBOM:true}).decode(new Uint8Array([239,187,191])).length);
+        "#)?
+    }
+}
+
+// url/url.test.ts, href, toString and toJSON agree before and after mutation.
+test "web codecs: URL serialization, relative resolution and live searchParams" {
+    provide { std.sys.Host } {
+        compare(r#"
+            const u=new URL("https://example.com/a?b#c");
+            const p=u.searchParams;
+            console.log(u.href,u.toString(),u.toJSON());
+            u.pathname="/z"; p.append("d","1");
+            console.log(u.href,u.search,u.hash,String(u));
+            u.href="http://other/";console.log(u.href,String(u),JSON.stringify(u),p===u.searchParams,p.size);
+            const v=new URL("../a b","HTTP://Example.COM:80/x/y");
+            console.log(v.href,v.origin,v.protocol,v.host,v.pathname);
+            console.log(URL.canParse("bad"),URL.parse("bad")===null,new URL("about:blank").origin);
+        "#)?
+    }
+}
+
+// html/URLSearchParams.test.ts, second arguments, scalar conversion, toJSON.
+test "web codecs: duplicate form parameters, surrogate replacement and stable sorting" {
+    provide { std.sys.Host } {
+        compare(r#"
+            const p=new URLSearchParams("?foo=bar&foo=boop&bar=baz");
+            console.log(p.length,p.size,JSON.stringify(p.toJSON()));
+            console.log(p.has("foo","bar"),p.getAll("foo").join());
+            p.delete("foo","bar");p.append("\ud800","x+y z");p.append("bar","2");p.sort();
+            console.log(p.get("\udc00"),p.toString(),Array.from(p.keys()).join());
+            p.set("bar","!");console.log(p.toString(),p.get("missing")===null);
+            const q=new URLSearchParams([["a",1],["a",2]]);
+            console.log(new URLSearchParams(q).toString(),new URLSearchParams({q:"x y"}).toString());
+        "#)?
+    }
+}
+
+test "web codecs: Buffer shares ArrayBuffer windows and copies typed inputs" {
+    provide { std.sys.Host } {
+        compare(r#"
+            const {Buffer:B}=require("node:buffer");
+            const a=new Uint8Array([1,255,3,4]);
+            const shared=B.from(a.buffer,1,2),copied=B.from(a.subarray(1,3));
+            a[1]=2;
+            console.log(B===Buffer,B.isBuffer(shared),B.isBuffer(a),shared instanceof Uint8Array);
+            console.log(shared.toString("hex"),copied.toString("hex"),B.from("2f7","hex").toString());
+            const text=B.from("café");
+            console.log(B.byteLength("café"),text.toString("base64"),B.from(text.toString("base64"),"base64").toString());
+            console.log(B.concat([copied,B.alloc(2,65)]).toString("hex"));
+        "#)?
+    }
+}
+
+// fetch/body.test.ts, raw ArrayBuffer stream chunks and sliced body windows.
+test "web codecs: non-UTF8 response bytes, array buffers and stream chunks" {
+    provide { std.sys.Host } {
+        compare(r#"
+            console.log(await new Response(new Uint8Array([239,187,191,97])).text());
+            const bytes=new Uint8Array([42,0,255,128,42]);
+            const r=new Response(bytes.subarray(1,4)),copy=r.clone();
+            const view=await r.bytes();
+            const data=await copy.arrayBuffer();
+            console.log(view instanceof Uint8Array,view.join(),data instanceof ArrayBuffer,new Uint8Array(data).join(),r.bodyUsed);
+            try{await r.bytes()}catch(e){console.log(e.name)}
+            const stream=new ReadableStream({start(c){c.enqueue(bytes.buffer);c.close()}});
+            console.log((await new Response(stream).bytes()).join());
+            const req=new Request("https://example.com/",{method:"POST",body:bytes});
+            console.log(new Uint8Array(await req.arrayBuffer()).join());
+        "#)?
+    }
+}
+
+test "web codecs: outbound fetch clones preserve binary HTTP payloads" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener=std.sys.Net.listen(loopback(0),std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port=std.sys.Net.local_port(listener)?
+        let script=r#"
+            const url=new URL("/raw","http://127.0.0.1:@PORT");
+            const r=await fetch(url),copy=r.clone();
+            console.log((await r.bytes()).join(),new Uint8Array(await copy.arrayBuffer()).join());
+            const server=Bun.serve({port:0,async fetch(req){
+                return new Response(await req.arrayBuffer());
+            }});
+            try{
+                const raw=new Uint8Array([11,255,0,128,12]);
+                const roundtrip=await fetch(server.url,{method:"POST",body:raw.subarray(1,4)});
+                console.log((await roundtrip.bytes()).join());
+            }finally{server.stop()}
+        "#.replace("@PORT","$port")
+        let files:Vec<Resource>=[Resource {path:"/raw",body:[0,255,128,65]}]
+        let (output,count)=served(listener,port,files,bbun()?,["-e",script.clone()],project()?,[])?
+        assert code(output)?==0
+        assert output.stdout=="0,255,128,65 0,255,128,65\n255,0,128\n"
+        assert count==1
+    }
+}

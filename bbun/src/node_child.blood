@@ -1,0 +1,48 @@
+namespace bbun
+
+// Reuse the runtime's process handles and timeouts. No shell interpolation.
+fn node_child_source() -> str {
+    r#"
+const {EventEmitter}=require("events")
+function launch(sync,file,args,options) {
+    if(typeof file!=="string" || !file) throw TypeError("Expected executable")
+    if(!Array.isArray(args)){options=args||options;args=[]}
+    const opts=options||{}
+    if(opts.shell || opts.detached || opts.input!==undefined || opts.uid!=null || opts.gid!=null)
+        throw TypeError("Unsupported subprocess option")
+    const mode=opts.stdio||"pipe"
+    if(!["inherit","pipe","ignore"].includes(mode)) throw TypeError("Unsupported stdio mode")
+    const settings={cmd:[file,...args],cwd:opts.cwd,env:opts.env,signal:opts.signal,
+        timeout:opts.timeout,killSignal:opts.killSignal,stdin:sync?"ignore":mode,stdout:mode,stderr:mode}
+    if(sync){
+        const p=Bun.spawnSync(settings)
+        function output(bytes){
+            if(mode!=="pipe") return null
+            const buf=Buffer.from(bytes)
+            return opts.encoding && opts.encoding!=="buffer"?buf.toString(opts.encoding):buf
+        }
+        const stdout=output(p.stdout),stderr=output(p.stderr)
+        return {status:p.exitCode,signal:p.signalCode,stdout,stderr,output:[null,stdout,stderr]}
+    }
+    const p=Bun.spawn(settings)
+    const child=new EventEmitter()
+    child.pid=p.pid
+    child.exitCode=null
+    child.signalCode=null
+    child.killed=false
+    child.kill=function(signal){p.kill(signal);child.killed=p.killed;return child.killed}
+    child.stdin=p.stdin||null
+    child.stdout=p.stdout||null
+    child.stderr=p.stderr||null
+    p.exited.then(()=>{
+        child.exitCode=p.exitCode
+        child.signalCode=p.signalCode
+        child.emit("exit",p.exitCode,p.signalCode)
+        child.emit("close",p.exitCode,p.signalCode)
+    })
+    return child
+}
+exports.spawn=(file,args,opts)=>launch(false,file,args,opts)
+exports.spawnSync=(file,args,opts)=>launch(true,file,args,opts)
+"#
+}

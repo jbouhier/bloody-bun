@@ -1,6 +1,7 @@
 namespace bbun
 
 struct Timer {
+    context:u64=0
     callback:Value
     module_job:Option<ImportJob>=.None
     args:Vec<Value>

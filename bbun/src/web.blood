@@ -85,6 +85,20 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
     if raw is .Undefined {raw=vm.option(source,"headers")}
     let headers=vm.headers(raw)?
     if name=="fetch" || name=="new Request" {
+        let signal=vm.option(b,"signal")
+        if signal is .Undefined {signal=vm.option(source,"signal")}
+        if signal is .Null {signal=.Undefined}
+        if !(signal is .Undefined) {
+            if signal is .Ref(s) && vm.heap[s].kind=="abortSignal" {
+                if name=="fetch" && vm.heap[s].code!=0 {
+                    let why=vm.option(signal,"reason")
+                    return vm.alloc(Object {kind:"rejected",items:[move why]})
+                }
+            } else {
+                if name=="fetch" {return vm.rejection(web_error("Expected AbortSignal"))}
+                fail web_error("Expected AbortSignal")
+            }
+        } else if name=="new Request" {signal=vm.new_abort_signal()?}
         if name=="fetch" && vm.option(headers,"accept-encoding") is .Undefined {
             let encoding=if vm.option(headers,"range") is .Undefined {"br"} else {"identity"}
             vm.put(headers,"accept-encoding",.Text(move encoding))?
@@ -100,7 +114,16 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
                 body=vm.heap[r].items[0].clone()
             }
         }
-        let req=vm.alloc(Object {kind:"request",items:[if body is .Undefined {Value.Text("")} else {body.clone()}]})
+        if body is .Ref(buf) && vm.details(buf).store!=0 {
+            let data=vm.bytes_of(body)?
+            let size=data.len()
+            body=vm.make_buffer(move data,size,false)
+        } else if body is .Undefined | .Null {body=.Text("")}
+        else if !(body is .Text(_)) && !(body is .Ref(k) && vm.heap[k].kind=="stream") {
+            body=.Text(vm.text(body)?)
+        }
+        let req=vm.alloc(Object {kind:"request",items:[body.clone()]})
+        if signal is .Ref(_) {vm.put(req,"signal",signal)?}
         vm.put(req,"url",.Text(url.clone()))?
         vm.put(req,"method",if method is .Undefined {Value.Text("GET")} else {method.clone()})?
         vm.put(req,"headers",headers)?
@@ -112,7 +135,9 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
                 vm.put(headers,"connection",.Text("close"))?
             }
             let request=vm.request(req) catch {e=>{return vm.rejection(e)}}
-            return vm.submit_host(.Fetch(.Open(move request)))?
+            let pending=vm.submit_host(.Fetch(.Open(move request,signal is .Ref(_))))?
+            if pending is .Ref(id) {vm.watch_fetch(id,signal,0,false)}
+            return pending
         }
         return vm.alloc(Object {kind:"fetch",items:[req.clone()]})
     }
@@ -156,10 +181,14 @@ fn Vm.web_method(mut vm:Vm,tree:Vec<Node>,obj:Value,kind:str,key:str,args:Vec<Va
         if key=="has" {return .Bool(!(v is .Undefined))}
         return if v is .Undefined {.Null} else {v.clone()}
     }
-    if truth(vm.option(obj,"bodyUsed")) {fail web_error("Body already consumed")}
+    if truth(vm.option(obj,"bodyUsed")) {
+        if key=="clone" {fail web_error("Body already consumed")}
+        return vm.rejection(web_error("Body already consumed"))
+    }
     let body=vm.heap[i].items[0].clone()
     if body is .Ref(s) && vm.heap[s].kind=="stream" && truth(vm.option(body,"locked")) {
-        fail web_error("Stream already locked")
+        if key=="clone" {fail web_error("Stream already locked")}
+        return vm.rejection(web_error("Stream already locked"))
     }
     if key=="clone" {
         if body is .Ref(s) && vm.heap[s].kind=="stream" {
@@ -170,23 +199,41 @@ fn Vm.web_method(mut vm:Vm,tree:Vec<Node>,obj:Value,kind:str,key:str,args:Vec<Va
         let raw=vm.get(obj,"headers")?
         let headers=vm.headers(raw)?
         let status=index_arg(vm.get(obj,"status")?,200)
-        return vm.response(status,body,headers)?
+        let copy=vm.response(status,body,headers)?
+        if copy is .Ref(c) {vm.heap[c].details[0].home=vm.details(i).home.clone()}
+        return copy
     }
     vm.put(obj,"bodyUsed",.Bool(true))?
+    if kind=="response" && vm.details(i).home is .Ref(signal) && vm.heap[signal].code!=0 {
+        let reason=vm.option(.Ref(signal),"reason")
+        return vm.alloc(Object {kind:"rejected",items:[move reason]})
+    }
     if body is .Ref(s) && vm.heap[s].kind=="stream" && vm.details(s).body_slot>0 {
         vm.heap[s].details[0].disturbed=true
         vm.put(body,"locked",.Bool(true))?
-        let lane=vm.details(s).body_lane
-        let token=vm.details(s).body_slot
-        let result=vm.submit_host_at(.Fetch(.Collect(token,key.clone())),lane)?
-        vm.detach_body(s,lane)
-        return result
+        return vm.collect_body(s,key)?
     }
-    let text=if body is .Ref(s) && vm.heap[s].kind=="stream" {vm.collect_stream(tree,s)?} else if body is .Ref(_) && kind=="response" {std.text.from_utf8_lossy(vm.bytes_of(body)?)} else {vm.text(body)?}
-    vm.body_value(move text,key)?
+    let result=vm.local_body(tree,body,key) catch {e=>{return vm.rejection(e)}}
+    vm.alloc(Object {kind:"promise",items:[move result]})
+}
+
+priv fn Vm.local_body(mut vm:Vm,tree:Vec<Node>,body:Value,key:str) -> Value needs {Runtime} fails {Fault} {
+    if body is .Text(text) && key!="bytes" && key!="arrayBuffer" {return vm.body_value(text.clone(),key)?}
+    let bytes=if body is .Ref(s) && vm.heap[s].kind=="stream" {vm.collect_stream(tree,s)?} else {vm.bytes_of(body)?}
+    vm.binary_body(move bytes,key)?
+}
+
+fn Vm.binary_body(mut vm:Vm,move data:Vec<u8>,key:str) -> Value fails {Fault} {
+    if key=="bytes" {return vm.bytes(data.view_of())}
+    if key=="arrayBuffer" {
+        let size=data.len()
+        return vm.make_buffer(move data,size,false)
+    }
+    vm.body_value(std.text.from_utf8_lossy(data.view_of()),key)?
 }
 
 fn Vm.body_value(mut vm:Vm,move text:str,key:str) -> Value fails {Fault} {
+    if text.starts_with(std.text.from_scalar(65279)) {text=text[3..text.len()].clone()}
     if key=="text" {return .Text(move text)}
     if key=="json" {
         let json=std.json.Value.parse(text) ?? {fail web_error("Invalid JSON")}
@@ -198,8 +245,8 @@ fn Vm.body_value(mut vm:Vm,move text:str,key:str) -> Value fails {Fault} {
 fn fetch_limit() -> u64 {16*1024*1024}
 
 // Decode once, before text conversion. Keep wire metadata on the Response.
-fn fetch_text(bytes:[u8],encoding:str,status:u64,head:bool) -> str fails {Fault} {
-    if head || status==204 || status==205 || status==304 {return ""}
+fn fetch_bytes(bytes:[u8],encoding:str,status:u64,head:bool) -> Vec<u8> fails {Fault} {
+    if head || status==204 || status==205 || status==304 {return []}
     let coding=std.text.ascii_lower_str(encoding.trim())
     if coding=="br" {
         if bytes.len()>fetch_limit() {fail web_error("Brotli response exceeds fetch limit")}
@@ -207,17 +254,17 @@ fn fetch_text(bytes:[u8],encoding:str,status:u64,head:bool) -> str fails {Fault}
             brotli.Error.OutputTooLarge=>fail web_error("Brotli response exceeds fetch limit")
             _=>fail web_error("Invalid Brotli response")
         }
-        return std.text.from_utf8_lossy(decoded)
+        return move decoded
     }
     if coding.contains(",") {
         for part in coding.split(",") {
             if part.trim()=="br" {fail web_error("Unsupported stacked Brotli encoding")}
         }
     }
-    std.text.from_utf8_slice(bytes) ?? {fail web_error("Invalid UTF-8 response")}
+    bytes.to_vec()
 }
 
-fn Vm.request(vm:Vm,obj:Value) -> http.ClientRequest fails {Fault} {
+fn Vm.request(vm:Vm,obj:Value) -> http.ClientRequest needs {Runtime} fails {Fault} {
     let .Ref(i)=obj else {fail web_error("Expected request")}
     let method:http.Method=match vm.text(vm.get(obj,"method")?)? {
         "GET"=>.Get,"HEAD"=>.Head,"POST"=>.Post,"PUT"=>.Put,"DELETE"=>.Delete,"PATCH"=>.Patch,
@@ -225,8 +272,13 @@ fn Vm.request(vm:Vm,obj:Value) -> http.ClientRequest fails {Fault} {
     }
     let url=vm.text(vm.get(obj,"url")?)?
     let req=http.ClientRequest.new(method,url).with_max_response_bytes(fetch_limit())
-    let body=vm.text(vm.heap[i].items[0])?
-    if !body.is_empty() {req=req.with_text_body(body)}
+    if vm.heap[i].items[0] is .Ref(buf) && vm.details(buf).store!=0 {
+        let data=vm.bytes_of(vm.heap[i].items[0])?
+        req=req.with_bytes_body(move data)
+    } else {
+        let body=vm.text(vm.heap[i].items[0])?
+        if !body.is_empty() {req=req.with_text_body(body)}
+    }
     let headers=vm.get(obj,"headers")?
     if headers is .Ref(j) {
         for k in vm.field_keys(j) {
@@ -241,7 +293,8 @@ fn Vm.dispatch(mut vm:Vm,tree:Vec<Node>,req:Value) -> Value needs {Runtime} fail
     let handler=vm.web.handler.clone()
     let server=vm.web.server.clone()
     let pending=vm.invoke(tree,handler,[req.clone(),move server])?
-    let r=vm.await_value(tree,pending)?
+    let signal=vm.option(req,"signal")
+    let r=vm.await_handler(tree,pending,signal)?
     if req==vm.web.current && !vm.web.accept.is_empty() {return .Undefined}
     vm.prepare_response(tree,req,r)?
 }
@@ -269,7 +322,10 @@ fn Vm.prepare_response(mut vm:Vm,tree:Vec<Node>,req:Value,r:Value) -> Value need
 fn Vm.fetch_result(mut vm:Vm,tree:Vec<Node>,i:u64) -> Value needs {Runtime} fails {Fault} {
     if vm.heap[i].code==0 {
         let req=vm.heap[i].items[0].clone()
+        let signal=vm.option(req,"signal")
+        vm.check_fetch_signal(signal)?
         let r=vm.dispatch(tree,req)?
+        vm.check_fetch_signal(signal)?
         let .Ref(j)=r else {fail web_error("Invalid response")}
         let headers=vm.get(r,"headers")?
         let encoding=vm.option(headers,"content-encoding")
@@ -279,15 +335,18 @@ fn Vm.fetch_result(mut vm:Vm,tree:Vec<Node>,i:u64) -> Value needs {Runtime} fail
             let bytes=vm.bytes_of(vm.heap[j].items[0])?
             let head=vm.option(req,"method")==Value.Text("HEAD")
             let coding=if encoding is .Text(s) {s.clone()} else {""}
-            let text=fetch_text(bytes,coding,status,head) catch {
+            let data=fetch_bytes(bytes,coding,status,head) catch {
                 e=>{
                     vm.heap[i].code=1
                     vm.heap[i].typed=e.message.clone()
                     fail e
                 }
             }
-            r=vm.response(status,.Text(move text),headers)?
+            let size=data.len()
+            let body=vm.make_buffer(move data,size,false)
+            r=vm.response(status,body,headers)?
         }
+        if signal is .Ref(_) && r is .Ref(response) {vm.heap[response].details[0].home=signal.clone()}
         vm.heap[i].items.push(move r)
         vm.heap[i].code=1
     }

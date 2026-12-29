@@ -21,6 +21,7 @@ fn Vm.abort_signal(mut vm:Vm,tree:Vec<Node>,signal:Value,reason:Value,timeout:bo
     vm.heap[i].code=1
     vm.hidden(signal,"reason",why)?
     vm.hidden(signal,"aborted",.Bool(true))?
+    vm.abort_fetches(i,why)
     let listeners=vm.heap[i].items.clone()
     vm.heap[i].items=[]
     let handler=vm.option(signal,"onabort")
@@ -53,7 +54,7 @@ fn Vm.abort_call(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value
         let ms=if first==Value.Num(0.0) {0u64} else {db_limit(first,0,2147483647,"timeout")?}
         if first is .Undefined {fail web_error("Missing timeout")}
         let signal=vm.new_abort_signal()?
-        vm.timers.push(Timer {callback:.Native("AbortSignal.expire"),args:[signal.clone()],due:std.sys.Clock.now()+ms*1000000,referenced:false})
+        vm.timers.push(Timer {context:vm.async_context,callback:.Native("AbortSignal.expire"),args:[signal.clone()],due:std.sys.Clock.now()+ms*1000000,referenced:false})
         return move signal
     }
     if name=="AbortSignal.expire" {vm.abort_signal(tree,first,.Undefined,true)?;return .Undefined}

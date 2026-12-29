@@ -105,6 +105,7 @@ fn Vm.install_global(mut vm:Vm,argv:Vec<str>) needs {Runtime} fails {Fault} {
     vm.global("NaN",.Num(std.f64.NAN))
     let global = vm.alloc(Object { kind: "global" })
     vm.global("globalThis",global)
+    vm.global("global",global)
     vm.global("this",global)
     for kind in ["AggregateError","TypeError","ReferenceError","RangeError","SyntaxError","URIError","EvalError","Error"] {
         vm.global(kind,.Native(kind.clone()))
@@ -139,6 +140,7 @@ fn Vm.install_global(mut vm:Vm,argv:Vec<str>) needs {Runtime} fails {Fault} {
     }
     let proc = vm.namespace_object("process",[])?
     vm.install_host(bun,proc)?
+    vm.core.insert("process",proc.clone())
     if global is .Ref(i) {
         vm.heap[i].prototype=vm.core.get_cloned("Object.prototype") ?? Value.Null
         for key in vm.frames[0].vars.keys() {
@@ -223,7 +225,7 @@ fn configured_run(args:Vec<str>,config:Bunfig) -> u8 needs {Runtime,WatchHost} {
         print_line("bbun install | add [-D] packages... | update [packages...] | remove packages...")
         return 0
     }
-    if cmd == "-v" || cmd == "--version" { print_line("0.8.0"); return 0 }
+    if cmd == "-v" || cmd == "--version" { print_line("0.9.0"); return 0 }
     let first=if cmd=="run" {1u64} else {0u64}
     if args.get_cloned(first)==.Some("--watch") {
         if first+1>=args.len() {std.sys.Stdio.eprintln("Missing script"); return 2}
@@ -257,7 +259,7 @@ fn run_script(args:Vec<str>,config:Bunfig) -> u8 needs { Runtime } {
 }
 
 pub fn main() -> u8 {
-    provide { std.os.Libc, std.sys.Host, http.DnsLookup, std.tasks.PoolTasks, http.Client.Reactor(http.ClientReactorConfig {allow_http:true,allow_private_ips:true,max_idle_per_host:FETCH_IDLE}) } { run(std.os.args()) }
+    provide { std.os.Libc, std.sys.Host, http.DnsLookup, std.tasks.PoolTasks, http.Client.Reactor(http.ClientReactorConfig {allow_http:true,allow_private_ips:true,max_idle_per_host:FETCH_IDLE,max_idle_total:FETCH_IDLE}) } { run(std.os.args()) }
 }
 
 fn print_line(s: str) needs { std.sys.Stdio } {

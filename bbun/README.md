@@ -46,7 +46,7 @@ See [ECMAScript coverage](../docs/runtime.md#ecmascript) and [known gaps](../doc
 
 ## Test262
 
-The December 26, 2026 source build passed all 103,970 scenarios in 54,111 files on macOS ARM64 with Blood 0.0.22 and Bun 1.5.0. See the [coverage breakdown and limits](../docs/runtime.md#ecmascript). The commands below reproduce the run with no cached results.
+The December 29, 2026 test of bbun 0.8.0 passed all 103,970 scenarios in 54,111 files on macOS ARM64 with Blood 0.0.22 and Bun 1.5.0. See the [coverage breakdown and limits](../docs/runtime.md#ecmascript). The commands below reproduce the run with no cached results.
 
 Use a trusted checkout of the [TC39 suite](https://github.com/tc39/test262). The runner executes tests with the same file and network access as other scripts. Run from the repository root after building the executable.
 

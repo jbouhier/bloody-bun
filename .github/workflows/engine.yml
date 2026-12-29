@@ -67,6 +67,14 @@ jobs:
           python tools/test-web.py --profile-waits
           python tools/test-web.py --profile-outbound
 
+      - name: Check pinned npm packages and application fixtures
+        run: |
+          bun install --cwd tests/compat --frozen-lockfile --ignore-scripts
+          python tools/test-compat.py
+      - name: Check fetch recovery, resources and interpreter costs
+        run: |
+          python tools/test-fetch-soak.py
+          python tools/test-loop-cost.py
       - name: Check JSON and script memory after warmup
         run: python tools/test-runtime-memory.py
 

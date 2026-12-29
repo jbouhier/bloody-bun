@@ -688,8 +688,13 @@ def check_worker_wakeups():
 
 
 def profile_outbound():
+    for width in (64, 128, 192):
+        profile_batch(width)
+
+
+def profile_batch(width):
     # Separate processes force real HTTP transport. Include dispatch, sockets,
-    # body consumption and all 64 completions, excluding client process startup.
+    # body consumption and all completions, excluding client process startup.
     with server("""
         const s=Bun.serve({port:0,async fetch(req,s){
             if(req.url.endsWith("/stop")) s.stop();
@@ -706,23 +711,23 @@ def profile_outbound():
             for(let n=0;n<=@BATCHES;n++){
                 const jobs=[];
                 const start=Bun.nanoseconds();
-                for(let i=0;i<64;i++) jobs.push(fetch(base+i).then(r=>r.text()));
+                for(let i=0;i<@WIDTH;i++) jobs.push(fetch(base+i).then(r=>r.text()));
                 const data=await Promise.all(jobs);
                 const elapsed=(Bun.nanoseconds()-start)/1000000;
-                if(data.join("")!=="ok".repeat(64)) throw Error("outbound response");
+                if(data.join("")!=="ok".repeat(@WIDTH)) throw Error("outbound response");
                 console.log(elapsed);
             }
             await (await fetch(base+"stop")).text();
-        """.replace("@PORT", str(port)).replace("@BATCHES", str(batches))
+        """.replace("@WIDTH", str(width)).replace("@PORT", str(port)).replace("@BATCHES", str(batches))
         output = subprocess.check_output([BBUN, "-e", source], timeout=15 + batches, text=True)
         first, *samples = map(float, output.splitlines())
         assert len(samples) == batches and all(50 <= n for n in [first, *samples]), output
         median = statistics.median(samples)
         p95 = sorted(samples)[math.ceil(batches * 0.95) - 1]
-        print(f"64 outbound requests, first {first:.1f} ms, {batches} pooled batches, "
-              f"median {median:.1f} ms, p95 {p95:.1f} ms, max {max(samples):.1f} ms")
-        if p95 >= 100:
-            raise AssertionError("64 outbound requests exceeded the 100 ms p95 target")
+        print(f"{width} outbound requests, first {first:.1f} ms, {batches} pooled batches, "
+              f"median {median:.1f} ms, p95 {p95:.1f} ms, p99 {sorted(samples)[math.ceil(batches * .99) - 1]:.1f} ms")
+        if width <= 128 and p95 >= 100:
+            raise AssertionError(f"{width} outbound requests exceeded the 100 ms p95 target")
 
 
 def profile_waits():

@@ -8,10 +8,10 @@ struct SlowLoop {}
 
 @derive(Copy)
 enum NumericOp {
-    Add, Sub, Mul, Div, Rem, Lt, Le, Gt, Ge, Size, Lookup, Field, SelectText, CodeUnit
+    Add, Sub, Mul, Div, Rem, Lt, Le, Gt, Ge, Size, Lookup, Field, SelectText, CodeUnit, Element, Property
 }
 
-struct NumericStep { op:NumericOp, a:u64, b:u64, out:u64 }
+struct NumericStep { op:NumericOp, a:u64, b:u64, out:u64, property:u64=0 }
 
 struct RecordRead {
     indexed:bool=false
@@ -36,6 +36,7 @@ struct NumericPlan {
     uses_code:bool=false
     array:Option<u64>=.None
     reads:Vec<RecordRead>=[]
+    properties:Vec<str>=[]
     counter:str
     index_only:bool=false
     target:str=""
@@ -130,6 +131,52 @@ priv fn literal_number(node:Node) -> f64 fails {SlowLoop} {
     std.num.parse_f64(node.text) ?? {fail SlowLoop {}}
 }
 
+struct LoopReturn {param:str,expr:u64,scope:u64}
+
+// Resolve the actual function once. A plan cannot execute user code or
+// rebind a function, and the plan is discarded on leaving this loop.
+fn Vm.loop_return(vm:Vm,tree:Vec<Node>,callee:u64) -> LoopReturn fails {SlowLoop} {
+    let name=tree[callee].text
+    if tree[callee].op!="id" || name=="arguments" || name=="this" || name=="super" {fail SlowLoop {}}
+    let frame=vm.find(name) ?? {fail SlowLoop {}}
+    if frame==0 {
+        let .Some(.Ref(g))=vm.frames[0].vars.get_view("globalThis") else {fail SlowLoop {}}
+        if vm.heap[g].kind!="global" || vm.details(g).getters.contains(name) {fail SlowLoop {}}
+    }
+    let .Some(.Ref(i))=vm.frames[frame].vars.get_view(name) else {fail SlowLoop {}}
+    if vm.heap[i].kind!="fn" || vm.heap[i].realm!=vm.realm || vm.details(i).is_class ||
+        vm.details(i).program!=vm.program {fail SlowLoop {}}
+    let fun=tree[vm.heap[i].code]
+    if fun.kids.len()!=2 || fun.asynchronous || fun.generator || fun.needs_arguments ||
+        fun.initializer {fail SlowLoop {}}
+    let param=tree[fun.kids[0]]
+    if param.op!="id" || param.text=="arguments" {fail SlowLoop {}}
+    let body=fun.kids[1]
+    if tree[body].op=="block" {
+        if tree[body].kids.len()!=1 {fail SlowLoop {}}
+        body=tree[body].kids[0]
+    }
+    if tree[body].op!="return" || tree[body].kids.len()!=1 {fail SlowLoop {}}
+    LoopReturn {param:param.text.clone(),expr:tree[body].kids[0],scope:vm.details(i).scope}
+}
+
+priv fn NumericPlan.inline_number(mut p:NumericPlan,tree:Vec<Node>,id:u64,param:str,arg:u64,depth:u64) -> u64 fails {SlowLoop} {
+    if depth>24 || p.registers.len()>128 {fail SlowLoop {}}
+    if tree[id].op=="id" && tree[id].text==param {return arg}
+    if tree[id].op=="num" {
+        p.registers.push(std.num.parse_f64(tree[id].text) ?? {fail SlowLoop {}})
+        return p.registers.len()-1
+    }
+    if tree[id].op!="binary" {fail SlowLoop {}}
+    let op:NumericOp=match tree[id].text {
+        "+"=>.Add, "-"=>.Sub, "*"=>.Mul, "/"=>.Div, "%"=>.Rem
+        _=>fail SlowLoop {}
+    }
+    let left=p.inline_number(tree,tree[id].kids[0],param,arg,depth+1)?
+    let right=p.inline_number(tree,tree[id].kids[1],param,arg,depth+1)?
+    p.emit(op,left,right)
+}
+
 fn Vm.loop_number(vm:Vm,tree:Vec<Node>,id:u64,mut p:NumericPlan,depth:u64) -> u64 fails {SlowLoop} {
     if depth>24 || p.registers.len()>128 {fail SlowLoop {}}
     let op=tree[id].op.clone()
@@ -160,6 +207,11 @@ fn Vm.loop_number(vm:Vm,tree:Vec<Node>,id:u64,mut p:NumericPlan,depth:u64) -> u6
         if op!="num" && (op!="id" || text==p.string_name) {fail SlowLoop {}}
     }
     if op=="call" && tree[id].kids.len()==2 {
+        if tree[tree[id].kids[0]].op=="id" {
+            let call=vm.loop_return(tree,tree[id].kids[0])?
+            let arg=vm.loop_number(tree,tree[id].kids[1],mut p,depth+1)?
+            return p.inline_number(tree,call.expr,call.param,arg,depth+1)?
+        }
         let map=vm.loop_map(tree,tree[id].kids[0],"get")?
         let key=vm.loop_number(tree,tree[id].kids[1],mut p,depth+1)?
         return p.emit(.Lookup,map,key)
@@ -167,15 +219,28 @@ fn Vm.loop_number(vm:Vm,tree:Vec<Node>,id:u64,mut p:NumericPlan,depth:u64) -> u6
     if op=="get" {
         let key=tree[id].kids[1]
         if tree[tree[id].kids[0]].op=="get" {
+            if tree[key].op=="str" && !tree[key].encoded_source &&
+                (try vm.loop_indexed_array(tree,tree[tree[id].kids[0]],p.counter)) is .Ok(a) {
+                p.properties.push(tree[key].text.clone())
+                let slot=p.emit(.Property,a,0)
+                let last=p.steps.len()-1
+                p.steps[last].property=p.properties.len()-1
+                return slot
+            }
             let column=vm.loop_field(tree,id,mut p,false)?
             p.reads.push(RecordRead {column})
             return p.emit(.Field,p.reads.len()-1,0)
         }
         if tree[key].op=="str" && tree[key].text=="length" {
+            if !tree[key].encoded_source && (try vm.dense_loop_array(tree[tree[id].kids[0]])) is .Ok(dense) {
+                p.registers.push(vm.heap[dense].items.len().to_f64())
+                return p.registers.len()-1
+            }
             let a=vm.loop_series(tree,tree[id].kids[0],mut p)?
             p.registers.push(vm.heap[a].items.len().to_f64())
             return p.registers.len()-1
         }
+        if tree[key].op=="id" {return p.emit(.Element,vm.loop_indexed_array(tree,tree[id],p.counter)?,0)}
         return p.emit(.Size,vm.loop_map(tree,id,"size")?,0)
     }
     if op=="conditional" {
@@ -224,6 +289,22 @@ fn Vm.numeric_steps(vm:Vm,mut p:NumericPlan,start:u64,end:u64) -> bool {
         let a=step.a
         let b=p.registers[step.b]
         let value=match step.op {
+            .Element | .Property=>{
+                if !(b>=0.0 && b<vm.heap[a].items.len().to_f64() && b.trunc()==b) {return false}
+                let item=vm.heap[a].items[b.to_u64()]
+                if step.op is .Element {
+                    let .Num(n)=item else {return false}
+                    n
+                } else {
+                    let .Ref(row)=item else {return false}
+                    if vm.heap[row].kind!="object" || vm.heap[row].realm!=vm.realm ||
+                        vm.heap[row].record!=0 {return false}
+                    let key=p.properties[step.property]
+                    if vm.details(row).getters.contains(key) {return false}
+                    let .Some(.Num(n))=vm.details(row).fields.get_view(key) else {return false}
+                    n
+                }
+            }
             .CodeUnit=>p.loop_code_at(b)
             .Add=>p.registers[a]+b
             .Sub=>p.registers[a]-b
@@ -400,7 +481,7 @@ fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop}
         let bound=tree[check_id].kids[1]
         if first!=0.0 || delta!=1.0 || tree[check_id].text!="<" || left!=0 ||
             tree[bound].op!="get" || tree[tree[bound].kids[0]].op!="id" ||
-            tree[tree[bound].kids[1]].text!="length" {fail SlowLoop {}}
+            vm.loop_series(tree,tree[bound].kids[0],mut p)?!=array || tree[tree[bound].kids[1]].text!="length" {fail SlowLoop {}}
         let packed=!vm.series[vm.heap[array].series-1].objects.is_empty()
         if packed && !store && vm.nested_sum(array,p,split) is .Some(sum) {
             vm.frames[vm.scope].vars.insert(counter.clone(),.Num(vm.heap[array].items.len().to_f64()))
