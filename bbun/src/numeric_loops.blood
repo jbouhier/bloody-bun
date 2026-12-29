@@ -137,7 +137,7 @@ struct LoopReturn {param:str,expr:u64,scope:u64}
 
 // Resolve the actual function once. A plan cannot execute user code or
 // rebind a function, and the plan is discarded on leaving this loop.
-fn Vm.loop_return(vm:Vm,tree:Vec<Node>,callee:u64) -> LoopReturn fails {SlowLoop} {
+fn Vm.loop_return(vm:Vm,tree:Vec<Node>,callee:u64,allow_arrow:bool=false) -> LoopReturn fails {SlowLoop} {
     let name=tree[callee].text
     if tree[callee].op!="id" || name=="arguments" || name=="this" || name=="super" {fail SlowLoop {}}
     let frame=vm.find(name) ?? {fail SlowLoop {}}
@@ -149,8 +149,10 @@ fn Vm.loop_return(vm:Vm,tree:Vec<Node>,callee:u64) -> LoopReturn fails {SlowLoop
     if vm.heap[i].kind!="fn" || vm.heap[i].realm!=vm.realm || vm.details(i).is_class ||
         vm.details(i).program!=vm.program {fail SlowLoop {}}
     let fun=tree[vm.heap[i].code]
-    if fun.kids.len()!=2 || fun.asynchronous || fun.generator || fun.needs_arguments ||
-        fun.initializer {fail SlowLoop {}}
+    // Arrows retain the parser's default needs_arguments flag. Numeric
+    // inlining checks every free name and rejects lexical arguments.
+    if fun.kids.len()!=2 || fun.asynchronous || fun.generator || fun.initializer ||
+        (fun.needs_arguments && !(allow_arrow && fun.text=="=>")) {fail SlowLoop {}}
     let param=tree[fun.kids[0]]
     if param.op!="id" || param.text=="arguments" {fail SlowLoop {}}
     let body=fun.kids[1]
@@ -162,9 +164,29 @@ fn Vm.loop_return(vm:Vm,tree:Vec<Node>,callee:u64) -> LoopReturn fails {SlowLoop
     LoopReturn {param:param.text.clone(),expr:tree[body].kids[0],scope:vm.details(i).scope}
 }
 
-priv fn NumericPlan.inline_number(mut p:NumericPlan,tree:Vec<Node>,id:u64,param:str,arg:u64,depth:u64) -> u64 fails {SlowLoop} {
+// Resolve free names from the function's defining environment, never the
+// caller. Only direct numeric bindings are stable for this plan's lifetime.
+priv fn Vm.inline_number(vm:Vm,tree:Vec<Node>,id:u64,call:LoopReturn,arg:u64,mut p:NumericPlan,depth:u64) -> u64 fails {SlowLoop} {
     if depth>24 || p.registers.len()>128 {fail SlowLoop {}}
-    if tree[id].op=="id" && tree[id].text==param {return arg}
+    if tree[id].op=="id" {
+        let name=tree[id].text
+        if name==call.param {return arg}
+        if name=="this" || name=="arguments" || name=="super" {fail SlowLoop {}}
+        let frame=call.scope
+        while frame!=0 {
+            if !(vm.frames[frame].with_base is .Undefined) {fail SlowLoop {}}
+            if vm.frames[frame].vars.get_view(name) is .Some(value) {
+                let .Num(n)=value else {fail SlowLoop {}}
+                // The target may be shared with the closure. A shadowed
+                // name in another frame remains a separate invariant.
+                if name==p.target && frame==vm.loop_local(name)? {return 1}
+                p.registers.push(n)
+                return p.registers.len()-1
+            }
+            frame=vm.frames[frame].parent
+        }
+        fail SlowLoop {}
+    }
     if tree[id].op=="num" {
         p.registers.push(std.num.parse_f64(tree[id].text) ?? {fail SlowLoop {}})
         return p.registers.len()-1
@@ -174,8 +196,8 @@ priv fn NumericPlan.inline_number(mut p:NumericPlan,tree:Vec<Node>,id:u64,param:
         "+"=>.Add, "-"=>.Sub, "*"=>.Mul, "/"=>.Div, "%"=>.Rem
         _=>fail SlowLoop {}
     }
-    let left=p.inline_number(tree,tree[id].kids[0],param,arg,depth+1)?
-    let right=p.inline_number(tree,tree[id].kids[1],param,arg,depth+1)?
+    let left=vm.inline_number(tree,tree[id].kids[0],call,arg,mut p,depth+1)?
+    let right=vm.inline_number(tree,tree[id].kids[1],call,arg,mut p,depth+1)?
     p.emit(op,left,right)
 }
 
@@ -210,9 +232,9 @@ fn Vm.loop_number(vm:Vm,tree:Vec<Node>,id:u64,mut p:NumericPlan,depth:u64) -> u6
     }
     if op=="call" && tree[id].kids.len()==2 {
         if tree[tree[id].kids[0]].op=="id" {
-            let call=vm.loop_return(tree,tree[id].kids[0])?
+            let call=vm.loop_return(tree,tree[id].kids[0],true)?
             let arg=vm.loop_number(tree,tree[id].kids[1],mut p,depth+1)?
-            return p.inline_number(tree,call.expr,call.param,arg,depth+1)?
+            return vm.inline_number(tree,call.expr,call,arg,mut p,depth+1)?
         }
         let map=vm.loop_map(tree,tree[id].kids[0],"get")?
         let key=vm.loop_number(tree,tree[id].kids[1],mut p,depth+1)?

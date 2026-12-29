@@ -18,6 +18,7 @@ function filtered(a) {
 }
 function plus(x) { return x + 1; }
 function makeAdder(bias) { return x => x + bias; }
+function makeAffine(scale, bias) { return x => scale * x + bias; }
 function calls(a, f) {
   let s = 0;
   for (let i = 0; i < a.length; i++) s += f(a[i]);
@@ -41,4 +42,5 @@ measure("sum", sum, a, null, -2048);
 measure("filtered", filtered, a, null, 64512);
 measure("call", calls, a, plus, 2048);
 measure("closure", calls, a, makeAdder(1), 2048);
+measure("affine", calls, a, makeAffine(3, 4), 10240);
 measure("property", fields, rows, null, -2048);
