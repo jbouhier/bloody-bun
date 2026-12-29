@@ -1,0 +1,87 @@
+namespace integration
+
+test "engine branch: numeric guards, skipped updates and completion" {
+    provide {std.sys.Host} {
+        compare(r#"
+            function sum(a) {
+                let s=0;
+                for(let i=0;i<a.length;i++) if(a[i]>=0) s+=a[i];
+                return s;
+            }
+            function reverse(a,limit) {
+                let s=10;
+                for(let i=a.length-1;i>=0;--i) {
+                    if(a[i]*2<limit) { s-=a[i]; }
+                }
+                return s;
+            }
+            function dependent(a) {
+                let s=1;
+                for(let i=0;i<a.length;i++) if(s<=a[i]) s*=2;
+                return s;
+            }
+            function last(a) {
+                let s=-1;
+                for(let i=0;i<a.length;i++) if(a[i]>0) s=i;
+                return s;
+            }
+            for(const a of [[],[-1,-2],[2,NaN,-0,-4,3],[1,2,3,4],[Infinity,-Infinity]]) {
+                console.log(sum(a),reverse(a,5),dependent(a),last(a));
+            }
+        "#)?
+        // Match the interpreter and Node. Bun retains the prior assignment
+        // when the final if condition is false.
+        assert evaluate(r#"
+            console.log(eval("let s=0;for(let i=0;i<2;i++)if(i<1)s+=1"));
+            console.log(eval("let s=0;for(let i=0;i<2;i++)if(i>0)s+=1"));
+        "#)?.trim()=="undefined\n1"
+    }
+}
+
+test "engine branch: resume at first uncommitted guard or assignment" {
+    provide {std.sys.Host} {
+        compare(r#"
+            function sum(a,b) {
+                let s=0;
+                for(let i=0;i<a.length;i++) if(a[i]>=0) s+=b[i];
+                return s;
+            }
+            const mixed=[2,-1,"3",4];
+            console.log(sum(mixed,mixed),sum([1,-1,1,1],mixed));
+            const sparse=[2,-1,,4];
+            let reads=0;
+            Object.setPrototypeOf(sparse,{get 2(){reads++;return 3}});
+            console.log(sum(sparse,sparse),reads);
+            const b=[1,2,3];
+            Object.defineProperty(b,1,{get(){throw Error("skipped")}});
+            console.log(sum([1,-1,1],b));
+            const a=[1,-1,{valueOf(){reads++;a.length=3;return 1}},1];
+            console.log(sum(a,[1,2,3,4]),reads);
+            function fields(rows) {
+                let s=0;
+                for(let i=0;i<rows.length;i++) if(rows[i].x>0) s+=rows[i].y;
+                return s;
+            }
+            console.log(fields([{x:1,y:2},{x:0,get y(){throw Error()}},
+                {x:1,get y(){reads++;return 4}}]),reads);
+        "#)?
+    }
+}
+
+test "engine branch: unsupported control flow and observable writes" {
+    provide {std.sys.Host} {
+        compare(r#"
+            function run(a) {
+                let s=0,c=0;
+                for(let i=0;i<a.length;i++) if(a[i]>0) s+=a[i]; else s--;
+                for(let i=0;i<a.length;i++) if(a[i]>0) {s+=a[i];c++}
+                for(let i=0;i<a.length;i++) if(a[i]>0) a[i]=0;
+                const x=1;
+                try {for(let i=0;i<a.length;i++) if(a[i]<0) x+=1}
+                catch(e){console.log(e.name)}
+                console.log(s,c,a.join());
+            }
+            run([1,-2,3]);
+        "#)?
+    }
+}

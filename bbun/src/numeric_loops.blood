@@ -8,7 +8,7 @@ struct SlowLoop {}
 
 @derive(Copy)
 enum NumericOp {
-    Add, Sub, Mul, Div, Rem, Lt, Le, Gt, Ge, Size, Lookup, Field, SelectText, CodeUnit, Element, Property
+    Add, Sub, Mul, Div, Rem, Lt, Le, Gt, Ge, Size, Lookup, Field, SelectText, CodeUnit, Element, Property, Guard, Move
 }
 
 struct NumericStep { op:NumericOp, a:u64, b:u64, out:u64, property:u64=0 }
@@ -307,6 +307,9 @@ fn Vm.numeric_steps(vm:Vm,mut p:NumericPlan,start:u64,end:u64) -> bool {
                     n
                 }
             }
+            // A false guard completes this range without evaluating the RHS.
+            .Guard=>{if b==0.0 {return true};b}
+            .Move=>b
             .CodeUnit=>vm.loop_code_at(p,b)
             .Add=>p.registers[a]+b
             .Sub=>p.registers[a]-b
@@ -422,6 +425,17 @@ priv fn Records.sum_fields(rows:Records,reads:Vec<RecordRead>,initial:f64) -> f6
     total
 }
 
+priv fn Vm.loop_comparison(vm:Vm,tree:Vec<Node>,id:u64,mut p:NumericPlan) -> u64 fails {SlowLoop} {
+    if tree[id].op!="binary" {fail SlowLoop {}}
+    let compare:NumericOp=match tree[id].text {
+        "<"=>.Lt, "<="=>.Le, ">"=>.Gt, ">="=>.Ge
+        _=>fail SlowLoop {}
+    }
+    let left=vm.loop_number(tree,tree[id].kids[0],mut p,0)?
+    let right=vm.loop_number(tree,tree[id].kids[1],mut p,0)?
+    p.emit(compare,left,right)
+}
+
 fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop} {
     let init=node.kids[0]
     let check_id=node.kids[1]
@@ -445,11 +459,22 @@ fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop}
     let delta:f64=if tree[update].text=="++" {1.0} else {-1.0}
     let p=NumericPlan {counter:counter.clone(),registers:[first,0.0]}
     let frame=0u64
+    // Only guard a single numeric assignment. Keep string
+    // transforms, stores and whole-series shortcuts on their original path.
+    let branch=tree[body].op=="if"
+    let predicate=0u64
+    if branch {
+        if local is .Some(_) || tree[body].kids.len()!=2 {fail SlowLoop {}}
+        predicate=tree[body].kids[0]
+        body=tree[body].kids[1]
+        if tree[body].op=="block" && tree[body].kids.len()==1 {body=tree[body].kids[0]}
+        if tree[body].op!="assign" {fail SlowLoop {}}
+    }
     let store=tree[body].op=="call" && tree[body].kids.len()==3
     if !store {
         if tree[body].op!="assign" {fail SlowLoop {}}
         let lhs=tree[body].kids[0]
-        if tree[lhs].op=="get" && local is .None && tree[body].text=="=" && first==0.0 && delta==1.0 {
+        if !branch && tree[lhs].op=="get" && local is .None && tree[body].text=="=" && first==0.0 && delta==1.0 {
             return vm.indexed_string_loop(tree,tree[check_id],tree[body],counter)?
         }
         if tree[lhs].op!="id" || tree[lhs].text==counter {fail SlowLoop {}}
@@ -459,15 +484,13 @@ fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop}
         let .Some(.Num(n))=vm.frames[frame].vars.get_cloned(p.target) else {fail SlowLoop {}}
         p.registers[1]=n
     }
-    let compare:NumericOp=match tree[check_id].text {
-        "<"=>.Lt, "<="=>.Le, ">"=>.Gt, ">="=>.Ge
-        _=>fail SlowLoop {}
-    }
-    let left=vm.loop_number(tree,tree[check_id].kids[0],mut p,0)?
-    let right=vm.loop_number(tree,tree[check_id].kids[1],mut p,0)?
-    let condition=p.emit(compare,left,right)
+    let condition=vm.loop_comparison(tree,check_id,mut p)?
+    let left=p.steps[p.steps.len()-1].a
+    let right=p.steps[p.steps.len()-1].b
     if local is .Some(decl) && (store || !vm.plan_string(tree,tree[decl],mut p)) {fail SlowLoop {}}
     let split=p.steps.len()
+    let guard=if branch {vm.loop_comparison(tree,predicate,mut p)?} else {0u64}
+    if branch {let _=p.emit(.Guard,0,guard)}
     let map=if store {vm.loop_map(tree,tree[body].kids[0],"set")?} else {0u64}
     let key=if store {vm.loop_number(tree,tree[body].kids[1],mut p,0)?} else {0u64}
     let rhs=vm.loop_number(tree,tree[body].kids[if store {2} else {1}],mut p,0)?
@@ -476,6 +499,13 @@ fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop}
         "*="=>p.emit(.Mul,1,rhs), "/="=>p.emit(.Div,1,rhs), "%="=>p.emit(.Rem,1,rhs)
         _=>fail SlowLoop {}
     }}
+    if branch {
+        if p.array is .Some(_) {fail SlowLoop {}}
+        // Commit only after every read succeeds. A skipped assignment
+        // leaves register 1 unchanged, including on a later bailout.
+        p.steps.push(NumericStep {op:.Move,a:0,b:result,out:1})
+        result=1
+    }
     let end=p.steps.len()
     if p.array is .Some(array) && !p.reads.is_empty() {
         // Materialize every object and every field before the first read.
@@ -541,5 +571,5 @@ fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop}
         if !store {vm.frames[frame].vars.insert(p.target.clone(),.Num(p.registers[1]))}
     }
     if !done {fail SlowLoop {}}
-    if !ran {.Undefined} else if store {.Ref(map)} else {.Num(p.registers[1])}
+    if !ran || (branch && p.registers[guard]==0.0) {.Undefined} else if store {.Ref(map)} else {.Num(p.registers[1])}
 }
