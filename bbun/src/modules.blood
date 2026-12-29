@@ -66,8 +66,9 @@ fn package_file(request: str, directory: str, importing: bool, probe:bool=false)
     let key = "."
     for i in offset..parts.len() { key.push("/${parts[i]}") }
     let dir = directory.clone()
+    let relative=if probe {pkg.clone()} else {"node_modules/$pkg"}
     while true {
-        let base = std.path.normalize(std.path.join(dir,if probe {pkg.clone()} else {"node_modules/$pkg"}))
+        let base = std.path.normalize(std.path.join(dir,relative))
         if std.sys.Fs.exists(base) ?? false {
             let manifest = std.sys.Fs.read_text("$base/package.json") ?? "{}"
             let path = entry(manifest,key,importing)

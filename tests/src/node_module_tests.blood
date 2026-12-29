@@ -50,7 +50,7 @@ test "node-module: explicit search paths and filename-bound require" {
             console.log(req.resolve("./target.js") === local,req("./target.js").n,req("./target.js").n,globalThis.count,req("test-package"))
             try { req.resolve("missing-bbun-fixture") } catch (e) { console.log(e.code) }
         "#
-        let result=launch(bbun()?,["-e",script.clone()],5000,dir)?
+        let result=launch(bbun()?,["-e",move script],5000,dir)?
         assert code(result)?==0
         assert lines(result.stdout)=="true true 0\ntrue 5 5 1 17\nMODULE_NOT_FOUND\n"
     }
