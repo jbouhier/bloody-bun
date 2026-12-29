@@ -34,7 +34,7 @@ fast-uri@3.0.6 | required | pass | pass | pass | pass
 flat@5.0.2 | required | pass | pass | pass | pass
 fraction.js@4.3.7 | required | pass | pass | pass | pass
 get-value@2.0.6 | required | pass | pass | pass | pass
-he@1.2.0 | exploratory | pass | fail | pass | fail
+he@1.2.0 | required | pass | pass | pass | pass
 hono@4.13.28 | required | pass | pass | pass | pass
 html-escaper@3.0.3 | required | pass | pass | pass | pass
 ieee754@1.2.1 | required | pass | pass | pass | pass
@@ -47,7 +47,7 @@ is-number@7.0.0 | required | pass | pass | pass | pass
 is-plain-obj@2.1.0 | required | pass | pass | pass | pass
 is-plain-object@5.0.0 | required | pass | pass | pass | pass
 isarray@2.0.5 | required | pass | pass | pass | pass
-jose@5.9.6 | exploratory | pass | fail | pass | fail
+jose@5.9.6 | required | pass | pass | pass | pass
 js-tokens@4.0.0 | required | pass | pass | pass | pass
 json5@2.2.3 | required | pass | pass | pass | pass
 jsonpointer@5.0.1 | required | pass | pass | pass | pass
@@ -77,8 +77,8 @@ qs@6.15.0 | required | pass | pass | pass | pass
 quick-lru@5.1.1 | required | pass | pass | pass | pass
 react@18.3.1 | required | pass | pass | pass | pass
 regenerator-runtime@0.14.1 | required | pass | pass | pass | pass
-require-from-string@2.0.2 | exploratory | pass | fail | pass | fail
-resolve-from@5.0.0 | exploratory | pass | fail | pass | fail
+require-from-string@2.0.2 | required | pass | pass | pass | pass
+resolve-from@5.0.0 | required | pass | pass | pass | pass
 rfdc@1.4.1 | required | pass | pass | pass | pass
 safe-buffer@5.2.1 | required | pass | pass | pass | pass
 semver@7.8.6 | required | pass | pass | pass | pass

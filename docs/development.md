@@ -57,7 +57,7 @@ Use `python3 tools/profile-runtime.py` to compare timer scheduling and loopback 
 
 On macOS or Linux, run `python3 tools/test-web.py --profile` to measure server memory and request overlap. Set `BBUN` to compare another binary. The first workload samples resident memory after 500, 1,500 and 3,000 sequential requests that allocate promises, closures and typed arrays. It also checks that a retained closure and an unresolved promise survive. The second workload times three batches each at one and sixteen concurrent connections. Each handler waits 50 ms before responding. The timings include connection setup and client scheduling.
 
-Run `task compat` to compare 100 package probes and 15 apps under Bun and bbun. Run `python3 tools/test-compat.py --install` to repeat the comparison on two clean installs using each runtime's lockfile. All apps and 96 package probes are required. The [matrix](../tests/compat/README.md) lists four exploratory cases. Each probe covers the exercised API only.
+Run `task compat` to compare 100 package probes and 15 apps under Bun and bbun. Run `python3 tools/test-compat.py --install` to repeat the comparison on two clean installs using each runtime's lockfile. All 115 rows in the [matrix](../tests/compat/README.md) must pass for both runtimes on both installs. Each probe covers the exercised API only.
 
 ### Benchmarks
 

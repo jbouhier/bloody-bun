@@ -27,8 +27,6 @@ APPS = {
     "Event deduplication": ["dedupe.cjs"],
     "Session cookie": ["session.cjs"],
 }
-# Only bbun runtime differences are exploratory. Both installs must run under Bun.
-EXPLORATORY = {"he", "jose", "require-from-string", "resolve-from"}
 
 
 def run(engine, args, folder):
@@ -45,7 +43,7 @@ def run(engine, args, folder):
 def check(trees, matrix):
     pins = json.loads((HERE / "package.json").read_text())["dependencies"]
     probes = json.loads((HERE / "probes.json").read_text(encoding="utf-8"))
-    if probes.keys() != pins.keys() or not EXPLORATORY <= probes.keys():
+    if probes.keys() != pins.keys() or len(probes) != 100 or len(APPS) != 15:
         raise SystemExit("Probe list and manifest disagree")
     for folder in trees.values():
         for name, version in pins.items():
@@ -59,15 +57,13 @@ def check(trees, matrix):
     headers = ["Case", "Suite"] + [label for label, _, _ in columns]
     rows = [" | ".join(headers), " | ".join(["---"] * len(headers))]
     failed = set()
-    exploratory = set()
     packages = {name: ["-e", f'const m=require("{name}");console.log(JSON.stringify({expr}))']
                 for name, expr in probes.items()}
     for group, cases in [("packages", packages), ("apps", APPS)]:
         passed = 0
         for name, args in cases.items():
-            trial = group == "packages" and name in EXPLORATORY
             row = [f"{name}@{pins[name]}" if group == "packages" else name,
-                   "exploratory" if trial else "required"]
+                   "required"]
             expected = None
             for index, (label, engine, folder) in enumerate(columns):
                 try:
@@ -80,16 +76,12 @@ def check(trees, matrix):
                 except ValueError as error:
                     print(name, label, error, flush=True)
                     row.append("fail")
-                    if engine == "bun" or not trial:
-                        failed.add(name)
-                    else:
-                        exploratory.add(name)
+                    failed.add(name)
             rows.append(" | ".join(row))
             passed += "fail" not in row
         print(f"{passed}/{len(cases)} {group} passed", flush=True)
     matrix.parent.mkdir(parents=True, exist_ok=True)
     matrix.write_text("\n".join(rows) + "\n", encoding="utf-8")
-    print("Exploratory failures", sorted(exploratory))
     if failed:
         raise SystemExit(f"Required failures {sorted(failed)}")
 

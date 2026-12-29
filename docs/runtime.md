@@ -41,7 +41,9 @@ console.log((await response.bytes()).length);
 - The HTTP client pools up to 512 idle connections. The loopback listener has 1,024 slots.
 - For HTTPS, pass a PEM string, byte view, Bun file or array in `fetch(url, {tls: {ca}})`. These roots replace system roots for this request. The pool separates trust stores. Certificate verification stays enabled. Custom identity callbacks and mutual TLS are unsupported.
 - Node HTTP agents enforce socket limits and handle cancellation. Requests share the underlying fetch pool. The request socket exposes lifecycle events with limited socket operations. Incoming server uploads stream on demand with a fixed `Content-Length` up to 1 MiB. Outbound uploads remain buffered. Chunked request bodies are unsupported.
-- The [compatibility matrix](../tests/compat/README.md) covers 100 npm probes and 15 application fixtures. The [fixed JavaScript cases](../tests/fuzz/README.md) include control flow, asynchronous ordering and URL setters.
+- The [compatibility matrix](../tests/compat/README.md) requires 100 npm probes and 15 application fixtures. The [fixed JavaScript cases](../tests/fuzz/README.md) include control flow, asynchronous ordering and URL setters.
+- The [Node module adapter](../bbun/src/node_module.blood) supports CommonJS lookup, compilation and `createRequire` for absolute filenames. File URL arguments remain unsupported.
+- `atob` and `btoa` work with binary strings. `crypto.getRandomValues` fills integer typed arrays up to 65,536 bytes with system randomness.
 
 ## ECMAScript
 
@@ -81,7 +83,7 @@ After building, run `(cd tests && blood test -k ecmascript: && blood test -k con
 | TypeScript | .ts, .mts and .cts files with erasable syntax, including interfaces, generic arguments, annotations, type-only imports, as and satisfies |
 | `require` | Local relative or absolute paths with JS, TS, JSON, TOML and YAML extension lookup. Per-context module and resolution caches. |
 | Node built-ins | Platform-aware path operations and path/posix, process.cwd(), process.env property reads and local overrides, fs.existsSync, UTF-8 fs.readFileSync and fs/promises.readFile, timers and timers/promises.setTimeout. Both bare and node: names work. |
-| Installed dependencies | Scoped and plain packages, main/module fields, exact exports and import/require/default targets |
+| Installed dependencies | Scoped and plain packages, main/module fields, exact exports and ordered bun/node/import/require/default conditions |
 | `Bun.file(path)` | Worker-backed text(), json(), exists(), bytes(), arrayBuffer() and write() |
 | `Bun.escapeHTML` | Escape five HTML characters and preserve UTF-16 code units |
 | `Bun.sleepSync`, `Bun.nanoseconds` | Millisecond sleep and elapsed monotonic time from engine setup |

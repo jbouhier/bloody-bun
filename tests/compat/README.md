@@ -4,13 +4,4 @@ From the repository root with a built bbun, run `python3 tools/test-compat.py --
 
 Each installer gets a clean directory, its own lock and the same manifest. The runner checks manifest and lock bytes, direct versions and process output. Bun on the Bun install supplies the expected output for every column. Each package row covers the expression in `probes.json`. Each app row covers a fixture in this directory.
 
-The snapshot used Bun 1.5.0 and bbun 0.9.0 on macOS. All apps and 96 package probes are required. Bun failures always fail the run. Four bbun probes remain exploratory on either install.
-
-| Package | Observed bbun error |
-| --- | --- |
-| he | Unsupported or invalid regular expression |
-| jose | Expected a function |
-| require-from-string | Cannot resolve module |
-| resolve-from | Cannot resolve module |
-
-Remove a package from `EXPLORATORY` in `tools/test-compat.py` once it passes on both installs.
+All 100 probes and 15 app fixtures are required. The checked-in snapshot uses Bun 1.5.0 and the development build after 0.9.1 on macOS ARM64. Each probe tests one usage of the pinned package. For example, the jose probe decodes a JWT payload. It makes no claim about verifying signatures.
