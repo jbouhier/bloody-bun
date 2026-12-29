@@ -88,8 +88,14 @@ jobs:
         run: python tools/test-compat.py
       - name: Check clean installs with bbun
         run: python tools/test-compat.py --install
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compatibility-${{ matrix.target }}
+          path: build/reports/compat.md
+          retention-days: 7
       - name: Check fetch recovery and resources
-        run: python tools/test-fetch-soak.py
+        run: python tools/test-fetch-soak.py --requests ${{ (inputs.benchmarks || startsWith(github.ref, 'refs/tags/v')) && '1000000' || '100000' }}
       - name: Measure interpreter costs
         run: python tools/test-loop-cost.py
       - name: Check JSON and script memory after warmup

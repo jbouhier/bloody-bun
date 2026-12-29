@@ -4,6 +4,14 @@ The [Blood interpreter](../bbun/README.md) runs on Windows x64, Linux x64 and ma
 
 See the [CLI](cli.md) for running files, bundling and tests. Use the [package manager](packages.md) to install dependencies.
 
+## Proposed 1.x support policy
+
+The proposed 1.x contract covers the documented CLI, lockfile reads and supported runtime APIs for trusted scripts on macOS ARM64, Linux x64 and Windows x64. Package probes cover the operations in the [test matrix](../tests/compat/README.md). Applications may use additional Bun or Node APIs outside that scope.
+
+Patch releases fix defects. Minor releases add compatible features. Removing a documented feature, dropping a platform or requiring a lockfile migration calls for a major release with migration instructions. A security fix may reject previously accepted unsafe input in a patch. Release notes will identify affected workloads.
+
+Experimental APIs can change within 1.x. TLS and cryptographic integrations remain experimental and unaudited. Internal regression tests cover specific behavior. Independent security review remains open.
+
 ## Runtime changes in [0.9.0](https://github.com/notacatco/bloody-bun/releases/tag/v0.9.0)
 
 - Pass an `AbortSignal` to `fetch` or `Request`. A clone inherits cancellation. Use `signal: null` to detach a new request. A pre-aborted request rejects before dispatch. Cancellation during DNS lookup rejects the request while a blocking resolver can finish in the background.
