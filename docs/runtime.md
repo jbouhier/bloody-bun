@@ -19,7 +19,9 @@ const response = await fetch(url.href, { signal: AbortSignal.timeout(1500) });
 console.log((await response.bytes()).length);
 ```
 
-## Development build
+## Runtime changes in [0.9.1](https://github.com/notacatco/bloody-bun/releases/tag/v0.9.1)
+
+- Same-process HTTPS now runs certificate verification. Upgrade from 0.9.0 if you fetch from your own HTTPS listener.
 
 - The [Node HTTP adapter](../bbun/src/node_http.blood) streams response chunks on demand. The writable side tracks outstanding bytes and signals `drain`. Single calls to `end(data)` can send a fixed-length response. Request uploads and incoming request bodies remain buffered. Listeners use IPv4 loopback.
 - [Stream tests](../tests/src/node_streaming_tests.blood) cover `Readable.fromWeb`, cancellation, byte and object watermarks, and callback and promise pipelines. The implementation covers a subset of Node streams.
@@ -28,7 +30,7 @@ console.log((await response.bytes()).length);
 
 ## ECMAScript
 
-The Blood interpreter passed **103,970 of 103,970 scenarios (100%)** from [Test262 revision 3bdf15a6](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7) on December 29, 2026 with bbun 0.9.0 on macOS ARM64. The run covered every test file in that checkout, including Intl and staging. Each applicable mode counts separately. All 54,111 files ran with zero skips, failures, crashes or timeouts.
+The Blood interpreter passed **103,970 of 103,970 scenarios (100%)** from [Test262 revision 3bdf15a6](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7) on macOS ARM64, [Linux x64 and Windows x64](https://github.com/notacatco/bloody-bun/actions/runs/52626844242) at commit ca63821 before the 0.9.1 version bump. The run covered every test file in that checkout, including Intl and staging. Each applicable mode counts separately. All 54,111 files ran with zero skips, failures, crashes or timeouts.
 
 | Suite directory | Scenarios passed |
 | --- | ---: |
@@ -308,11 +310,11 @@ The [server loop](../bbun/src/reactor.blood) polls up to 512 active IPv4 loopbac
 
 HTTP/1.1 connections stay open across requests, including HTTPS. The server processes pipelined requests in order and closes idle connections after five seconds. At capacity, the oldest idle connection yields its slot for a new client. HTTP/1.0, a `Connection: close` header on either side, or a stopped listener closes the connection after the current response.
 
-JavaScript runs on one thread. CPU work and synchronous I/O can delay every connection. Plain HTTP to the same interpreter’s listener can dispatch directly to its handler. In 0.9.0 this shortcut also applies to HTTPS, so use a separate process for certificate checks. The development build sends same-process HTTPS through the TLS client. External fetches use Blood’s HTTP client. Use this server for local development.
+JavaScript runs on one thread. CPU work and synchronous I/O can delay every connection. Plain HTTP to the same interpreter’s listener can dispatch directly to its handler. In 0.9.0 this shortcut also applies to HTTPS, so use a separate process for certificate checks. Version 0.9.1 sends same-process HTTPS through the TLS client. External fetches use Blood’s HTTP client. Use this server for local development.
 
 ### Outbound I/O
 
-External HTTP and HTTPS requests share a [nonblocking client](../bbun/src/fetch_reactor.blood). One worker polls sockets across origins. DNS lookups run separately. The development build pools up to 256 idle connections in total (128 in 0.9.0), with a 30-second idle timeout. Use `fetch(url, {keepalive: false})` for a fresh connection that closes after the response.
+External HTTP and HTTPS requests share a [nonblocking client](../bbun/src/fetch_reactor.blood). One worker polls sockets across origins. DNS lookups run separately. Version 0.9.1 pools up to 256 idle connections in total (128 in 0.9.0), with a 30-second idle timeout. Use `fetch(url, {keepalive: false})` for a fresh connection that closes after the response.
 
 Plain fixed-length and chunked responses resolve when headers arrive. Call `response.text()`, `response.json()` or `response.body.getReader()` to consume the body. Cancel an unwanted body with `await response.body.cancel()`. A truncated transfer rejects the read. Brotli responses still require full decoding before delivery.
 
