@@ -5,6 +5,7 @@ struct Web {
     clients:u64=0
     tls_fetches:u64=0
     polling:bool=false
+    node_uploads:bool=false
     callbacks:Value=.Undefined
     current:Value=.Undefined
     data:Value=.Undefined
@@ -82,6 +83,7 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
         vm.web.listener=std.os.into_raw(move fd)
         vm.web.server=server.clone()
         vm.web.handler=handler.clone()
+        vm.web.node_uploads=truth(vm.option(a,"_nodeUploads"))
         vm.web.callbacks=vm.option(a,"websocket")
         vm.web.url=url.clone()
         vm.put(server,"port",.Num(actual.to_f64()))?

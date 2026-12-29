@@ -12,15 +12,32 @@ function IncomingMessage(message) {
     Readable.call(this)
     this.headers = {}
     for (const key of Object.keys(message.headers)) this.headers[key] = message.headers.get(key)
+    this.httpVersion = "1.1"
     this.statusCode = message.status
     this.method = message.method
     if (message.url) this.url = message.url.replace(/^https?:\/\/[^/]+/, "")
     this.complete = false
-    if (message.body) Readable._fromWeb(this, message.body)
+    if (message._nodeUpload) {
+        this._read = () => { message._nodeReady = true }
+        message._nodeReceive = (chunk,last) => {
+            message._nodeReady = false
+            this.push(chunk)
+            if (last) this.push(null)
+        }
+        message._nodeAbort = () => {
+            this.aborted = true
+            this.emit("aborted")
+            this.destroy()
+        }
+    } else if (message.body) Readable._fromWeb(this, message.body)
     else this._message = message
     this.once("end", () => { this.complete = true })
 }
 inherits(IncomingMessage, Readable)
+IncomingMessage.prototype.push = function(chunk, encoding) {
+    if (this.req && this.req._timeout) this.req._refresh()
+    return Readable.prototype.push.call(this,chunk,encoding)
+}
 IncomingMessage.prototype._read = async function() {
     if (this.complete) return
     try {
@@ -141,9 +158,14 @@ Server.prototype.listen = function(port, host, callback) {
     if (typeof port === "object") {host = port.host; port = port.port}
     if (host && host !== "127.0.0.1" && host !== "localhost") throw new Error("Only localhost is supported")
     if (callback) this.once("listening", callback)
-    this._server = Bun.serve({port:port ?? 0, fetch: request => new Promise((resolve,reject) => {
+    this._server = Bun.serve({port:port ?? 0, _nodeUploads:true, fetch: request => new Promise((resolve,reject) => {
         const req = new IncomingMessage(request)
         const res = new ServerResponse(req,resolve)
+        const socket = req.socket = req.connection = res.socket = res.connection = new EventEmitter()
+        socket.localAddress = socket.remoteAddress = "127.0.0.1"
+        socket.localFamily = socket.remoteFamily = "IPv4"
+        socket.localPort = this._server.port
+        socket.address = () => this.address()
         res.once("error",reject)
         this.emit("request",req,res)
     })})
@@ -161,6 +183,115 @@ Server.prototype.close = function(callback) {
     queueMicrotask(() => this.emit("close"))
     return this
 }
+// The fetch reactor owns the physical socket pool. The agent owns admission
+// and the request-scoped socket handles until the response is read or closed.
+function Agent(options = {}) {
+    EventEmitter.call(this)
+    this.options = {...options}
+    this.keepAlive = !!options.keepAlive
+    this.keepAliveMsecs = options.keepAliveMsecs || 1000
+    this.maxSockets = options.maxSockets || Agent.defaultMaxSockets
+    this.maxTotalSockets = options.maxTotalSockets ?? Infinity
+    this.maxFreeSockets = options.maxFreeSockets || 256
+    this.scheduling = options.scheduling || "lifo"
+    this.sockets = Object.create(null)
+    this.requests = Object.create(null)
+    this.totalSocketCount = 0
+    if (this.scheduling !== "fifo" && this.scheduling !== "lifo") {
+        const error = new TypeError("Expected fifo or lifo scheduling")
+        error.code = "ERR_INVALID_ARG_VALUE"
+        throw error
+    }
+    if (typeof this.maxTotalSockets !== "number") {
+        const error = new TypeError("maxTotalSockets must be a number")
+        error.code = "ERR_INVALID_ARG_TYPE"
+        throw error
+    }
+    if (!(this.maxTotalSockets >= 1)) {
+        const error = new RangeError("maxTotalSockets must be at least 1")
+        error.code = "ERR_OUT_OF_RANGE"
+        throw error
+    }
+}
+inherits(Agent, EventEmitter)
+Agent.defaultMaxSockets = Infinity
+Agent.prototype.protocol = "http:"
+Agent.prototype.defaultPort = 80
+Agent.prototype.getName = function(options = {}) {
+    let name = (options.host || "localhost") + ":" + (options.port || "") + ":" + (options.localAddress || "")
+    if (options.family === 4 || options.family === 6) name += ":" + options.family
+    if (options.socketPath) name += ":" + options.socketPath
+    return name
+}
+Agent.prototype.addRequest = function(req, options) {
+    const key = this.getName(options)
+    req._agentKey = key
+    if (!this.requests[key]) this.requests[key] = []
+    this.requests[key].push(req)
+    this._dispatch(key)
+}
+Agent.prototype._dispatch = function(key) {
+    const queue = this.requests[key]
+    while (queue && queue.length && this.totalSocketCount < this.maxTotalSockets &&
+        (!this.sockets[key] || this.sockets[key].length < this.maxSockets)) {
+        const req = queue.shift()
+        if (!this.sockets[key]) this.sockets[key] = []
+        const socket = new HttpSocket(req)
+        this.sockets[key].push(socket)
+        this.totalSocketCount++
+        req.socket = req.connection = socket
+        if (req._timeout) socket.timeout = req._timeout
+        queueMicrotask(() => {
+            if (req.destroyed) return
+            req.emit("socket", socket)
+            req._send()
+        })
+    }
+    if (queue && !queue.length) delete this.requests[key]
+}
+Agent.prototype._release = function(req) {
+    const key = req._agentKey
+    const table = req.socket ? this.sockets : this.requests
+    const list = table[key]
+    if (!list) return
+    const pos = list.indexOf(req.socket || req)
+    if (pos < 0) return
+    list.splice(pos,1)
+    if (!list.length) delete table[key]
+    if (req.socket) this.totalSocketCount--
+    for (const name of Object.keys(this.requests)) this._dispatch(name)
+}
+Agent.prototype.destroy = function() {
+    for (const list of Object.values(this.requests)) for (const req of list.slice()) req.destroy()
+    for (const list of Object.values(this.sockets)) for (const socket of list.slice()) socket.destroy()
+}
+const globalAgent = new Agent({keepAlive:true})
+
+function HttpSocket(req) {
+    EventEmitter.call(this)
+    this._req = req
+    this.connecting = true
+    this.destroyed = false
+    this.timeout = 0
+}
+inherits(HttpSocket, EventEmitter)
+HttpSocket.prototype.destroy = function(error) {
+    if (this._req) this._req.destroy(error)
+    return this
+}
+HttpSocket.prototype._close = function() {
+    this._req = null
+    this.destroyed = true
+    this.connecting = false
+    this.emit("close")
+}
+HttpSocket.prototype.setTimeout = function(ms, callback) {
+    if (callback) this.once("timeout",callback)
+    this.timeout = ms
+    if (this._req) this._req.setTimeout(ms)
+    return this
+}
+
 function ClientRequest(input, options, callback) {
     OutgoingMessage.call(this)
     this._body = []
@@ -176,23 +307,106 @@ function ClientRequest(input, options, callback) {
         this._url = "http://" + host + port + (options.path || "/")
     }
     if (!this._url.startsWith("http://") || options.protocol && options.protocol !== "http:") throw new TypeError("Expected HTTP URL")
-    this.method = options.method || "GET"
+    const url = new URL(this._url)
+    this.protocol = url.protocol
+    this.host = url.hostname
+    this.path = url.pathname + url.search
+    this._port = Number(url.port || 80)
+    this.method = (options.method || "GET").toUpperCase()
     if (options.headers) for (const key of Object.keys(options.headers)) this.setHeader(key,options.headers[key])
+    this.agent = options.agent === false ? new Agent() : options.agent ?? module.exports.globalAgent
+    if (typeof this.agent.addRequest !== "function") {
+        const error = new TypeError("Expected an HTTP agent")
+        error.code = "ERR_INVALID_ARG_TYPE"
+        throw error
+    }
+    this.aborted = false
+    this._control = new AbortController()
     this._signal = options.signal
+    if (this._signal) {
+        this._abort = () => {
+            const error = new Error("The operation was aborted")
+            error.name = "AbortError"
+            error.code = "ABORT_ERR"
+            this.destroy(error)
+        }
+        if (this._signal.aborted) { queueMicrotask(this._abort); return }
+        this._signal.addEventListener("abort",this._abort)
+    }
+    this.agent.addRequest(this,{...options,host:this.host,port:this._port})
+    const timeout = options.timeout ?? this.agent.options?.timeout
+    if (timeout) this.setTimeout(timeout)
 }
 inherits(ClientRequest, OutgoingMessage)
-ClientRequest.prototype._final = function(done) {
-    this.headersSent = true
+ClientRequest.prototype.setTimeout = function(ms, callback) {
+    if (callback) this.once("timeout",callback)
+    this._timeout = ms
+    if (this.socket) this.socket.timeout = ms
+    this._refresh()
+    return this
+}
+ClientRequest.prototype._refresh = function() {
+    if (this._timer) clearTimeout(this._timer)
+    if (this._timeout && this.socket && !this.destroyed) {
+        this._timer = setTimeout(() => {
+            this.emit("timeout")
+            this.socket.emit("timeout")
+        },this._timeout)
+    }
+}
+ClientRequest.prototype.abort = function() {
+    if (this.aborted || this.destroyed) return
+    this.aborted = true
+    queueMicrotask(() => this.emit("abort"))
+    this.destroy()
+}
+ClientRequest.prototype._destroy = function(error,done) {
+    if (this._timer) clearTimeout(this._timer)
+    if (this._signal) this._signal.removeEventListener("abort",this._abort)
+    this._body = []
+    if (this.res && !this.res.complete) this.res.destroy()
+    if (!this.res || !this.res.complete) this._control.abort()
+    if (this.agent._release) this.agent._release(this)
+    if (this.socket) this.socket._close()
+    done(error)
+}
+ClientRequest.prototype._send = function() {
+    if (!this.socket || !this._ready || this.destroyed || this._sent) return
+    this._sent = true
+    this._refresh()
     const body = this._body.length ? Buffer.concat(this._body) : undefined
-    fetch(this._url,{method:this.method,headers:this._headers,body,signal:this._signal}).then(
-        response => this.emit("response",new IncomingMessage(response)),
+    this._body = []
+    fetch(this._url,{method:this.method,headers:this._headers,body,signal:this._control.signal,keepalive:this.agent.keepAlive}).then(
+        response => {
+            if (this.destroyed) return
+            this._refresh()
+            this.socket.connecting = false
+            this.socket.remotePort = this._port
+            if (/^\d+\.\d+\.\d+\.\d+$/.test(this.host)) {
+                this.socket.remoteAddress = this.host
+                this.socket.remoteFamily = "IPv4"
+            }
+            this.socket.emit("connect")
+            if (this.destroyed) return
+            const res = this.res = new IncomingMessage(response)
+            res.req = this
+            res.socket = res.connection = this.socket
+            res.once("end", () => this.destroy())
+            res.once("close", () => this.destroy())
+            if (!this.emit("response",res)) res.resume()
+        },
         error => this.destroy(error)
     )
+}
+ClientRequest.prototype._final = function(done) {
+    this.headersSent = true
+    this._ready = true
+    this._send()
     done()
 }
 function request(input,options,callback) { return new ClientRequest(input,options,callback) }
 function get(input,options,callback) { return request(input,options,callback).end() }
 function createServer(options,listener) { return new Server(options,listener) }
-module.exports = {get,request,createServer,Server,ClientRequest,IncomingMessage,OutgoingMessage,ServerResponse}
+module.exports = {Agent,globalAgent,get,request,createServer,Server,ClientRequest,IncomingMessage,OutgoingMessage,ServerResponse}
 "#
 }

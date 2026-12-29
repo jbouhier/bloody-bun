@@ -18,6 +18,8 @@ struct HttpSlot {
     resume:bool=false
     head_only:bool=false
     request:Value=.Undefined
+    upload:u64=0
+    upload_deadline:u64=0
     pending:Value=.Undefined
     stream:Value=.Undefined
     pulled:bool=false
@@ -29,9 +31,24 @@ struct HttpSlot {
     upgraded:u64=std.u64.MAX
 }
 
+// The Node handler can consume a fixed-length request starting at the end
+// of the head. Use the same framing parser and body cap as buffered fetch.
+priv fn node_head(input:[u8],mut scanned:u64) -> http.Parsed {
+    match http.next_head(input,mut scanned) {
+        .More=>.More
+        .Refused {status,at}=>.Refused {status,at}
+        .Whole {head,end}=>{
+            if head.chunked || head.content_length>1048576 {return .Refused {status:413,at:end}}
+            .Whole {req:http.WireRequest {head,body:std.bytes.Span {off:end.to_u32(),len:0}}}
+        }
+    }
+}
+
 fn Vm.parse_http(mut vm:Vm,mut slot:HttpSlot) fails {Fault} {
     let input=slot.data.view_of()
-    match http.next_request(input,mut slot.scanned,1048576) {
+    let parsed=if vm.web.node_uploads {node_head(input,mut slot.scanned)}
+        else {http.next_request(input,mut slot.scanned,1048576)}
+    match parsed {
         .More=>{if input.len>=1114112 {slot.phase="close"}}
         .Refused {..}=>{slot.phase="close"}
         .Whole {req}=>{
@@ -53,6 +70,11 @@ fn Vm.parse_http(mut vm:Vm,mut slot:HttpSlot) fails {Fault} {
                 vm.put(headers,std.text.ascii_lower_str(line[0..colon].clone()),.Text(line[colon+1..line.len()].clone().trim().clone()))?
             }
             vm.put(request,"headers",headers)?
+            if vm.web.node_uploads && req.head.content_length>0 {
+                slot.upload=req.head.content_length
+                slot.upload_deadline=slot.deadline
+                vm.hidden(request,"_nodeUpload",.Bool(true))?
+            }
             slot.request=move request
             slot.head_only=req.head.method is .Head
             slot.upgradeable=!slot.secure && req.head.method is .Get && req.head.is_upgrade()
@@ -117,7 +139,7 @@ fn Vm.begin_http(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot) needs {Runtime} fai
         return
     }
     slot.upgradeable=false
-    if !slot.persistent {slot.data=std.bytes.Bytes.new()}
+    if !slot.persistent && slot.upload==0 {slot.data=std.bytes.Bytes.new()}
     else if slot.data.len()>65536 {
         let tail=std.bytes.Bytes.new()
         tail.push_bytes(slot.data.view_of()[slot.extra..])
@@ -230,6 +252,10 @@ fn Vm.http_write_chunk(vm:Vm,mut slot:HttpSlot,chunk:Option<Value>) needs {Runti
 }
 
 fn Vm.abort_http(mut vm:Vm,tree:Vec<Node>,slot:HttpSlot) needs {Runtime} {
+    if slot.upload>0 {
+        let abort=vm.option(slot.request,"_nodeAbort")
+        if vm.callable(abort) {let _=vm.invoke(tree,abort,[]) ?? Value.Undefined}
+    }
     if slot.stream is .Ref(id) {vm.cancel_stream(tree,id,.Text("Disconnected")) ?? ()}
 }
 
@@ -245,11 +271,44 @@ priv fn HttpSlot.next_request(mut slot:HttpSlot) needs {std.sys.Clock} {
         deadline,idle,resume:!idle || slot.secure,data:move data,output:move output}
 }
 
+// Suspend reads until IncomingMessage._read asks for a chunk. Bytes after
+// Content-Length belong to the next pipelined request and stay in slot.data.
+priv fn Vm.http_upload(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot) needs {Runtime} fails {Fault} {
+    slot.phase="wait"
+    slot.deadline=slot.upload_deadline
+    if slot.deadline<=std.sys.Clock.now() {slot.phase="close";return}
+    if !truth(vm.option(slot.request,"_nodeReady")) {return}
+    if slot.data.is_empty() {
+        slot.phase="read"
+        slot.interest="read"
+        return
+    }
+    let n=std.num.min(slot.upload,slot.data.len())
+    let bytes=vm.bytes(slot.data.view_of()[0..n])
+    slot.data.consume(n)
+    slot.upload-=n
+    let receive=vm.option(slot.request,"_nodeReceive")
+    let _=vm.invoke(tree,receive,[move bytes,.Bool(slot.upload==0)])?
+    slot.deadline=0
+}
+
 fn Vm.http_progress(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot,mut transport:SlotTls) needs {Runtime} fails {Fault} {
-    if slot.phase=="read" {
+    if slot.phase=="read" && slot.upload==0 {
         vm.parse_http(mut slot)?
         if slot.phase!="wait" {return}
         vm.begin_http(tree,mut slot) ?? {slot.server_error();return}
+    }
+    if slot.upload>0 && slot.phase!="write" {
+        if !(vm.http_ready_value(tree,mut slot) ?? {slot.server_error();return}) {
+            vm.http_upload(tree,mut slot)?
+            return
+        }
+        // An early reply leaves unread body bytes. Never interpret them
+        // as a second request on a persistent connection.
+        vm.abort_http(tree,slot)
+        slot.upload=0
+        slot.persistent=false
+        slot.phase="wait"
     }
     if slot.phase=="wait" {
         if slot.stream is .Ref(id) {

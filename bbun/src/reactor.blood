@@ -251,7 +251,7 @@ fn Vm.run_reactor(mut vm:Vm,tree:Vec<Node>,result:Value,nested:Option<u64>) need
             if (r.slots[i].phase=="read" || r.slots[i].phase=="handshake") &&
                 (vm.web.listener<0 || r.slots[i].epoch!=vm.web.listener_epoch) {
                 r.slots[i].phase="close"
-            } else if r.slots[i].phase=="wait" {
+            } else if r.slots[i].phase=="wait" || r.slots[i].phase=="read" && r.slots[i].upload>0 {
                 vm.http_progress(tree,mut r.slots[i],mut peers[i]) ?? {r.slots[i].phase="close"}
             } else if r.slots[i].resume {
                 vm.drive_http(tree,mut r.poll,mut r.slots[i],mut peers[i]) ?? {r.slots[i].phase="close"}

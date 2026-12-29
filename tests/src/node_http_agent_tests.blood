@@ -1,0 +1,187 @@
+namespace integration
+
+// Adapted from oven-sh/bun dab3439b test/js/node/test/parallel/
+// test-http-agent-getname.js and test-http-agent-maxtotalsockets.js.
+test "node-http-agent: connection keys and total socket validation" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const http=require("node:http")
+            const a=new http.Agent()
+            console.log(a.getName(),a.getName({port:80,localAddress:"192.168.1.1"}))
+            console.log(a.getName({host:"0.0.0.0",port:80,localAddress:"192.168.1.1"}))
+            console.log(a.getName({socketPath:"local"}))
+            for(const family of [0,null,undefined,"bogus",4,6]) console.log(a.getName({family}))
+            console.log(a.keepAlive,a.maxSockets,a.maxTotalSockets,a.maxFreeSockets,a.scheduling)
+            for(const maxTotalSockets of ["test",-1,0,NaN,Infinity]){
+                try { console.log(new http.Agent({maxTotalSockets}).maxTotalSockets) }
+                catch(e){ console.log(e.name,e.code) }
+            }
+        "#)?
+    }
+}
+
+// test-http-client-reject-unexpected-agent.js and test-http-agent-null.js.
+test "node-http-agent: request validates agent and exposes response socket" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const http=require("node:http")
+            for(const agent of [true,{},1,()=>null,Symbol()]){
+                try {http.request({agent})} catch(e) {console.log(e.name,e.code)}
+            }
+            const server=http.createServer((req,res)=>res.end("ok"))
+            server.listen(0,"127.0.0.1",async ()=>{
+                const port=server.address().port
+                for(const agent of [false,undefined,null,new http.Agent()]){
+                    await new Promise(resolve=>{
+                        let assigned=0
+                        const req=http.get("http://127.0.0.1:"+port+"/test?q=1",{agent},res=>{
+                            console.log(req.host,req.path,req.method,req.protocol,req.agent===http.globalAgent)
+                            console.log(assigned,res.req===req,res.socket===req.socket,req.socket===req.connection,res.httpVersion,req.socket.remotePort===port)
+                            res.on("end",resolve)
+                            res.resume()
+                        })
+                        req.on("socket",socket=>{if(req.socket===socket)assigned++})
+                    })
+                }
+                server.close()
+            })
+        "#,8000)?
+    }
+}
+
+// test-http-agent-maxsockets-respected.js. Detect excess dispatch at the
+// server, independently of the client bookkeeping visible on the agent.
+test "node-http-agent: six requests with two active sockets" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const http=require("http")
+            const agent=new http.Agent({keepAlive:true,maxSockets:2,maxFreeSockets:2})
+            let pending=0, peak=0, finished=0
+            const server=http.createServer((req,res)=>{
+                pending++
+                peak=Math.max(peak,pending)
+                setTimeout(()=>{pending--;res.end("hello")},10)
+            })
+            server.listen(0,"127.0.0.1",()=>{
+                for(let i=0;i<6;i++){
+                    http.get({host:"127.0.0.1",port:server.address().port,agent},res=>{
+                        res.on("end",()=>{
+                            if(++finished===6){
+                                console.log(peak,finished)
+                                server.close()
+                            }
+                        })
+                        res.resume()
+                    })
+                }
+            })
+        "#,8000)?
+    }
+}
+
+// test-http-client-abort-event.js.
+test "node-http-agent: repeated abort emits once and suppresses response" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const http=require("node:http")
+            const server=http.createServer((req,res)=>res.end())
+            server.listen(0,"127.0.0.1",()=>{
+                const req=http.request({host:"127.0.0.1",port:server.address().port},()=>console.log("unexpected response"))
+                req.on("abort",()=>{ console.log(req.aborted,req.destroyed);server.close() })
+                req.end()
+                req.abort()
+                req.abort()
+            })
+        "#,8000)?
+    }
+}
+
+// A raw client withholds the final bytes until a second HTTP response
+// confirms the server has consumed a binary chunk of the first request.
+priv fn upload_handshake(mut child:std.sys.IoChild) needs {Host,std.r#test.Asserts} fails {std.sys.IoError,std.Malformed} {
+    let data=std.bytes.Bytes.new()
+    while !data.to_str()?.contains("\n") {
+        if std.sys.IoChild.read_stdout_some(mut child,mut data)?==0 {break}
+    }
+    let port=data.to_str()?.trim()
+    assert (std.num.parse_u64(port) ?? 0)>0
+    let source=r#"
+        const net=require("node:net")
+        const socket=net.connect(@PORT,"127.0.0.1",async ()=>{
+            socket.write("POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\nConnection: close\r\n\r\n")
+            socket.write(Buffer.from([255,0]))
+            const gate=await fetch("http://127.0.0.1:@PORT/gate")
+            if(await gate.text()!=="ready") throw Error("gate")
+            socket.write(Buffer.from([1,128]))
+        })
+        let reply=""
+        socket.on("data",chunk=>reply+=chunk)
+        socket.on("end",()=>console.log(reply.split("\r\n\r\n")[1]))
+    "#.replace("@PORT",port)
+    assert lines(output("bun",source,8000)?)=="255,0,1,128\n"
+}
+
+test "node-http-agent: fixed-length request reaches a paused reader before upload completes" {
+    provide {std.sys.Host} {
+        let cmd=std.sys.command(bbun()?)
+        cmd.timeout_ns=12000000000
+        cmd.args=["-e",r#"
+            const http=require("node:http")
+            let release
+            const ready=new Promise(resolve=>release=resolve)
+            const server=http.createServer((req,res)=>{
+                if(req.url==="/gate") {
+                    ready.then(()=>res.end("ready"))
+                    return
+                }
+                const bytes=[]
+                req.on("data",chunk=>{
+                    for(const byte of chunk) bytes.push(byte)
+                    if(bytes.length===2) {
+                        req.pause()
+                        release()
+                        setTimeout(()=>req.resume(),10)
+                    }
+                })
+                req.on("end",()=>{res.end(bytes.join(",")); server.close()})
+            })
+            server.listen(0,"127.0.0.1",()=>console.log(server.address().port))
+        "#]
+        let child=std.sys.spawn_io(cmd,std.sys.SpawnOptions {
+            stdin:.Null,stdout:.Capture,stderr:.Capture,own_group:true,reset_sigpipe:true
+        })?
+        upload_handshake(mut child) catch {e=>{std.sys.IoChild.abort(move child);fail e}}
+        assert std.sys.IoChild.wait(move child)?==.Code(0)
+    }
+}
+
+// test-http-client-abort-keep-alive-queued-tcp-socket.js. Hold a slot,
+// cancel one queued request, then verify admission of its successor.
+test "node-http-agent: queued abort releases only its own place" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const http=require("http")
+            const agent=new http.Agent({maxSockets:1,keepAlive:true})
+            const paths=[]
+            const server=http.createServer((req,res)=>{
+                paths.push(req.url)
+                res.end("ok")
+            })
+            server.listen(0,"127.0.0.1",()=>{
+                const get=path=>http.get({host:"127.0.0.1",port:server.address().port,agent,path},res=>{
+                    res.on("end",()=>{
+                        if(path==="/last"){
+                            console.log(paths.join(","),Object.keys(agent.requests).length)
+                            agent.destroy()
+                            server.close()
+                        }
+                    })
+                    res.resume()
+                })
+                get("/first")
+                get("/cancel").abort()
+                get("/last")
+            })
+        "#,8000)?
+    }
+}
