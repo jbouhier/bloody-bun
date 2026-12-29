@@ -121,8 +121,11 @@ fn fetch_worker(queue:std.sync.Channel<HostRequest>,output:std.sync.Sink<DbCompl
                     if std.mem.replace(mut target,.None) is .Some(w) {std.sys.Waker.release(move w)}
                 }
             }
+            // Service readiness between smaller bursts on macOS, where
+            // the kernel can clamp a listener's backlog to 128 sockets.
+            let limit=if std.os.target() is .MacOs {24u64} else {128u64}
             loop {
-                for _ in 0..128 {
+                for _ in 0..limit {
                     let .Ok(req)=queue.try_recv() else {break}
                     if req.work is .Stop {return}
                     d.command(req)

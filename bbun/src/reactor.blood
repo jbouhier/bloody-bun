@@ -67,7 +67,8 @@ priv fn http_accept(raw:i32) -> i32 needs {std.sys.Net} {
 
 priv fn Vm.take_http(mut vm:Vm,tree:Vec<Node>,mut r:HttpLoop,mut peers:Vec<SlotTls>) needs {Runtime} {
     let cursor=0u64
-    for _ in 0..64 {
+    let ready:Vec<u64>=[]
+    for _ in 0..128 {
         let index=for i in cursor..r.slots.len() {if r.slots[i].fd<0 {break i}} else {r.slots.len()}
         if index==HTTP_LIMIT {break}
         let raw=http_accept(r.listener)
@@ -88,12 +89,15 @@ priv fn Vm.take_http(mut vm:Vm,tree:Vec<Node>,mut r:HttpLoop,mut peers:Vec<SlotT
             r.slots[index]=HttpSlot {fd:raw,token,epoch:r.epoch,secure:true,phase:"handshake",deadline:std.sys.Clock.now()+5000000000}
         } else {
             r.slots[index]=HttpSlot {fd:raw,token,epoch:r.epoch,deadline:std.sys.Clock.now()+10000000000}
-            // A complete request often arrived with the connection. Only
-            // register read interest if this nonblocking read needs more.
-            vm.drive_http(tree,mut r.poll,mut r.slots[index],mut peers[index]) ?? {r.slots[index].phase="close"}
-            if vm.web.listener<0 || vm.web.listener_epoch!=r.epoch {break}
+            ready.push(index)
         }
         cursor=index+1
+    }
+    // Drain pending accepts before running user code. A slow handler can
+    // otherwise leave later connections waiting in a small OS backlog.
+    for index in ready {
+        if vm.web.listener<0 || vm.web.listener_epoch!=r.epoch {break}
+        vm.drive_http(tree,mut r.poll,mut r.slots[index],mut peers[index]) ?? {r.slots[index].phase="close"}
     }
 }
 

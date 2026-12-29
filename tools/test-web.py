@@ -692,13 +692,12 @@ def profile_outbound():
         profile_batch(width)
 
 
-def profile_cold():
+def profile_cold(width):
     # Independent client and server processes per sample. Report cold dials
     # separately so pooled percentiles cannot conceal connection setup costs.
-    for width in (256, 512):
-        samples = sorted(profile_batch(width, cold=True) for _ in range(20))
-        print(f"{width} outbound requests, 20 cold batches, median {statistics.median(samples):.1f} ms, "
-              f"p95 {samples[18]:.1f} ms, max {samples[-1]:.1f} ms")
+    samples = sorted(profile_batch(width, cold=True) for _ in range(20))
+    print(f"{width} outbound requests, 20 cold batches, median {statistics.median(samples):.1f} ms, "
+          f"p95 {samples[18]:.1f} ms, max {samples[-1]:.1f} ms")
 
 
 def profile_batch(width, cold=False):
@@ -895,8 +894,8 @@ if __name__ == "__main__":
             resource.setrlimit(resource.RLIMIT_NOFILE,
                                (1088 if hard == resource.RLIM_INFINITY else min(1088, hard), hard))
 
-    if sys.argv[1:] == ["--profile-cold"]:
-        profile_cold()
+    if sys.argv[1:] in (["--profile-cold"], ["--profile-cold", "512"]):
+        profile_cold(512 if len(sys.argv) > 2 else 256)
         sys.exit(0)
     if sys.argv[1:] == ["--profile-outbound"]:
         profile_outbound()
