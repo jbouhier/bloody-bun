@@ -463,3 +463,19 @@ test "temporal: day rounding stays between adjacent midnights when a transition 
     }"#, 5000)?.trim()) == "4 0 +11:00\n5 0 +11:00\n5 0 +11:00"
     }
 }
+
+test "temporal: linked zones retain spelling and share historical transitions" {
+    provide {std.sys.Host} {
+        assert evaluate(r#"
+            const Z = Temporal.ZonedDateTime;
+            for (const id of ["CET","MET"]) {
+                for (const epoch of [-2208988800000000000n, 0n, 1719792000000000000n]) {
+                    const link=new Z(epoch,id), zone=new Z(epoch,"Europe/Brussels");
+                    if(link.timeZoneId!==id || link.offsetNanoseconds!==zone.offsetNanoseconds)
+                        throw Error("inconsistent alias "+id);
+                }
+            }
+            console.log("ok");
+        "#)?=="ok\n"
+    }
+}

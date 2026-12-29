@@ -35,7 +35,10 @@ fn read_zone(name:str) -> ZoneOffset needs {std.sys.Fs} fails {Fault} {
             if !letter(c) && !digit(c) && c!=45 && c!=43 && c!=95 {fail Fault {kind:"RangeError",message:"Invalid zone name"}}
         }
     }
-    let data=std.sys.Fs.read("/usr/share/zoneinfo/$name") ?? bundled_zone(name)?
+    // Some distributions still ship distinct legacy files for links such
+    // as CET. Read the primary transitions but retain the requested ID.
+    let primary=primary_zone(name)
+    let data=std.sys.Fs.read("/usr/share/zoneinfo/$primary") ?? bundled_zone(primary)?
     decode_zone(name,data)?
 }
 

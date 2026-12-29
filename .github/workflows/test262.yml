@@ -42,6 +42,9 @@ jobs:
           path: .blood/test262
           persist-credentials: false
       - name: Run all Test262 scenarios and verify complete coverage
+        env:
+          # The long Date offset sweeps can each exceed two minutes on shared runners.
+          TIMEOUT: "600000"
         shell: python
         run: |
           import json, os, subprocess
