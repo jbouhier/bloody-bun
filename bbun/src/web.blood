@@ -74,7 +74,7 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
         let port=index_arg(vm.option(a,"port"),3000)
         if port>65535 || vm.web.listener>=0 {fail web_error("Cannot listen")}
         let handler=vm.get(a,"fetch")?
-        let fd=std.sys.Net.listen(.V4 {ip:std.sys.Ipv4Addr {addr:2130706433},port:port.to_u16()},std.sys.ListenOptions {}) ?? {fail web_error("Listen failed")}
+        let fd=std.sys.Net.listen(.V4 {ip:std.sys.Ipv4Addr {addr:2130706433},port:port.to_u16()},std.sys.ListenOptions {backlog:1024}) ?? {fail web_error("Listen failed")}
         let actual=std.sys.Net.local_port(fd) ?? {std.sys.Net.close_quiet(move fd);fail web_error("Cannot read port")}
         vm.configure_https(a) catch {e=>{std.sys.Net.close_quiet(move fd);fail e}}
         let scheme=if vm.https.is_empty() {"http"} else {"https"}
