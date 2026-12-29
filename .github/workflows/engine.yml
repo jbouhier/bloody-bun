@@ -24,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         target: >-
-          ${{ fromJSON((inputs.benchmarks || startsWith(github.ref, 'refs/tags/v'))
+          ${{ fromJSON((inputs.benchmarks || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
               && '["linux-x86_64","windows-x86_64","macos-arm64"]'
               || '["linux-x86_64","windows-x86_64"]') }}
     runs-on: >-
@@ -112,7 +112,7 @@ jobs:
           run=$(python3 tools/site-artifacts.py)
           echo "run=$run" >> "$GITHUB_OUTPUT"
       - name: Reuse the verified Mac build for development downloads
-        if: steps.source.outputs.run
+        if: steps.source.outputs.run && github.event_name != 'workflow_dispatch'
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}

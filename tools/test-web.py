@@ -333,14 +333,21 @@ def profile_waits():
 
 
 def check_https():
-    if not shutil.which("openssl"):
+    # macOS ships LibreSSL in /usr/bin. Its generated identity is rejected
+    # by the TLS parser. Prefer Homebrew OpenSSL on the macOS runner.
+    openssl = shutil.which("openssl")
+    if sys.platform == "darwin":
+        paths = [f"{prefix}/opt/{name}/bin" for prefix in ("/opt/homebrew", "/usr/local")
+                 for name in ("openssl", "openssl@4", "openssl@3")]
+        openssl = shutil.which("openssl", path=os.pathsep.join(paths)) or openssl
+    if not openssl:
         print("Skipping HTTPS fixture generation, openssl unavailable")
         return
     with tempfile.TemporaryDirectory() as tmp:
         cert = os.path.join(tmp, "cert.pem")
         key = os.path.join(tmp, "key.pem")
         subprocess.run([
-            "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+            openssl, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
             "-nodes", "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=localhost",
             "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "basicConstraints=CA:FALSE",
         ], check=True, stderr=subprocess.PIPE)
