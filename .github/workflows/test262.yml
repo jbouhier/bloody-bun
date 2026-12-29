@@ -1,0 +1,62 @@
+name: Native Test262
+on:
+  workflow_dispatch:
+  push:
+    branches: ['test/test262-*']
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d
+        with:
+          install_args: "--locked python github:anomalyco/blood"
+      - name: Build the CLI and scenario runner
+        shell: python
+        run: |
+          import os, subprocess, sys
+          subprocess.run([sys.executable, "tools/prepare-sqlite.py"], check=True)
+          os.makedirs("build/bin", exist_ok=True)
+          ext = ".exe" if os.name == "nt" else ""
+          subprocess.run(["blood", "pkg", "fetch"], check=True)
+          subprocess.run(["blood", "build", "-o", "build/bin/bbun" + ext], check=True)
+          subprocess.run(["blood", "build", "-o", "../build/bin/test262" + ext], cwd="tests", check=True)
+      - name: Preserve fixture line endings
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: tc39/test262
+          ref: 3bdf15a6e251c469fea90cc613486b84272785a7
+          path: .blood/test262
+          persist-credentials: false
+      - name: Run all Test262 scenarios and verify complete coverage
+        shell: python
+        run: |
+          import json, os, subprocess
+          exe = "build/bin/test262" + (".exe" if os.name == "nt" else "")
+          result = subprocess.run([exe])
+          with open("build/reports/test262-results.jsonl", encoding="utf8") as f:
+              rows = [json.loads(line) for line in f]
+          coverage = {(r["file"],r["mode"]) for r in rows}
+          print(len(coverage), "unique scenarios")
+          if len(coverage) != 103970 or len(rows) != len(coverage):
+              raise SystemExit("Unexpected coverage at pinned Test262 revision")
+          result.check_returncode()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test262-${{ matrix.os }}
+          path: build/reports/test262-results.jsonl
+          if-no-files-found: error
