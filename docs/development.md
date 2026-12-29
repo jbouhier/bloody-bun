@@ -41,9 +41,9 @@ Run `python3 tools/test-web.py` against a local build for HTTP, HTTPS, streaming
 
 Run `python3 tools/test-ws-pressure.py` to check WebSocket backpressure and peer reuse.
 
-Run `python3 tools/test-web.py --profile-outbound` to time batches of 64, 128 and 192 concurrent fetches to a separate loopback process that waits 50 ms per request. The measurement includes reading every response body. CI reports the first batch separately and requires p95 below 100 ms across 30 pooled batches at both 64 and 128 on each platform. The 192-request run reports headroom. A separate test holds 64 response bodies open until another origin replies.
+Run `python3 tools/test-web.py --profile-outbound` to time batches of 64, 128, 192 and 256 concurrent fetches to a separate loopback process that waits 50 ms per request. The measurement includes reading every response body. CI reports the first batch separately and requires p95 below 100 ms across 30 pooled batches at each width on every platform. A socket-level check verifies that a second wave reuses the same 256 connections. A separate test holds 64 response bodies open until another origin replies.
 
-Run `python3 tools/test-fetch-soak.py` to mix 90 fast requests with 10 timeouts per batch over 100,000 requests. The test checks recovery on the slow origin and samples client memory and file descriptors or Windows handles three times. Pass `--requests 1000000` for the long run.
+Run `python3 tools/test-fetch-soak.py` to mix 90 fast requests with 10 timeouts per batch over 100,000 requests. The test checks recovery on the slow origin and samples client memory and file descriptors or Windows handles three times. Pass `--requests 1000000` for a million requests. Use `--hours 24` for a paced run of about 100 requests per second, with resource samples, incomplete uploads and TLS probes every 15 minutes. Keep the host awake and OpenSSL available.
 
 Run `python3 tools/test-loop-cost.py` for arithmetic calls and object access. Each sample processes 4,096 entries. The script discards five warmup runs and reports the median of 20 samples. The [Blood regression tests](../tests/src/loop_plan_tests.blood) adapt Bun's [numeric literals](https://github.com/oven-sh/bun/blob/dab3439b11934ae6b0d43a7aa57f18eb7a420723/test/js/bun/jsc/array-literals-of-numbers.test.ts) and [escaping cases](https://github.com/oven-sh/bun/blob/dab3439b11934ae6b0d43a7aa57f18eb7a420723/test/js/bun/util/escapeHTML.test.js).
 
@@ -57,7 +57,7 @@ Use `python3 tools/profile-runtime.py` to compare timer scheduling and loopback 
 
 On macOS or Linux, run `python3 tools/test-web.py --profile` to measure server memory and request overlap. Set `BBUN` to compare another binary. The first workload samples resident memory after 500, 1,500 and 3,000 sequential requests that allocate promises, closures and typed arrays. It also checks that a retained closure and an unresolved promise survive. The second workload times three batches each at one and sixteen concurrent connections. Each handler waits 50 ms before responding. The timings include connection setup and client scheduling.
 
-Run `task compat` to install 25 pinned packages using Bun with lifecycle scripts disabled. The [matrix](../tools/test-compat.py) compares individual probes and five fixtures under Bun and bbun. The fixtures cover Hono routing, SQLite, a CLI, streaming and TypeScript. A passing probe covers the exercised API only. The install step tests the fixture lockfile. See the separate package manager tests for bbun installation coverage.
+Run `task compat` to install 25 pinned packages using Bun with lifecycle scripts disabled. The [matrix](../tools/test-compat.py) compares individual probes and five fixtures under Bun and bbun. The fixtures cover Hono routing, SQLite, a CLI, streaming and TypeScript. A passing probe covers the exercised API only. Run `python3 tools/test-compat.py --install` to repeat the matrix with a fresh bbun installation from `tests/compat/bbun.lock`. Both runs compare the two engines on the same dependency tree.
 
 ### Benchmarks
 

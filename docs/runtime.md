@@ -4,13 +4,11 @@ The [Blood interpreter](../bbun/README.md) runs on Windows x64, Linux x64 and ma
 
 See the [CLI](cli.md) for running files, bundling and tests. Use the [package manager](packages.md) to install dependencies.
 
-## Development build
-
-The changes below are available from source after 0.8.0. The stable download still contains 0.8.0.
+## Runtime changes in [0.9.0](https://github.com/notacatco/bloody-bun/releases/tag/v0.9.0)
 
 - Pass an `AbortSignal` to `fetch` or `Request`. A clone inherits cancellation. Use `signal: null` to detach a new request. A pre-aborted request rejects before dispatch. Cancellation during DNS lookup rejects the request while a blocking resolver can finish in the background.
 - Use `AbortSignal.timeout(ms)` for a deadline. A shared controller can cancel several requests, including pending response body reads.
-- Use `bytes()` and `arrayBuffer()` for binary bodies. The text codecs support UTF-8. The development build adds `Buffer.from`, `Buffer.concat`, `Buffer.isBuffer` and `Buffer.byteLength`.
+- Use `bytes()` and `arrayBuffer()` for binary bodies. The text codecs support UTF-8. Version 0.9.0 adds `Buffer.from`, `Buffer.concat`, `Buffer.isBuffer` and `Buffer.byteLength`.
 - The Node adapters cover event listeners, basic stream pipelines, buffered HTTP, `util` helpers, `AsyncLocalStorage`, and UTF-8 directory listings. HTTP listeners use loopback. `readdir` returns names only. Child processes use direct command arrays and Bun streams. See the [behavior tests](../tests/src/node_compat_tests.blood) for the supported subset.
 - `URL` resolves relative paths and exposes live `searchParams`. Parameter iterators use a snapshot. Some component setters differ from Bun.
 
@@ -21,9 +19,16 @@ const response = await fetch(url.href, { signal: AbortSignal.timeout(1500) });
 console.log((await response.bytes()).length);
 ```
 
+## Development build
+
+- The [Node HTTP adapter](../bbun/src/node_http.blood) streams response chunks on demand. The writable side tracks outstanding bytes and signals `drain`. Single calls to `end(data)` can send a fixed-length response. Request uploads and incoming request bodies remain buffered. Listeners use IPv4 loopback.
+- [Stream tests](../tests/src/node_streaming_tests.blood) cover `Readable.fromWeb`, cancellation, byte and object watermarks, and callback and promise pipelines. The implementation covers a subset of Node streams.
+- Pass `{withFileTypes: true}` to `fs.readdirSync` or `fs.promises.readdir` for directory entries, including recursive listings. Special device types have limited classification.
+- `URLSearchParams` iterators now observe changes until exhaustion. `TextDecoder` adds UTF-16LE, UTF-16BE and Windows-1252. `Buffer` adds UTF-16LE. See the [Bun comparison cases](../tests/src/api_parity_tests.blood).
+
 ## ECMAScript
 
-The Blood interpreter passed **103,970 of 103,970 scenarios (100%)** from [Test262 revision 3bdf15a6](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7) on December 29, 2026 with bbun 0.8.0 on macOS ARM64. The run covered every test file in that checkout, including Intl and staging. Each applicable mode counts separately. All 54,111 files ran with zero skips, failures, crashes or timeouts.
+The Blood interpreter passed **103,970 of 103,970 scenarios (100%)** from [Test262 revision 3bdf15a6](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7) on December 29, 2026 with bbun 0.9.0 on macOS ARM64. The run covered every test file in that checkout, including Intl and staging. Each applicable mode counts separately. All 54,111 files ran with zero skips, failures, crashes or timeouts.
 
 | Suite directory | Scenarios passed |
 | --- | ---: |
@@ -299,15 +304,15 @@ The `node:fs` adapter supports `writeFileSync`, `appendFileSync` and the matchin
 
 Run `bbun bench/fixtures/server.ts` and request the printed URL from another process. Use `port: 0` to select a free port. The default is 3000.
 
-The [server loop](../bbun/src/reactor.blood) polls up to 256 active IPv4 loopback HTTP or HTTPS connections. It can accept another request while a client sends a partial body, a handler awaits a promise, or a stream waits for its next chunk. Each connection holds its own request and response state across garbage collection. A rejected handler returns HTTP 500. Calling `stop()` stops new accepts and allows running handlers to finish.
+The [server loop](../bbun/src/reactor.blood) polls up to 512 active IPv4 loopback HTTP or HTTPS connections. It can accept another request while a client sends a partial body, a handler awaits a promise, or a stream waits for its next chunk. Each connection holds its own request and response state across garbage collection. A rejected handler returns HTTP 500. Calling `stop()` stops new accepts and allows running handlers to finish.
 
 HTTP/1.1 connections stay open across requests, including HTTPS. The server processes pipelined requests in order and closes idle connections after five seconds. At capacity, the oldest idle connection yields its slot for a new client. HTTP/1.0, a `Connection: close` header on either side, or a stopped listener closes the connection after the current response.
 
-JavaScript runs on one thread. CPU work and synchronous I/O can delay every connection. A fetch to the same interpreter’s listener can dispatch directly to its handler. External fetches use Blood’s HTTP client. Use this server for local development.
+JavaScript runs on one thread. CPU work and synchronous I/O can delay every connection. Plain HTTP to the same interpreter’s listener can dispatch directly to its handler. In 0.9.0 this shortcut also applies to HTTPS, so use a separate process for certificate checks. The development build sends same-process HTTPS through the TLS client. External fetches use Blood’s HTTP client. Use this server for local development.
 
 ### Outbound I/O
 
-External HTTP and HTTPS requests share a [nonblocking client](../bbun/src/fetch_reactor.blood). One worker polls sockets across origins. DNS lookups run separately. The development build pools up to 128 idle connections in total (64 in 0.8.0), with a 30-second idle timeout. Use `fetch(url, {keepalive: false})` for a fresh connection that closes after the response.
+External HTTP and HTTPS requests share a [nonblocking client](../bbun/src/fetch_reactor.blood). One worker polls sockets across origins. DNS lookups run separately. The development build pools up to 256 idle connections in total (128 in 0.9.0), with a 30-second idle timeout. Use `fetch(url, {keepalive: false})` for a fresh connection that closes after the response.
 
 Plain fixed-length and chunked responses resolve when headers arrive. Call `response.text()`, `response.json()` or `response.body.getReader()` to consume the body. Cancel an unwanted body with `await response.body.cancel()`. A truncated transfer rejects the read. Brotli responses still require full decoding before delivery.
 
