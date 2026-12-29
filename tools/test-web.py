@@ -183,7 +183,7 @@ def check_idle_capacity():
     if os.name == "posix":
         import resource
         soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
-        if soft != resource.RLIM_INFINITY and soft < 320:
+        if soft != resource.RLIM_INFINITY and soft < 576:
             print("Skipping full connection table test, low descriptor limit")
             return
     with server("""
@@ -193,7 +193,7 @@ def check_idle_capacity():
         }});
         console.log(s.port);
     """) as port, contextlib.ExitStack() as stack:
-        for i in range(256):
+        for i in range(512):
             conn = stack.enter_context(contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=4)))
             conn.request("GET", "/")
             assert conn.getresponse().read() == b"ok"
@@ -209,13 +209,13 @@ def check_idle_capacity():
 
 def check_fetch_batch():
     # Hold the entire burst open, then send replies in reverse order.
-    # A second wave must use exactly the same 64 connections.
-    with socket.create_server(("127.0.0.1", 0), backlog=128) as listener:
+    # A second wave must use exactly the same 256 connections.
+    with socket.create_server(("127.0.0.1", 0), backlog=512) as listener:
         listener.settimeout(8)
         source = """
             for(let wave=0;wave<2;wave++){
                 const jobs=[];
-                for(let i=0;i<64;i++) jobs.push(fetch("@URL"+i).then(r=>r.text()));
+                for(let i=0;i<256;i++) jobs.push(fetch("@URL"+i).then(r=>r.text()));
                 console.log((await Promise.all(jobs)).join(","));
             }
             console.log(await (await fetch("@URLend",{keepalive:false})).text());
@@ -224,7 +224,7 @@ def check_fetch_batch():
             proc = stack.enter_context(subprocess.Popen([BBUN, "-e", source], stdout=subprocess.PIPE, text=True))
             stack.callback(proc.kill)
             peers = []
-            for _ in range(64):
+            for _ in range(256):
                 peer = stack.enter_context(listener.accept()[0])
                 peer.settimeout(5)
                 peers.append((peer, stack.enter_context(peer.makefile("rb"))))
@@ -244,7 +244,7 @@ def check_fetch_batch():
             assert http.client.parse_headers(reader)["Connection"].lower() == "close"
             peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
             output, _ = proc.communicate(timeout=5)
-            line = ",".join(map(str, range(64)))
+            line = ",".join(map(str, range(256)))
             assert proc.returncode == 0 and output.splitlines() == [line, line, "ok"], output
 
 
@@ -688,7 +688,7 @@ def check_worker_wakeups():
 
 
 def profile_outbound():
-    for width in (64, 128, 192):
+    for width in (64, 128, 192, 256):
         profile_batch(width)
 
 
@@ -726,7 +726,7 @@ def profile_batch(width):
         p95 = sorted(samples)[math.ceil(batches * 0.95) - 1]
         print(f"{width} outbound requests, first {first:.1f} ms, {batches} pooled batches, "
               f"median {median:.1f} ms, p95 {p95:.1f} ms, p99 {sorted(samples)[math.ceil(batches * .99) - 1]:.1f} ms")
-        if width <= 128 and p95 >= 100:
+        if p95 >= 100:
             raise AssertionError(f"{width} outbound requests exceeded the 100 ms p95 target")
 
 
@@ -781,6 +781,21 @@ def check_https():
             "-nodes", "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=localhost",
             "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "basicConstraints=CA:FALSE",
         ], check=True, stderr=subprocess.PIPE)
+        # A local listener must take the same verification path as a remote
+        # listener. The generated certificate is outside the system roots.
+        local = """
+            let called=false;
+            const s=Bun.serve({port:0,tls:{cert:Bun.file(@CERT),key:Bun.file(@KEY)},
+                fetch(){ called=true;return new Response("unexpected") }});
+            try {
+                for(const url of [s.url,"https://127.0.0.1:"+s.port,"https://localhost:"+s.port+"/"]){
+                    try {await fetch(url,{signal:AbortSignal.timeout(5000)})}
+                    catch(e) {console.log(e.name,called)}
+                }
+            } finally {s.stop()}
+        """.replace("@CERT", json.dumps(cert)).replace("@KEY", json.dumps(key))
+        outcome = subprocess.check_output([BBUN, "-e", local], text=True, timeout=10)
+        assert outcome.splitlines() == ["TypeError false"] * 3, outcome
         ctx = ssl.create_default_context(cafile=cert)
         ctx.set_alpn_protocols(["http/1.1"])
         with server("""
@@ -804,6 +819,17 @@ def check_https():
         """.replace("@CERT", json.dumps(cert)).replace("@KEY", json.dumps(key))) as port:
             with socket.create_connection(("127.0.0.1", port), timeout=5) as plain:
                 plain.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+
+            # The outbound client must reject a self-signed identity and
+            # must never retry the request over plaintext.
+            probe = """
+                try {
+                    const res=await fetch("https://127.0.0.1:@PORT/ping",{signal:AbortSignal.timeout(5000)});
+                    console.log("unexpected",res.status);
+                } catch(e) {console.log(e.name)}
+            """.replace("@PORT", str(port))
+            rejected = subprocess.check_output([BBUN, "-e", probe], text=True, timeout=10)
+            assert rejected.strip() == "TypeError", rejected
 
             def client():
                 return contextlib.closing(http.client.HTTPSConnection(
@@ -837,6 +863,13 @@ def check_https():
 
 
 if __name__ == "__main__":
+    if os.name == "posix":
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if soft != resource.RLIM_INFINITY and soft < 576:
+            resource.setrlimit(resource.RLIMIT_NOFILE,
+                               (576 if hard == resource.RLIM_INFINITY else min(576, hard), hard))
+
     if sys.argv[1:] == ["--profile-outbound"]:
         profile_outbound()
         sys.exit(0)

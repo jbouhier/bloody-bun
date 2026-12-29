@@ -3,7 +3,9 @@ namespace bbun
 // Level-triggered readiness lets each turn bound accept and read work.
 // Token zero names the listener, low tokens identify WebSocket generations.
 // A new HTTP generation prevents a queued event reaching a reused slot.
-priv const HTTP_LIMIT:u64=256
+// Reserve accept capacity beyond one full outbound pool. HTTP_BASE
+// must be divisible by the slot count for token decoding.
+priv const HTTP_LIMIT:u64=512
 priv const HTTP_BASE:u64=4294967296
 
 priv struct HttpLoop {
@@ -221,7 +223,7 @@ priv fn Vm.poll_http(mut vm:Vm,tree:Vec<Node>,mut r:HttpLoop,mut peers:Vec<SlotT
     if accept && r.epoch==vm.web.listener_epoch && vm.web.listener>=0 {vm.take_http(tree,mut r,mut peers)}
 }
 
-// Nested JS waits can service a WebSocket client on the same listener.
+// Nested JS waits can service WebSockets and HTTPS on the same listener.
 // Only the outermost event loop is a safe point for collection.
 fn Vm.run_reactor(mut vm:Vm,tree:Vec<Node>,result:Value,nested:Option<u64>) needs {Runtime} fails {Fault} {
     vm.web.polling=true
@@ -290,7 +292,7 @@ fn Vm.run_reactor(mut vm:Vm,tree:Vec<Node>,result:Value,nested:Option<u64>) need
         }
         if active==0 && !draining {
             if vm.web.listener<0 && vm.web.clients==0 {break}
-            if nested is .Some(pending) && (vm.web.clients==0 || pending!=std.u64.MAX && vm.heap[pending].kind!="pending") {break}
+            if nested is .Some(pending) && (vm.web.clients==0 && vm.web.tls_fetches==0 || pending!=std.u64.MAX && vm.heap[pending].kind!="pending") {break}
         }
         if epoch!=vm.web.listener_epoch {continue}
         r.watch_listener(vm.web,active==HTTP_LIMIT)?

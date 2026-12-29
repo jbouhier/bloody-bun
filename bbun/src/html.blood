@@ -53,7 +53,7 @@ fn escape_borrowed(text:str) -> str {
     html_replacement(text) ?? text.clone()
 }
 
-priv fn html_replacement(text:str) -> Option<str> {
+fn html_replacement(text:str) -> Option<str> {
     let bytes:[u8]=text
     if bytes.len()>=16 && bytes.len()<32 && (html_half(bytes,0) | html_half(bytes,bytes.len()-16))==0 {return .None}
     let out=std.text.Builder.new()

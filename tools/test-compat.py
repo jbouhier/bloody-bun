@@ -1,8 +1,11 @@
 """Exercise pinned packages in separate processes and compare output with Bun."""
+import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 
 HERE = Path(__file__).resolve().parents[1] / "tests" / "compat"
 BBUN = Path(os.getenv("BBUN", "build/bin/bbun.exe" if os.name == "nt" else "build/bin/bbun")).resolve()
@@ -35,19 +38,19 @@ CASES = {
 }
 
 
-def run(engine, args):
-    p = subprocess.run([engine, *args], cwd=HERE, capture_output=True, timeout=20, text=True)
+def run(engine, args, folder):
+    p = subprocess.run([engine, *args], cwd=folder, capture_output=True, timeout=20, text=True)
     if p.returncode or not p.stdout.strip():
         raise ValueError(f"exit {p.returncode} {p.stderr.strip()[:180]}")
     return p.stdout.strip()
 
 
-def check(cases):
+def check(folder, cases):
     failed = []
     for name, args in cases.items():
-        expected = run("bun", args)
+        expected = run("bun", args, folder)
         try:
-            actual = run(BBUN, args)
+            actual = run(BBUN, args, folder)
             if actual != expected:
                 raise ValueError(f"{actual[:80]} expected {expected[:80]}")
         except (ValueError, subprocess.TimeoutExpired) as e:
@@ -57,11 +60,11 @@ def check(cases):
     return failed
 
 
-if __name__ == "__main__":
+def verify(folder):
     assert CASES.keys() == json.loads((HERE / "package.json").read_text())["dependencies"].keys()
-    failed = check({name: ["-e", f'const m=require("{name}");console.log(JSON.stringify({expr}))']
+    failed = check(folder, {name: ["-e", f'const m=require("{name}");console.log(JSON.stringify({expr}))']
                     for name, expr in CASES.items()})
-    apps = check({
+    apps = check(folder, {
         "Hono API": ["smoke.cjs"],
         "SQLite": ["database.mjs"],
         "CLI": ["cli.cjs", "--input", "package.json", "--limit", "4"],
@@ -70,3 +73,20 @@ if __name__ == "__main__":
     })
     if apps or failed:
         raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--install", action="store_true", help="install from bbun.lock in a clean directory")
+    if parser.parse_args().install:
+        with tempfile.TemporaryDirectory() as scratch:
+            target = Path(scratch)
+            for file in HERE.iterdir():
+                if file.name in ("package.json", "bbun.lock") or file.suffix in (".ts", ".cjs", ".mjs"):
+                    shutil.copyfile(file, target / file.name)
+            subprocess.run([BBUN, "install"], cwd=target, timeout=240, check=True)
+            if (target / "bbun.lock").read_bytes() != (HERE / "bbun.lock").read_bytes():
+                raise SystemExit("Install unexpectedly changed locked packages")
+            verify(target)
+    else:
+        verify(HERE)

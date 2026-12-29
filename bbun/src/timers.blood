@@ -91,7 +91,7 @@ fn Vm.pump_jobs(mut vm:Vm,tree:Vec<Node>,deadline:u64,pending:u64,outer:bool,res
         if pending!=std.u64.MAX && vm.heap[pending].kind!="pending" {break}
         let due=std.num.min(vm.timers.next_due(),deadline)
         let live=deadline!=std.u64.MAX || vm.io.active>0 || vm.timers.referenced>0 || !vm.timers.jobs.is_empty()
-        if vm.web.clients>0 && !vm.web.polling && deadline==std.u64.MAX && due>std.sys.Clock.now() {
+        if (vm.web.clients>0 || vm.web.tls_fetches>0 && vm.web.listener>=0) && !vm.web.polling && deadline==std.u64.MAX && due>std.sys.Clock.now() {
             vm.run_reactor(tree,.Undefined,.Some(pending))?
             continue
         }

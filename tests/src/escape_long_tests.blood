@@ -1,0 +1,43 @@
+namespace integration
+
+// Ported from oven-sh/bun@dab3439b, test/js/bun/util/escapeHTML.test.js.
+// Exercise every position around both byte and UTF-16 SIMD boundaries.
+test "html: vector lane boundaries preserve non-Latin suffixes and long clean prefixes" {
+    provide {std.sys.Host} {
+        compare(r#"
+            let count=0;
+            for(const width of [7,8,9,15,16,17,31,32,33,63,64,65,127,128,129]){
+                for(let pos=0;pos<width;pos++){
+                    const before="a".repeat(pos),after="a".repeat(width-pos-1);
+                    for(const tail of ["","☕"]){
+                        const input=before+"<"+after+tail;
+                        if(Bun.escapeHTML(input)!==before+"&lt;"+after+tail)throw Error("lane "+pos);
+                        count++;
+                    }
+                }
+            }
+            console.log(count);
+        "#)?
+    }
+}
+
+test "html: repeated primitive length and charCodeAt stay correct near the borrowing cutoff" {
+    provide {std.sys.Host} {
+        compare(r#"
+            function read(x,n){
+                let total=0;
+                for(let i=0;i<n;i++){
+                    const s=Bun.escapeHTML(x);
+                    total+=s.length+s.charCodeAt(i%s.length);
+                }
+                return total;
+            }
+            for(const size of [1023,1024,1025,4096,65536]){
+                for(const tail of ["","☕","😊東京","<&","<script>😊alert(1)</script>"]){
+                    const x="a".repeat(size)+tail;
+                    console.log(read(x,0),read(x,21),read(x, size<5000?size+50:64));
+                }
+            }
+        "#,10000)?
+    }
+}

@@ -199,25 +199,39 @@ fn cleanup_install() needs { std.sys.Fs } {
 // A failed restoration is distinct from an ordinary publish failure.
 @derive(Copy)
 struct Recovery {}
-fn move_entry(from:str,to:str,swap:bool) -> bool needs {std.sys.Fs} fails {Recovery} {
+// Windows has no directory exchange. Give each displaced entry a
+// separate staging path so a successful publish needs only two renames.
+// Reversing source and previous rolls the same operation back.
+priv fn replace_entry(source:str,live:str,previous:str) -> bool needs {std.sys.Fs} fails {Recovery} {
+    std.sys.Fs.rename(live,previous) ?? {return false}
+    std.sys.Fs.rename(source,live) ?? {
+        std.sys.Fs.rename(previous,live) ?? {fail Recovery {}}
+        return false
+    }
+    true
+}
+
+priv fn displaced(path:str) -> str {
+    if std.os.target() is .Windows {".bbun-stage/.previous-$path"} else {".bbun-stage/$path"}
+}
+
+priv fn move_entry(path:str,swap:bool,undo:bool) -> bool needs {std.sys.Fs} fails {Recovery} {
+    let staged=".bbun-stage/$path"
     if !swap {
-        std.sys.Fs.rename(from,to) ?? {return false}
+        if undo {std.sys.Fs.rename(path,staged) ?? {return false}}
+        else {std.sys.Fs.rename(staged,path) ?? {return false}}
     } else if std.os.target() is .Windows {
-        let temp=".bbun-stage/.previous"
-        std.sys.Fs.rename(to,temp) ?? {return false}
-        std.sys.Fs.rename(from,to) ?? {
-            std.sys.Fs.rename(temp,to) ?? {fail Recovery {}}
-            return false
-        }
-        std.sys.Fs.rename(temp,from) ?? {fail Recovery {}}
+        let previous=displaced(path)
+        if undo {return replace_entry(previous,path,staged)?}
+        return replace_entry(staged,path,previous)?
     } else {
-        std.sys.Fs.exchange(from,to) ?? {return false}
+        std.sys.Fs.exchange(staged,path) ?? {return false}
     }
     true
 }
 
 fn backup_modules() -> bool needs { std.sys.Fs, std.sys.Stdio } {
-    let old = ".bbun-stage/node_modules"
+    let old = displaced("node_modules")
     if std.sys.Fs.exists("$old/.bbun-managed") ?? false { return true }
     let (pid,nonce) = std.sys.Fs.temp_seed(old)
     let dir = ".bbun-backup-$pid-$nonce"
@@ -240,7 +254,7 @@ priv fn publish(manifest: bool, lock_changed: bool) -> bool needs { std.sys.Fs, 
                 if !(st.kind is .Dir) { break }
             } else if !(st.kind is .File) { break }
         }
-        if !move_entry(".bbun-stage/$path",path,exists)? { break }
+        if !move_entry(path,exists,false)? { break }
         swaps.push(exists)
     }
     if swaps.len() == paths.len() && (!swaps[0] || backup_modules()) { return true }
@@ -248,7 +262,32 @@ priv fn publish(manifest: bool, lock_changed: bool) -> bool needs { std.sys.Fs, 
     while i > 0 {
         i -= 1
         let path = paths[i].clone()
-        if !move_entry(path,".bbun-stage/$path",swaps[i])? { fail Recovery {} }
+        if !move_entry(path,swaps[i],true)? { fail Recovery {} }
     }
     false
+}
+
+test "staged replacement preserves previous entries and restores on a failed second rename" {
+    provide {std.sys.Host} {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let staged="$dir/new"
+        let live="$dir/live"
+        let previous="$dir/previous"
+        std.sys.Fs.make_dir_all(live)?
+        std.sys.Fs.write("$live/value",b"old")?
+        assert !replace_entry(staged,live,previous)?
+        assert std.sys.Fs.read_text("$live/value")?=="old"
+        assert !std.sys.Fs.exists(previous)?
+        std.sys.Fs.make_dir_all(staged)?
+        std.sys.Fs.write("$staged/value",b"new")?
+        assert replace_entry(staged,live,previous)?
+        assert std.sys.Fs.read_text("$live/value")?=="new"
+        assert std.sys.Fs.read_text("$previous/value")?=="old"
+        assert replace_entry(previous,live,staged)?
+        assert std.sys.Fs.read_text("$live/value")?=="old"
+        assert std.sys.Fs.read_text("$staged/value")?=="new"
+        assert !std.sys.Fs.exists(previous)?
+    }
 }

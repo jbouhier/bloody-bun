@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import socket
 import subprocess
 import tempfile
 import time
@@ -33,7 +34,9 @@ ORIGIN = """
 """
 CLIENT = """
     const fs=require("fs"), base=@BASE, fast=@FAST, slow=@SLOW;
-    for(let n=1;n<=@COUNT;n++){
+    const duration=@DURATION, start=Bun.nanoseconds();
+    let next=0, checkpoint=0, completed=0;
+    for(let n=1;duration ? Bun.nanoseconds()-start<duration : n<=@COUNT;n++){
         const jobs=[];
         for(let k=0;k<100;k++){
             if(k<10) jobs.push(fetch(slow+"slow",{signal:AbortSignal.timeout(5)})
@@ -42,44 +45,59 @@ CLIENT = """
         }
         const values=await Promise.all(jobs);
         if(values.join("")!=="TimeoutError".repeat(10)+"ok".repeat(90))throw Error("bad outcome");
-        if(n===@WARM || n===@HALF || n===@COUNT){
+        completed=n;
+        if(duration) await Bun.sleep(980);
+        if(duration ? Bun.nanoseconds()-start>=next && next<duration : n===@WARM || n===@HALF || n===@COUNT){
+            next+=900000000000;
+            checkpoint++;
             await Bun.sleep(100);
             if(await (await fetch(slow+"ok")).text()!=="ok")throw Error("recovery");
-            fs.writeFileSync(base+n,"ready");
-            while(!fs.existsSync(base+n+".go")) Bun.sleepSync(5);
+            fs.writeFileSync(base+checkpoint,String(n));
+            while(!fs.existsSync(base+checkpoint+".go")) Bun.sleepSync(5);
         }
     }
+    fs.writeFileSync(base+"done",String(completed));
     for(const url of [fast,slow]) await (await fetch(url+"stop")).text();
 """
 
 
-def run(count):
-    checkpoints = (count // 5, count // 2, count)
+def run(count, seconds=0):
     with tempfile.TemporaryDirectory() as folder, server(ORIGIN) as fast, server(ORIGIN) as slow:
         base = os.path.join(folder, "ready")
-        source = CLIENT.replace("@BASE", json.dumps(base))
+        source = CLIENT.replace("@BASE", json.dumps(base)).replace("@DURATION", str(seconds * 10**9))
         for key, port in [("@FAST", fast), ("@SLOW", slow)]:
             source = source.replace(key, f'"http://127.0.0.1:{port}/"')
-        for key, step in zip(("@WARM", "@HALF", "@COUNT"), checkpoints):
+        for key, step in zip(("@WARM", "@HALF", "@COUNT"), (count // 5, count // 2, count)):
             source = source.replace(key, str(step))
         readings, sizes = [], []
         with subprocess.Popen([BBUN, "-e", source]) as child:
             try:
-                for step in checkpoints:
-                    path = base + str(step)
-                    deadline = time.monotonic() + max(90, count * 0.2)
+                checkpoint = 0
+                while True:
+                    checkpoint += 1
+                    path = base + str(checkpoint)
+                    deadline = time.monotonic() + (1100 if seconds else max(90, count * 0.2))
                     while not Path(path).exists():
+                        if Path(base + "done").exists():
+                            if child.wait(timeout=15) or len(readings) != ((seconds+899)//900 if seconds else 3):
+                                raise AssertionError("incomplete client run")
+                            print(f"Completed {int(Path(base + 'done').read_text()) * 100} requests", flush=True)
+                            return
                         if child.poll() is not None or time.monotonic() > deadline:
-                            raise AssertionError(f"client failed before batch {step}")
-                        time.sleep(.02)
+                            raise AssertionError(f"client failed before checkpoint {checkpoint}")
+                        time.sleep(.1 if seconds else .02)
+                    step = int(Path(path).read_text())
                     sample("mixed fetch", child.pid, step * 100, readings)
                     sizes.append(handles(child.pid))
                     print(f"{step * 10} timeouts, {sizes[-1]} descriptors/handles", flush=True)
                     if sizes[-1] > sizes[0] + 16:
                         raise AssertionError(f"resource growth: {sizes}")
+                    if seconds:
+                        # Drop an incomplete upload. The next wave reuses the same origin.
+                        with socket.create_connection(("127.0.0.1", fast), timeout=5) as sock:
+                            sock.sendall(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 42\r\n\r\nx")
+                        memory["wire"]["check_https"]()
                     Path(path + ".go").touch()
-                if child.wait(timeout=15):
-                    raise AssertionError("client shutdown")
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -88,7 +106,8 @@ def run(count):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--requests", type=int, default=100000)
+    parser.add_argument("--hours", type=int, choices=range(1, 25), help="paced soak, overrides --requests")
     args = parser.parse_args()
     if args.requests < 1000 or args.requests % 100:
         parser.error("requests must be a multiple of 100 and at least 1000")
-    run(args.requests // 100)
+    run(args.requests // 100, (args.hours or 0) * 3600)

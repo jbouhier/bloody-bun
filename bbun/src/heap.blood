@@ -7,7 +7,7 @@ fn reusable_object(obj:Object) -> bool {
         "object"=>obj.code==0 && obj.typed.is_empty()
         "fn"=>!obj.details[0].is_class
         "map" | "set" | "collection iterator" | "bare" | "error" | "fetch" |
-        "url" | "urlParams" | "TextEncoder" | "TextDecoder" |
+        "dirent" | "urlParamsIterator" | "url" | "urlParams" | "TextEncoder" | "TextDecoder" |
         "array" | "buffer" | "view" | "arguments" | "request" | "response" | "headers" |
         "promise" | "rejected" | "pending" | "resolve" | "reject" | "reaction" | "thenable" |
         "abortSignal" | "abortController" | "timer" | "file" | "ws" | "stream" | "streamReader" | "streamController" |

@@ -93,6 +93,8 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     for key in ["existsSync","readdirSync","readdir","readFileSync","writeFileSync","appendFileSync","readFile","writeFile","appendFile"] {
         vm.put(fs,key,.Native(key.clone()))?
     }
+    vm.install_prototype("Dirent",["isFile","isDirectory","isSymbolicLink","isSocket","isFIFO","isCharacterDevice","isBlockDevice"])?
+    vm.put(fs,"Dirent",.Native("Dirent"))?
     vm.put(fs,"promises",fs.clone())?
     vm.core.insert("fs",fs.clone())
     vm.core.insert("fs/promises",move fs)
@@ -286,13 +288,15 @@ fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtim
     }
     if name=="readdir" || name=="readdirSync" {
         let encoding=if b is .Ref(_) {vm.get(b,"encoding")?} else {b.clone()}
-        if (b is .Ref(_) && vm.get(b,"withFileTypes")?==Value.Bool(true)) ||
-            (encoding is .Text(enc) && enc!="utf8" && enc!="utf-8") {
+        let typed=b is .Ref(_) && vm.get(b,"withFileTypes")?==Value.Bool(true)
+        if encoding is .Text(enc) && enc!="utf8" && enc!="utf-8" {
             let err=Fault {kind:"TypeError",message:"readdir supports UTF-8 names only"}
             if name=="readdir" {return vm.rejection(err)}
             fail err
         }
-        let mode=if b is .Ref(_) && vm.get(b,"recursive")?==Value.Bool(true) {"recursive"} else {"directory"}
+        let recursive=b is .Ref(_) && vm.get(b,"recursive")?==Value.Bool(true)
+        let mode=if typed {if recursive {"recursiveDirents"} else {"dirents"}}
+            else if recursive {"recursive"} else {"directory"}
         if name=="readdir" {return vm.read_file(a,mode) catch {e=>vm.rejection(e)}}
         let job=FileJob.Read(path_of(vm,a)?,mode)
         return vm.file_value(job.run()?)?

@@ -5,51 +5,125 @@ fn node_stream_source() -> str {
 const EventEmitter = require("node:events")
 const {inherits} = require("node:util")
 
-function Stream() { EventEmitter.call(this) }
+function getDefaultHighWaterMark(objects) {
+    return objects ? 16 : process.platform === "win32" ? 16384 : 65536
+}
+function waterMark(options, side, objects) {
+    const value = options.highWaterMark ?? options[side + "HighWaterMark"] ?? getDefaultHighWaterMark(objects)
+    if (!Number.isInteger(value) || value < 0) {
+        const error = new TypeError("Invalid highWaterMark")
+        error.code = "ERR_INVALID_ARG_VALUE"
+        throw error
+    }
+    return value
+}
+function Stream() {
+    EventEmitter.call(this)
+    this.destroyed = false
+    this.closed = false
+    this.errored = null
+}
 inherits(Stream, EventEmitter)
 Stream.prototype.destroy = function(error) {
     if (this.destroyed) return this
     this.destroyed = true
-    queueMicrotask(() => {
-        if (error) this.emit("error", error)
-        this.emit("close")
-    })
+    this.errored = error || null
+    this.readable = this.writable = false
+    const close = err => {
+        if (this.closed) return
+        this.closed = true
+        this.errored = err || null
+        queueMicrotask(() => {
+            if (err) this.emit("error", err)
+            this.emit("close")
+        })
+    }
+    if (this._destroy) {
+        try { this._destroy(error || null, close) } catch (err) { close(err) }
+    } else close(error)
     return this
 }
 Stream.prototype.pipe = function(dest, options) {
+    const drain = () => {
+        if (this._waiting.delete(dest) && !this._waiting.size) this.resume()
+    }
     const send = chunk => {
         if (!dest.write(chunk)) {
+            this._waiting.add(dest)
             this.pause()
-            dest.once("drain", () => this.resume())
         }
     }
-    this.on("data", send)
-    this.once("end", () => {
-        this.off("data", send)
+    const end = () => {
         if (options?.end !== false && dest !== process.stdout && dest !== process.stderr) dest.end()
-    })
+        cleanup()
+    }
+    const cleanup = () => {
+        this.off("data", send).off("end", end).off("close", cleanup)
+        dest.off("drain", drain).off("close", cleanup)
+        drain()
+    }
+    this.on("data", send)
+    this.once("end", end)
+    this.once("close", cleanup)
+    dest.on("drain", drain)
+    dest.once("close", cleanup)
     dest.emit("pipe", this)
     return dest
 }
 function Readable(options = {}) {
+    if (!(this instanceof Readable)) return new Readable(options)
     Stream.call(this)
     this.readable = true
     this.readableEnded = false
     this.readableFlowing = null
+    this.readableObjectMode = !!(options.objectMode || options.readableObjectMode)
+    this.readableHighWaterMark = waterMark(options, "readable", this.readableObjectMode)
+    this.readableLength = 0
     this._chunks = []
+    this._waiting = new Set()
     this._eof = false
     this._scheduled = false
     this._reading = false
     if (options.read) this._read = options.read
+    if (options.destroy) this._destroy = options.destroy
+    if (options.encoding) this.setEncoding(options.encoding)
 }
 inherits(Readable, Stream)
 Readable.prototype._read = function() {}
-Readable.prototype.push = function(chunk) {
+Readable.prototype.setEncoding = function(encoding) {
+    this._decoder = new TextDecoder(encoding, {ignoreBOM:true})
+    return this
+}
+function append(source, chunk) {
+    if (!source.readableObjectMode && !chunk.length) return
+    source.readableLength += source.readableObjectMode ? 1 : chunk.length
+    source._chunks.push(chunk)
+}
+Readable.prototype.push = function(chunk, encoding) {
     this._reading = false
-    if (chunk === null) this._eof = true
-    else this._chunks.push(chunk)
+    if (this.destroyed || this._eof) return false
+    if (chunk === null) {
+        this._eof = true
+        if (this._decoder) append(this, this._decoder.decode())
+    } else {
+        if (!this.readableObjectMode) {
+            if (!Buffer.isBuffer(chunk)) chunk = Buffer.from(chunk, encoding)
+            if (this._decoder) chunk = this._decoder.decode(chunk, {stream:true})
+        }
+        append(this, chunk)
+    }
     schedule(this)
-    return this.readableFlowing !== false
+    return !this._eof && this.readableLength < this.readableHighWaterMark
+}
+function take(source) {
+    const chunk = source._chunks.shift()
+    source.readableLength -= source.readableObjectMode ? 1 : chunk.length
+    if (source._release && (source.readableLength < source.readableHighWaterMark || !source.readableLength)) {
+        const release = source._release
+        source._release = null
+        release()
+    }
+    return chunk
 }
 function schedule(source) {
     if (source._scheduled || source.destroyed || source.readableEnded) return
@@ -58,7 +132,8 @@ function schedule(source) {
         source._scheduled = false
         if (source.destroyed || source.readableEnded) return
         if (source._chunks.length || source._eof) source.emit("readable")
-        while (source.readableFlowing && source._chunks.length) source.emit("data", source._chunks.shift())
+        while (!source.destroyed && source.readableFlowing && source._chunks.length) source.emit("data", take(source))
+        if (source.destroyed) return
         if (source._eof && !source._chunks.length) {
             source.readableEnded = true
             source.readable = false
@@ -66,41 +141,88 @@ function schedule(source) {
         } else if (!source._reading && !source._eof && !source._chunks.length &&
             (source.readableFlowing || source.listenerCount("readable"))) {
             source._reading = true
-            try { source._read(16384) }
+            try { source._read(source.readableHighWaterMark) }
             catch (error) { source.destroy(error) }
         }
     })
 }
-Readable.prototype.read = function() {
-    const chunk = this._chunks.length ? this._chunks.shift() : null
+Readable.prototype.read = function(size) {
+    const chunk = size !== 0 && this._chunks.length ? take(this) : null
     schedule(this)
     return chunk
 }
+Readable.prototype.isPaused = function() { return this.readableFlowing === false }
 Readable.prototype.resume = function() { this.readableFlowing = true; schedule(this); return this }
 Readable.prototype.pause = function() { this.readableFlowing = false; return this }
+function listen(source, name) {
+    if (name === "data" && source.readableFlowing !== false) source.resume()
+    if (name === "readable") schedule(source)
+    return source
+}
 Readable.prototype.on = Readable.prototype.addListener = function(name, fn) {
     Stream.prototype.on.call(this, name, fn)
-    if (name === "data" && this.readableFlowing !== false) this.resume()
-    if (name === "readable") schedule(this)
-    return this
+    return listen(this, name)
+}
+Readable.prototype.once = function(name, fn) {
+    Stream.prototype.once.call(this, name, fn)
+    return listen(this, name)
 }
 Readable.from = function(iterable, options) {
     const values = typeof iterable === "string" || iterable instanceof Uint8Array ? [iterable] : iterable
     const it = values[Symbol.asyncIterator] ? values[Symbol.asyncIterator]() : values[Symbol.iterator]()
-    return new Readable({...options, async read() {
+    return new Readable({objectMode:true, highWaterMark:1, ...options, async read() {
         try {
             const next = await it.next()
             this.push(next.done ? null : await next.value)
         } catch (error) { this.destroy(error) }
+    }, async destroy(error, done) {
+        try { if (it.return) await it.return() }
+        catch (err) { error = error || err }
+        done(error)
     }})
 }
+// Only one read is outstanding. Pausing the Node side stops pulling from the
+// web reader, so the fetch reactor retains control of its socket and window.
+Readable.fromWeb = function(web, options = {}) {
+    return Readable._fromWeb(new Readable(options), web)
+}
+Readable._fromWeb = function(source, web) {
+    const reader = web.getReader()
+    source._read = async function() {
+        try {
+            const part = await reader.read()
+            if (source.destroyed) return
+            if (part.done) reader.releaseLock()
+            source.push(part.done ? null : part.value)
+        } catch (error) { source.destroy(error) }
+    }
+    source._destroy = async function(error, done) {
+        if (!source._eof) {
+            try { await reader.cancel(error) } catch {}
+            try { reader.releaseLock() } catch {}
+        }
+        done(error)
+    }
+    return source
+}
 Readable.prototype[Symbol.asyncIterator] = async function*() {
-    while (!this.readableEnded && !this.destroyed) {
-        if (this._chunks.length) yield this.read()
-        else {
-            const ready = EventEmitter.once(this, "readable")
-            schedule(this)
-            await ready
+    try {
+        while (!this.readableEnded && !this.destroyed) {
+            if (this._chunks.length) yield this.read()
+            else {
+                const ready = EventEmitter.once(this, "readable")
+                schedule(this)
+                await ready
+            }
+        }
+        if (this.errored) throw this.errored
+    } finally {
+        if (!this.readableEnded && !this.destroyed) {
+            const error = new Error("The operation was aborted")
+            error.name = "AbortError"
+            error.code = "ABORT_ERR"
+            this.once("error", () => {})
+            this.destroy(error)
         }
     }
 }
@@ -108,13 +230,19 @@ function initWritable(dest, options) {
     dest.writable = true
     dest.writableEnded = false
     dest.writableFinished = false
+    dest.writableObjectMode = !!(options.objectMode || options.writableObjectMode)
+    dest.writableHighWaterMark = waterMark(options, "writable", dest.writableObjectMode)
+    dest.writableLength = 0
+    dest.writableNeedDrain = false
+    dest._decode = options.decodeStrings !== false
     dest._writes = []
     dest._busy = false
-    dest._highWaterMark = options.highWaterMark ?? 16384
     if (options.write) dest._write = options.write
     if (options.final) dest._final = options.final
+    if (options.destroy) dest._destroy = options.destroy
 }
 function Writable(options = {}) {
+    if (!(this instanceof Writable)) return new Writable(options)
     Stream.call(this)
     initWritable(this, options)
 }
@@ -122,21 +250,29 @@ inherits(Writable, Stream)
 function flush(dest) {
     if (dest._busy || dest.destroyed || dest.writableFinished) return
     const item = dest._writes.shift()
-    if (!item && !dest.writableEnded) {
-        if (dest._draining) { dest._draining = false; dest.emit("drain") }
-        return
-    }
+    if (!item && !dest.writableEnded) return
     dest._busy = true
-    const done = error => queueMicrotask(() => {
-        dest._busy = false
-        if (item && item.cb) item.cb(error)
-        if (error) return dest.destroy(error)
-        if (item) flush(dest)
-        else {
-            dest.writableFinished = true
-            dest.emit("finish")
-        }
-    })
+    let called = false
+    const done = error => {
+        if (called) return
+        called = true
+        if (item) dest.writableLength -= item.size
+        queueMicrotask(() => {
+            dest._busy = false
+            if (!error && !dest.destroyed && dest.writableNeedDrain && !dest.writableLength && !dest.writableEnded) {
+                dest.writableNeedDrain = false
+                dest.emit("drain")
+            }
+            if (item && item.cb) item.cb(error)
+            if (error) return dest.destroy(error)
+            if (dest.destroyed) return
+            if (item) flush(dest)
+            else {
+                dest.writableFinished = true
+                dest.emit("finish")
+            }
+        })
+    }
     try {
         if (item) dest._write(item.chunk, item.encoding, done)
         else if (dest._final) dest._final(done)
@@ -144,12 +280,27 @@ function flush(dest) {
     } catch (error) { done(error) }
 }
 Writable.prototype.write = function(chunk, encoding, cb) {
+    if (this.destroyed) return false
     if (this.writableEnded) throw new Error("write after end")
     if (typeof encoding === "function") { cb = encoding; encoding = undefined }
-    this._writes.push({chunk, encoding:encoding || "utf8", cb})
-    if (this._writes.length >= this._highWaterMark) this._draining = true
+    encoding = encoding || "utf8"
+    let size = 1
+    if (chunk === null) throw new TypeError("Cannot write null")
+    if (!this.writableObjectMode) {
+        if (typeof chunk === "string" && this._decode) chunk = Buffer.from(chunk, encoding)
+        if (typeof chunk === "string") size = Buffer.byteLength(chunk, encoding)
+        else {
+            if (!Buffer.isBuffer(chunk)) chunk = Buffer.from(chunk)
+            encoding = "buffer"
+            size = chunk.length
+        }
+    }
+    this.writableLength += size
+    this._writes.push({chunk, encoding, cb, size})
     flush(this)
-    return !this._draining
+    const ready = this.writableLength < this.writableHighWaterMark || !this.writableLength
+    if (!ready) this.writableNeedDrain = true
+    return ready
 }
 Writable.prototype.end = function(chunk, encoding, cb) {
     if (typeof chunk === "function") { cb = chunk; chunk = undefined }
@@ -157,6 +308,7 @@ Writable.prototype.end = function(chunk, encoding, cb) {
     if (cb) this.once("finish", cb)
     if (chunk !== undefined && chunk !== null) this.write(chunk, encoding)
     this.writableEnded = true
+    this.writableNeedDrain = false
     this.writable = false
     flush(this)
     return this
@@ -177,7 +329,9 @@ inherits(Transform, Duplex)
 Transform.prototype._write = function(chunk, encoding, done) {
     this._transform(chunk, encoding, (error, value) => {
         if (!error && value != null) this.push(value)
-        done(error)
+        // Hold the writable callback until downstream consumes the output.
+        if (!error && this.readableLength && this.readableLength >= this.readableHighWaterMark) this._release = done
+        else done(error)
     })
 }
 Transform.prototype._final = function(done) {
@@ -192,7 +346,37 @@ Transform.prototype._final = function(done) {
 function PassThrough(options) { Transform.call(this, options) }
 inherits(PassThrough, Transform)
 PassThrough.prototype._transform = (chunk, encoding, done) => done(null, chunk)
-Object.assign(Stream, {Stream, Readable, Writable, Duplex, Transform, PassThrough})
+function pipeline(...args) {
+    const callback = args.pop()
+    if (typeof callback !== "function") throw new TypeError("Expected a pipeline callback")
+    const streams = Array.isArray(args[0]) ? args[0] : args
+    if (streams.length < 2) throw new TypeError("Expected at least two streams")
+    if (!streams[0].pipe) streams[0] = Readable.from(streams[0])
+    const dest = streams[streams.length - 1]
+    let settled = false
+    const close = () => { if (!settled) complete(new Error("Premature close")) }
+    const finish = () => complete()
+    function complete(error) {
+        if (settled) return
+        settled = true
+        dest.off("finish", finish)
+        for (const stream of streams) {
+            stream.off("error", complete).off("close", close)
+            if (error) stream.destroy()
+        }
+        callback(error)
+    }
+    for (const stream of streams) stream.on("error", complete).once("close", close)
+    dest.once("finish", finish)
+    for (let i = 1; i < streams.length; i++) streams[i - 1].pipe(streams[i])
+    return dest
+}
+const promises = {
+    pipeline(...streams) {
+        return new Promise((resolve,reject) => pipeline(...streams, err => err ? reject(err) : resolve()))
+    }
+}
+Object.assign(Stream, {Stream, Readable, Writable, Duplex, Transform, PassThrough, pipeline, promises, getDefaultHighWaterMark})
 module.exports = Stream
 "#
 }

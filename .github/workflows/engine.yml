@@ -71,6 +71,7 @@ jobs:
         run: |
           bun install --cwd tests/compat --frozen-lockfile --ignore-scripts
           python tools/test-compat.py
+          python tools/test-compat.py --install
       - name: Check fetch recovery, resources and interpreter costs
         run: |
           python tools/test-fetch-soak.py

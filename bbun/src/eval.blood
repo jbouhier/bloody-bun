@@ -146,6 +146,7 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
         if name=="ReadableStream" {return vm.new_stream(tree,arg_at(args,0))?}
         if new_target is .Undefined && web_constructor(name) {fail web_error("Constructor requires new")}
         if name.starts_with("TextEncoder") || name.starts_with("TextDecoder") {return vm.text_codec(tree,name,receiver,args)?}
+        if name.starts_with("Dirent.") {return vm.dirent_kind(receiver,name)?}
         if name.starts_with("URL") {return vm.url_call(tree,name,receiver,args)?}
         if name.starts_with("Buffer") && name!="Buffer.alloc" && name!="Buffer.allocUnsafe" {return vm.node_buffer(tree,name,receiver,args)?}
         if name.starts_with("AbortSignal") || name.starts_with("AbortController") {return vm.abort_call(tree,name,receiver,args)?}

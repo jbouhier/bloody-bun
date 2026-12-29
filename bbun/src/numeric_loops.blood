@@ -29,6 +29,8 @@ struct NumericPlan {
     prepared:Vec<PreparedString>=[]
     active_slot:u64=0
     input:str=""
+    input_frame:u64=0
+    borrowed:bool=false
     escape:bool=false
     text:str=""
     length_slot:u64=0
@@ -305,7 +307,7 @@ fn Vm.numeric_steps(vm:Vm,mut p:NumericPlan,start:u64,end:u64) -> bool {
                     n
                 }
             }
-            .CodeUnit=>p.loop_code_at(b)
+            .CodeUnit=>vm.loop_code_at(p,b)
             .Add=>p.registers[a]+b
             .Sub=>p.registers[a]-b
             .Mul=>p.registers[a]*b
@@ -516,11 +518,8 @@ fn Vm.numeric_loop(mut vm:Vm,tree:Vec<Node>,node:Node) -> Value fails {SlowLoop}
                 let .Text(s)=vm.heap[a].items[i.to_u64()] else {break}
                 p.prepare_indexed(s,i.to_u64())
             } else {
-                p.text=if p.escape {html_escape(p.input.clone())} else {p.input.clone()}
-                if p.length_slot!=0 {p.registers[p.length_slot]=text_units_len(p.text).to_f64()}
-                if p.uses_code && p.text.len()<=1024 && !std.text.is_ascii(p.text) {
-                    p.code_units=std.utf16.utf8_to_utf16(p.text)
-                }
+                let .Some(input)=vm.frames[p.input_frame].vars.get_view(p.input) else {break}
+                if !p.prepare_scalar(input) {break}
             }
             if p.uses_code && p.string_array is .None && first==0.0 && delta==1.0 &&
                 p.sum_units(split) is .Some(total) {

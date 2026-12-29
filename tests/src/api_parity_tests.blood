@@ -1,0 +1,130 @@
+namespace integration
+
+// Behavioral ports of oven-sh/bun@dab3439b11934ae6b0d43a7aa57f18eb7a420723.
+// test/js/node/fs/readdirSync-recursive-error-leak.test.ts and dir.test.ts.
+test "API parity: recursive Dirents recover from read failures and retain parent paths" {
+    provide {std.sys.Host} {
+        compare(r#"
+            import fs from "node:fs";
+            import {readdir} from "node:fs/promises";
+            const opts={recursive:true,withFileTypes:true};
+            try{fs.readdirSync("package.blood",opts)}catch(e){console.log("file rejected")}
+            try{await readdir("no-such-bbun-directory",opts)}catch(e){console.log("missing rejected")}
+            for(const all of [fs.readdirSync("bbun",opts),await readdir("bbun",opts)]){
+                const folder=all.find(d=>d.name==="src");
+                const file=all.find(d=>d.name==="main.blood");
+                console.log(folder.isDirectory(),folder.isFile(),folder.isSymbolicLink(),folder instanceof fs.Dirent);
+                console.log(file.isDirectory(),file.isFile(),file.isFIFO(),file.isSocket(),file.isBlockDevice(),file.isCharacterDevice());
+                console.log(file.path===file.parentPath,file.parentPath.replaceAll("\\","/"));
+            }
+        "#)?
+    }
+}
+
+// test/js/web/url/URLSearchParams.test.ts, two-argument delete and lone surrogates.
+test "API parity: live URLSearchParams iterators observe mutations until exhausted" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const url=new URL("https://example.test/?a=1&a=2&b=3");
+            const p=url.searchParams;
+            const k=p.keys(),v=p.values(),e=p.entries();
+            console.log(k.next().value,v.next().value,e.next().value.join());
+            p.delete("a",1);
+            p.delete("b",undefined);
+            p.append("x\ud800y","4");
+            console.log(k.next().value,p.get("x\udc00y"),[...v].join(),JSON.stringify([...e]));
+            url.search="u=1&v=2&w=3";
+            console.log(k.next().value,k.next().done,v.next().done,e.next().done);
+            console.log(Object.prototype.toString.call(e),e[Symbol.iterator]()===e);
+        "#)?
+    }
+}
+
+// test/js/web/encoding/text-decoder.test.js, split BOM, surrogate carry and fatal reset.
+test "API parity: incremental UTF-16 decoding handles split markers and unpaired surrogates" {
+    provide {std.sys.Host} {
+        compare(r#"
+            for(const [encoding,chunks] of [
+                ["utf-16le",[[255],[254,65,0]]],["utf-16be",[[254],[255,0,65]]],
+                ["utf-16le",[[255,254,255,254,66,0]]],["utf-16be",[[254],[255,65]]],
+                ["utf-16le",[[254,255,65,0]]],["utf-16le",[[0,216],[255,254,66,0]]],
+                ["utf-16be",[[216,0],[254,255]]],["utf-16le",[[61],[216,0],[222]]],
+                ["utf-16be",[[216,61,222],[0]]],["utf-16le",[[0,216],[1]]]
+            ]){
+                for(const ignoreBOM of [false,true]){
+                    const d=new TextDecoder(encoding,{ignoreBOM});
+                    let out="";
+                    for(const chunk of chunks)out+=d.decode(Uint8Array.from(chunk),{stream:true});
+                    console.log(JSON.stringify(out+d.decode()));
+                }
+            }
+            const d=new TextDecoder("UTF-16",{fatal:true});
+            try{d.decode(Uint8Array.of(0,220),{stream:true})}catch(e){console.log(e.name)}
+            console.log(d.encoding,d.decode(Uint8Array.of(255,254,66,0)));
+            d.decode(Uint8Array.of(1),{stream:true});
+            try{d.decode()}catch(e){console.log(e.name)}
+        "#)?
+    }
+}
+
+// test/js/web/encoding/text-decoder.test.js, latin1 alias and non-ASCII bytes.
+test "API parity: Windows-1252 decoding and Buffer UTF-16LE preserve distinct byte semantics" {
+    provide {std.sys.Host} {
+        compare(r#"
+            for(const label of ["latin1","ascii","windows-1252","iso-8859-1","cp1252"]){
+                const d=new TextDecoder(label);
+                const s=d.decode(Uint8Array.from({length:32},(_,i)=>128+i));
+                console.log(d.encoding,Array.from(s,c=>c.charCodeAt(0)).join());
+            }
+            for(const label of ["utf16le","UTF-16LE","ucs2","ucs-2"]){
+                const text="A😀\u0000\ud800";
+                const bytes=Buffer.from(text,label);
+                console.log(bytes.toString("hex"),Buffer.byteLength(text,label),bytes.toString(label)===text);
+                console.log(bytes.toString(label,0,3));
+            }
+        "#)?
+    }
+}
+
+// test/js/web/url/url.test.ts, stop parsing a setter port at the first non-digit.
+test "API parity: URL setters parse ports without crossing host and credential boundaries" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const u=new URL("http://x/");
+            u.host="foo:8\u206A0";
+            console.log(u.host,u.port);
+            u.hostname="example.test/path";
+            u.protocol="data:";
+            console.log(u.href);
+            u.port="80abc";
+            u.username="name%20!$@";
+            u.password="abc:/&";
+            console.log(u.href);
+            u.protocol="https:extra";
+            u.host="[::1]:443";
+            console.log(u.href);
+        "#)?
+    }
+}
+
+// A thrown streaming decode skips BOM serialization. The next call still
+// receives a partial character held at the end of the rejected chunk.
+test "API parity: fatal chunks preserve UTF-16 carry and existing BOM state" {
+    provide {std.sys.Host} {
+        compare(r#"
+            for(const [bad,next] of [
+                [[0,220,3],[0]],[[0,220,61,216],[0,222]],[[0,220,61,216,0],[222]],
+                [[0,220],[255,254,66,0]]
+            ]){
+                const d=new TextDecoder("utf-16le",{fatal:true});
+                d.decode(Uint8Array.of(65,0),{stream:true});
+                try{d.decode(Uint8Array.from(bad),{stream:true})}catch(e){console.log(e.name)}
+                console.log(d.decode(Uint8Array.from(next)).codePointAt(0));
+            }
+            const utf8=new TextDecoder("utf8",{fatal:true});
+            utf8.decode(Uint8Array.of(65),{stream:true});
+            try{utf8.decode(Uint8Array.of(255),{stream:true})}catch(e){console.log(e.name)}
+            console.log(utf8.decode(Uint8Array.of(239,187,191,66)).codePointAt(0));
+        "#)?
+    }
+}

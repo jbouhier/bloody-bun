@@ -1,0 +1,48 @@
+namespace integration
+
+// Adapted from oven-sh/bun dab3439b, test/js/web/fetch/fetch-keepalive.test.ts.
+// A TLS error must fail the fetch, without replaying a request over HTTP.
+priv fn reject_handshake(listener:std.os.Fd) -> u64 needs {std.sys.Net} {
+    let count=0u64
+    loop {
+        let peer=std.sys.Net.accept(listener) ?? {return count}
+        defer std.sys.Net.close_quiet(move peer)
+        let data=std.bytes.Bytes.new()
+        if (std.sys.Net.recv_upto(peer,mut data,8192) ?? 0)==0 {continue}
+        if data.view_of()[0]==115 {return count}
+        if data.view_of()[0]!=22 {return std.u64.MAX}
+        count+=1
+        std.sys.Net.send(peer,"not a TLS record at all\r\n") ?? ()
+    }
+}
+
+test "transport: reject invalid TLS and keep later HTTP fetches usable" {
+    provide {std.sys.Host,std.tasks.PoolTasks} {
+        let bad=std.sys.Net.listen(loopback(0),std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move bad)
+        let good=std.sys.Net.listen(loopback(0),std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move good)
+        let port=std.sys.Net.local_port(bad)?
+        let plain=std.sys.Net.local_port(good)?
+        let script=r#"
+            const failed=await fetch("https://127.0.0.1:@BAD/",{signal:AbortSignal.timeout(5000)})
+                .then(()=>"unexpected",e=>e.name);
+            const ok=await fetch("http://127.0.0.1:@GOOD/ok");
+            console.log(failed,await ok.text());
+        "#.replace("@BAD","$port").replace("@GOOD","$plain")
+        let bin=bbun()?
+        scope {
+            let handshake=fork {reject_handshake(bad)}
+            let server=fork {serve(good,[Resource {path:"/ok",body:[111,107]}])}
+            let result=try launch(bin,["-e",script.clone()],10000)
+            stop(port)
+            stop(plain)
+            let attempts=std.tasks.Task.join_ok(move handshake)
+            let accepted=std.tasks.Task.join_ok(move server)
+            let output=match result {.Ok(p)=>move p,.Err(e)=>fail e}
+            assert code(output)?==0
+            assert lines(output.stdout)=="TypeError ok\n"
+            assert attempts==1 && accepted==1
+        }
+    }
+}

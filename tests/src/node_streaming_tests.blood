@@ -1,0 +1,202 @@
+namespace integration
+
+// Adapted from oven-sh/bun dab3439b, test/js/node/test/parallel/
+// test-stream-transform-split-highwatermark.js and test-stream-writable-needdrain-state.js.
+test "node-streaming: watermarks account for bytes and pending writes" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const {Transform,Writable} = require("node:stream")
+            const t = new Transform({readableHighWaterMark:666,writableHighWaterMark:777})
+            const b = new Transform({highWaterMark:555,readableHighWaterMark:666,writableHighWaterMark:777})
+            console.log(t.readableHighWaterMark,t.writableHighWaterMark,b.readableHighWaterMark,b.writableHighWaterMark)
+            try {new Transform({highWaterMark:-1})} catch(e){console.log(e.name,e.code)}
+            const writes = []
+            const w = new Writable({highWaterMark:4,write(chunk,enc,cb){
+                writes.push([chunk.length,Buffer.isBuffer(chunk)])
+                queueMicrotask(cb)
+            }})
+            const drained = new Promise(resolve=>w.once("drain",resolve))
+            console.log(w.write("€"),w.writableLength,w.writableNeedDrain)
+            console.log(w.write("a"),w.writableLength,w.writableNeedDrain)
+            await drained
+            console.log(JSON.stringify(writes),w.writableLength,w.writableNeedDrain)
+            w.end()
+        "#)?
+    }
+}
+
+// test/js/node/test/parallel/test-stream-backpressure.js and
+// test/js/node/stream/node-stream.test.js (Readable.fromWeb and pipeline).
+test "node-streaming: bounded transform pipeline wakes after delayed writes" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const {Readable,Transform,Writable} = require("node:stream")
+            const {pipeline} = require("node:stream/promises")
+            let sent=0, bytes=0, inFlight=0, peak=0
+            const source = new Readable({highWaterMark:2048, read(){
+                if(sent===24) this.push(null)
+                else { sent++; this.push(Buffer.alloc(1024)) }
+            }})
+            const transform = new Transform({highWaterMark:1024, transform(chunk,enc,cb){
+                cb(null,chunk)
+            }})
+            const sink = new Writable({highWaterMark:1024,write(chunk,enc,done){
+                inFlight++
+                peak=Math.max(peak,sent-bytes/1024)
+                queueMicrotask(()=>{bytes+=chunk.length;inFlight--;done()})
+            }})
+            await pipeline(source,transform,sink)
+            console.log(bytes,inFlight,peak<10,sink.writableFinished,source.readableEnded)
+        "#)?
+    }
+}
+
+test "node-streaming: Readable.fromWeb reports errors and stops data on destroy" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const {Readable}=require("node:stream")
+            const source = new ReadableStream({
+                start(c){c.enqueue(new Uint8Array([1,2,3]))},
+                pull(){throw new Error("boom")}
+            })
+            const r=Readable.fromWeb(source)
+            const closed = new Promise(resolve=>r.once("close",resolve))
+            r.on("data",chunk=>console.log("data",chunk.length))
+            r.on("error",err=>console.log("error",err.message))
+            r.on("end",()=>console.log("unexpected end"))
+            await closed
+            console.log(r.errored.message,r.destroyed)
+            let why
+            const s = Readable.fromWeb(new ReadableStream({
+                start(c){c.enqueue(new Uint8Array([1]));c.enqueue(new Uint8Array([2]))},
+                cancel(reason){why=reason}
+            }))
+            const stopped=new Promise(resolve=>s.once("close",resolve))
+            s.on("error",()=>{})
+            s.on("data",x=>{console.log(x[0],s.destroyed);s.destroy(new Error("stopped"))})
+            s.on("end",()=>console.log("unexpected end"))
+            await stopped
+            console.log(why.message,s.destroyed)
+        "#)?
+    }
+}
+
+test "node-streaming: fromWeb cancellation before any read and pipeline rejection" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const {Readable,Writable,pipeline}=require("node:stream")
+            let why
+            const r=Readable.fromWeb(new ReadableStream({cancel(reason){why=reason}}))
+            r.on("error",()=>{})
+            const closed = new Promise(resolve=>r.once("close",resolve))
+            r.destroy(new Error("user-destroy"))
+            await closed
+            console.log(why.message,r.destroyed)
+            const src=Readable.from(["a","b","c"])
+            const dst=new Writable({write(c,e,cb){cb(new Error("sink"))}})
+            const error=await new Promise(resolve=>pipeline(src,dst,resolve))
+            console.log(error.message,dst.destroyed)
+        "#)?
+    }
+}
+
+// test/js/node/http/node-http-write-drain.test.ts, piped response. The
+// receiver frees the writer only after its first chunk has been consumed.
+test "node-streaming: write drain resumes the HTTP producer" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const http=require("node:http")
+            const server=http.createServer((req,res)=>{
+                const finish=()=>res.end("!")
+                if(res.write("a".repeat(131072))) finish()
+                else res.once("drain",finish)
+            })
+            server.listen(0,"127.0.0.1",()=>{
+                http.get("http://127.0.0.1:"+server.address().port+"/",res=>{
+                    let count=0,last
+                    res.on("data",chunk=>{count+=chunk.length;last=chunk[chunk.length-1]})
+                    res.on("end",()=>{console.log(count,last);server.close()})
+                })
+            })
+        "#,8000)?
+    }
+}
+
+// Start distinct processes to force real HTTP, bypassing local fetch dispatch.
+// A buffered responder or client cannot pass this two-way handshake.
+priv fn stream_handshake(mut child:std.sys.IoChild,bin:str) needs {Host,std.r#test.Asserts} fails {std.sys.IoError,std.Malformed} {
+    let data=std.bytes.Bytes.new()
+    while !data.to_str()?.contains("\n") {
+        if std.sys.IoChild.read_stdout_some(mut child,mut data)?==0 {break}
+    }
+    let port=data.to_str()?.trim()
+    assert (std.num.parse_u64(port) ?? 0)>0
+    let source=r#"
+        const http=require("node:http")
+        const base="http://127.0.0.1:@PORT/"
+        http.get(base,res=>{
+            let text="",released=false
+            res.setEncoding("utf8")
+            res.on("data",chunk=>{
+                text+=chunk
+                if(!released && text==="hello") {
+                    released=true
+                    res.pause()
+                    fetch(base+"release").then(r=>r.text()).then(t=>{
+                        if(t!=="released") throw Error("gate")
+                        res.resume()
+                    })
+                }
+            })
+            res.on("end",()=>{console.log(text,released,res.complete)})
+        })
+    "#.replace("@PORT",port)
+    let output=launch(bin,["-e",source.clone()],8000)?
+    assert code(output)?==0
+    assert output.stderr==""
+    assert lines(output.stdout)=="hello€! true true\n"
+}
+
+test "node-streaming: receive partial HTTP response, pause, release from another origin connection and decode split UTF-8" {
+    provide {std.sys.Host} {
+        let bin=bbun()?
+        let cmd=std.sys.command(bin)
+        cmd.timeout_ns=12000000000
+        cmd.args=["-e",r#"
+            const http=require("node:http")
+            let held
+            const server=http.createServer((req,res)=>{
+                if(req.url==="/release"){
+                    held.end(Buffer.from([130,172,33]))
+                    res.end("released")
+                    server.close()
+                }else{
+                    held=res
+                    res.write(Buffer.from([104,101,108,108,111,226]))
+                }
+            })
+            server.listen(0,"127.0.0.1",()=>console.log(server.address().port))
+        "#]
+        let child=std.sys.spawn_io(cmd,std.sys.SpawnOptions {
+            stdin:.Null,stdout:.Capture,stderr:.Capture,own_group:true,reset_sigpipe:true
+        })?
+        stream_handshake(mut child,bin) catch {e=>{std.sys.IoChild.abort(move child);fail e}}
+        assert std.sys.IoChild.wait(move child)?==.Code(0)
+    }
+}
+
+test "node-streaming: end only keeps content length without chunked framing" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const http=require("node:http")
+            const server=http.createServer((req,res)=>res.end("hi!"))
+            server.listen(0,"127.0.0.1",()=>{
+                http.get("http://127.0.0.1:"+server.address().port+"/",res=>{
+                    console.log(res.headers["content-length"],res.headers["transfer-encoding"])
+                    res.on("end",()=>server.close())
+                    res.resume()
+                })
+            })
+        "#,8000)?
+    }
+}

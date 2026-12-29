@@ -91,6 +91,39 @@ fn Vm.url_href(vm:Vm,i:u64) -> str fails {Fault} {
     move text
 }
 
+priv fn special_scheme(scheme:str) -> bool {
+    match scheme {
+        "http" | "https" | "ws" | "wss" | "ftp" | "file"=>true
+        _=>false
+    }
+}
+
+// A component setter preserves existing percent escapes. A literal colon
+// or at sign must never escape the userinfo field.
+priv fn userinfo_text(input:str) -> str {
+    let out=""
+    for byte in std.bytes.of_str(input) {
+        let c=byte.to_u16()
+        if uri_alnum(c) || c==33 || c>=36 && c<=46 || c==95 || c==126 {
+            out.push(std.text.from_scalar(c.to_u32()))
+        } else {out.push("%${uri_escape_byte(c)}")}
+    }
+    move out
+}
+
+priv fn setter_port(input:str) -> Option<str> {
+    let n=0u64
+    let count=0u64
+    for c in std.bytes.of_str(input) {
+        if c<48 || c>57 {break}
+        n=n*10+(c-48).to_u64()
+        if n>65535 {return .None}
+        count+=1
+    }
+    if count==0 {return .None}
+    .Some("$n")
+}
+
 priv fn Vm.update_url(mut vm:Vm,i:u64,key:str,text:str) fails {Fault} {
     let href=vm.url_href(i)?
     let url=std.url.parse(href) ?? {fail web_error("Invalid URL")}
@@ -108,8 +141,11 @@ priv fn Vm.update_url(mut vm:Vm,i:u64,key:str,text:str) fails {Fault} {
         out.push(text.replace("#","%23"))
         out.push(href[hash..href.len()])
     } else if key=="protocol" {
-        let scheme=if text.ends_with(":") {text[0..text.len()-1].clone()} else {text.clone()}
-        if scheme.contains("/") || scheme.contains(":") {return}
+        let last=text.find(":") ?? text.len()
+        let scheme=std.text.ascii_lower_str(text[0..last].clone())
+        if scheme.is_empty() || scheme.contains("/") || special_scheme(scheme)!=special_scheme(url.scheme) {return}
+        if url.scheme=="file" && url.host.is_empty() {return}
+        if scheme=="file" && (url.port is .Some(_) || !url.username().is_empty() || !url.password().is_empty()) {return}
         out=scheme
         out.push(href[url.scheme.len()..href.len()])
     } else {
@@ -127,18 +163,25 @@ priv fn Vm.update_url(mut vm:Vm,i:u64,key:str,text:str) fails {Fault} {
             let port=if url.port is .Some(number) {"$number"} else {""}
             if key=="username" || key=="password" {
                 if host.is_empty() || url.scheme=="file" {return}
-                let encoded=""
-                std.url.encode_component(mut encoded,text)
+                let encoded=userinfo_text(text)
                 if key=="username" {user=move encoded} else {password=move encoded}
             } else if key=="port" {
                 if url.scheme=="file" || host.is_empty() {return}
-                if !text.is_empty() {let _=std.num.parse_u64(text) ?? {return}}
-                port=text.clone()
+                port=if text.is_empty() {""} else {setter_port(text) ?? {return}}
             } else {
-                if text.contains("/") || text.contains("\\") || text.contains("#") || text.contains("?") || text.contains("@") {return}
-                if key=="hostname" && text.contains(":") && !text.starts_with("[") {return}
-                if key=="host" && text.contains(":") && !text.ends_with("]") {port=""}
-                host=text.clone()
+                let end=text.len()
+                for sep in ["/","#","?"] {end=std.num.min(end,text.find(sep) ?? end)}
+                if special_scheme(url.scheme) {end=std.num.min(end,text.find("\\") ?? end)}
+                let part=text[0..end].clone()
+                let start=if part.starts_with("[") {(part.find("]") ?? {return})+1} else {0u64}
+                let tail=part[start..part.len()].clone()
+                let split=tail.find(":") ?? tail.len()
+                host=part[0..start+split].clone()
+                if host.contains("@") || host.is_empty() && special_scheme(url.scheme) && url.scheme!="file" {return}
+                if start+split<part.len() {
+                    if key=="hostname" || url.scheme=="file" {return}
+                    if setter_port(part[start+split+1..part.len()].clone()) is .Some(next) {port=move next}
+                }
             }
             out="${url.scheme}://"
             if !user.is_empty() || !password.is_empty() {
@@ -196,15 +239,8 @@ priv fn Vm.params_method(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,args:Vec<Value>)
         return .Undefined
     }
     if key=="keys" || key=="values" || key=="entries" {
-        let list:Vec<Value>=[]
-        for k in 0..size {
-            if key=="entries" {
-                let pair=vm.heap[i].items.slice(k*2,k*2+2)
-                list.push(vm.alloc(Object {kind:"array",items:move pair}))
-            } else {list.push(vm.heap[i].items[k*2+if key=="keys" {0u64} else {1u64}].clone())}
-        }
-        let array=vm.alloc(Object {kind:"array",items:move list})
-        return vm.iterator_builtin(tree,"Iterator.values",array,[])?
+        let proto=vm.core.get_cloned("URLSearchParamsIterator.prototype") ?? Value.Null
+        return vm.alloc(Object {kind:"urlParamsIterator",prototype:move proto,typed:key.clone(),items:[.Ref(i)]})
     }
     if key=="sort" {
         let indices:Vec<u64>=[]
@@ -275,6 +311,23 @@ fn Vm.url_call(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>)
         return vm.alloc(Object {kind:"url",items:[.Text(parsed.href()),move params],prototype:move proto})
     }
     let .Ref(i)=receiver else {fail web_error("Invalid URL receiver")}
+    if name=="URLSearchParamsIterator.next" {
+        if vm.heap[i].kind!="urlParamsIterator" {fail web_error("Invalid URLSearchParams iterator")}
+        // Look up each pair at its current offset, even after URL.search replaces the list.
+        let pos=vm.heap[i].code
+        if vm.heap[i].items[0] is .Ref(p) && pos<vm.heap[p].items.len() {
+            vm.heap[i].code+=2
+            let item=if vm.heap[i].typed=="entries" {
+                let pair=vm.heap[p].items.slice(pos,pos+2)
+                vm.alloc(Object {kind:"array",items:move pair})
+            } else {
+                vm.heap[p].items[if vm.heap[i].typed=="keys" {pos} else {pos+1}].clone()
+            }
+            return vm.iteration(move item,false)?
+        }
+        vm.heap[i].items[0]=.Undefined
+        return vm.iteration(.Undefined,true)?
+    }
     if name.starts_with("URLSearchParams.prototype.") {
         if vm.heap[i].kind!="urlParams" {fail web_error("Invalid URLSearchParams receiver")}
         return vm.params_method(tree,i,name[26..name.len()],args)?
@@ -282,7 +335,9 @@ fn Vm.url_call(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>)
     if vm.heap[i].kind!="url" {fail web_error("Invalid URL receiver")}
     if name.starts_with("URL.set.") {
         let value=vm.url_text(tree,a)?
-        vm.update_url(i,name[8..name.len()],value)?
+        let clean=if name=="URL.set.username" || name=="URL.set.password" {value.clone()}
+            else {value.replace("\t","").replace("\n","").replace("\r","")}
+        vm.update_url(i,name[8..name.len()],clean)?
         return .Undefined
     }
     if name=="URL.get.searchParams" {return vm.heap[i].items[1].clone()}

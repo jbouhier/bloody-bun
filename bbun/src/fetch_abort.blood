@@ -65,6 +65,10 @@ fn Vm.complete_fetch(mut vm:Vm,tree:Vec<Node>,id:u64,result:DbResult) needs {Run
             return
         }
     }
+    if vm.heap[id].typed=="localTLS" {
+        vm.web.tls_fetches-=1
+        vm.heap[id].typed=""
+    }
     let home=vm.details(id).home.clone()
     vm.heap[id].details[0].home=.Undefined
     if home is .Ref(_) {let _=vm.io.host.watches.remove(id)}

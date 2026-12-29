@@ -6,8 +6,8 @@ const EventEmitter = require("node:events")
 const {Readable, Writable} = require("node:stream")
 const {inherits} = require("node:util")
 
-// The host fetch API owns transport, timeouts and connection reuse. Buffer
-// each message until end, then present it through the Node stream interface.
+// A streamed fetch keeps its socket cursor until the consumer reads or
+// cancels. Already buffered bodies use the same Node push and decode path.
 function IncomingMessage(message) {
     Readable.call(this)
     this.headers = {}
@@ -16,19 +16,17 @@ function IncomingMessage(message) {
     this.method = message.method
     if (message.url) this.url = message.url.replace(/^https?:\/\/[^/]+/, "")
     this.complete = false
-    this._message = message
+    if (message.body) Readable._fromWeb(this, message.body)
+    else this._message = message
+    this.once("end", () => { this.complete = true })
 }
 inherits(IncomingMessage, Readable)
-IncomingMessage.prototype.setEncoding = function(encoding) {
-    this._encoding = encoding
-    return this
-}
 IncomingMessage.prototype._read = async function() {
     if (this.complete) return
     try {
         const bytes = Buffer.from(await this._message.arrayBuffer())
-        this.complete = true
-        if (bytes.length) this.push(this._encoding ? bytes.toString(this._encoding) : bytes)
+        this._message = null
+        if (bytes.length) this.push(bytes)
         this.push(null)
     } catch (error) { this.destroy(error) }
 }
@@ -36,7 +34,6 @@ function OutgoingMessage() {
     Writable.call(this)
     this.headersSent = false
     this._headers = Object.create(null)
-    this._body = []
 }
 inherits(OutgoingMessage, Writable)
 OutgoingMessage.prototype.setHeader = function(name, value) {
@@ -53,7 +50,7 @@ OutgoingMessage.prototype.removeHeader = function(name) {
 }
 OutgoingMessage.prototype._write = function(chunk, encoding, done) {
     this.headersSent = true
-    this._body.push(typeof chunk === "string" ? Buffer.from(chunk,encoding) : chunk)
+    this._body.push(chunk)
     done()
 }
 function ServerResponse(req, resolve) {
@@ -70,10 +67,66 @@ ServerResponse.prototype.writeHead = function(status, reason, headers) {
     this.headersSent = true
     return this
 }
+// Deliver a single chunk per pull from the socket writer. A blocked peer
+// leaves the current write pending, so Writable applies its byte watermark.
+ServerResponse.prototype.flushHeaders = function() {
+    if (!this._resolve) return
+    this.headersSent = true
+    if (this.req.method === "HEAD" || [204,205,304].includes(this.statusCode)) {
+        this._resolve(new Response(null, {status:this.statusCode, headers:this._headers}))
+        this._resolve = null
+        return
+    }
+    const body = new ReadableStream({
+        start: controller => { this._controller = controller },
+        pull: () => { this._demand = true; this._deliver() },
+        cancel: () => { this._controller = null; this.destroy() }
+    })
+    this._resolve(new Response(body, {status:this.statusCode, headers:this._headers}))
+    this._resolve = null
+}
+ServerResponse.prototype._deliver = function() {
+    if (!this._demand || !this._pending) return
+    const pending = this._pending
+    this._demand = false
+    this._pending = null
+    this._controller.enqueue(pending.chunk)
+    pending.done()
+}
+ServerResponse.prototype.end = function(chunk, encoding, callback) {
+    this._ending = true
+    return Writable.prototype.end.call(this, chunk, encoding, callback)
+}
+ServerResponse.prototype._write = function(chunk, encoding, done) {
+    this.headersSent = true
+    if ([204,205,304].includes(this.statusCode)) return done()
+    // An end-only response has a known length. Preserve the fixed-size
+    // transport path, including HEAD responses whose body is suppressed.
+    if (this._ending && this._resolve) {
+        this._resolve(new Response(chunk, {status:this.statusCode, headers:this._headers}))
+        this._resolve = null
+        return done()
+    }
+    if (this.req.method === "HEAD" || !chunk.length) return done()
+    this.flushHeaders()
+    this._pending = {chunk, done}
+    this._deliver()
+}
+ServerResponse.prototype._destroy = function(error, done) {
+    if (this._controller) this._controller.error(error || new Error("Response destroyed"))
+    if (this._pending) this._pending.done(error || new Error("Connection closed"))
+    this._pending = null
+    done(error)
+}
 ServerResponse.prototype._final = function(done) {
     this.headersSent = true
-    const body = this._body.length ? Buffer.concat(this._body) : null
-    this._resolve(new Response(body, {status:this.statusCode, headers:this._headers}))
+    if (this._resolve) {
+        this._resolve(new Response(null, {status:this.statusCode, headers:this._headers}))
+        this._resolve = null
+    } else if (this._controller) {
+        this._controller.close()
+        this._controller = null
+    }
     done()
 }
 function Server(options, listener) {
@@ -110,6 +163,7 @@ Server.prototype.close = function(callback) {
 }
 function ClientRequest(input, options, callback) {
     OutgoingMessage.call(this)
+    this._body = []
     if (typeof options === "function") { callback = options; options = undefined }
     if (callback) this.once("response",callback)
     if (typeof input === "string" || input instanceof URL) {

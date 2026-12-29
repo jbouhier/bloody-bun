@@ -12,6 +12,11 @@ fn Vm.install_web_codecs(mut vm:Vm) fails {Fault} {
     let params=vm.core.get_cloned("URLSearchParams.prototype") ?? Value.Null
     vm.hidden(params,"\0Symbol.iterator",.Native("URLSearchParams.prototype.entries"))?
     for field in ["size","length"] {vm.accessor(params,field,"get",.Native("URLSearchParams.prototype.$field"),true)?}
+    let iterator=vm.core.get_cloned("Iterator.prototype") ?? Value.Null
+    let cursor=vm.alloc(Object {kind:"object",prototype:move iterator})
+    vm.hidden(cursor,"next",.Native("URLSearchParamsIterator.next"))?
+    vm.hidden(cursor,"\0Symbol.toStringTag",.Text("URLSearchParams Iterator"))?
+    vm.core.insert("URLSearchParamsIterator.prototype",move cursor)
     let url=vm.core.get_cloned("URL.prototype") ?? Value.Null
     for field in ["href","origin","protocol","username","password","host","hostname","port","pathname","search","hash","searchParams"] {
         vm.accessor(url,field,"get",.Native("URL.get.$field"),true)?
@@ -31,9 +36,24 @@ fn Vm.as_node_buffer(mut vm:Vm,value:Value) -> Value {
     value.clone()
 }
 
+priv fn utf16_buffer(encoding:str) -> bool {
+    encoding=="utf16le" || encoding=="utf-16le" || encoding=="ucs2" || encoding=="ucs-2"
+}
+
+// Buffers preserve lone UTF-16 code units, unlike TextDecoder.
+priv fn byte_pair(a:u8,b:u8) -> u16 {
+    a.to_u16() | (b.to_u16()<<8)
+}
+
 priv fn Vm.encode_buffer(vm:Vm,input:Value,encoding:str) -> Vec<u8> fails {Fault} {
     if encoding=="utf8" || encoding=="utf-8" || encoding=="" {return std.bytes.of_str(vm.text(input)?)}
     let units=vm.units_of(input)?
+    if utf16_buffer(encoding) {
+        if units.len()>buffer_allocation_limit()/2 {fail web_error("Buffer too large")}
+        let data:Vec<u8>=[]
+        for unit in units {data.push((unit%256).to_u8());data.push((unit>>8).to_u8())}
+        return move data
+    }
     if encoding=="hex" {
         if units.len()%2!=0 {let _=units.pop() ?? 0u16}
         return decode_bytes(units,std.u64.MAX,true,false,"loose").data.clone()
@@ -68,6 +88,11 @@ fn Vm.node_buffer(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Valu
         let end=std.num.min(index_arg(arg_at(args,2),raw.len()),raw.len())
         let data=raw.slice(std.num.min(index_arg(b,0),end),end)
         let encoding=if a is .Text(s) {std.text.ascii_lower_str(s)} else {"utf8"}
+        if utf16_buffer(encoding) {
+            let units:Vec<u16>=[]
+            for i in 0..data.len()/2 {units.push(byte_pair(data[2*i],data[2*i+1]))}
+            return string_units(units)
+        }
         if encoding=="hex" || encoding=="base64" || encoding=="base64url" {
             return .Text(encode_bytes(data,encoding=="hex",encoding=="base64url",encoding=="base64"))
         }
@@ -129,20 +154,65 @@ priv fn utf8_prefix(data:Vec<u8>) -> u64 {
     n
 }
 
+priv fn decoder_encoding(label:str) -> str fails {Fault} {
+    match label {
+        "utf8" | "utf-8" | "unicode-1-1-utf-8" | "unicode11utf8" | "unicode20utf8" | "x-unicode20utf8"=>"utf-8"
+        "utf-16" | "utf-16le" | "ucs-2" | "csunicode" | "iso-10646-ucs-2" | "unicode" | "unicodefeff"=>"utf-16le"
+        "utf-16be" | "unicodefffe"=>"utf-16be"
+        "ansi_x3.4-1968" | "ascii" | "cp1252" | "cp819" | "csisolatin1" | "ibm819" | "iso-8859-1" |
+        "iso-ir-100" | "iso8859-1" | "iso88591" | "iso_8859-1" | "iso_8859-1:1987" | "l1" | "latin1" |
+        "us-ascii" | "windows-1252" | "x-cp1252"=>"windows-1252"
+        _=>fail Fault {kind:"RangeError",message:"Unsupported encoding"}
+    }
+}
+
+priv fn decode_1252(data:Vec<u8>) -> str {
+    let c1:Vec<u16>=[
+        8364,129,8218,402,8222,8230,8224,8225,710,8240,352,8249,338,141,381,143,
+        144,8216,8217,8220,8221,8226,8211,8212,732,8482,353,8250,339,157,382,376
+    ]
+    let units:Vec<u16>=[]
+    for c in data {units.push(if c>=128 && c<160 {c1[c.to_u64()-128]} else {c.to_u16()})}
+    std.utf16.utf16_to_utf8_lossy(units)
+}
+
+priv fn decode_utf16(data:Vec<u8>,big:bool,streaming:bool,strip:bool,fatal:bool,mut end:u64) -> str fails {Fault} {
+    let units:Vec<u16>=[]
+    for j in 0..data.len()/2 {
+        let a=data[2*j]
+        let b=data[2*j+1]
+        let unit=if big {byte_pair(b,a)} else {byte_pair(a,b)}
+        if j==0 && strip && unit==0xfeff {continue}
+        units.push(unit)
+    }
+    end=data.len()-data.len()%2
+    // A streaming decoder carries a high surrogate and up to one extra
+    // byte. At EOF they form a single encoding error.
+    let high=!units.is_empty() && units[units.len()-1]>=0xd800 && units[units.len()-1]<=0xdbff
+    if streaming && high {
+        let _=units.pop() ?? 0u16
+        end-=2
+    }
+    if !streaming && end<data.len() {
+        if fatal {fail web_error("Malformed UTF-16")}
+        if !high {units.push(0xfffd)}
+    }
+    if fatal {return std.utf16.utf16_to_utf8_strict(units) ?? {fail web_error("Malformed UTF-16")}}
+    std.utf16.utf16_to_utf8_lossy(units)
+}
+
 fn Vm.text_codec(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
     let a=arg_at(args,0)
     let b=arg_at(args,1)
     if name=="TextEncoder" || name=="TextDecoder" {
         let proto=vm.core.get_cloned("$name.prototype") ?? Value.Null
-        let obj=vm.alloc(Object {kind:name.clone(),prototype:move proto})
-        vm.hidden(obj,"encoding",.Text("utf-8"))?
+        let encoding=if name=="TextEncoder" || a is .Undefined {"utf-8"} else {
+            let input=vm.string_arg(tree,a,false)?
+            decoder_encoding(std.text.ascii_lower_str(vm.text(input)?.trim()))?
+        }
+        let obj=vm.alloc(Object {kind:name.clone(),prototype:move proto,typed:encoding.clone()})
+        vm.hidden(obj,"encoding",.Text(move encoding))?
         if name=="TextDecoder" {
-            let label=if a is .Undefined {"utf-8"} else {
-                let input=vm.string_arg(tree,a,false)?
-                std.text.ascii_lower_str(vm.text(input)?.trim())
-            }
-            let labels:Vec<str>=["utf8","utf-8","unicode-1-1-utf-8","unicode11utf8","unicode20utf8","x-unicode20utf8"]
-            if !labels.contains(label) {fail Fault {kind:"RangeError",message:"Unsupported encoding"}}
             vm.hidden(obj,"fatal",.Bool(truth(vm.option(b,"fatal"))))?
             vm.hidden(obj,"ignoreBOM",.Bool(truth(vm.option(b,"ignoreBOM"))))?
         }
@@ -159,14 +229,28 @@ fn Vm.text_codec(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value
             let bytes=vm.bytes_of(a)?
             for byte in bytes {data.push(byte)}
         }
-        let end=if streaming {utf8_prefix(data)} else {data.len()}
+        let end=data.len()
         vm.heap[i].items=[]
         let first=vm.heap[i].code==0
-        vm.heap[i].code=0
-        let start=if first && !truth(vm.option(receiver,"ignoreBOM")) && end>=3 && data[0]==239 && data[1]==187 && data[2]==191 {3u64} else {0u64}
-        let text=if truth(vm.option(receiver,"fatal")) {
-            std.text.from_utf8_slice(data[start..end]) ?? {fail web_error("Malformed UTF-8")}
-        } else {std.text.from_utf8_lossy(data[start..end])}
+        if !streaming {vm.heap[i].code=0}
+        let strip=first && !truth(vm.option(receiver,"ignoreBOM"))
+        let fatal=truth(vm.option(receiver,"fatal"))
+        let text=if vm.heap[i].typed=="windows-1252" {decode_1252(data)}
+        else if vm.heap[i].typed=="utf-16le" || vm.heap[i].typed=="utf-16be" {
+            decode_utf16(data,vm.heap[i].typed=="utf-16be",streaming,strip,fatal,mut end) catch {
+                e=>{
+                    // A failed streaming chunk cannot consume a BOM or the
+                    // trailing partial unit reserved for the next chunk.
+                    if streaming {for j in end..data.len() {vm.heap[i].items.push(.Num(data[j].to_f64()))}}
+                    fail e
+                }
+            }
+        } else {
+            if streaming {end=utf8_prefix(data)}
+            let start=if strip && end>=3 && data[0]==239 && data[1]==187 && data[2]==191 {3u64} else {0u64}
+            if fatal {std.text.from_utf8_slice(data[start..end]) ?? {fail web_error("Malformed UTF-8")}}
+            else {std.text.from_utf8_lossy(data[start..end])}
+        }
         if streaming {
             if !first || end!=0 {vm.heap[i].code=1}
             for j in end..data.len() {vm.heap[i].items.push(.Num(data[j].to_f64()))}

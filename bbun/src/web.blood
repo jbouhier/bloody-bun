@@ -3,6 +3,7 @@ namespace bbun
 struct Web {
     listener_epoch:u64=0
     clients:u64=0
+    tls_fetches:u64=0
     polling:bool=false
     callbacks:Value=.Undefined
     current:Value=.Undefined
@@ -55,6 +56,13 @@ fn Vm.response(mut vm:Vm,status:u64,body:Value,headers:Value) -> Value fails {Fa
     vm.put(r,"bodyUsed",.Bool(false))?
     if body is .Ref(i) && vm.heap[i].kind=="stream" {vm.put(r,"body",body)?}
     r
+}
+
+priv fn Web.local_https(web:Web,url:str) -> bool {
+    let request=std.url.parse_view(url) ?? {return false}
+    let listener=std.url.parse_view(web.url) ?? {return false}
+    request.scheme=="https" && (request.port ?? 443u16)==(listener.port ?? 443u16) &&
+        (request.host=="127.0.0.1" || std.text.ascii_lower_str("${request.host}")=="localhost")
 }
 
 fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
@@ -129,14 +137,25 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
         vm.put(req,"headers",headers)?
         vm.put(req,"bodyUsed",.Bool(false))?
         if name=="new Request" {return req}
-        if vm.web.listener<0 || !url.starts_with(vm.web.url) {
+        // Only plain HTTP can skip the socket. A same-process HTTPS
+        // request must authenticate the certificate like any other fetch.
+        let local=vm.web.listener>=0 && (url.starts_with(vm.web.url) ||
+            !vm.https.is_empty() && vm.web.local_https(url))
+        if !local || !vm.https.is_empty() {
             // Keep the transport option out of the caller's Headers object.
-            if vm.option(b,"keepalive")==Value.Bool(false) {
+            // A nested listener cannot keep a socket alive past its event loop.
+            if local || vm.option(b,"keepalive")==Value.Bool(false) {
                 vm.put(headers,"connection",.Text("close"))?
             }
             let request=vm.request(req) catch {e=>{return vm.rejection(e)}}
             let pending=vm.submit_host(.Fetch(.Open(move request,signal is .Ref(_))))?
-            if pending is .Ref(id) {vm.watch_fetch(id,signal,0,false)}
+            if pending is .Ref(id) {
+                if local {
+                    vm.heap[id].typed="localTLS"
+                    vm.web.tls_fetches+=1
+                }
+                vm.watch_fetch(id,signal,0,false)
+            }
             return pending
         }
         return vm.alloc(Object {kind:"fetch",items:[req.clone()]})

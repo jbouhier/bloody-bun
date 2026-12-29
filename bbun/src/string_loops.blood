@@ -63,9 +63,10 @@ fn Vm.plan_string(vm:Vm,tree:Vec<Node>,decl:Node,mut p:NumericPlan) -> bool {
     }
     if input.op!="id" || input.text==decl.text || input.text=="super" {return false}
     let frame=vm.loop_local(input.text) ?? {return false}
-    let .Some(.Text(s))=vm.frames[frame].vars.get_cloned(input.text) else {return false}
+    if !(vm.frames[frame].vars.get_view(input.text) is .Some(.Text(_))) {return false}
     p.string_name=decl.text.clone()
-    p.input=move s
+    p.input=input.text.clone()
+    p.input_frame=frame
     true
 }
 
@@ -121,8 +122,39 @@ fn NumericPlan.prepare_indexed(mut p:NumericPlan,s:str,i:u64) {
     if p.length_slot!=0 {p.registers[p.length_slot]=text_units_len(p.text).to_f64()}
 }
 
+// A scalar plan cannot rebind its input or run JavaScript. Keep long
+// unchanged strings in the frame instead of copying them into the plan.
+// Short strings still use the direct sequential UTF-16 summation path.
+fn NumericPlan.prepare_scalar(mut p:NumericPlan,input:Value) -> bool {
+    let .Text(s)=input else {return false}
+    if p.escape && html_replacement(s) is .Some(result) {
+        p.text=move result
+    } else if s.len()>1024 {
+        p.borrowed=true
+        if p.length_slot!=0 {p.registers[p.length_slot]=text_units_len(s).to_f64()}
+        return true
+    } else {p.text=s.clone()}
+    if p.length_slot!=0 {p.registers[p.length_slot]=text_units_len(p.text).to_f64()}
+    if p.uses_code && p.text.len()<=1024 && !std.text.is_ascii(p.text) {
+        p.code_units=std.utf16.utf8_to_utf16(p.text)
+    }
+    true
+}
+
+// Destructure the frame value here. Destructuring Option<view Value>
+// directly would materialize an owned copy of the string on every read.
 @inline(always)
-fn NumericPlan.loop_code_at(p:NumericPlan,pos:f64) -> f64 {
+priv fn scalar_code_at(value:Value,pos:f64) -> f64 {
+    if value is .Text(s) {return code_at(s,pos)}
+    std.f64.NAN
+}
+
+@inline(always)
+fn Vm.loop_code_at(vm:Vm,p:NumericPlan,pos:f64) -> f64 {
+    if p.borrowed {
+        let .Some(value)=vm.frames[p.input_frame].vars.get_view(p.input) else {return std.f64.NAN}
+        return scalar_code_at(value,pos)
+    }
     if p.active_slot!=0 {
         let slot=p.active_slot-1
         let n=if pos.is_nan() {0.0} else {pos.trunc()}
