@@ -63,9 +63,10 @@ priv fn http_accept(raw:i32) -> i32 needs {std.sys.Net} {
     std.os.into_raw(move socket)
 }
 
-priv fn Vm.take_http(mut vm:Vm,mut r:HttpLoop,mut peers:Vec<SlotTls>) needs {Runtime} {
+priv fn Vm.take_http(mut vm:Vm,tree:Vec<Node>,mut r:HttpLoop,mut peers:Vec<SlotTls>) needs {Runtime} {
+    let cursor=0u64
     for _ in 0..32 {
-        let index=for i in 0..r.slots.len() {if r.slots[i].fd<0 {break i}} else {r.slots.len()}
+        let index=for i in cursor..r.slots.len() {if r.slots[i].fd<0 {break i}} else {r.slots.len()}
         if index==HTTP_LIMIT {break}
         let raw=http_accept(r.listener)
         if raw<0 {
@@ -85,7 +86,12 @@ priv fn Vm.take_http(mut vm:Vm,mut r:HttpLoop,mut peers:Vec<SlotTls>) needs {Run
             r.slots[index]=HttpSlot {fd:raw,token,secure:true,phase:"handshake",deadline:std.sys.Clock.now()+5000000000}
         } else {
             r.slots[index]=HttpSlot {fd:raw,token,deadline:std.sys.Clock.now()+10000000000}
+            // A complete request often arrived with the connection. Only
+            // register read interest if this nonblocking read needs more.
+            vm.drive_http(tree,mut r.poll,mut r.slots[index],mut peers[index]) ?? {r.slots[index].phase="close"}
+            if vm.web.listener<0 || vm.web.listener_epoch!=r.epoch {break}
         }
+        cursor=index+1
     }
 }
 
@@ -103,7 +109,7 @@ priv fn HttpSlot.receive(mut slot:HttpSlot) -> bool needs {std.sys.Net} {
 priv fn HttpLoop.watch_listener(mut r:HttpLoop,web:Web,full:bool) needs {std.sys.Net,std.sys.Poll,std.sys.Clock} fails {Fault} {
     let changed=r.epoch!=web.listener_epoch
     if changed {r.retry=0}
-    let enabled=web.listener>=0 && !full && std.sys.Clock.now()>=r.retry
+    let enabled=web.listener>=0 && !full && (r.retry==0 || std.sys.Clock.now()>=r.retry)
     if r.listener>=0 && (changed || !enabled) {
         // stop() may have closed this listener during a JS callback.
         std.sys.Poll.deregister(mut r.poll,r.listener) ?? ()
@@ -151,6 +157,26 @@ priv fn Vm.drive_http(mut vm:Vm,tree:Vec<Node>,mut poll:std.sys.Poller,mut slot:
     } else if slot.phase=="write" {vm.http_progress(tree,mut slot,mut transport)?}
 }
 
+// WSAPoll's timeout can overshoot by a system timer tick. Keep long waits
+// interruptible, then use the cached Windows high-resolution sleep timer
+// in short slices so incoming data waits at most one slice between probes.
+priv fn HttpLoop.wait_ready(mut r:HttpLoop,delay:Option<u64>) needs {std.sys.Poll,std.sys.Clock} fails {Fault} {
+    if std.os.target() is .Windows && delay is .Some(ns) && ns>0 {
+        let start=std.sys.Clock.now()
+        let coarse=if ns>16000000 {ns-16000000} else {0u64}
+        let _=std.sys.Poll.wait(mut r.poll,mut r.events,.Some(coarse)) ?? {fail web_error("Socket wait failed")}
+        while r.events.is_empty() {
+            let elapsed=std.sys.Clock.now()-start
+            // Return early on an interrupted or clamped coarse wait.
+            if elapsed<coarse || elapsed>=ns {break}
+            std.sys.Clock.sleep(std.time.nanos(std.num.min(ns-elapsed,1000000u64)))
+            let _=std.sys.Poll.wait(mut r.poll,mut r.events,.Some(0)) ?? {fail web_error("Socket wait failed")}
+        }
+        return
+    }
+    let _=std.sys.Poll.wait(mut r.poll,mut r.events,delay) ?? {fail web_error("Socket wait failed")}
+}
+
 priv fn Vm.poll_http(mut vm:Vm,tree:Vec<Node>,mut r:HttpLoop,mut peers:Vec<SlotTls>,deadline:u64,watching:bool) needs {Runtime} fails {Fault} {
     let delay=vm.server_wait()
     if deadline!=std.u64.MAX {
@@ -162,10 +188,10 @@ priv fn Vm.poll_http(mut vm:Vm,tree:Vec<Node>,mut r:HttpLoop,mut peers:Vec<SlotT
     // or a worker reply may remain before the final response is writable.
     if !watching {
         let .Some(ns)=delay else {return}
-        if ns>0 {std.sys.Clock.sleep(std.time.millis(((ns+999999)/1000000).to_i64()))}
+        if ns>0 {std.sys.Clock.sleep(std.time.nanos(ns))}
         return
     }
-    let _=std.sys.Poll.wait(mut r.poll,mut r.events,delay) ?? {fail web_error("Socket wait failed")}
+    r.wait_ready(delay)?
     let accept=false
     for event in r.events {
         let key=event.token.raw
@@ -180,7 +206,7 @@ priv fn Vm.poll_http(mut vm:Vm,tree:Vec<Node>,mut r:HttpLoop,mut peers:Vec<SlotT
             (vm.web.listener<0 || r.epoch!=vm.web.listener_epoch) {r.slots[id].phase="close";continue}
         vm.drive_http(tree,mut r.poll,mut r.slots[id],mut peers[id]) ?? {r.slots[id].phase="close"}
     }
-    if accept && r.epoch==vm.web.listener_epoch && vm.web.listener>=0 {vm.take_http(mut r,mut peers)}
+    if accept && r.epoch==vm.web.listener_epoch && vm.web.listener>=0 {vm.take_http(tree,mut r,mut peers)}
 }
 
 // Nested JS waits can service a WebSocket client on the same listener.
