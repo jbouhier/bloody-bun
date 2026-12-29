@@ -8,7 +8,15 @@ The [benchmark chart](https://notacatco.github.io/bloody-bun/#bench) compares me
 
 In the [0.8.0 native run](https://github.com/notacatco/bloody-bun/actions/runs/52597022804), 64 concurrent fetches completed in **52.9 ms p95 on Linux x64**, **64.6 ms on macOS ARM64** and **54.3 ms on Windows x64**. Each upstream request waited 50 ms in a separate loopback process. The timer includes dispatch through the last body read. The first batch is reported separately, followed by 30 pooled batches.
 
-The development suite targets under 100 ms p95 at both 64 and 128 concurrent requests. These timings measure local HTTP. Public DNS, remote latency and TLS handshakes change the result.
+The [0.9.0 candidate](https://github.com/notacatco/bloody-bun/commit/3aa118f) used the same setup. CI requires p95 under 100 ms at 64 and 128 requests. The 192-request case measures headroom.
+
+| Outbound batch | [Linux x64](https://github.com/notacatco/bloody-bun/actions/runs/52606919978/job/162786916336) | [Windows x64](https://github.com/notacatco/bloody-bun/actions/runs/52606920687/job/162786908990) | macOS ARM64, local |
+| --- | ---: | ---: | ---: |
+| 64 requests, p95 | 53.1 ms | 53.3 ms | 52.8 ms |
+| 128 requests, p95 | 53.8 ms | 54.6 ms | 58.6 ms |
+| 192 requests, p95 | 58.3 ms | 63.9 ms | 57.1 ms |
+
+Linux and Windows ran on hosted runners. The local Mac also completed one million requests across two origins with 100,000 expected timeouts. From 200,000 to one million requests, the client held 95 open descriptors and RSS moved from 24.3 to 24.4 MiB. See the [test commands](development.md). Public DNS, remote latency and TLS handshakes change the result.
 
 ## Results by workload
 
