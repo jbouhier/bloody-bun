@@ -33,3 +33,23 @@ test "regexp-captures: regexp grammar distinguishes class escapes, out-of-bounds
   "#)?.trim()) == "true 1-a false\nSyntaxError\nSyntaxError\nSyntaxError\nTypeError"
     }
 }
+
+// Entity decoders combine large literal dictionaries, overlapping names,
+// and lookaheads. This exceeds the PCRE backend's 16,384-node limit.
+test "regexp-captures: large ordered word alternations retain captures and backtrack across suffix checks" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const names=["short","shorter","first"]
+            for(let i=0;i<2200;i++) names.push(String.fromCharCode(65+i%26)+(i*538651).toString(36)+"word")
+            names.push("last")
+            const re=new RegExp("&("+names.join("|")+");|&(amp|lt|gt|yen|copy|reg|nbsp|pound)(?!;)([=a-z]?)|&#([0-9]+);","g")
+            const input="a&shorter; &"+names[2123]+"; &amp= &amp; &#41; &last; &missing;"
+            console.log(input.replace(re,(whole,name,alias,next,num,index)=>
+                [index,name,alias,next,num].join(":")))
+            console.log(re.lastIndex)
+            for(const suffix of ["(","[z-a]","a{5,2}","(?q:x)","^*"]){
+                try { new RegExp(re.source+"|"+suffix) } catch(e) { console.log(e.name) }
+            }
+        "#)?
+    }
+}

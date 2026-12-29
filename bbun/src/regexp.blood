@@ -156,18 +156,29 @@ fn regex_compile_input(pattern:str,flags:str,sentinel:u64) -> RegexpProgram fail
     let settings=regex.CompileOptions {budget:.Runtime}
     if (flags.contains("v") || flags.contains("u")) && (flags.contains("i") || pattern.contains("(?i") || pattern.contains("(?mi") || pattern.contains("(?si") || pattern.contains("(?smi") || pattern.contains("(?msi")) {
         let folded=regex.Matcher.compile(normalized,settings) catch {
-            _=>{return regex_fallback(normalized)?}
+            _=>{return regex_fallback(normalized,flags)?}
         }
         return .Linear(move folded)
     }
     let linear=regex.Matcher.compile_with_unicode(normalized,regex.ascii(),settings) catch {
-        _=>{return regex_fallback(normalized)?}
+        _=>{return regex_fallback(normalized,flags)?}
     }
     .Linear(move linear)
 }
 
-fn regex_fallback(normalized:str) -> RegexpProgram fails {Fault} {
+fn regex_fallback(normalized:str,flags:str) -> RegexpProgram fails {Fault} {
     let complex=regex.compile_pcre(normalized) ?? {
+        // A large literal dictionary alongside a lookaround can exceed
+        // the backend's node limit. Keep the original source and capture
+        // order while bounding the amount of non-dictionary work.
+        if normalized.len()>=8192 && normalized.len()<=65536 && normalized.contains("|") && !flags.contains("i") {
+            let plan=RxPlan {source:normalized.clone(),compact:true,unicode:flags.contains("u") || flags.contains("v")}
+            let root=plan.expression(0) ?? std.u64.MAX
+            if root!=std.u64.MAX && plan.pos==normalized.len() && !plan.words.is_empty() {
+                plan.root=root
+                return .Directional(move plan)
+            }
+        }
         fail Fault {kind:"SyntaxError",message:"Unsupported or invalid regular expression"}
     }
     .Backtracking(move complex)

@@ -23,6 +23,8 @@ struct RxPlan {
     root:u64=0
     nodes:Vec<RxNode>=[]
     atoms:Vec<regex.Matcher>=[]
+    compact:bool=false
+    words:Vec<regex.Span>=[]
     unicode:bool=false
     fold:bool=false
     dot:bool=false
@@ -37,8 +39,35 @@ fn RxPlan.add(mut p:RxPlan,move node:RxNode) -> u64 {
     p.nodes.len()-1
 }
 
+// Only an entire disjunction of unescaped ASCII words qualifies. Never
+// absorb a quantified suffix, a capture, or a zero-length alternative.
+priv fn RxPlan.dictionary(mut p:RxPlan) -> Option<u64> {
+    let start=p.pos
+    let ends:Vec<u64>=[]
+    loop {
+        let end=start
+        while end<p.source.len() && rx_word(p.source.byte(end)) {end+=1}
+        if end==start {return .None}
+        ends.push(end)
+        if end==p.source.len() || p.source.byte(end)==41 {
+            if ends.len()<8 {return .None}
+            let low=p.words.len()
+            for hi in ends {
+                p.words.push(regex.Span {lo:p.pos,hi})
+                p.pos=hi+1
+            }
+            p.pos=end
+            let high=p.words.len()
+            return .Some(p.add(RxNode {kind:"dictionary",low,high}))
+        }
+        if p.source.byte(end)!=124 {return .None}
+        start=end+1
+    }
+}
+
 fn RxPlan.expression(mut p:RxPlan,depth:u64) -> u64 fails {Fault} {
     if depth>96 {fail pattern_error()}
+    if p.compact && !p.fold && p.dictionary() is .Some(id) {return id}
     let choices:Vec<u64>=[]
     loop {
         let terms:Vec<u64>=[]
@@ -153,6 +182,7 @@ fn RxPlan.term(mut p:RxPlan,depth:u64) -> u64 fails {Fault} {
         if nesting!=0 {fail pattern_error()}
     }
     if p.pos>p.source.len() {fail pattern_error()}
+    if p.compact && p.atoms.len()>=256 {fail pattern_error()}
     let raw=p.source[start..p.pos].clone()
     let atom=if p.fold {"(?i)$raw"} else if c==46 && p.dot {"(?s)."} else {raw.clone()}
     let opts=regex.CompileOptions {budget:.Runtime}
@@ -201,6 +231,23 @@ fn RxPlan.run(p:RxPlan,text:str,reverse:bool,move state:RxState,mut budget:RxBud
                     state.todo.push(RxAction {id:child})
                 }
             }
+        } else if n.kind=="dictionary" {
+            // Push only successful alternatives, in reverse order so a
+            // failing continuation can retry overlapping prefixes.
+            let i=n.high
+            budget.steps+=i-n.low
+            while i>n.low {
+                i-=1
+                let word=p.words[i]
+                let part=p.source[word.lo..word.hi]
+                let matches=if reverse {text[0..pos].ends_with(part)} else {text[pos..text.len()].starts_with(part)}
+                if !matches {continue}
+                if stack.len()>=8192 {fail Fault {kind:"RangeError",message:"Regular expression match limit exceeded"}}
+                let branch=state.clone()
+                branch.pos=if reverse {pos-part.len()} else {pos+part.len()}
+                stack.push(move branch)
+            }
+            ok=false
         } else if n.kind=="capture" {
             if task.finish {
                 state.spans[n.index]=.Some(regex.Span {lo:std.num.min(pos,task.pos),hi:std.num.max(pos,task.pos)})
