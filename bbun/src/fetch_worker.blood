@@ -133,7 +133,12 @@ fn fetch_worker(queue:std.sync.Channel<HostRequest>,output:std.sync.Sink<DbCompl
                     for event in move events {d.event(move event)}
                 }
                 let replies=std.mem.replace(mut d.replies,[])
-                for reply in move replies {send_completion(output,wake,move reply)}
+                // The unbounded reply channel wakes a waiting receiver. A VM
+                // in socket poll needs just one signal after the entire batch.
+                if !replies.is_empty() {
+                    for reply in move replies {let _=output.send(move reply)}
+                    notify_fetch(wake)
+                }
                 let wait:Option<u64>=if d.core.has_events() || queue.len()>0 {.Some(0)} else {.None}
                 let _=d.core.poll_once(wait) ?? {
                     for i in 0..d.slots.len() {

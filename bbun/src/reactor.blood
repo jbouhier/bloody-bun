@@ -67,7 +67,7 @@ priv fn http_accept(raw:i32) -> i32 needs {std.sys.Net} {
 
 priv fn Vm.take_http(mut vm:Vm,tree:Vec<Node>,mut r:HttpLoop,mut peers:Vec<SlotTls>) needs {Runtime} {
     let cursor=0u64
-    for _ in 0..32 {
+    for _ in 0..64 {
         let index=for i in cursor..r.slots.len() {if r.slots[i].fd<0 {break i}} else {r.slots.len()}
         if index==HTTP_LIMIT {break}
         let raw=http_accept(r.listener)
@@ -246,6 +246,7 @@ fn Vm.run_reactor(mut vm:Vm,tree:Vec<Node>,result:Value,nested:Option<u64>) need
         let active=0u64
         let watching=false
         let deadline=std.u64.MAX
+        let turn_start=std.sys.Clock.now()
         for i in 0..r.slots.len() {
             if r.slots[i].fd<0 {continue}
             if (r.slots[i].phase=="read" || r.slots[i].phase=="handshake") &&
@@ -256,7 +257,7 @@ fn Vm.run_reactor(mut vm:Vm,tree:Vec<Node>,result:Value,nested:Option<u64>) need
             } else if r.slots[i].resume {
                 vm.drive_http(tree,mut r.poll,mut r.slots[i],mut peers[i]) ?? {r.slots[i].phase="close"}
             }
-            if r.slots[i].phase=="close" || r.slots[i].phase!="wait" && r.slots[i].deadline<=std.sys.Clock.now() {
+            if r.slots[i].phase=="close" || r.slots[i].phase!="wait" && r.slots[i].deadline<=turn_start {
                 vm.release_http(tree,mut r.poll,mut r.slots[i],mut peers[i])
                 continue
             }

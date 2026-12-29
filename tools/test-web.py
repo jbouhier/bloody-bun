@@ -692,7 +692,16 @@ def profile_outbound():
         profile_batch(width)
 
 
-def profile_batch(width):
+def profile_cold():
+    # Independent client and server processes per sample. Report cold dials
+    # separately so pooled percentiles cannot conceal connection setup costs.
+    for width in (256, 512):
+        samples = sorted(profile_batch(width, cold=True) for _ in range(20))
+        print(f"{width} outbound requests, 20 cold batches, median {statistics.median(samples):.1f} ms, "
+              f"p95 {samples[18]:.1f} ms, max {samples[-1]:.1f} ms")
+
+
+def profile_batch(width, cold=False):
     # Separate processes force real HTTP transport. Include dispatch, sockets,
     # body consumption and all completions, excluding client process startup.
     with server("""
@@ -703,8 +712,8 @@ def profile_batch(width):
         }});
         console.log(s.port);
     """) as port:
-        batches = int(os.environ.get("BBUN_WAIT_BATCHES", "30"))
-        if batches < 1:
+        batches = 0 if cold else int(os.environ.get("BBUN_WAIT_BATCHES", "30"))
+        if not cold and batches < 1:
             raise ValueError("BBUN_WAIT_BATCHES must be positive")
         source = """
             const base="http://127.0.0.1:@PORT/";
@@ -722,6 +731,8 @@ def profile_batch(width):
         output = subprocess.check_output([BBUN, "-e", source], timeout=15 + batches, text=True)
         first, *samples = map(float, output.splitlines())
         assert len(samples) == batches and all(50 <= n for n in [first, *samples]), output
+        if cold:
+            return first
         median = statistics.median(samples)
         p95 = sorted(samples)[math.ceil(batches * 0.95) - 1]
         print(f"{width} outbound requests, first {first:.1f} ms, {batches} pooled batches, "
@@ -884,6 +895,9 @@ if __name__ == "__main__":
             resource.setrlimit(resource.RLIMIT_NOFILE,
                                (1088 if hard == resource.RLIM_INFINITY else min(1088, hard), hard))
 
+    if sys.argv[1:] == ["--profile-cold"]:
+        profile_cold()
+        sys.exit(0)
     if sys.argv[1:] == ["--profile-outbound"]:
         profile_outbound()
         sys.exit(0)

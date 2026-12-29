@@ -3,6 +3,11 @@ on:
   push:
     branches: ['test/pure-blood-port-*']
   workflow_dispatch:
+    inputs:
+      benchmarks:
+        description: Run all native benchmark suites
+        type: boolean
+        default: false
   workflow_call:
     outputs:
       reports-run:
@@ -74,6 +79,8 @@ jobs:
           BBUN_WAIT_BATCHES: "30"
         run: python tools/test-web.py --profile-outbound
 
+      - name: Measure cold connections independently
+        run: python tools/test-web.py --profile-cold
       - run: bun install --cwd tests/compat --frozen-lockfile --ignore-scripts
       - name: Check pinned npm packages and application fixtures
         run: python tools/test-compat.py
