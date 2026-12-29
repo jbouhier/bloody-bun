@@ -154,7 +154,7 @@ priv fn Vm.update_url(mut vm:Vm,i:u64,key:str,text:str) fails {Fault} {
         if key=="pathname" {
             out=href[0..path].clone()
             if !text.starts_with("/") {out.push("/")}
-            out.push(text.replace("?","%3F").replace("#","%23"))
+            out.push(text.replace(" ","%20").replace("?","%3F").replace("#","%23"))
             out.push(href[query..href.len()])
         } else {
             let user="${url.username()}"
