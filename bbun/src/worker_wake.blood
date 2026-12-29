@@ -1,0 +1,37 @@
+namespace bbun
+
+// Workers outlive an individual reactor. Serialize notification with
+// detachment so a worker can never signal a poller during or after close.
+const IO_WAKE_TOKEN:u64=std.u64.MAX
+
+fn DbIo.watch(mut io:DbIo,mut poll:std.sys.Poller) {
+    let wake=poll.waker(std.sys.Token {raw:IO_WAKE_TOKEN}) ?? {return}
+    std.sync.Shared.with_mutex(io.wake) {mut target=>
+        if std.mem.replace(mut target,.Some(wake.share())) is .Some(old) {std.sys.Waker.release(move old)}
+    }
+    std.sys.Waker.release(move wake)
+    io.watching=true
+}
+
+fn DbIo.unwatch(mut io:DbIo) {
+    if !io.watching {return}
+    std.sync.Shared.with_mutex(io.wake) {mut target=>
+        if std.mem.replace(mut target,.None) is .Some(wake) {std.sys.Waker.release(move wake)}
+    }
+    io.watching=false
+}
+
+fn release_wake(move wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) {
+    std.sync.Shared.release_mutex_with(move wake) {move target=>
+        if move target is .Some(w) {std.sys.Waker.release(move w)}
+    }
+}
+
+// Publish first. A reactor woken by this signal can immediately take
+// the reply, even when several notifications coalesce into one event.
+fn send_completion(output:std.sync.Sink<DbCompletion>,wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>,move reply:DbCompletion) {
+    if output.send(move reply) is .Err(_) {return}
+    std.sync.Shared.with_mutex(wake) {mut target=>
+        if target is .Some(waker) {waker.wake()}
+    }
+}

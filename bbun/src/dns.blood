@@ -4,8 +4,6 @@ struct DnsJob {
     host:str
     family:u64=0
     peer:u64=std.u64.MAX
-    port:u16=0
-    request:str=""
 }
 
 struct DnsReply {
@@ -43,7 +41,7 @@ fn Vm.dns_lookup(mut vm:Vm,args:Vec<Value>) -> Value fails {Fault} {
 
 fn Vm.dns_value(mut vm:Vm,tree:Vec<Node>,reply:DnsReply) -> Value needs {Runtime} fails {Fault} {
     if reply.job.peer!=std.u64.MAX {
-        vm.connect_resolved(tree,reply)?
+        vm.connect_resolved(reply)
         return .Undefined
     }
     let items:Vec<Value>=[]

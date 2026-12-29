@@ -39,6 +39,10 @@ Run `blood pkg fetch` first. Use the Bun version in [mise.toml](../mise.toml) to
 
 Run `python3 tools/test-web.py` against a local build for HTTP, HTTPS, streaming and WebSocket checks. The HTTPS test generates a temporary certificate with OpenSSL.
 
+Run `python3 tools/test-ws-pressure.py` to check WebSocket backpressure and peer reuse.
+
+Run `python3 tools/test-web.py --profile-outbound` to time 32 concurrent fetches to a separate loopback process that waits 50 ms per request. The measurement includes reading every response body. CI reports the first batch separately and requires a median below 100 ms across 30 pooled batches on each platform.
+
 Run `python3 tools/test-web.py --profile-waits` on macOS, Linux or Windows to time request overlap alone. The target is a median below 100 ms for sixteen concurrent requests. CI sets `BBUN_WAIT_BATCHES=30` to report the median, p95 and maximum across 30 batches of sixteen requests. Separate tests check that a stalled upstream response lets unrelated file, DNS and HTTP work finish.
 
 Use `python3 tools/profile-runtime.py` to compare timer scheduling and loopback throughput. Set `BBUN` to the executable under test. The first workload drains 5,000 microtasks with 5,000 future timers, then cancels the timers. The HTTP workloads compare forced close and default connection behavior, with and without short-lived cyclic objects. These are end-to-end measurements that include Python client time.

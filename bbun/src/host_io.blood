@@ -4,7 +4,8 @@ namespace bbun
 // while unrelated file operations and lookups run on separate workers.
 const FILE_LANES:u64=4
 const DNS_LANES:u64=2
-const FETCH_LANES:u64=16
+const FETCH_LANES:u64=32
+const FETCH_START:u64=FILE_LANES+DNS_LANES
 
 enum HostWork {
     File(FileJob)
@@ -20,6 +21,7 @@ enum HostReply {
 }
 
 struct HostRequest {
+    lane:u64
     promise:u64=std.u64.MAX
     work:HostWork
 }
@@ -30,7 +32,9 @@ linear struct HostPool {
     started:Vec<bool>=[]
     file:u64=0
     dns:u64=0
-    fetch:u64=0
+    fetch_busy:Vec<u64>=Vec.filled<u64>(FETCH_LANES,0)
+    fetch_streams:Vec<u64>=Vec.filled<u64>(FETCH_LANES,0)
+    fetch_waiting:std.VecDeque<HostRequest>=std.VecDeque.new<HostRequest>()
 }
 
 fn HostPool.release(move pool:HostPool) {
@@ -39,32 +43,32 @@ fn HostPool.release(move pool:HostPool) {
     Vec.drain_with(move queues) {move s=>std.sync.Sink.release(move s)}
 }
 
-fn HostWork.run(work:HostWork,mut state:FetchState) -> HostReply needs {std.sys.Fs,std.sys.Dns,http.Client} fails {Fault} {
+fn HostWork.run(work:HostWork,mut state:FetchState,lane:u64) -> HostReply needs {std.sys.Fs,std.sys.Dns,http.Client} fails {Fault} {
     match work {
         .File(job)=>.File(job.run()?)
         .Dns(job)=>.Dns(job.run()?)
-        .Fetch(job)=>.Fetch(job.run(mut state)?)
+        .Fetch(job)=>.Fetch(job.run(mut state,lane)?)
     }
 }
 
-fn host_worker(queue:std.sync.Channel<HostRequest>,output:std.sync.Sink<DbCompletion>) needs {std.sys.Fs,std.sys.Dns,http.Client} {
+fn host_worker(queue:std.sync.Channel<HostRequest>,output:std.sync.Sink<DbCompletion>,wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) needs {std.sys.Fs,std.sys.Dns,http.Client} {
     let state=FetchState {}
     defer FetchState.release(move state)
     loop {
         let request=queue.recv() ?? {break}
-        let reply=request.work.run(mut state) catch {e=>HostReply.Error(e.kind.clone(),e.message.clone())}
+        let reply=request.work.run(mut state,request.lane) catch {e=>HostReply.Error(e.kind.clone(),e.message.clone())}
         if request.promise==std.u64.MAX {continue}
-        let _=output.send(DbCompletion {client:std.u64.MAX,promise:request.promise,result:.Host(move reply),connected:false})
+        send_completion(output,wake,DbCompletion {client:std.u64.MAX,lane:request.lane,promise:request.promise,result:.Host(move reply),connected:false})
     }
 }
 
 // The supervisor only wakes on a lane's first submission. Subsequent
 // requests go straight to that lane, including cleanup of abandoned bodies.
-fn start_host_lanes(start:std.sync.Channel<u64>,queues:Vec<std.sync.Channel<HostRequest>>,output:std.sync.Sink<DbCompletion>) needs {std.tasks.Tasks,std.sys.Fs,std.sys.Dns,http.Client} {
+fn start_host_lanes(start:std.sync.Channel<u64>,queues:Vec<std.sync.Channel<HostRequest>>,output:std.sync.Sink<DbCompletion>,wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) needs {std.tasks.Tasks,std.sys.Fs,std.sys.Dns,http.Client} {
     let lane=start.recv() ?? {return}
     scope {
-        let worker=fork {host_worker(queues[lane],output)}
-        start_host_lanes(start,queues,output)
+        let worker=fork {host_worker(queues[lane],output,wake)}
+        start_host_lanes(start,queues,output,wake)
         queues[lane].close()
         std.tasks.Task.join_ok(move worker)
     }
@@ -75,17 +79,19 @@ fn Vm.run_host_pool(mut vm:Vm,tree:Vec<Node>,root:u64,record:Value,pattern:Optio
     defer std.sync.Channel.release(move start)
     let output=vm.io.replies.sink()
     defer std.sync.Sink.release(move output)
+    let wake=vm.io.wake.share()
+    defer release_wake(move wake)
     let queues=Vec.new_linear<std.sync.Channel<HostRequest>>()
     defer {Vec.drain_with(move queues) {move queue=>std.sync.Channel.release(move queue)}}
     vm.io.host.start.push_linear(start.sink())
-    while queues.len()<FILE_LANES+DNS_LANES+FETCH_LANES {
+    while queues.len()<FETCH_START+FETCH_LANES {
         let queue=std.sync.Channel.unbounded<HostRequest>()
         vm.io.host.queues.push_linear(queue.sink())
         vm.io.host.started.push(false)
         queues.push_linear(move queue)
     }
     scope {
-        let supervisor=fork {start_host_lanes(start,queues,output)}
+        let supervisor=fork {start_host_lanes(start,queues,output,wake)}
         let outcome:Result<(Value,u64,bool),Fault>=try {Result.Ok(vm.run_body(tree,root,record,pattern,config)?)} catch {e=>Result.Err(e.clone())}
         start.close()
         std.tasks.Task.join_ok(move supervisor)
@@ -96,10 +102,37 @@ fn Vm.run_host_pool(mut vm:Vm,tree:Vec<Node>,root:u64,record:Value,pattern:Optio
     }
 }
 
-fn Vm.next_fetch_lane(mut vm:Vm) -> u64 {
-    let lane=vm.io.host.fetch
-    vm.io.host.fetch=(lane+1)%FETCH_LANES
-    FILE_LANES+DNS_LANES+lane
+// Keep unopened requests in one FIFO until a worker becomes available.
+// Pinning them to busy lanes would let a slow origin stall unrelated work.
+fn HostPool.next_fetch_lane(pool:HostPool) -> u64 {
+    // Prefer workers without attached streams. A later read on a stream
+    // must go to its owner even if a new request has started there.
+    let best=std.u64.MAX
+    for i in 0..FETCH_LANES {
+        if pool.fetch_busy[i]!=0 {continue}
+        if pool.fetch_streams[i]==0 {return FETCH_START+i}
+        if best==std.u64.MAX || pool.fetch_streams[i]<pool.fetch_streams[best-FETCH_START] {
+            best=FETCH_START+i
+        }
+    }
+    best
+}
+
+fn Vm.finish_fetch(mut vm:Vm,lane:u64) {
+    let i=lane-FETCH_START
+    vm.io.host.fetch_busy[i]-=1
+    if vm.io.host.fetch_busy[i]>0 {return}
+    while vm.io.host.fetch_waiting.pop_front() is .Some(request) {
+        let id=request.promise
+        request.lane=lane
+        if vm.io.host.queues[lane].send(move request) is .Ok(_) {
+            vm.io.host.fetch_busy[i]+=1
+            return
+        }
+        vm.finish_io(id)
+        let reason=vm.exception_value(Fault {message:"I/O worker stopped"})
+        vm.settle(id,true,move reason)
+    }
 }
 
 fn Vm.submit_host(mut vm:Vm,move work:HostWork) -> Value fails {Fault} {
@@ -114,29 +147,37 @@ fn Vm.submit_host(mut vm:Vm,move work:HostWork) -> Value fails {Fault} {
             vm.io.host.dns=(n+1)%DNS_LANES
             FILE_LANES+n
         }
-        .Fetch(_)=>vm.next_fetch_lane()
+        .Fetch(_)=>vm.io.host.next_fetch_lane()
     }
     vm.submit_host_at(move work,lane)?
 }
 
 fn Vm.submit_host_at(mut vm:Vm,move work:HostWork,lane:u64) -> Value fails {Fault} {
     if vm.io.active>=4096 {fail Fault {message:"Too many pending I/O requests"}}
+    if lane==std.u64.MAX {
+        let id=vm.alloc_index(Object {kind:"pending"})
+        vm.io.host.fetch_waiting.push_back(HostRequest {lane,promise:id,work:move work})
+        vm.track_io(id)
+        return .Ref(id)
+    }
     if lane>=vm.io.host.queues.len() {fail Fault {message:"I/O workers unavailable"}}
     if !vm.io.host.started[lane] {
         if vm.io.host.start[0].send(lane) is .Err(_) {fail Fault {message:"I/O supervisor stopped"}}
         vm.io.host.started[lane]=true
     }
     let id=vm.alloc_index(Object {kind:"pending"})
-    if vm.io.host.queues[lane].send(HostRequest {promise:id,work:move work}) is .Err(_) {
+    if vm.io.host.queues[lane].send(HostRequest {lane,promise:id,work:move work}) is .Err(_) {
         fail Fault {message:"I/O worker stopped"}
     }
+    // Multiple body reads can already be queued on their owning lane.
+    if lane>=FETCH_START {vm.io.host.fetch_busy[lane-FETCH_START]+=1}
     vm.track_io(id)
     .Ref(id)
 }
 
 fn Vm.post_host_at(mut vm:Vm,move work:HostWork,lane:u64) {
     if lane<vm.io.host.started.len() && vm.io.host.started[lane] {
-        let _=vm.io.host.queues[lane].send(HostRequest {work:move work})
+        let _=vm.io.host.queues[lane].send(HostRequest {lane,work:move work})
     }
 }
 

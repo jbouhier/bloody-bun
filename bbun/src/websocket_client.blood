@@ -13,47 +13,51 @@ fn Vm.new_websocket(mut vm:Vm,url:str) -> Value needs {Runtime} fails {Fault} {
     let _=std.enc.base64_encode_into(expected.view_of(),.Standard,mut encoded)
     let key=std.text.from_utf8_lossy(encoded)
     let request="GET $path HTTP/1.1\r\nHost: $host:$port\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\n\r\n"
-    let id=vm.web.sockets.len()
+    if request.len()>16384 {fail web_error("WebSocket handshake too large")}
+    let id=vm.web.reserve_peer()?
+    errdefer vm.web.free_peer(id)
+    let token=vm.web.sockets[id].token
     let proto=vm.core.get_cloned("WebSocket.prototype") ?? Value.Null
-    let socket=vm.alloc(Object {kind:"ws",code:id,prototype:move proto})
+    let socket=vm.alloc(Object {kind:"ws",code:token,prototype:move proto})
     vm.put(socket,"url",.Text(url.clone()))?
     vm.put(socket,"readyState",.Num(0.0))?
+    vm.web.sockets[id]=WsPeer {token,port,socket:socket.clone(),client:true,accept:http.websocket_accept_key(key),deadline:std.sys.Clock.now()+5000000000}
+    vm.web.sockets[id].output.push_str(request)
     let numeric:Option<std.sys.IpAddr>=try {Option.Some(std.sys.IpAddr.parse(host)?)} catch {std.Malformed {..}=>Option.None}
-    let fd=if numeric is .Some(ip) {
-        open_ws(ip,port,request)?
+    if numeric is .Some(ip) {
+        vm.web.sockets[id].addresses.push(ip)
+        vm.web.sockets[id].dial()
     } else {
-        let _=vm.submit_host(.Dns(DnsJob {host:host.clone(),peer:id,port,request:request.clone()}))?
-        -1
+        let _=vm.submit_host(.Dns(DnsJob {host:host.clone(),peer:token}))?
     }
-    vm.web.sockets.push(WsPeer {fd,socket:socket.clone(),client:true,accept:http.websocket_accept_key(key),deadline:std.sys.Clock.now()+5000000000})
     vm.web.clients+=1
     move socket
 }
 
-priv fn open_ws(ip:std.sys.IpAddr,port:u16,request:str) -> i32 needs {std.sys.Net} fails {Fault} {
-    let fd=std.sys.Net.connect(std.sys.SocketAddr.from_ip(ip,port),.Some(std.os.Timespec {sec:5,nsec:0})) ?? {fail web_error("WebSocket connection failed")}
-    std.sys.Net.send(fd,request) ?? {std.sys.Net.close_quiet(move fd);fail web_error("Cannot start WebSocket handshake")}
-    std.os.into_raw(move fd)
+// All addresses share one handshake budget. Immediate failures and
+// asynchronous connect errors both advance to the next DNS result.
+fn WsPeer.dial(mut ws:WsPeer) needs {std.sys.Net,std.sys.Clock} {
+    while ws.next_address<ws.addresses.len() && std.sys.Clock.now()<ws.deadline {
+        let addr=std.sys.SocketAddr.from_ip(ws.addresses[ws.next_address],ws.port)
+        ws.next_address+=1
+        let started=std.sys.Net.connect_start(addr) ?? {continue}
+        match move started {
+            .Connected {fd}=>{ws.fd=std.os.into_raw(move fd);ws.connecting=false;ws.addresses=[]}
+            .InProgress {fd}=>{ws.fd=std.os.into_raw(move fd);ws.connecting=true}
+        }
+        return
+    }
+    ws.disconnect()
 }
 
-fn Vm.connect_resolved(mut vm:Vm,tree:Vec<Node>,reply:DnsReply) needs {Runtime} fails {Fault} {
-    let id=reply.job.peer
-    let cancelled=vm.web.sockets[id].closing
-    if !cancelled {
-        for address in reply.addresses {
-            if std.sys.Clock.now()>=vm.web.sockets[id].deadline {break}
-            let ip=std.sys.IpAddr.parse(address) ?? {continue}
-            let fd=open_ws(ip,reply.job.port,reply.job.request) ?? {continue}
-            vm.web.sockets[id].fd=fd
-            return
-        }
+fn Vm.connect_resolved(mut vm:Vm,reply:DnsReply) needs {std.sys.Net,std.sys.Clock} {
+    let id=ws_index(reply.job.peer)
+    if vm.web.sockets[id].token!=reply.job.peer || vm.web.sockets[id].closing {return}
+    for address in reply.addresses {
+        let ip=std.sys.IpAddr.parse(address) ?? {continue}
+        vm.web.sockets[id].addresses.push(ip)
     }
-    vm.web.clients-=1
-    vm.web.sockets[id].closing=true
-    let socket=vm.web.sockets[id].socket.clone()
-    vm.put(socket,"readyState",.Num(3.0))?
-    if !cancelled {vm.client_event(tree,socket,"error",[])?}
-    vm.client_event(tree,socket,"close",[Value.Num(1006.0),Value.Text("")])?
+    vm.web.sockets[id].dial()
 }
 
 priv fn valid_upgrade(head:str,expected:str) -> bool {
@@ -89,11 +93,11 @@ fn Vm.client_handshake(mut vm:Vm,tree:Vec<Node>,id:u64) -> bool needs {Runtime} 
     if end==0 && data.len<16384 {return false}
     let head=std.text.from_utf8_lossy(data[0..end])
     if !valid_upgrade(head,vm.web.sockets[id].accept) {
-        vm.web.sockets[id].closing=true
-        vm.ws_callback(tree,id,"error",[])?
+        vm.web.sockets[id].disconnect()
         return false
     }
     vm.web.sockets[id].accept=""
+    vm.web.sockets[id].deadline=std.u64.MAX
     vm.web.sockets[id].rx=vm.web.sockets[id].rx.slice(end,vm.web.sockets[id].rx.len())
     let socket=vm.web.sockets[id].socket.clone()
     vm.put(socket,"readyState",.Num(1.0))?

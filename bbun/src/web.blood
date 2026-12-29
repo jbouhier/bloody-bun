@@ -9,6 +9,8 @@ struct Web {
     data:Value=.Undefined
     accept:str=""
     sockets:Vec<WsPeer>=[]
+    free_peers:Vec<u64>=[]
+    peer_generation:u64=0
     listener:i32 = -1
     url:str = ""
     server:Value = Value.Undefined
@@ -110,8 +112,7 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
                 vm.put(headers,"connection",.Text("close"))?
             }
             let request=vm.request(req) catch {e=>{return vm.rejection(e)}}
-            let lane=vm.next_fetch_lane()
-            return vm.submit_host_at(.Fetch(.Open(move request,lane)),lane)?
+            return vm.submit_host(.Fetch(.Open(move request)))?
         }
         return vm.alloc(Object {kind:"fetch",items:[req.clone()]})
     }
@@ -171,7 +172,9 @@ fn Vm.web_method(mut vm:Vm,tree:Vec<Node>,obj:Value,kind:str,key:str,args:Vec<Va
         vm.put(body,"locked",.Bool(true))?
         let lane=vm.details(s).body_lane
         let token=vm.details(s).body_slot
-        return vm.submit_host_at(.Fetch(.Collect(token,key.clone())),lane)?
+        let result=vm.submit_host_at(.Fetch(.Collect(token,key.clone())),lane)?
+        vm.detach_body(s,lane)
+        return result
     }
     let text=if body is .Ref(s) && vm.heap[s].kind=="stream" {vm.collect_stream(tree,s)?} else if body is .Ref(_) && kind=="response" {std.text.from_utf8_lossy(vm.bytes_of(body)?)} else {vm.text(body)?}
     vm.body_value(move text,key)?

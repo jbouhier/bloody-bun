@@ -9,7 +9,7 @@ fn reusable_object(obj:Object) -> bool {
         "fn"=>!obj.details[0].is_class
         "array" | "buffer" | "view" | "arguments" | "request" | "response" | "headers" |
         "promise" | "rejected" | "pending" | "resolve" | "reject" | "reaction" | "thenable" |
-        "timer" | "file" | "stream" | "streamReader" | "streamController" |
+        "timer" | "file" | "ws" | "stream" | "streamReader" | "streamController" |
         "group" | "elementResolve" | "elementReject" | "capability" | "finallyHandler" |
         "finallyThunk" | "generatorPromise" | "generatorComplete"=>true
         _=>false
@@ -142,7 +142,7 @@ fn HeapTrace.roots(mut t:HeapTrace,vm:Vm) {
     t.mark(vm.web.callbacks)
     t.mark(vm.web.data)
     t.mark(vm.web.current)
-    for peer in vm.web.sockets {t.mark(peer.socket)}
+    for peer in vm.web.sockets {if peer.token!=0 {t.mark(peer.socket)}}
     for i in vm.timers.heap {t.timer(vm.timers.entries[i])}
     for i in 0..vm.timers.jobs.len() {
         if vm.timers.jobs.get(i) is .Some(job) {t.timer(job)}
@@ -255,6 +255,23 @@ fn Vm.collect_http_heap(mut vm:Vm,result:Value,slots:Vec<HttpSlot>) {
         }
     }
     vm.trace=move t
+}
+
+test "active WebSockets root their wrappers until retirement" {
+    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+        let vm=runtime([])?
+        defer Vm.close_sql(move vm)
+        let id=vm.web.reserve_peer()?
+        let index=vm.alloc_index(Object {kind:"ws",code:vm.web.sockets[id].token})
+        vm.web.sockets[id].socket=.Ref(index)
+        vm.collect_http_heap(.Undefined,[])
+        assert vm.heap[index].kind=="ws"
+        vm.web.free_peer(id)
+        vm.collect_http_heap(.Ref(index),[])
+        assert vm.heap[index].kind=="ws"
+        vm.collect_http_heap(.Undefined,[])
+        assert vm.heap[index].kind=="free"
+    }
 }
 
 test "server heap reuses cycles and preserves live responses and queued arguments" {

@@ -1,7 +1,7 @@
 namespace bbun
 
 // Level-triggered readiness lets each turn bound accept and read work.
-// Token zero names the listener, low tokens are append-only WebSocket IDs.
+// Token zero names the listener, low tokens identify WebSocket generations.
 // A new HTTP generation prevents a queued event reaching a reused slot.
 priv const HTTP_LIMIT:u64=256
 priv const HTTP_BASE:u64=4294967296
@@ -47,7 +47,7 @@ priv fn Vm.release_http(mut vm:Vm,tree:Vec<Node>,mut poll:std.sys.Poller,mut slo
     if !slot.watch.is_empty() {std.sys.Poll.deregister(mut poll,slot.fd) ?? ()}
     vm.abort_http(tree,slot)
     if slot.secure {transport.reset()}
-    else if slot.upgraded!=std.u64.MAX && socket_mode(slot.fd,false) {
+    else if slot.upgraded!=std.u64.MAX {
         vm.web.sockets[slot.upgraded].fd=slot.fd
     } else {std.sys.Net.close_quiet(std.os.from_raw(slot.fd))}
     slot=HttpSlot {}
@@ -195,8 +195,8 @@ priv fn Vm.poll_http(mut vm:Vm,tree:Vec<Node>,mut r:HttpLoop,mut peers:Vec<SlotT
         let left=if deadline>now {deadline-now} else {0u64}
         if delay is .None || delay is .Some(ns) && left<ns {delay=.Some(left)}
     }
-    // WSAPoll requires at least one socket. After stop(), only a timer
-    // or a worker reply may remain before the final response is writable.
+    // WSAPoll requires at least one socket. The worker waker counts as
+    // a socket while replies remain outstanding after stop().
     if !watching {
         let .Some(ns)=delay else {return}
         if ns>0 {std.sys.Clock.sleep(std.time.nanos(ns))}
@@ -206,9 +206,10 @@ priv fn Vm.poll_http(mut vm:Vm,tree:Vec<Node>,mut r:HttpLoop,mut peers:Vec<SlotT
     let accept=false
     for event in r.events {
         let key=event.token.raw
+        if key==IO_WAKE_TOKEN {continue}
         if key==0 {accept=true;continue}
         if key<HTTP_BASE {
-            if vm.web.sockets[key-1].fd>=0 {vm.ws_read(tree,key-1)?}
+            vm.ws_ready(tree,mut r.poll,event)?
             continue
         }
         let id=key%HTTP_LIMIT
@@ -227,11 +228,13 @@ fn Vm.run_reactor(mut vm:Vm,tree:Vec<Node>,result:Value,nested:Option<u64>) need
     defer {vm.web.polling=false}
     let poll=std.sys.Poll.open() ?? {fail web_error("Cannot poll listener")}
     let r=HttpLoop {poll:move poll}
+    vm.io.watch(mut r.poll)
     let peers=Vec.new_linear<SlotTls>()
     defer {Vec.drain_with(move peers) {move state=>state.release()}}
     defer {
         for i in 0..r.slots.len() {vm.release_http(tree,mut r.poll,mut r.slots[i],mut peers[i])}
-        for i in 0..vm.web.sockets.len() {vm.web.sockets[i].watched=false}
+        for i in 0..vm.web.sockets.len() {vm.web.sockets[i].watch=std.sys.Interest.empty()}
+        vm.io.unwatch()
         std.sys.Poll.close(mut r.poll) ?? ()
     }
     let limit=vm.heap.len()-vm.free_objects.len()+1024
@@ -260,17 +263,14 @@ fn Vm.run_reactor(mut vm:Vm,tree:Vec<Node>,result:Value,nested:Option<u64>) need
             r.slots[i].arm(mut r.poll)?
             if !r.slots[i].watch.is_empty() {watching=true}
         }
+        let draining=false
         for id in 0..vm.web.sockets.len() {
-            if vm.web.sockets[id].fd<0 {continue}
-            if !vm.web.sockets[id].accept.is_empty() {
-                if std.sys.Clock.now()>=vm.web.sockets[id].deadline {vm.web.sockets[id].closing=true}
-                else {deadline=std.num.min(deadline,vm.web.sockets[id].deadline)}
-            }
-            vm.ws_send_pending(id)
-            if vm.web.sockets[id].closing {
-                std.sys.Poll.deregister(mut r.poll,vm.web.sockets[id].fd) ?? ()
-                vm.ws_flush(tree,id)?
-            }
+            if vm.web.sockets[id].token==0 {continue}
+            let expires=std.num.min(vm.web.sockets[id].deadline,vm.web.sockets[id].write_deadline)
+            if expires!=std.u64.MAX && std.sys.Clock.now()>=expires {vm.web.sockets[id].disconnect()}
+            if vm.web.sockets[id].closing && vm.web.sockets[id].output.is_empty() {
+                vm.ws_retire(tree,mut r.poll,id)?
+            } else if !vm.web.sockets[id].output.is_empty() {draining=true}
         }
         // Leave room for an accept when idle keep-alive sockets fill the
         // table. Pending requests, buffered TLS records and writes stay live.
@@ -288,7 +288,7 @@ fn Vm.run_reactor(mut vm:Vm,tree:Vec<Node>,result:Value,nested:Option<u64>) need
                 active-=1
             }
         }
-        if active==0 {
+        if active==0 && !draining {
             if vm.web.listener<0 && vm.web.clients==0 {break}
             if nested is .Some(pending) && (vm.web.clients==0 || pending!=std.u64.MAX && vm.heap[pending].kind!="pending") {break}
         }
@@ -297,12 +297,12 @@ fn Vm.run_reactor(mut vm:Vm,tree:Vec<Node>,result:Value,nested:Option<u64>) need
         if r.listener>=0 {watching=true}
         else if r.retry>0 && active<HTTP_LIMIT {deadline=std.num.min(deadline,r.retry)}
         for id in 0..vm.web.sockets.len() {
-            let fd=vm.web.sockets[id].fd
-            if fd<0 {continue}
-            if !vm.web.sockets[id].watched {
-                std.sys.Poll.register(mut r.poll,fd,std.sys.Token {raw:id+1},std.sys.Interest.of(.Readable)) ?? {fail web_error("Cannot watch WebSocket")}
-                vm.web.sockets[id].watched=true
-            }
+            if vm.web.sockets[id].token==0 {continue}
+            if vm.web.sockets[id].closing && vm.web.sockets[id].output.is_empty() {deadline=0;continue}
+            deadline=std.num.min(deadline,vm.web.sockets[id].deadline)
+            deadline=std.num.min(deadline,vm.web.sockets[id].write_deadline)
+            if vm.web.sockets[id].fd<0 {continue}
+            vm.web.sockets[id].arm_ws(mut r.poll)?
             watching=true
         }
         if nested is .None && (vm.heap.len()-vm.free_objects.len()>=limit || vm.allocated_bytes>=4*1024*1024) {
@@ -310,6 +310,7 @@ fn Vm.run_reactor(mut vm:Vm,tree:Vec<Node>,result:Value,nested:Option<u64>) need
             let used=vm.heap.len()-vm.free_objects.len()
             limit=used+std.num.max(1024,used/2)
         }
+        if vm.io.active>0 && vm.io.watching {watching=true}
         if !watching && deadline==std.u64.MAX && vm.server_wait() is .None {break}
         vm.poll_http(tree,mut r,mut peers,deadline,watching)?
     }

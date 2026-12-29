@@ -1,17 +1,47 @@
 namespace bbun
 
-// Slots remain stable for JS references. Only the server loop owns the fd.
+// The low 16 bits identify a slot. The full generation protects DNS replies
+// and JS wrappers after reuse. Poll tokens use the low 32 bits below HTTP_BASE.
+priv const WS_STRIDE:u64=65536
+priv const WS_QUEUE:u64=16777216
+
+fn ws_index(token:u64) -> u64 {token%WS_STRIDE-1}
+
+fn Web.reserve_peer(mut web:Web) -> u64 fails {Fault} {
+    let id=web.free_peers.pop() ?? {
+        if web.sockets.len()>=WS_STRIDE-1 {fail web_error("Too many WebSocket peers")}
+        web.sockets.push(WsPeer {})
+        web.sockets.len()-1
+    }
+    web.peer_generation+=1
+    web.sockets[id].token=web.peer_generation*WS_STRIDE+id+1
+    id
+}
+
+fn Web.free_peer(mut web:Web,id:u64) {
+    web.sockets[id]=WsPeer {}
+    web.free_peers.push(id)
+}
+
 struct WsPeer {
-    watched:bool=false
+    token:u64=0
+    watch:std.sys.Interest=std.sys.Interest.empty()
+    connecting:bool=false
+    addresses:Vec<std.sys.IpAddr>=[]
+    next_address:u64=0
+    port:u16=0
+    failed:bool=false
     client:bool=false
     accept:str=""
-    deadline:u64=0
+    deadline:u64=std.u64.MAX
+    write_deadline:u64=std.u64.MAX
     fd:i32= -1
-    socket:Value
+    socket:Value=.Undefined
     rx:Vec<u8>=[]
     fragments:Vec<u8>=[]
     opcode:u8=0
-    output:Vec<u8>=[]
+    output:std.bytes.Bytes=std.bytes.Bytes.new()
+    sent:u64=0
     closing:bool=false
     status:u64=1006
     reason:str=""
@@ -47,8 +77,24 @@ fn Vm.ws_callback(mut vm:Vm,tree:Vec<Node>,id:u64,name:str,args:Vec<Value>) need
     let _=vm.await_value(tree,result)?
 }
 
-fn WsPeer.write(mut ws:WsPeer,op:u8,data:[u8]) needs {std.sys.Random} fails {Fault} {
-    if ws.output.len()+data.len()>16777216 {fail web_error("WebSocket send queue full")}
+fn WsPeer.disconnect(mut ws:WsPeer) {
+    ws.failed=true
+    ws.closing=true
+    ws.status=1006
+    ws.reason=""
+    ws.output=std.bytes.Bytes.new()
+    ws.sent=0
+}
+
+fn WsPeer.write(mut ws:WsPeer,op:u8,data:[u8]) needs {std.sys.Random,std.sys.Clock} fails {Fault} {
+    let header=if data.len()<126 {2u64} else if data.len()<65536 {4u64} else {10u64}
+    let size=header+data.len()+if ws.client {4u64} else {0u64}
+    if ws.output.len()-ws.sent+size>WS_QUEUE {ws.disconnect();return}
+    if ws.sent>0 && ws.output.len()+size>WS_QUEUE {
+        ws.output.consume(ws.sent)
+        ws.sent=0
+    }
+    if ws.output.is_empty() {ws.write_deadline=std.sys.Clock.now()+10000000000}
     let mask:Option<[u8;4]>=if ws.client {
         let r=std.sys.Random.bytes(4) ?? {fail web_error("Random source unavailable")}
         .Some([r[0],r[1],r[2],r[3]])
@@ -57,7 +103,7 @@ fn WsPeer.write(mut ws:WsPeer,op:u8,data:[u8]) needs {std.sys.Random} fails {Fau
     ws.output.push_bytes(frame.view_of())
 }
 
-fn WsPeer.finish(mut ws:WsPeer,code:u64,reason:str) needs {std.sys.Random} fails {Fault} {
+fn WsPeer.finish(mut ws:WsPeer,code:u64,reason:str) needs {std.sys.Random,std.sys.Clock} fails {Fault} {
     if ws.closing {return}
     if reason.len()>123 || !(code>=1000 && code<=1003 || code>=1007 && code<=1014 || code>=3000 && code<=4999) {
         fail web_error("Invalid WebSocket close")
@@ -65,22 +111,31 @@ fn WsPeer.finish(mut ws:WsPeer,code:u64,reason:str) needs {std.sys.Random} fails
     let payload:Vec<u8>=[(code>>8).to_u8(),(code & 255).to_u8()]
     payload.push_bytes(std.bytes.of_str(reason))
     ws.write(8,payload.view_of())?
+    if ws.failed {return}
     ws.closing=true
     ws.status=code
     ws.reason=reason.clone()
 }
 
 fn Vm.ws_method(mut vm:Vm,i:u64,key:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
-    let id=vm.heap[i].code
-    if vm.web.sockets[id].closing {return .Num(0.0)}
+    let token=vm.heap[i].code
+    let id=ws_index(token)
+    if vm.web.sockets[id].token!=token || vm.web.sockets[id].socket!=Value.Ref(i) || vm.web.sockets[id].closing {return .Num(0.0)}
     if !vm.web.sockets[id].accept.is_empty() {
-        if key=="close" {vm.web.sockets[id].closing=true;return .Undefined}
+        if key=="close" {
+            vm.web.sockets[id].closing=true
+            vm.web.sockets[id].output.clear()
+            vm.web.sockets[id].sent=0
+            vm.put(.Ref(i),"readyState",.Num(2.0))?
+            return .Undefined
+        }
         fail web_error("WebSocket is connecting")
     }
     let data=arg_at(args,0)
     if key=="close" {
         let reason=if args.len()>1 {vm.text(args[1])?} else {""}
         vm.web.sockets[id].finish(index_arg(data,1000),reason)?
+        vm.put(.Ref(i),"readyState",.Num(2.0))?
         return .Undefined
     }
     let op:u8=match key {
@@ -95,6 +150,7 @@ fn Vm.ws_method(mut vm:Vm,i:u64,key:str,args:Vec<Value>) -> Value needs {Runtime
     if op>=9 && bytes.len()>125 {fail web_error("Control frame too long")}
     if op==1 && !std.bytes.is_valid_utf8(bytes.view_of()) {fail web_error("Invalid WebSocket text")}
     vm.web.sockets[id].write(op,bytes.view_of())?
+    if vm.web.sockets[id].failed {return .Num(0.0)}
     .Num(bytes.len().to_f64())
 }
 
@@ -112,6 +168,7 @@ fn Vm.ws_frames(mut vm:Vm,tree:Vec<Node>,id:u64) needs {Runtime} fails {Fault} {
         if frame.masked==vm.web.sockets[id].client {vm.web.sockets[id].finish(1002,"")?;break}
         if frame.opcode==8 {
             vm.web.sockets[id].write(8,frame.payload.view_of())?
+            if vm.web.sockets[id].failed {break}
             vm.web.sockets[id].closing=true
             vm.web.sockets[id].status=1005
             if frame.payload.len()>=2 {
@@ -143,11 +200,12 @@ fn Vm.ws_frames(mut vm:Vm,tree:Vec<Node>,id:u64) needs {Runtime} fails {Fault} {
 }
 
 fn Vm.ws_open(mut vm:Vm,tree:Vec<Node>,extra:[u8]) -> u64 needs {Runtime} fails {Fault} {
-    let id=vm.web.sockets.len()
-    let socket=vm.alloc(Object {kind:"ws",code:id})
+    let id=vm.web.reserve_peer()?
+    errdefer vm.web.free_peer(id)
+    let socket=vm.alloc(Object {kind:"ws",code:vm.web.sockets[id].token})
     vm.put(socket,"data",vm.web.data)?
     vm.put(socket,"readyState",.Num(1.0))?
-    vm.web.sockets.push(WsPeer {socket:move socket})
+    vm.web.sockets[id].socket=move socket
     vm.web.sockets[id].rx.push_bytes(extra)
     vm.ws_callback(tree,id,"open",[])?
     vm.ws_frames(tree,id)?
@@ -157,45 +215,22 @@ fn Vm.ws_open(mut vm:Vm,tree:Vec<Node>,extra:[u8]) -> u64 needs {Runtime} fails 
 fn Vm.ws_read(mut vm:Vm,tree:Vec<Node>,id:u64) needs {Runtime} fails {Fault} {
     let fd=std.os.from_raw(vm.web.sockets[id].fd)
     let data=std.bytes.Bytes.new()
-    let size=std.sys.Net.recv_upto(fd,mut data,16384) ?? 0
+    let size=std.sys.Net.recv_upto(fd,mut data,16384) catch {e=>{
+        if e.kind is .WouldBlock {vm.web.sockets[id].fd=std.os.into_raw(move fd);return}
+        0u64
+    }}
     vm.web.sockets[id].fd=std.os.into_raw(move fd)
-    if size==0 {vm.web.sockets[id].closing=true;return}
+    if size==0 {vm.web.sockets[id].disconnect();return}
     vm.web.sockets[id].rx.push_bytes(data.view_of())
     if !vm.web.sockets[id].accept.is_empty() && !vm.client_handshake(tree,id)? {return}
     vm.ws_frames(tree,id)?
-}
-
-fn Vm.ws_send_pending(mut vm:Vm,id:u64) needs {std.sys.Net} {
-    if vm.web.sockets[id].fd<0 {return}
-    if !vm.web.sockets[id].output.is_empty() {
-        let fd=std.os.from_raw(vm.web.sockets[id].fd)
-        std.sys.Net.send(fd,vm.web.sockets[id].output.view_of()) ?? {vm.web.sockets[id].closing=true}
-        vm.web.sockets[id].fd=std.os.into_raw(move fd)
-        vm.web.sockets[id].output=[]
-    }
-}
-
-fn Vm.ws_flush(mut vm:Vm,tree:Vec<Node>,id:u64) needs {Runtime} fails {Fault} {
-    if vm.web.sockets[id].fd<0 {return}
-    vm.ws_send_pending(id)
-    if vm.web.sockets[id].closing {
-        std.sys.Net.close_quiet(std.os.from_raw(vm.web.sockets[id].fd))
-        vm.web.sockets[id].fd= -1
-        if vm.web.sockets[id].client {vm.web.clients-=1}
-        vm.web.sockets[id].rx=[]
-        vm.web.sockets[id].fragments=[]
-        let socket=vm.web.sockets[id].socket.clone()
-        vm.put(socket,"readyState",.Num(3.0))?
-        let args:Vec<Value>=[Value.Num(vm.web.sockets[id].status.to_f64()),Value.Text(vm.web.sockets[id].reason.clone())]
-        vm.ws_callback(tree,id,"close",args)?
-    }
 }
 
 fn Vm.close_peers(mut vm:Vm) needs {std.sys.Net} {
     for id in 0..vm.web.sockets.len() {
         if vm.web.sockets[id].fd>=0 {
             std.sys.Net.close_quiet(std.os.from_raw(vm.web.sockets[id].fd))
-            vm.web.sockets[id].fd= -1
         }
+        if vm.web.sockets[id].token!=0 {vm.web.free_peer(id)}
     }
 }

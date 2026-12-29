@@ -133,14 +133,17 @@ fn Vm.server_jobs(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
     }
 }
 
-// Poll.wait takes a relative timeout in nanoseconds. Worker channels have
-// no socket to wake the poller, so bound the sleep only while work is in flight.
+// A wake may cover more replies than server_jobs processes in a turn.
+// Recheck the queue before parking, then rely on the registered waker for
+// later sends. Only fall back to short waits if registration failed.
 fn Vm.server_wait(vm:Vm) -> Option<u64> needs {std.sys.Clock} {
     let due=vm.timers.next_due()
-    if due==std.u64.MAX && vm.io.active==0 {return .None}
+    if vm.io.active>0 && vm.io.replies.len()>0 {return .Some(0)}
+    let fallback=vm.io.active>0 && !vm.io.watching
+    if due==std.u64.MAX && !fallback {return .None}
     let now=std.sys.Clock.now()
     let delay=if due>now {due-now} else {0u64}
-    .Some(if vm.io.active>0 {std.num.min(delay,1000000u64)} else {delay})
+    .Some(if fallback {std.num.min(delay,1000000u64)} else {delay})
 }
 
 fn promise_kind(kind:str) -> bool {

@@ -3,6 +3,7 @@ import concurrent.futures
 import contextlib
 import http.client
 import json
+import math
 import os
 import shutil
 import socket
@@ -208,13 +209,13 @@ def check_idle_capacity():
 
 def check_fetch_batch():
     # Hold the entire burst open, then send replies in reverse order.
-    # A second wave must use exactly the same 16 connections.
-    with socket.create_server(("127.0.0.1", 0), backlog=32) as listener:
+    # A second wave must use exactly the same 32 connections.
+    with socket.create_server(("127.0.0.1", 0), backlog=64) as listener:
         listener.settimeout(8)
         source = """
             for(let wave=0;wave<2;wave++){
                 const jobs=[];
-                for(let i=0;i<16;i++) jobs.push(fetch("@URL"+i).then(r=>r.text()));
+                for(let i=0;i<32;i++) jobs.push(fetch("@URL"+i).then(r=>r.text()));
                 console.log((await Promise.all(jobs)).join(","));
             }
             console.log(await (await fetch("@URLend",{keepalive:false})).text());
@@ -223,7 +224,7 @@ def check_fetch_batch():
             proc = stack.enter_context(subprocess.Popen([BBUN, "-e", source], stdout=subprocess.PIPE, text=True))
             stack.callback(proc.kill)
             peers = []
-            for _ in range(16):
+            for _ in range(32):
                 peer = stack.enter_context(listener.accept()[0])
                 peer.settimeout(5)
                 peers.append((peer, stack.enter_context(peer.makefile("rb"))))
@@ -243,7 +244,7 @@ def check_fetch_batch():
             assert http.client.parse_headers(reader)["Connection"].lower() == "close"
             peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
             output, _ = proc.communicate(timeout=5)
-            line = ",".join(map(str, range(16)))
+            line = ",".join(map(str, range(32)))
             assert proc.returncode == 0 and output.splitlines() == [line, line, "ok"], output
 
 
@@ -499,6 +500,110 @@ def check_overlapping_requests():
             assert response.read() == f"body-{i}".encode()
 
 
+def check_fetch_scheduling():
+    # Keep the first worker occupied. Only a later fetch can release it.
+    # Round-robin dispatch queues that fetch behind the response it unlocks.
+    with server("""
+        let release;
+        const gate=new Promise(resolve=>{release=resolve});
+        const s=Bun.serve({port:0,async fetch(req,s){
+            if(req.url.endsWith("/slow")) await gate;
+            if(req.url.endsWith("/release")) release();
+            if(req.url.endsWith("/stop")) s.stop();
+            return new Response("ok");
+        }});
+        console.log(s.port);
+    """) as port:
+        source = """
+            const base="http://127.0.0.1:@PORT/";
+            const get=path=>fetch(base+path).then(r=>r.text());
+            const slow=get("slow");
+            const tasks=[];
+            for(let i=0;i<96;i++) tasks.push(get("fast"));
+            if((await Promise.all(tasks)).join("")!=="ok".repeat(96)) throw Error("batch");
+            if(await get("release")!=="ok" || await slow!=="ok") throw Error("gate");
+            await get("stop");
+        """.replace("@PORT", str(port))
+        subprocess.run([BBUN, "-e", source], check=True, timeout=10)
+
+
+def check_worker_wakeups():
+    # Exercise the job budget and a final completion after the listener closes.
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "ready.txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("ok")
+        source = """
+            const file=Bun.file(@FILE);
+            const s=Bun.serve({port:0,async fetch(req,s){
+                if(req.url.endsWith("/stop")) s.stop();
+                if(req.url.endsWith("/batch")){
+                    const jobs=[];
+                    for(let i=0;i<256;i++) jobs.push(file.text());
+                    return new Response((await Promise.all(jobs)).join(""));
+                }
+                if(req.url.endsWith("/dns")){
+                    const records=await Bun.dns.lookup("localhost",{family:4});
+                    return new Response(records[0].address);
+                }
+                return new Response(await file.text());
+            }});
+            console.log(s.port);
+        """.replace("@FILE", json.dumps(path))
+        with server(source) as port, contextlib.closing(
+            http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        ) as conn:
+            for path, expected in [("/batch", b"ok" * 256), ("/file", b"ok"), ("/dns", b"127.0.0.1"), ("/stop", b"ok")]:
+                count = 100 if path in ("/file", "/dns") else 1
+                samples = []
+                for _ in range(count):
+                    start = time.perf_counter()
+                    conn.request("GET", path)
+                    assert conn.getresponse().read() == expected
+                    samples.append((time.perf_counter() - start) * 1000)
+                if count > 1:
+                    print(f"Worker {path} HTTP round trip, median {statistics.median(samples):.3f} ms, "
+                          f"p95 {sorted(samples)[94]:.3f} ms")
+
+
+def profile_outbound():
+    # Separate processes force real HTTP transport. Include dispatch, sockets,
+    # body consumption and all 32 completions, excluding client process startup.
+    with server("""
+        const s=Bun.serve({port:0,async fetch(req,s){
+            if(req.url.endsWith("/stop")) s.stop();
+            else await Bun.sleep(50);
+            return new Response("ok");
+        }});
+        console.log(s.port);
+    """) as port:
+        batches = int(os.environ.get("BBUN_WAIT_BATCHES", "30"))
+        if batches < 1:
+            raise ValueError("BBUN_WAIT_BATCHES must be positive")
+        source = """
+            const base="http://127.0.0.1:@PORT/";
+            for(let n=0;n<=@BATCHES;n++){
+                const jobs=[];
+                const start=Bun.nanoseconds();
+                for(let i=0;i<32;i++) jobs.push(fetch(base+i).then(r=>r.text()));
+                const data=await Promise.all(jobs);
+                const elapsed=(Bun.nanoseconds()-start)/1000000;
+                if(data.join("")!=="ok".repeat(32)) throw Error("outbound response");
+                console.log(elapsed);
+            }
+            await (await fetch(base+"stop")).text();
+        """.replace("@PORT", str(port)).replace("@BATCHES", str(batches))
+        output = subprocess.check_output([BBUN, "-e", source], timeout=15 + batches, text=True)
+        first, *samples = map(float, output.splitlines())
+        assert len(samples) == batches and all(50 <= n for n in [first, *samples]), output
+        median = statistics.median(samples)
+        p95 = sorted(samples)[math.ceil(batches * 0.95) - 1]
+        print(f"32 outbound requests, first {first:.1f} ms, {batches} pooled batches, "
+              f"median {median:.1f} ms, p95 {p95:.1f} ms, max {max(samples):.1f} ms")
+        if median >= 100:
+            raise AssertionError("32 outbound requests exceeded the 100 ms median target")
+
+
 def profile_waits():
     with server("""
         const s=Bun.serve({port:0,async fetch(req,server){
@@ -606,6 +711,9 @@ def check_https():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--profile-outbound"]:
+        profile_outbound()
+        sys.exit(0)
     if sys.argv[1:] in (["--profile"], ["--profile-waits"]):
         if sys.argv[1:] == ["--profile"]:
             check_async_collection(profile=True)
@@ -622,5 +730,7 @@ if __name__ == "__main__":
     check_keep_alive()
     check_idle_capacity()
     check_fetch_batch()
+    check_fetch_scheduling()
+    check_worker_wakeups()
     check_file_overlap()
     check_outbound_overlap()

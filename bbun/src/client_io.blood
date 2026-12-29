@@ -43,6 +43,8 @@ struct WorkerQueue {
 }
 
 linear struct DbIo {
+    wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>=std.sync.Shared.new_mutex<Option<std.sys.Waker>>(.None)
+    watching:bool=false
     host:HostPool=HostPool {}
     password_slot:u64=std.u64.MAX
     workers:Vec<WorkerQueue>=[]
@@ -52,13 +54,14 @@ linear struct DbIo {
 }
 
 fn DbIo.release(move io:DbIo) {
-    let DbIo {host,requests,replies,..}=move io
+    let DbIo {wake,host,requests,replies,..}=move io
+    release_wake(move wake)
     HostPool.release(move host)
     Vec.drain_with(move requests) {move s=>std.sync.Sink.release(move s)}
     std.sync.Channel.release(move replies)
 }
 
-fn db_worker(queue:std.sync.Channel<DbRequest>,output:std.sync.Sink<DbCompletion>) needs {std.sys.Fs,std.sys.Net,std.sys.Dns,std.sys.Poll,std.sys.Clock,std.sys.TlsRoots,std.sys.Random} {
+fn db_worker(queue:std.sync.Channel<DbRequest>,output:std.sync.Sink<DbCompletion>,wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) needs {std.sys.Fs,std.sys.Net,std.sys.Dns,std.sys.Poll,std.sys.Clock,std.sys.TlsRoots,std.sys.Random} {
     let slots=Vec.new_linear<ClientSlot>()
     defer {Vec.drain_with(move slots) {move slot=>ClientSlot.dispose(move slot)}}
     loop {
@@ -66,7 +69,7 @@ fn db_worker(queue:std.sync.Channel<DbRequest>,output:std.sync.Sink<DbCompletion
         while slots.len()<=req.client {slots.push_linear(ClientSlot {})}
         let result=slots[req.client].execute_request(req) catch {e=>DbResult.Error(e.kind.clone(),e.message.clone())}
         let connected=slots[req.client].connected()
-        let _=output.send(DbCompletion {client:req.client,lane:req.lane,promise:req.promise,result:move result,connected})
+        send_completion(output,wake,DbCompletion {client:req.client,lane:req.lane,promise:req.promise,result:move result,connected})
     }
 }
 
@@ -78,10 +81,12 @@ fn Vm.run_with_io(mut vm:Vm,tree:Vec<Node>,root:u64,record:Value,pattern:Option<
     defer std.sync.Channel.release(move queue)
     let output=vm.io.replies.sink()
     defer std.sync.Sink.release(move output)
+    let wake=vm.io.wake.share()
+    defer release_wake(move wake)
     vm.io.workers.push(WorkerQueue {})
     vm.io.requests.push_linear(queue.sink())
     scope {
-        let worker=fork {db_worker(queue,output)}
+        let worker=fork {db_worker(queue,output,wake)}
         let outcome:Result<(Value,u64,bool),Fault>=try {Result.Ok(vm.run_with_io(tree,root,record,pattern,config)?)} catch {e=>Result.Err(e.clone())}
         queue.close()
         std.tasks.Task.join_ok(move worker)
@@ -299,6 +304,7 @@ fn Vm.complete_io(mut vm:Vm,tree:Vec<Node>,reply:DbCompletion) needs {Runtime} {
     let id=reply.promise
     vm.finish_io(id)
     if reply.result is .Host(_) {
+        if reply.lane>=FETCH_START {vm.finish_fetch(reply.lane)}
         vm.settle_io(tree,id,reply.result,.Undefined)
         return
     }

@@ -290,9 +290,9 @@ JavaScript runs on one thread. CPU work and synchronous I/O can delay every conn
 
 ### Outbound I/O
 
-External HTTP and HTTPS requests use up to 16 workers. The workers share a pool of up to 16 idle connections per origin and 64 overall. Idle entries expire after 30 seconds. Use `fetch(url, {keepalive: false})` for a fresh connection that closes after the response. Each response body stays on the worker that opened it. DNS resolution, network waits and Brotli decoding run there. JavaScript callbacks and JSON parsing run on the interpreter thread.
+External HTTP and HTTPS requests use up to 32 workers, started on demand. New requests go to available workers. When all workers are busy, requests wait in a shared FIFO queue. The workers share a pool of up to 32 idle connections per origin and 64 overall. Idle entries expire after 30 seconds. Use `fetch(url, {keepalive: false})` for a fresh connection that closes after the response. Each response body stays on the worker that opened it. DNS resolution, network waits and Brotli decoding run there. JavaScript callbacks and JSON parsing run on the interpreter thread.
 
-`await Bun.dns.lookup("localhost", {family: 4})` returns an array of records with `address`, `family` and `ttl`. Omit the family for both IPv4 and IPv6. The system resolver supplies addresses without TTLs, so each record reports zero. Two workers handle explicit lookups and WebSocket hostname resolution. WebSocket TCP connection setup is still synchronous.
+`await Bun.dns.lookup("localhost", {family: 4})` returns an array of records with `address`, `family` and `ttl`. Omit the family for both IPv4 and IPv6. The system resolver supplies addresses without TTLs, so each record reports zero. Two workers handle explicit lookups and WebSocket hostname resolution.
 
 ### Local HTTPS
 
@@ -350,7 +350,7 @@ client.onmessage = event => { console.log(event.data); client.close(); };
 client.onclose = () => server.stop();
 ```
 
-The server polls the listener and upgraded sockets together. It supports text, binary, fragmented messages, ping, pong and close frames. Messages are capped at 16 MiB. Validate the origin and authorize the request before calling `upgrade()`. The client supports plain `ws://` URLs and callback properties. DNS and TCP connection setup are synchronous. TLS, extension negotiation and subprotocol selection are unsupported.
+The server polls the listener and upgraded sockets together. It supports text, binary, fragmented messages, ping, pong and close frames. Messages are capped at 16 MiB. Validate the origin and authorize the request before calling `upgrade()`. The client supports plain `ws://` URLs and callback properties. DNS runs on workers. TCP connects and writes use nonblocking sockets. A slow peer pauses its own reads when 1 MiB of output is pending. The runtime closes a peer if queued frames exceed 16 MiB or a write stalls for ten seconds. Clients have five seconds to complete the handshake. Closed peer slots can be reused without routing stale callbacks to a new connection. TLS, extension negotiation and subprotocol selection are unsupported.
 
 Run `python3 tools/test-web.py` from the project root after building to check chunk delivery and frame handling on loopback.
 
@@ -372,7 +372,7 @@ Between server events, the interpreter reclaims unreachable objects, arrays, req
 
 Native resources, class constructors and weak targets remain conservative roots. The collector reuses its mark buffers and tracks outstanding worker replies per promise. A cancelled operation retains its promise until the last reply arrives. Scripts outside the server loop retain their heap until exit.
 
-The [timer queue](../bbun/src/timer_queue.blood) uses a FIFO for microtasks and a min-heap for delayed callbacks. Equal deadlines run in insertion order. The server processes up to 128 ready jobs per turn before polling sockets. Synchronous handlers can delay timers and other requests. The interpreter limits call depth.
+The [timer queue](../bbun/src/timer_queue.blood) uses a FIFO for microtasks and a min-heap for delayed callbacks. Equal deadlines run in insertion order. The server processes up to 128 ready jobs per turn before polling sockets. Worker replies wake the server poller directly. If the platform cannot create a waker, the server checks pending work every millisecond. Synchronous handlers can delay timers and other requests. The interpreter limits call depth.
 
 TypeScript annotations are erased without type checking. Use explicit type-only imports. JSX requires a React binding. Source maps, tsconfig path mappings and full TypeScript syntax remain open.
 

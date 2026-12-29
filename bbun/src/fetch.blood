@@ -3,7 +3,7 @@ namespace bbun
 // Only transport data crosses the worker boundary. Each stream stays on
 // its original lane so reads and cancellation are processed in FIFO order.
 enum FetchJob {
-    Open(http.ClientRequest,u64)
+    Open(http.ClientRequest)
     Read(u64)
     Collect(u64,str)
     Cancel(u64)
@@ -71,9 +71,9 @@ fn FetchBody.collect(mut body:FetchBody) -> Vec<u8> needs {http.Client} fails {F
     }
 }
 
-fn FetchJob.run(job:FetchJob,mut state:FetchState) -> FetchReply needs {http.Client} fails {Fault} {
+fn FetchJob.run(job:FetchJob,mut state:FetchState,lane:u64) -> FetchReply needs {http.Client} fails {Fault} {
     match job {
-        .Open(req,lane)=>{
+        .Open(req)=>{
             let opened=http.Client.open(req) ?? {fail web_error("Fetch failed")}
             let (status,fields,body)=http.OpenedResponse.into_parts(move opened)
             let slot=state.store(move body)
@@ -122,6 +122,7 @@ fn Vm.fetch_value(mut vm:Vm,reply:FetchReply) -> Value needs {Runtime} fails {Fa
             if stream is .Ref(id) {
                 vm.heap[id].details[0].body_slot=token
                 vm.heap[id].details[0].body_lane=lane
+                vm.io.host.fetch_streams[lane-FETCH_START]+=1
             }
             vm.response(status,stream,headers)?
         }
@@ -143,10 +144,16 @@ fn Vm.read_body(mut vm:Vm,id:u64) -> Value needs {Runtime} fails {Fault} {
     vm.submit_host_at(.Fetch(.Read(token)),lane)?
 }
 
+fn Vm.detach_body(mut vm:Vm,id:u64,lane:u64) {
+    vm.heap[id].details[0].body_slot=0
+    vm.heap[id].typed="closed"
+    vm.io.host.fetch_streams[lane-FETCH_START]-=1
+}
+
 fn Vm.drop_body(mut vm:Vm,id:u64) {
     let token=vm.details(id).body_slot
     if token==0 {return}
     let lane=vm.details(id).body_lane
-    vm.heap[id].details[0].body_slot=0
+    vm.detach_body(id,lane)
     vm.post_host_at(.Fetch(.Cancel(token)),lane)
 }
