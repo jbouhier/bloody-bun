@@ -30,6 +30,8 @@ macOS ARM64 after integrating the URL pathname fix and guarded loop assignments.
 
 ## URL pathname regression
 
+The [405-case matrix](url-pathname.js) covers trailing spaces with five base paths, three queries and three fragments. Run `bun tests/fuzz/url-pathname.js` and `./build/bin/bbun tests/fuzz/url-pathname.js`. Both passed all 405 on macOS after integrating the pathname setter fix. Encoding spaces before the URL is parsed preserves trailing spaces when the query and fragment are absent.
+
 Assigning one ASCII space to `pathname` on `https://example.org/a` yields
 `"/%20"` on both runtimes. Both return `"/%20"` on
 `https://example.org/start?q=1#old`. Both inputs are in the suite.

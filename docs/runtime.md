@@ -28,6 +28,13 @@ console.log((await response.bytes()).length);
 - Pass `{withFileTypes: true}` to `fs.readdirSync` or `fs.promises.readdir` for directory entries, including recursive listings. Special device types have limited classification.
 - `URLSearchParams` iterators now observe changes until exhaustion. `TextDecoder` adds UTF-16LE, UTF-16BE and Windows-1252. `Buffer` adds UTF-16LE. See the [Bun comparison cases](../tests/src/api_parity_tests.blood).
 
+## Development build
+
+- The HTTP client pools up to 512 idle connections. The loopback listener has 1,024 slots.
+- For HTTPS, pass a PEM string, byte view, Bun file or array in `fetch(url, {tls: {ca}})`. These roots replace system roots for this request. The pool separates trust stores. Certificate verification stays enabled. Custom identity callbacks and mutual TLS are unsupported.
+- Node HTTP agents enforce socket limits and handle cancellation. Requests share the underlying fetch pool. The request socket exposes lifecycle events with limited socket operations. Incoming server uploads stream on demand with a fixed `Content-Length` up to 1 MiB. Outbound uploads remain buffered. Chunked request bodies are unsupported.
+- The [compatibility matrix](../tests/compat/README.md) covers 100 npm probes and 15 application fixtures. The [fixed JavaScript cases](../tests/fuzz/README.md) include control flow, asynchronous ordering and URL setters.
+
 ## ECMAScript
 
 The Blood interpreter passed **103,970 of 103,970 scenarios (100%)** from [Test262 revision 3bdf15a6](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7) on macOS ARM64, [Linux x64 and Windows x64](https://github.com/notacatco/bloody-bun/actions/runs/52626844242) at commit ca63821 before the 0.9.1 version bump. The run covered every test file in that checkout, including Intl and staging. Each applicable mode counts separately. All 54,111 files ran with zero skips, failures, crashes or timeouts.
@@ -306,7 +313,7 @@ The `node:fs` adapter supports `writeFileSync`, `appendFileSync` and the matchin
 
 Run `bbun bench/fixtures/server.ts` and request the printed URL from another process. Use `port: 0` to select a free port. The default is 3000.
 
-The [server loop](../bbun/src/reactor.blood) polls up to 512 active IPv4 loopback HTTP or HTTPS connections. It can accept another request while a client sends a partial body, a handler awaits a promise, or a stream waits for its next chunk. Each connection holds its own request and response state across garbage collection. A rejected handler returns HTTP 500. Calling `stop()` stops new accepts and allows running handlers to finish.
+The [server loop](../bbun/src/reactor.blood) in 0.9.1 polls up to 512 active IPv4 loopback HTTP or HTTPS connections. It can accept another request while a client sends a partial body, a handler awaits a promise, or a stream waits for its next chunk. Each connection holds its own request and response state across garbage collection. A rejected handler returns HTTP 500. Calling `stop()` stops new accepts and allows running handlers to finish.
 
 HTTP/1.1 connections stay open across requests, including HTTPS. The server processes pipelined requests in order and closes idle connections after five seconds. At capacity, the oldest idle connection yields its slot for a new client. HTTP/1.0, a `Connection: close` header on either side, or a stopped listener closes the connection after the current response.
 
