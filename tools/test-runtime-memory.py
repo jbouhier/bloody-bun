@@ -55,6 +55,10 @@ def check_server():
                 conn.request("GET", "/")
                 assert conn.getresponse().read() == b"96"
                 if count in STEPS:
+                    # Process sampling can outlast the five-second idle
+                    # timeout on cold Windows runners. Reconnect between
+                    # batches but keep the server and its heap alive.
+                    conn.close()
                     sample("server JSON", pid, count, readings)
             conn.request("GET", "/stop")
             assert conn.getresponse().read() == b"widget37"

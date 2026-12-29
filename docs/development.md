@@ -43,7 +43,7 @@ Run `python3 tools/test-ws-pressure.py` to check WebSocket backpressure and peer
 
 Run `python3 tools/test-web.py --profile-outbound` to time 64 concurrent fetches to a separate loopback process that waits 50 ms per request. The measurement includes reading every response body. CI reports the first batch separately and requires p95 below 100 ms across 30 pooled batches on each platform. A separate test holds 64 response bodies open until another origin replies.
 
-Run `python3 tools/test-runtime-memory.py` to check JSON parsing on a persistent connection, standalone loops and timer-driven microtasks. Each scenario samples memory after 2,000, 5,000 and 10,000 iterations. CI allows up to 10 MiB growth after warmup and caps sampled memory at 256 MiB. Windows uses the working set and Unix runners use RSS.
+Run `python3 tools/test-runtime-memory.py` to check JSON parsing across persistent HTTP batches, standalone loops and timer-driven microtasks. Each scenario samples memory after 2,000, 5,000 and 10,000 iterations. CI allows up to 10 MiB growth after warmup and caps sampled memory at 256 MiB. Windows uses the working set and Unix runners use RSS.
 
 The HTTP and memory tests draw on Bun's [cloned bodies](https://github.com/oven-sh/bun/blob/dab3439b11934ae6b0d43a7aa57f18eb7a420723/test/js/web/fetch/body-clone.test.ts), [cancellation](https://github.com/oven-sh/bun/blob/dab3439b11934ae6b0d43a7aa57f18eb7a420723/test/js/web/fetch/fetch-stream-cancel-leak.test.ts) and [GC cadence](https://github.com/oven-sh/bun/blob/dab3439b11934ae6b0d43a7aa57f18eb7a420723/test/js/bun/gc/gc-controller-cadence.test.ts) suites. [Blood tests](../tests/src/web_tests.blood) cover observable JavaScript behavior. Python drives the sockets and samples process memory.
 
