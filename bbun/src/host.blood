@@ -256,29 +256,21 @@ fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtim
         let path = path_of(vm,a)?
         let file = vm.alloc(Object {kind:"file"})
         vm.put(file,"name",.Text(path.clone()))?
-        let size = (std.sys.Fs.stat(path) ?? { return file }).len
-        vm.put(file,"size",.Num(size.to_f64()))?
         return file
     }
     if name=="existsSync" { return .Bool(std.sys.Fs.exists(path_of(vm,a)?) ?? false) }
-    if name=="readFile" || name=="readFileSync" {
+    if name=="readFile" {
+        return vm.read_file(a,if b is .Text(_) {"text"} else {"bytes"}) catch {e=>vm.rejection(e)}
+    }
+    if name=="readFileSync" {
         let path = path_of(vm,a)?
         if b is .Text(_) { return .Text(std.sys.Fs.read_text(path) ?? {fail Fault {message:"Cannot read $path"}}) }
         let data = std.sys.Fs.read(path) ?? { fail Fault {message:"Cannot read $path"} }
         return vm.bytes(data)
     }
-    if name=="write" || name.starts_with("writeFile") || name.starts_with("appendFile") {
-        let path = path_of(vm,a)?
-        let data = vm.bytes_of(b)?
-        let create = name=="write" && !(opts is .Ref(_) && vm.get(opts,"createPath")? == Value.Bool(false))
-        let flag = if opts is .Ref(_) { vm.get(opts,"flag")? } else { Value.Undefined }
-        let how: std.sys.OpenHow = if flag == Value.Text("wx") { .CreateNew }
-            else if flag == Value.Text("a") || name.starts_with("appendFile") { .Append }
-            else if flag is .Undefined || flag == Value.Text("w") { .Truncate }
-            else { fail Fault {message:"Invalid write flag"} }
-        save_bytes(path,data,create,how) ?? { fail Fault {message:"Cannot write $path"} }
-        if name=="write" { return .Num(data.len().to_f64()) }
-        return .Undefined
+    if name=="writeFileSync" || name=="appendFileSync" {return vm.write_file(name,a,b,opts)?}
+    if name=="write" || name=="writeFile" || name=="appendFile" {
+        return vm.write_file(name,a,b,opts) catch {e=>vm.rejection(e)}
     }
     if name=="serve" || name=="fetch" || name=="Response.json" || name=="new Request" || name=="new Response" || name=="new Headers" {
         return vm.web_call(name,args)?
@@ -303,15 +295,9 @@ fn Vm.method(mut vm: Vm, tree: Vec<Node>, receiver: Value, key: str, args: Vec<V
         if kind=="expect" { return vm.assertion(tree,i,key,args)? }
         if kind=="file" {
             if key=="write" { return vm.host_call("write",[receiver.clone(),a.clone(),b.clone()])? }
-            if key=="exists" { return vm.host_call("existsSync",[receiver.clone()])? }
-            if key=="text" || key=="json" {
-                let path = path_of(vm,receiver)?
-                let text = std.sys.Fs.read_text(path) ?? { fail Fault {message:"Cannot read $path"} }
-                if key=="text" { return .Text(move text) }
-                return vm.json_value(std.json.Value.parse(text) ?? {fail Fault {message:"Invalid JSON"}})?
+            if key=="exists" || key=="text" || key=="json" || key=="arrayBuffer" || key=="bytes" {
+                return vm.read_file(receiver,key) catch {e=>vm.rejection(e)}
             }
-            if key=="arrayBuffer" {let bytes=vm.host_call("readFile",[receiver.clone()])?;return vm.typed_property(bytes,"buffer")?}
-            if key=="bytes" { return vm.host_call("readFile",[receiver.clone()])? }
         }
         if kind=="timer" {
             let id = vm.heap[i].code

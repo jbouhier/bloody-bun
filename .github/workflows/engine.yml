@@ -59,6 +59,8 @@ jobs:
           blood test
 
       - name: Check concurrent HTTP, HTTPS, streaming and WebSocket frames
+        env:
+          BBUN_WAIT_BATCHES: "30"
         run: |
           python tools/test-web.py
           python tools/test-web.py --profile-waits

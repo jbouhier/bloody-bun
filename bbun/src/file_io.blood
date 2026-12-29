@@ -1,0 +1,91 @@
+namespace bbun
+
+enum FileJob {
+    Read(str,str)
+    Write(FileWrite)
+}
+
+struct FileWrite {
+    path:str
+    bytes:Vec<u8>
+    source:Option<str>
+    create:bool
+    how:std.sys.OpenHow
+    count:bool
+}
+
+enum FileReply {
+    Text(str)
+    Json(str)
+    Bytes(Vec<u8>)
+    Buffer(Vec<u8>)
+    Count(u64)
+    Exists(bool)
+    Done
+}
+
+fn FileJob.run(job:FileJob) -> FileReply needs {std.sys.Fs} fails {Fault} {
+    match job {
+        .Read(path,mode)=>{
+            if mode=="exists" {return .Exists(std.sys.Fs.exists(path) ?? false)}
+            if mode=="text" || mode=="json" {
+                let text=std.sys.Fs.read_text(path) ?? {fail Fault {message:"Cannot read $path"}}
+                if mode=="json" {return .Json(move text)}
+                return .Text(move text)
+            }
+            let data=std.sys.Fs.read(path) ?? {fail Fault {message:"Cannot read $path"}}
+            if mode=="arrayBuffer" {return .Buffer(move data)}
+            .Bytes(move data)
+        }
+        .Write(write)=>{
+            if write.source is .Some(path) {
+                let data=std.sys.Fs.read(path) ?? {fail Fault {message:"Cannot read $path"}}
+                return write.save(data)?
+            }
+            write.save(write.bytes)?
+        }
+    }
+}
+
+fn FileWrite.save(write:FileWrite,data:[u8]) -> FileReply needs {std.sys.Fs} fails {Fault} {
+    save_bytes(write.path,data,write.create,write.how) ?? {fail Fault {message:"Cannot write ${write.path}"}}
+    if write.count {return .Count(data.len())}
+    .Done
+}
+
+fn Vm.file_value(mut vm:Vm,reply:FileReply) -> Value fails {Fault} {
+    match reply {
+        .Text(text)=>.Text(text.clone())
+        .Json(text)=>vm.json_value(std.json.Value.parse(text) ?? {fail Fault {message:"Invalid JSON"}})?
+        .Bytes(data)=>vm.bytes(data)
+        .Buffer(data)=>vm.make_buffer(data.clone(),data.len(),false)
+        .Count(n)=>.Num(n.to_f64())
+        .Exists(b)=>.Bool(b)
+        .Done=>.Undefined
+    }
+}
+
+fn Vm.read_file(mut vm:Vm,file:Value,mode:str) -> Value fails {Fault} {
+    vm.submit_host(.File(.Read(path_of(vm,file)?,mode.clone())))?
+}
+
+fn Vm.write_file(mut vm:Vm,name:str,dest:Value,value:Value,opts:Value) -> Value needs {Runtime} fails {Fault} {
+    let path=path_of(vm,dest)?
+    let create=name=="write" && !(opts is .Ref(_) && vm.get(opts,"createPath")? == Value.Bool(false))
+    let flag=if opts is .Ref(_) {vm.get(opts,"flag")?} else {Value.Undefined}
+    let how:std.sys.OpenHow=if flag==Value.Text("wx") {.CreateNew}
+        else if flag==Value.Text("a") || name.starts_with("appendFile") {.Append}
+        else if flag is .Undefined || flag==Value.Text("w") {.Truncate}
+        else {fail Fault {message:"Invalid write flag"}}
+    if name.ends_with("Sync") {
+        let data=vm.bytes_of(value)?
+        save_bytes(path,data,create,how) ?? {fail Fault {message:"Cannot write $path"}}
+        return .Undefined
+    }
+    // File copies read their source on the worker. Mutable JS views must
+    // instead be snapshotted here before the caller can change their bytes.
+    let source:Option<str>=if value is .Ref(i) && vm.heap[i].kind=="file" {Option.Some(path_of(vm,value)?)} else {Option.None}
+    let data:Vec<u8>=if source is .Some(_) {[]} else {vm.bytes_of(value)?}
+    let write=FileWrite {path:move path,bytes:move data,source:move source,create,how,count:name=="write"}
+    vm.submit_host(.File(.Write(move write)))?
+}

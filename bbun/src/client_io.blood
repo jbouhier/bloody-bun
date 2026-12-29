@@ -20,6 +20,7 @@ struct DbRequest {
 }
 
 enum DbResult {
+    Host(HostReply)
     Encoded(str)
     Verified(bool)
     Rows(pg.QueryResult)
@@ -42,6 +43,7 @@ struct WorkerQueue {
 }
 
 linear struct DbIo {
+    host:HostPool=HostPool {}
     password_slot:u64=std.u64.MAX
     workers:Vec<WorkerQueue>=[]
     requests:Vec<std.sync.Sink<DbRequest>>=Vec.new_linear<std.sync.Sink<DbRequest>>()
@@ -50,7 +52,8 @@ linear struct DbIo {
 }
 
 fn DbIo.release(move io:DbIo) {
-    let DbIo {requests,replies,..}=move io
+    let DbIo {host,requests,replies,..}=move io
+    HostPool.release(move host)
     Vec.drain_with(move requests) {move s=>std.sync.Sink.release(move s)}
     std.sync.Channel.release(move replies)
 }
@@ -70,7 +73,7 @@ fn db_worker(queue:std.sync.Channel<DbRequest>,output:std.sync.Sink<DbCompletion
 fn Vm.run_with_io(mut vm:Vm,tree:Vec<Node>,root:u64,record:Value,pattern:Option<str>,config:Bunfig) -> (Value,u64,bool) needs {Runtime} fails {Fault} {
     // One FIFO per worker. Connections are created only when the first
     // request reaches a lane and remain owned by that worker until close.
-    if vm.io.requests.len()==DB_WORKERS {return vm.run_body(tree,root,record,pattern,config)?}
+    if vm.io.requests.len()==DB_WORKERS {return vm.run_host_pool(tree,root,record,pattern,config)?}
     let queue=std.sync.Channel.unbounded<DbRequest>()
     defer std.sync.Channel.release(move queue)
     let output=vm.io.replies.sink()
@@ -284,6 +287,10 @@ fn Vm.close_pool(mut vm:Vm,client:u64) -> Value fails {Fault} {
 fn Vm.complete_io(mut vm:Vm,tree:Vec<Node>,reply:DbCompletion) needs {Runtime} {
     vm.io.active-=1
     let id=reply.promise
+    if reply.result is .Host(_) {
+        vm.settle_io(tree,id,reply.result,.Undefined)
+        return
+    }
     vm.clients[reply.client].lanes[reply.lane].queued-=1
     vm.clients[reply.client].lanes[reply.lane].connected=reply.connected
     // Advance the FIFO even when a caller has stopped waiting for its reply.
@@ -306,7 +313,11 @@ fn Vm.complete_io(mut vm:Vm,tree:Vec<Node>,reply:DbCompletion) needs {Runtime} {
     vm.heap[id].code-=1
     if vm.heap[id].code>0 {return}
     let done=vm.heap[id].items.pop() ?? Value.Undefined
-    let value=vm.decode_reply(tree,reply.result,done) catch {e=>{
+    vm.settle_io(tree,id,reply.result,done)
+}
+
+fn Vm.settle_io(mut vm:Vm,tree:Vec<Node>,id:u64,reply:DbResult,done:Value) needs {Runtime} {
+    let value=vm.decode_reply(tree,reply,done) catch {e=>{
         let reason=vm.exception_value(e)
         vm.settle(id,true,move reason)
         return
@@ -316,6 +327,7 @@ fn Vm.complete_io(mut vm:Vm,tree:Vec<Node>,reply:DbCompletion) needs {Runtime} {
 
 fn Vm.decode_reply(mut vm:Vm,tree:Vec<Node>,reply:DbResult,done:Value) -> Value needs {Runtime} fails {Fault} {
     match reply {
+        .Host(result)=>vm.host_value(tree,result)?
         .Encoded(s)=>.Text(s.clone())
         .Verified(b)=>.Bool(b)
         .Rows(rows)=>vm.pg_rows(tree,rows)?

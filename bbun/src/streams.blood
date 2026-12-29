@@ -4,8 +4,8 @@ namespace bbun
 // entries before invoking user callbacks, which may re-enter the interpreter.
 fn Vm.new_stream(mut vm:Vm,tree:Vec<Node>,source:Value) -> Value needs {Runtime} fails {Fault} {
     let proto=vm.core.get_cloned("ReadableStream.prototype") ?? Value.Null
-    let id=vm.heap.len()
-    let stream=vm.alloc(Object {kind:"stream",typed:"open",prototype:move proto,code:4,items:[source.clone(),.Undefined,.Undefined,.Undefined]})
+    let id=vm.alloc_index(Object {kind:"stream",typed:"open",prototype:move proto,code:4,items:[source.clone(),.Undefined,.Undefined,.Undefined]})
+    let stream=Value.Ref(id)
     let controller=vm.alloc(Object {kind:"streamController",code:id})
     vm.heap[id].items[1]=controller.clone()
     vm.put(stream,"locked",.Bool(false))?
@@ -43,6 +43,7 @@ fn Vm.stream_action(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,args:Vec<Value>) -> V
             return .Undefined
         }
         if key=="read" {
+            if vm.details(id).body_slot>0 {return vm.read_body(id)?}
             let item=vm.next_chunk(tree,id) catch {e=>{return vm.rejection(e)}}
             let result=vm.alloc(Object {kind:"object"})
             vm.put(result,"done",.Bool(item is .None))?
@@ -58,8 +59,7 @@ fn Vm.stream_action(mut vm:Vm,tree:Vec<Node>,i:u64,key:str,args:Vec<Value>) -> V
 }
 
 fn Vm.cancel_stream(mut vm:Vm,tree:Vec<Node>,id:u64,reason:Value) needs {Runtime} fails {Fault} {
-    let slot=vm.heap[id].details[0].body_slot
-    if slot>0 {vm.bodies[slot-1].close()}
+    vm.drop_body(id)
     let open=vm.heap[id].typed=="open"
     vm.heap[id].typed="closed"
     vm.heap[id].code=vm.heap[id].items.len()
@@ -74,8 +74,6 @@ fn Vm.cancel_stream(mut vm:Vm,tree:Vec<Node>,id:u64,reason:Value) needs {Runtime
 
 fn Vm.next_chunk(mut vm:Vm,tree:Vec<Node>,id:u64) -> Option<Value> needs {Runtime} fails {Fault} {
     let source=vm.heap[id].items[0].clone()
-    let slot=vm.heap[id].details[0].body_slot
-    if slot>0 {return vm.pull_http(id,slot-1)?}
     let pull=vm.option(source,"pull")
     let offset=vm.heap[id].code
     if vm.heap[id].typed=="open" && offset==vm.heap[id].items.len() {
@@ -113,36 +111,4 @@ fn Vm.collect_stream(mut vm:Vm,tree:Vec<Node>,id:u64) -> str needs {Runtime} fai
         data.push_bytes(bytes)
     }
     std.text.from_utf8_lossy(data.view_of())
-}
-
-// A live HTTP response transfers its linear body handle to the VM. EOF,
-// cancellation and VM teardown all release the same slot exactly once.
-linear struct FetchBody {
-    handles:Vec<http.BodyHandle>=Vec.new_linear<http.BodyHandle>()
-}
-
-fn FetchBody.close(mut body:FetchBody) needs {http.Client} {
-    let h=body.handles.pop_linear() ?? {return}
-    http.BodyHandle.close_quiet(move h)
-}
-
-fn FetchBody.release(move body:FetchBody) needs {http.Client} {
-    let FetchBody {handles}=move body
-    Vec.drain_with(move handles) {move h=>http.BodyHandle.close_quiet(move h)}
-}
-
-fn Vm.pull_http(mut vm:Vm,id:u64,slot:u64) -> Option<Value> needs {http.Client} fails {Fault} {
-    if vm.bodies[slot].handles.is_empty() {return .None}
-    loop {
-        let chunk=http.Client.read_body(mut vm.bodies[slot].handles[0],16384) catch {_=>{
-            vm.bodies[slot].close()
-            fail web_error("HTTP body read failed")
-        }}
-        if chunk.done {
-            vm.bodies[slot].close()
-            vm.heap[id].typed="closed"
-        }
-        if !chunk.data.is_empty() {return .Some(vm.bytes(chunk.data.view_of()))}
-        if chunk.done {return .None}
-    }
 }

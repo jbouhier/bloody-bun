@@ -124,6 +124,105 @@ def check_websocket():
 
 
 
+def check_fetch_batch():
+    # No response is sent until all 16 connections are live. Reply out of
+    # order to catch a completion delivered to the wrong JS promise.
+    with socket.create_server(("127.0.0.1", 0), backlog=32) as listener:
+        listener.settimeout(8)
+        source = """
+            const jobs=[];
+            for(let i=0;i<16;i++) jobs.push(fetch("@URL"+i).then(r=>r.text()));
+            console.log((await Promise.all(jobs)).join(","));
+        """.replace("@URL", f"http://127.0.0.1:{listener.getsockname()[1]}/")
+        with contextlib.ExitStack() as stack:
+            proc = stack.enter_context(subprocess.Popen([BBUN, "-e", source], stdout=subprocess.PIPE, text=True))
+            stack.callback(proc.kill)
+            peers = []
+            for _ in range(16):
+                peer = stack.enter_context(listener.accept()[0])
+                peer.settimeout(5)
+                reader = stack.enter_context(peer.makefile("rb"))
+                path = reader.readline().split()[1]
+                http.client.parse_headers(reader)
+                peers.append((peer, path[1:]))
+            for peer, body in reversed(peers):
+                peer.sendall(f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+            output, _ = proc.communicate(timeout=5)
+            assert proc.returncode == 0 and output.strip() == ",".join(map(str, range(16))), output
+
+
+def check_file_overlap():
+    if not hasattr(os, "mkfifo"):
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        pipe = os.path.join(tmp, "gate")
+        os.mkfifo(pipe)
+        source = """
+            const path=@PATH;
+            setTimeout(()=>Bun.write(path,"ready"),20);
+            console.log(await Bun.file(path).text());
+        """.replace("@PATH", json.dumps(pipe))
+        output = subprocess.check_output([BBUN, "-e", source], timeout=6, text=True)
+        assert output.strip() == "ready", output
+
+
+def check_outbound_overlap():
+    # Control the upstream response from this process. The other requests
+    # must finish before we send either the headers or the final chunk.
+    with socket.create_server(("127.0.0.1", 0)) as upstream, tempfile.TemporaryDirectory() as tmp:
+        upstream.settimeout(8)
+        url = f"http://127.0.0.1:{upstream.getsockname()[1]}/"
+        source = """
+            const file=@FILE;
+            let reading=false;
+            const s=Bun.serve({port:0,async fetch(req,server){
+                if(req.url.endsWith("/slow")){
+                    const r=await fetch("@URL");
+                    reading=true;
+                    return new Response(await r.text());
+                }
+                if(req.url.endsWith("/file")){
+                    const entries=await Bun.dns.lookup("localhost",{family:4});
+                    const address=entries[0];
+                    await Bun.write(file,address.address);
+                    const saved=await Bun.file(file).text();
+                    return new Response(saved+"/"+address.family+"/"+address.ttl);
+                }
+                if(req.url.endsWith("/stop")) server.stop();
+                const garbage=[];
+                for(let i=0;i<2000;i++) garbage.push({i});
+                return new Response(reading?"reading":"waiting");
+            }});
+            console.log(s.port);
+        """.replace("@URL", url).replace("@FILE", json.dumps(os.path.join(tmp, "lookup.txt")))
+        with server(source) as port:
+            def get(path):
+                with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
+                    conn.request("GET", path)
+                    result = conn.getresponse()
+                    assert result.status == 200, result.read()
+                    return result.read()
+
+            with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=8)) as slow:
+                slow.request("GET", "/slow")
+                peer, _ = upstream.accept()
+                with peer:
+                    peer.settimeout(5)
+                    with peer.makefile("rb") as request:
+                        assert request.readline().startswith(b"GET / ")
+                        http.client.parse_headers(request)
+                        assert get("/state") == b"waiting"
+                        assert get("/file") == b"127.0.0.1/4/0"
+                        peer.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n")
+                        deadline = time.monotonic() + 5
+                        while get("/state") != b"reading":
+                            assert time.monotonic() < deadline, "fetch did not deliver headers"
+                            time.sleep(0.005)
+                        assert get("/stop") == b"reading"
+                        peer.sendall(b"3\r\ndef\r\n0\r\n\r\n")
+                        assert slow.getresponse().read() == b"abcdef"
+
+
 def check_fetch_reader():
     with socket.create_server(("127.0.0.1", 0)) as listener:
         listener.settimeout(5)
@@ -322,13 +421,17 @@ def profile_waits():
         with concurrent.futures.ThreadPoolExecutor(16) as pool:
             for clients in (1, 16):
                 samples = []
-                for _ in range(3):
+                batches = int(os.environ.get("BBUN_WAIT_BATCHES", "3")) if clients == 16 else 3
+                for _ in range(batches):
                     start = time.monotonic()
                     list(pool.map(request, range(clients)))
                     elapsed = (time.monotonic() - start) * 1000
                     samples.append(elapsed)
                     print(f"{clients} concurrent requests, {elapsed:.1f} ms")
                 print(f"Median for {clients} clients, {statistics.median(samples):.1f} ms")
+                if batches >= 20:
+                    p95 = sorted(samples)[(95 * batches - 1) // 100]
+                    print(f"p95 for {clients} clients, {p95:.1f} ms, max {max(samples):.1f} ms")
         request("stop")
 
 
@@ -412,3 +515,6 @@ if __name__ == "__main__":
     check_stream()
     check_websocket()
     check_fetch_reader()
+    check_fetch_batch()
+    check_file_overlap()
+    check_outbound_overlap()

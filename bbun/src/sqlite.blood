@@ -24,10 +24,9 @@ linear struct SqlStatement {
 fn Vm.close_sql(move vm:Vm) needs {std.sys.Process,http.Client,std.sys.Fs,std.sys.Net,std.sys.Poll} {
     vm.close_peers()
     vm.stop_server()
-    let Vm {databases,io,bodies,children,https,..}=move vm
+    let Vm {databases,io,children,https,..}=move vm
     Vec.drain_with(move https) {move server=>server.close()}
     Vec.drain_with(move children) {move slot=>ChildSlot.release(move slot)}
-    Vec.drain_with(move bodies) {move body=>FetchBody.release(move body)}
     DbIo.release(move io)
     Vec.drain_with(move databases) {move db=>SqlDb.close(move db)}
 }

@@ -212,3 +212,18 @@ test "web: invalid TLS credentials fail before a server starts" {
         "#)?=="TypeError\ntrue\n"
     }
 }
+
+test "web: DNS lookups settle asynchronously and select the requested address family" {
+    provide {std.sys.Host} {
+        assert lines(evaluate(r#"
+            const pending=Bun.dns.lookup("localhost",{family:4});
+            const other=Bun.dns.lookup("127.0.0.1",{family:"IPv4"});
+            console.log(typeof pending.then);
+            const results=await Promise.all([pending,other]);
+            for(const records of results){
+                console.log(records.some(r=>r.address==="127.0.0.1" && r.family===4 && r.ttl===0));
+            }
+            try {await Bun.dns.lookup("localhost",{family:7})}catch(e){console.log("invalid family")}
+        "#)?)=="function\ntrue\ntrue\ninvalid family\n"
+    }
+}

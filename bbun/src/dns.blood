@@ -1,0 +1,58 @@
+namespace bbun
+
+struct DnsJob {
+    host:str
+    family:u64=0
+    peer:u64=std.u64.MAX
+    port:u16=0
+    request:str=""
+}
+
+struct DnsReply {
+    job:DnsJob
+    addresses:Vec<str>
+}
+
+fn DnsJob.run(job:DnsJob) -> DnsReply needs {std.sys.Dns} fails {Fault} {
+    let names=std.sys.Dns.resolve(job.host) ?? {[]}
+    let addresses:Vec<str>=[]
+    for name in names {
+        let v6=name.contains(":")
+        if job.family==4 && v6 {continue}
+        if job.family==6 && !v6 {
+            if name==job.host {addresses.push("::ffff:$name")}
+            continue
+        }
+        addresses.push(name.clone())
+    }
+    // A connecting WebSocket needs its close event even on lookup failure.
+    if addresses.is_empty() && job.peer==std.u64.MAX {fail web_error("DNS lookup failed for ${job.host}")}
+    DnsReply {job:job.clone(),addresses:move addresses}
+}
+
+fn Vm.dns_lookup(mut vm:Vm,args:Vec<Value>) -> Value fails {Fault} {
+    let .Text(host)=arg_at(args,0) else {fail web_error("Expected a hostname")}
+    if host.is_empty() || host.contains("\0") {fail web_error("Invalid hostname")}
+    let option=vm.option(arg_at(args,1),"family")
+    let family=if option is .Undefined || option==Value.Num(0.0) {0u64}
+        else if option==Value.Num(4.0) || option==Value.Text("IPv4") {4u64}
+        else if option==Value.Num(6.0) || option==Value.Text("IPv6") {6u64}
+        else {fail web_error("Invalid DNS family")}
+    vm.submit_host(.Dns(DnsJob {host:host.clone(),family}))?
+}
+
+fn Vm.dns_value(mut vm:Vm,tree:Vec<Node>,reply:DnsReply) -> Value needs {Runtime} fails {Fault} {
+    if reply.job.peer!=std.u64.MAX {
+        vm.connect_resolved(tree,reply)?
+        return .Undefined
+    }
+    let items:Vec<Value>=[]
+    for address in reply.addresses {
+        let record=vm.alloc(Object {kind:"object"})
+        vm.put(record,"address",.Text(address.clone()))?
+        vm.put(record,"family",.Num(if address.contains(":") {6.0} else {4.0}))?
+        vm.put(record,"ttl",.Num(0.0))?
+        items.push(move record)
+    }
+    vm.alloc(Object {kind:"array",items:move items})
+}

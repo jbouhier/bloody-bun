@@ -129,6 +129,9 @@ fn Vm.install_global(mut vm:Vm,argv:Vec<str>) needs {Runtime} fails {Fault} {
         }
     }
     let bun = vm.namespace_object("Bun",["escapeHTML","nanoseconds","sleepSync"])?
+    let dns=vm.alloc(Object {kind:"object"})
+    vm.put(dns,"lookup",.Native("Bun.dns.lookup"))?
+    vm.put(bun,"dns",dns)?
     for format in ["TOML","YAML"] {
         let api=vm.alloc(Object {kind:"object"})
         for method in ["parse","stringify"] {vm.put(api,method,.Native("Bun.$format.$method"))?}

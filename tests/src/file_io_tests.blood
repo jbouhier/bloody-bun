@@ -1,0 +1,33 @@
+namespace integration
+
+test "cli: file jobs settle asynchronously, snapshot bytes and reject failed reads" {
+    provide {std.sys.Host} {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let p=launch(bbun()?,["-e",r#"
+          import {writeFile,readFile,appendFile} from "node:fs/promises";
+          import {readFileSync} from "node:fs";
+          const bytes=new Uint8Array([49,50]);
+          const file=Bun.file("digits");
+          const saved=writeFile("digits",bytes);
+          bytes[0]=57;
+          console.log(saved instanceof Promise);
+          await saved;
+          await appendFile("digits","3");
+          const copied=Bun.write("copy",file);
+          console.log(await copied,readFileSync("copy","utf8"),file.size);
+          const jobs=[file.exists(),file.text(),file.json(),file.bytes(),file.arrayBuffer(),readFile("copy","utf8")];
+          for(const job of jobs) if(!(job instanceof Promise)) throw Error("missing promise");
+          const values=await Promise.all(jobs);
+          console.log(values[0],values[1],values[2],values[3][0],values[4].byteLength,values[5]);
+          const rejected=[readFile("missing"),Bun.file("missing").text(),writeFile("copy","bad",{flag:"bad"})];
+          for(const failure of rejected) console.log(await failure.catch(()=>"rejected"));
+          await file.write("invalid json");
+          console.log(await file.json().catch(()=>"invalid"));
+        "#],5000,dir)?
+        assert p.stderr==""
+        assert code(p)?==0
+        assert p.stdout=="true\n3 123 3\ntrue 123 123 49 3 123\nrejected\nrejected\nrejected\ninvalid\n"
+    }
+}

@@ -13,7 +13,6 @@ struct Web {
     url:str = ""
     server:Value = Value.Undefined
     handler:Value = Value.Undefined
-    pending:Vec<u64> = []
 }
 
 fn web_error(message:str) -> Fault { Fault {message:message.clone(),kind:"TypeError"} }
@@ -105,8 +104,11 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
         vm.put(req,"headers",headers)?
         vm.put(req,"bodyUsed",.Bool(false))?
         if name=="new Request" {return req}
-        let id=vm.heap.len()
-        if vm.web.listener<0 || !url.starts_with(vm.web.url) {vm.web.pending.push(id)}
+        if vm.web.listener<0 || !url.starts_with(vm.web.url) {
+            let request=vm.request(req) catch {e=>{return vm.rejection(e)}}
+            let lane=vm.next_fetch_lane()
+            return vm.submit_host_at(.Fetch(.Open(move request,lane)),lane)?
+        }
         return vm.alloc(Object {kind:"fetch",items:[req.clone()]})
     }
     let status=index_arg(vm.option(b,"status"),200)
@@ -160,7 +162,18 @@ fn Vm.web_method(mut vm:Vm,tree:Vec<Node>,obj:Value,kind:str,key:str,args:Vec<Va
         return vm.response(status,body,headers)?
     }
     vm.put(obj,"bodyUsed",.Bool(true))?
+    if body is .Ref(s) && vm.heap[s].kind=="stream" && vm.details(s).body_slot>0 {
+        if truth(vm.option(body,"locked")) {fail web_error("Stream already locked")}
+        vm.put(body,"locked",.Bool(true))?
+        let lane=vm.details(s).body_lane
+        let token=vm.details(s).body_slot
+        return vm.submit_host_at(.Fetch(.Collect(token,key.clone())),lane)?
+    }
     let text=if body is .Ref(s) && vm.heap[s].kind=="stream" {vm.collect_stream(tree,s)?} else if body is .Ref(_) && kind=="response" {std.text.from_utf8_lossy(vm.bytes_of(body)?)} else {vm.text(body)?}
+    vm.body_value(move text,key)?
+}
+
+fn Vm.body_value(mut vm:Vm,move text:str,key:str) -> Value fails {Fault} {
     if key=="text" {return .Text(move text)}
     if key=="json" {
         let json=std.json.Value.parse(text) ?? {fail web_error("Invalid JSON")}
@@ -169,10 +182,10 @@ fn Vm.web_method(mut vm:Vm,tree:Vec<Node>,obj:Value,kind:str,key:str,args:Vec<Va
     fail web_error("Invalid body method")
 }
 
-priv fn fetch_limit() -> u64 {16*1024*1024}
+fn fetch_limit() -> u64 {16*1024*1024}
 
 // Decode once, before text conversion. Keep wire metadata on the Response.
-priv fn fetch_text(bytes:[u8],encoding:str,status:u64,head:bool) -> str fails {Fault} {
+fn fetch_text(bytes:[u8],encoding:str,status:u64,head:bool) -> str fails {Fault} {
     if head || status==204 || status==205 || status==304 {return ""}
     let coding=std.text.ascii_lower_str(encoding.trim())
     if coding=="br" {
@@ -211,42 +224,6 @@ fn Vm.request(vm:Vm,obj:Value) -> http.ClientRequest fails {Fault} {
     move req
 }
 
-fn Vm.fetch_batch(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
-    let ids=std.mem.take(mut vm.web.pending)
-    let requests:Vec<http.ClientRequest>=[]
-    for id in ids {requests.push(vm.request(vm.heap[id].items[0])?)}
-    if requests.len()==1 {
-        let id=ids[0]
-        vm.heap[id].code=1
-        let r=vm.fetch_one(tree,requests[0]) catch {e=>{
-            vm.heap[id].typed=e.message.clone()
-            return
-        }}
-        vm.heap[id].items.push(move r)
-        vm.run_until(tree,std.sys.Clock.now())?
-        return
-    }
-    let responses=http.Client.execute_all(requests,16)
-    for j in 0..ids.len() {
-        let id=ids[j]
-        vm.heap[id].code=1
-        if responses[j] is .Ok(response) {
-            let headers=vm.alloc(Object {kind:"headers"})
-            for field in response.headers.entries() {
-                let value=std.text.from_utf8_slice(field.value) ?? ""
-                vm.put(headers,std.text.ascii_lower_str(field.name),.Text(value.clone()))?
-            }
-            let encoding=std.text.join(response.headers.get_all("content-encoding"),",")
-            let body=fetch_text(response.body,encoding,response.status.to_u64(),requests[j].method is .Head) catch {
-                e=>{vm.heap[id].typed=e.message.clone();continue}
-            }
-            let r=vm.response(response.status.to_u64(),.Text(move body),headers)?
-            vm.heap[id].items.push(move r)
-        }
-    }
-    vm.run_until(tree,std.sys.Clock.now())?
-}
-
 fn Vm.dispatch(mut vm:Vm,tree:Vec<Node>,req:Value) -> Value needs {Runtime} fails {Fault} {
     let handler=vm.web.handler.clone()
     let server=vm.web.server.clone()
@@ -277,7 +254,6 @@ fn Vm.prepare_response(mut vm:Vm,tree:Vec<Node>,req:Value,r:Value) -> Value need
 }
 
 fn Vm.fetch_result(mut vm:Vm,tree:Vec<Node>,i:u64) -> Value needs {Runtime} fails {Fault} {
-    if vm.heap[i].code==0 && vm.web.pending.contains(i) {vm.fetch_batch(tree)?}
     if vm.heap[i].code==0 {
         let req=vm.heap[i].items[0].clone()
         let r=vm.dispatch(tree,req)?
@@ -309,38 +285,4 @@ fn Vm.fetch_result(mut vm:Vm,tree:Vec<Node>,i:u64) -> Value needs {Runtime} fail
 fn Vm.serve_pending(mut vm:Vm,tree:Vec<Node>,result:Value) needs {Runtime} fails {Fault} {
     defer vm.close_peers()
     vm.run_reactor(tree,result,.None)?
-}
-
-// Keep the batch path for concurrent fetches. With one outstanding request
-// return a reader as soon as the headers arrive for an unencoded stream.
-fn Vm.fetch_one(mut vm:Vm,tree:Vec<Node>,req:http.ClientRequest) -> Value needs {Runtime} fails {Fault} {
-    let opened=http.Client.open(req) ?? {fail web_error("Fetch failed")}
-    let (status,fields,body)=http.OpenedResponse.into_parts(move opened)
-    let slot=vm.bodies.len()
-    let resource=FetchBody {}
-    resource.handles.push_linear(move body)
-    vm.bodies.push_linear(move resource)
-    errdefer vm.bodies[slot].close()
-    let headers=vm.alloc(Object {kind:"headers"})
-    for field in fields.entries() {
-        let v=std.text.from_utf8_slice(field.value) ?? ""
-        vm.put(headers,std.text.ascii_lower_str(field.name),.Text(v.clone()))?
-    }
-    let coding=std.text.join(fields.get_all("content-encoding"),",")
-    let head=req.method is .Head
-    if !head && status!=204 && status!=205 && status!=304 && coding.is_empty() && vm.option(headers,"content-length") is .Undefined {
-        let stream=vm.new_stream(tree,.Undefined)?
-        if stream is .Ref(id) {vm.heap[id].details[0].body_slot=slot+1}
-        return vm.response(status.to_u64(),stream,headers)?
-    }
-    let data:Vec<u8>=[]
-    defer vm.bodies[slot].close()
-    loop {
-        let chunk=http.Client.read_body(mut vm.bodies[slot].handles[0],65536) ?? {fail web_error("Fetch failed")}
-        if data.len()+chunk.data.len()>fetch_limit() {fail web_error("Response too large")}
-        data.push_bytes(chunk.data.view_of())
-        if chunk.done {break}
-    }
-    let text=fetch_text(data.view_of(),coding,status.to_u64(),head)?
-    vm.response(status.to_u64(),.Text(move text),headers)?
 }

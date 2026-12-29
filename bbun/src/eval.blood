@@ -138,6 +138,7 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
         if name=="Iterator.from" || name=="Iterator.concat" || name.starts_with("Iterator.prototype.") {return vm.helper_call(tree,name,receiver,args)?}
         if name.starts_with("Iterator.") {return vm.iterator_builtin(tree,name,receiver,args)?}
         if name.starts_with("Bun.TOML.") || name.starts_with("Bun.YAML.") {return vm.data_call(tree,name,args)?}
+        if name=="Bun.dns.lookup" {return vm.dns_lookup(args)?}
         if name=="WebSocket" {
             let url=vm.text(arg_at(args,0))?
             return vm.new_websocket(url)?
@@ -1408,6 +1409,15 @@ fn Vm.read_property(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str) -> Value needs {
     if obj is .Ref(i) && vm.heap[i].realm!=vm.realm && vm.heap[i].kind!="proxy" {return vm.realm_read(tree,i,key)?}
     if key=="length" && obj is .Ref(a) && vm.heap[a].kind=="array" && vm.heap[a].code==0 {
         return .Num(vm.indexed_length(a).to_f64())
+    }
+    // Bun.file is lazy. Only the synchronous size getter needs metadata.
+    if key=="size" && obj is .Ref(i) && vm.heap[i].kind=="file" && !vm.details(i).fields.contains(key) {
+        if vm.heap[i].code==0 {
+            let path=path_of(vm,obj)?
+            let size=try {std.sys.Fs.stat(path)?.len} catch {std.sys.IoError {..}=>0u64}
+            vm.heap[i].code=size+1
+        }
+        return .Num((vm.heap[i].code-1).to_f64())
     }
     // Own data properties take precedence over every prototype hook.
     if obj is .Ref(i) && vm.heap[i].kind=="object" && vm.details(i).getters.is_empty() &&

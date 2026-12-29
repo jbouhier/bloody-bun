@@ -9,6 +9,7 @@ fn reusable_object(obj:Object) -> bool {
         "fn"=>!obj.details[0].is_class
         "array" | "buffer" | "view" | "arguments" | "request" | "response" | "headers" |
         "promise" | "rejected" | "pending" | "resolve" | "reject" | "reaction" | "thenable" |
+        "file" | "stream" | "streamReader" | "streamController" |
         "group" | "elementResolve" | "elementReject" | "capability" | "finallyHandler" |
         "finallyThunk" | "generatorPromise" | "generatorComplete"=>true
         _=>false
@@ -66,7 +67,7 @@ fn HeapTrace.frame(mut t:HeapTrace,f:Frame) {
 fn HeapTrace.object(mut t:HeapTrace,vm:Vm,obj:Object) {
     // These job kinds encode graph edges as raw slots instead of Value.Ref.
     match obj.kind {
-        "resolve" | "reject" | "thenable" | "shadowImport" | "rejectAfterClose"=>t.mark(.Ref(obj.code))
+        "streamReader" | "streamController" | "resolve" | "reject" | "thenable" | "shadowImport" | "rejectAfterClose"=>t.mark(.Ref(obj.code))
         "importReady" | "deferredReady" | "moduleReady"=>{
             t.mark(.Ref(obj.code))
             t.mark(.Ref(obj.details[0].scope))
@@ -242,6 +243,7 @@ fn Vm.collect_http_heap(mut vm:Vm,result:Value,slots:Vec<HttpSlot>) {
     vm.allocated_bytes=0
     for i in 0..vm.heap.len() {
         if !t.live[i] && vm.heap[i].kind!="free" {
+            if vm.heap[i].kind=="stream" && vm.details(i).body_slot!=0 {vm.drop_body(i)}
             vm.heap[i]=Object {kind:"free",details:[]}
             vm.free_objects.push(i)
         }
@@ -306,5 +308,26 @@ test "server collection follows pending reactions, closure frames and surviving 
         let again=vm.bytes(data.view_of())
         assert vm.buffer_store(again)==slot+1
         assert vm.bytes_of(again)?[0]==41
+    }
+}
+
+test "a reader keeps its stream alive and a recycled controller points at the new stream" {
+    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+        let vm=runtime([])?
+        defer Vm.close_sql(move vm)
+        let stream=vm.new_stream([],.Undefined)?
+        if stream is .Ref(i) {
+            let reader=vm.stream_action([],i,"getReader",[])?
+            vm.collect_http_heap(reader,[])
+            assert vm.heap[i].kind=="stream"
+            vm.collect_http_heap(.Undefined,[])
+            assert vm.heap[i].kind=="free"
+            let next=vm.new_stream([],.Undefined)?
+            if next is .Ref(n) && vm.heap[n].items[1] is .Ref(controller) {
+                assert vm.heap[controller].code==n
+                vm.collect_http_heap(.Ref(controller),[])
+                assert vm.heap[n].kind=="stream"
+            } else {assert false}
+        } else {assert false}
     }
 }

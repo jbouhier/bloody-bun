@@ -43,11 +43,11 @@ After building, run `(cd tests && blood test -k ecmascript: && blood test -k con
 | `require` | Local relative or absolute paths with JS, TS, JSON, TOML and YAML extension lookup. Per-context module and resolution caches. |
 | Node built-ins | Platform-aware path operations and path/posix, process.cwd(), process.env property reads and local overrides, fs.existsSync, UTF-8 fs.readFileSync and fs/promises.readFile, timers and timers/promises.setTimeout. Both bare and node: names work. |
 | Installed dependencies | Scoped and plain packages, main/module fields, exact exports and import/require/default targets |
-| `Bun.file(path)` | Promise-based text(), json() and exists() with synchronous underlying I/O |
+| `Bun.file(path)` | Worker-backed text(), json(), exists(), bytes(), arrayBuffer() and write() |
 | `Bun.escapeHTML` | Escape five HTML characters and preserve UTF-16 code units |
 | `Bun.sleepSync`, `Bun.nanoseconds` | Millisecond sleep and elapsed monotonic time from engine setup |
 | HTTP server | Bun.serve with a loopback listener, port selection, fetch handlers and stop() |
-| HTTP client | Batched HTTP and HTTPS fetch, Brotli decoding, Response, Headers, UTF-8 text and JSON |
+| HTTP client | Concurrent HTTP and HTTPS fetch, Brotli decoding, Response, Headers, UTF-8 text and JSON |
 | Timers | `Bun.sleep`, `queueMicrotask`, timeouts and intervals with cancellation, callback arguments and ref/unref |
 | `Bun.argv`, `process.argv` | Synthetic binary name, input path or [eval], then user arguments |
 | `console.log`, `console.error` | Space-separated string conversion |
@@ -274,7 +274,7 @@ YAML supports scalar keys, nested mappings, sequences, aliases, merge keys and m
 
 `await Bun.write(path, data)` creates missing parent directories by default and returns the number of bytes written. Pass `{createPath: false}` to require an existing parent. Both the destination and the source can be `Bun.file(path)` objects. File handles also expose `name`, `size`, `bytes()`, `arrayBuffer()` and `write(data)`. Copies buffer the entire source before opening the destination.
 
-The `node:fs` adapter supports `writeFileSync`, `appendFileSync` and the matching `node:fs/promises` functions. Use UTF-8 strings, ArrayBuffers or views, and flags `w`, `wx` or `a`. Without a text encoding, reads return a Uint8Array. Buffer instance methods, Node streams and file descriptors remain open. I/O runs synchronously under the promise wrappers. Ordinary writes can truncate existing files and are not atomic.
+The `node:fs` adapter supports `writeFileSync`, `appendFileSync` and the matching `node:fs/promises` functions. Use UTF-8 strings, ArrayBuffers or views, and flags `w`, `wx` or `a`. Without a text encoding, reads return a Uint8Array. Buffer instance methods, Node streams and file descriptors remain open. Promise-based file operations use up to four workers. Writes snapshot mutable byte views before returning. Await each write before reading or overwriting the same path. The size getter and Sync methods run on the JavaScript thread. Ordinary writes can truncate existing files and are not atomic.
 
 `Buffer.alloc(size, numericFill)` and `Buffer.allocUnsafe(size)` return Uint8Array views. Both initialize their storage. The `node:buffer` module exports the same Buffer object. Use `require("node:crypto").randomFillSync(view, offset, size)` to fill a range with system randomness.
 
@@ -285,6 +285,12 @@ Run `bbun bench/fixtures/server.ts` and request the printed URL from another pro
 The [server loop](../bbun/src/reactor.blood) polls up to 256 active IPv4 loopback HTTP or HTTPS connections. It can accept another request while a client sends a partial body, a handler awaits a promise, or a stream waits for its next chunk. Each connection holds its own request and response state across garbage collection. A rejected handler returns HTTP 500. Calling `stop()` stops new accepts and allows running handlers to finish.
 
 JavaScript runs on one thread. CPU work and synchronous I/O can delay every connection. A fetch to the same interpreter’s listener can dispatch directly to its handler. External fetches use Blood’s HTTP client. Use this server for local development.
+
+### Outbound I/O
+
+External HTTP and HTTPS requests use up to 16 workers. Each response body stays on the worker that opened it. DNS resolution, network waits and Brotli decoding run there. JavaScript callbacks and JSON parsing run on the interpreter thread.
+
+`await Bun.dns.lookup("localhost", {family: 4})` returns an array of records with `address`, `family` and `ttl`. Omit the family for both IPv4 and IPv6. The system resolver supplies addresses without TTLs, so each record reports zero. Two workers handle explicit lookups and WebSocket hostname resolution. WebSocket TCP connection setup is still synchronous.
 
 ### Local HTTPS
 
@@ -321,7 +327,7 @@ Bun.serve({
 });
 ```
 
-Streams accept strings and byte views. Readers support `read()`, `releaseLock()` and cancellation. A response created with a stream exposes it as `body`. Text and JSON consumption collects up to 16 MiB. A single external fetch exposes a reader for an unencoded body without a Content-Length header, including chunked transfer. Read chunks as Uint8Array values and call `reader.cancel()` to release a partially read response. Fixed-length responses, encoded responses, batched fetches and incoming request bodies still buffer before delivery. A slow stream or blocking socket write can delay other HTTP requests.
+Streams accept strings and byte views. Readers support `read()`, `releaseLock()` and cancellation. A response created with a stream exposes it as `body`. Text and JSON consumption collects up to 16 MiB. External fetch exposes a reader for an unencoded body without a Content-Length header, including chunked transfer. Read chunks as Uint8Array values and call `reader.cancel()` to release a partially read response. Cancellation queues behind an active read and can wait for its timeout. Fixed-length responses, encoded responses and incoming request bodies buffer before delivery.
 
 ### WebSockets
 

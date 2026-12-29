@@ -21,15 +21,17 @@ test "web: readable response chunks, queued timers and incremental reads" {
 
 test "web: websocket client and server exchange a masked message on loopback" {
     provide {std.sys.Host} {
-        assert lines(evaluate(r#"
-            const server=Bun.serve({port:0,fetch(req,s){
-                if(s.upgrade(req)) return;
-                return new Response("no");
-            },websocket:{message(ws,data){ws.send("ack:"+data)}}});
-            const ws=new WebSocket("ws://127.0.0.1:"+server.port+"/echo");
-            ws.onopen=()=>{console.log(ws.readyState);ws.send("hello")};
-            ws.onmessage=e=>{console.log(e.data);ws.close(1000,"ok")};
-            ws.onclose=e=>{console.log(ws.readyState,e.code,e.reason);server.stop()};
-        "#)?)=="1\nack:hello\n3 1000 ok\n"
+        for host in ["127.0.0.1","localhost"] {
+            assert lines(evaluate(r#"
+                const server=Bun.serve({port:0,fetch(req,s){
+                    if(s.upgrade(req)) return;
+                    return new Response("no");
+                },websocket:{message(ws,data){ws.send("ack:"+data)}}});
+                const ws=new WebSocket("ws://@HOST:"+server.port+"/echo");
+                ws.onopen=()=>{console.log(ws.readyState);ws.send("hello")};
+                ws.onmessage=e=>{console.log(e.data);ws.close(1000,"ok")};
+                ws.onclose=e=>{console.log(ws.readyState,e.code,e.reason);server.stop()};
+            "#.replace("@HOST",host))?)=="1\nack:hello\n3 1000 ok\n"
+        }
     }
 }

@@ -18,16 +18,42 @@ fn Vm.new_websocket(mut vm:Vm,url:str) -> Value needs {Runtime} fails {Fault} {
     let socket=vm.alloc(Object {kind:"ws",code:id,prototype:move proto})
     vm.put(socket,"url",.Text(url.clone()))?
     vm.put(socket,"readyState",.Num(0.0))?
-    let ip=std.sys.IpAddr.parse(host) ?? {
-        let names=std.sys.Dns.resolve(host) ?? {fail web_error("WebSocket DNS failed")}
-        if names.is_empty() {fail web_error("WebSocket DNS failed")}
-        std.sys.IpAddr.parse(names[0]) ?? {fail web_error("Invalid WebSocket address")}
+    let numeric:Option<std.sys.IpAddr>=try {Option.Some(std.sys.IpAddr.parse(host)?)} catch {std.Malformed {..}=>Option.None}
+    let fd=if numeric is .Some(ip) {
+        open_ws(ip,port,request)?
+    } else {
+        let _=vm.submit_host(.Dns(DnsJob {host:host.clone(),peer:id,port,request:request.clone()}))?
+        -1
     }
-    let fd=std.sys.Net.connect(std.sys.SocketAddr.from_ip(ip,port),.Some(std.os.Timespec {sec:5,nsec:0})) ?? {fail web_error("WebSocket connection failed")}
-    std.sys.Net.send(fd,request) ?? {std.sys.Net.close_quiet(move fd);fail web_error("Cannot start WebSocket handshake")}
-    vm.web.sockets.push(WsPeer {fd:std.os.into_raw(move fd),socket:socket.clone(),client:true,accept:http.websocket_accept_key(key),deadline:std.sys.Clock.now()+5000000000})
+    vm.web.sockets.push(WsPeer {fd,socket:socket.clone(),client:true,accept:http.websocket_accept_key(key),deadline:std.sys.Clock.now()+5000000000})
     vm.web.clients+=1
     move socket
+}
+
+priv fn open_ws(ip:std.sys.IpAddr,port:u16,request:str) -> i32 needs {std.sys.Net} fails {Fault} {
+    let fd=std.sys.Net.connect(std.sys.SocketAddr.from_ip(ip,port),.Some(std.os.Timespec {sec:5,nsec:0})) ?? {fail web_error("WebSocket connection failed")}
+    std.sys.Net.send(fd,request) ?? {std.sys.Net.close_quiet(move fd);fail web_error("Cannot start WebSocket handshake")}
+    std.os.into_raw(move fd)
+}
+
+fn Vm.connect_resolved(mut vm:Vm,tree:Vec<Node>,reply:DnsReply) needs {Runtime} fails {Fault} {
+    let id=reply.job.peer
+    let cancelled=vm.web.sockets[id].closing
+    if !cancelled {
+        for address in reply.addresses {
+            if std.sys.Clock.now()>=vm.web.sockets[id].deadline {break}
+            let ip=std.sys.IpAddr.parse(address) ?? {continue}
+            let fd=open_ws(ip,reply.job.port,reply.job.request) ?? {continue}
+            vm.web.sockets[id].fd=fd
+            return
+        }
+    }
+    vm.web.clients-=1
+    vm.web.sockets[id].closing=true
+    let socket=vm.web.sockets[id].socket.clone()
+    vm.put(socket,"readyState",.Num(3.0))?
+    if !cancelled {vm.client_event(tree,socket,"error",[])?}
+    vm.client_event(tree,socket,"close",[Value.Num(1006.0),Value.Text("")])?
 }
 
 priv fn valid_upgrade(head:str,expected:str) -> bool {

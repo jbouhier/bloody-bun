@@ -148,10 +148,21 @@ fn Vm.http_response(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot) needs {Runtime} 
 
 fn Vm.http_chunk(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot,id:u64) needs {Runtime} fails {Fault} {
     if !vm.http_ready_value(tree,mut slot)? {return}
+    if vm.details(id).body_slot>0 {
+        if slot.pending is .Undefined {
+            slot.pending=vm.read_body(id)?
+            return
+        }
+        let result=slot.pending.clone()
+        slot.pending=.Undefined
+        let part:Option<Value>=if truth(vm.option(result,"done")) {.None} else {.Some(vm.get(result,"value")?)}
+        vm.http_write_chunk(mut slot,part)?
+        return
+    }
     slot.pending=.Undefined
     let source=vm.heap[id].items[0].clone()
     let pull=vm.option(source,"pull")
-    if vm.details(id).body_slot==0 && vm.heap[id].typed=="open" && vm.heap[id].code==vm.heap[id].items.len() {
+    if vm.heap[id].typed=="open" && vm.heap[id].code==vm.heap[id].items.len() {
         if !slot.pulled && vm.callable(pull) {
             slot.pulled=true
             let controller=vm.heap[id].items[1].clone()
@@ -163,6 +174,10 @@ fn Vm.http_chunk(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot,id:u64) needs {Runti
     }
     slot.pulled=false
     let chunk=vm.next_chunk(tree,id)?
+    vm.http_write_chunk(mut slot,chunk)?
+}
+
+fn Vm.http_write_chunk(vm:Vm,mut slot:HttpSlot,chunk:Option<Value>) needs {Runtime} fails {Fault} {
     if chunk is .Some(value) {
         let bytes=vm.bytes_of(value)?
         if bytes.is_empty() {slot.deadline=0;return}
