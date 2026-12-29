@@ -213,3 +213,14 @@ fn Vm.random_fill(mut vm:Vm,target:Value,offset:Value,size:Value) -> Value needs
     for j in 0..data.len() {vm.write_bytes(store,pos+j,"Uint8Array",.Num(data[j].to_f64()),true)?}
     target.clone()
 }
+
+fn Vm.random_values(mut vm:Vm,target:Value) -> Value needs {std.sys.Random} fails {Fault} {
+    let .Ref(i)=target else {fail web_error("Expected an integer typed array")}
+    let name=vm.heap[i].typed.clone()
+    if name=="DataView" || name.starts_with("Float") {
+        fail Fault {kind:"TypeMismatchError",message:"Expected an integer typed array"}
+    }
+    if element_size(name)==0 || !vm.view_valid(i) {fail web_error("Expected an integer typed array")}
+    if vm.view_length(i)>65536 {fail Fault {kind:"QuotaExceededError",message:"Requested more than 65536 bytes"}}
+    vm.random_fill(target,.Undefined,.Undefined)?
+}

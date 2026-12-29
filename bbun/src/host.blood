@@ -56,7 +56,7 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     vm.put(bun,"spawn",.Native("Bun.spawn"))?
     vm.put(bun,"spawnSync",.Native("Bun.spawnSync"))?
     vm.put(bun,"randomUUIDv7",.Native("Bun.randomUUIDv7"))?
-    let crypto=vm.namespace_object("crypto",["randomUUID","randomFillSync"])?
+    let crypto=vm.namespace_object("crypto",["randomUUID","randomFillSync","getRandomValues"])?
     vm.core.insert("crypto",move crypto)
     vm.install_typed_arrays()?
     vm.install_web_codecs()?
@@ -90,7 +90,7 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
         vm.global(name,.Native(name.clone()))
     }
     let fs = vm.alloc(Object { kind:"object" })
-    for key in ["existsSync","readdirSync","readdir","readFileSync","writeFileSync","appendFileSync","readFile","writeFile","appendFile"] {
+    for key in ["existsSync","realpathSync","readdirSync","readdir","readFileSync","writeFileSync","appendFileSync","readFile","writeFile","appendFile"] {
         vm.put(fs,key,.Native(key.clone()))?
     }
     vm.install_prototype("Dirent",["isFile","isDirectory","isSymbolicLink","isSocket","isFIFO","isCharacterDevice","isBlockDevice"])?
@@ -240,6 +240,7 @@ fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtim
         let bytes=vm.bytes(data.view_of())
         return vm.as_node_buffer(bytes)
     }
+    if name=="crypto.getRandomValues" {return vm.random_values(a)?}
     if name=="crypto.randomFillSync" {return vm.random_fill(a,b,opts)?}
     if name=="Object" {
         if a is .Null | .Undefined {return vm.alloc(Object {kind:"object"})}
@@ -271,6 +272,7 @@ fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtim
         vm.put(file,"name",.Text(path.clone()))?
         return file
     }
+    if name=="realpathSync" || name.starts_with("module.") {return vm.node_module_call(name,a,b,opts)?}
     if name=="existsSync" { return .Bool(std.sys.Fs.exists(path_of(vm,a)?) ?? false) }
     if name=="process.stdout.write" || name=="process.stderr.write" {
         let text=vm.text(a)?

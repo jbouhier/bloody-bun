@@ -1,0 +1,57 @@
+namespace integration
+
+// Behavior ports from oven-sh/bun@dab3439b, test/js/node/module/node-module-module.test.js.
+test "node-module: constructors, builtin aliases, normalized lookup paths and compiled exports" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const Module = require("node:module")
+            const path = require("path")
+            const m = new Module("fixture")
+            console.log(Module === require("module"), Module.Module === Module, JSON.stringify(m.exports))
+            console.log(Module.isBuiltin("node:events"), Module.isBuiltin("path"), Module.isBuiltin("node:bacon"))
+            const paths = Module._nodeModulePaths("/a/b/../d/")
+            console.log(paths.length, paths[0] === path.resolve("/a/d/node_modules"))
+            console.log(JSON.stringify(Module._nodeModulePaths("")) === JSON.stringify(Module._nodeModulePaths(".")))
+            console.log(Module._resolveFilename("fs",null,false,{}))
+            m._compile("module.exports = { value: 42, base: require('path').basename(__filename) }",path.resolve("fixture.cjs"))
+            console.log(m.exports.value,m.exports.base)
+        "#)?
+    }
+}
+
+// test/js/node/module/module-resolve-filename-paths.test.js. Resolving a
+// target must leave its top-level effects until the first actual require.
+test "node-module: explicit search paths and filename-bound require" {
+    provide {std.sys.Host} {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all("$dir/fixture/node_modules/test-package")?
+        save("$dir/fixture/node_modules/test-package/package.json",r#"{"name":"test-package","main":"index.js"}"#)?
+        save("$dir/fixture/node_modules/test-package/index.js","module.exports = 17")?
+        save("$dir/fixture/target.js","globalThis.count++; module.exports = { n: 5 }")?
+        let script=r#"
+            const Module = require("module"), path = require("path")
+            const dir = require("fs").realpathSync("fixture")
+            const parent = new Module("elsewhere")
+            parent.filename = path.resolve("elsewhere/file.js")
+            const opts = { paths: [dir] }
+            for (const paths of ["invalid",new Set([dir]),{}]) {
+                try { Module._resolveFilename("path",parent,false,{paths}) } catch (e) {
+                    if (e.code === "ERR_INVALID_ARG_TYPE") continue
+                }
+                throw new Error("Invalid options.paths accepted")
+            }
+            globalThis.count = 0
+            const file = Module._resolveFilename("test-package",parent,false,opts)
+            const local = Module._resolveFilename("./target.js",parent,false,opts)
+            console.log(file === path.resolve(dir,"node_modules/test-package/index.js"),local === path.resolve(dir,"target.js"),globalThis.count)
+            const req = Module.createRequire(dir + "/")
+            console.log(req.resolve("./target.js") === local,req("./target.js").n,req("./target.js").n,globalThis.count,req("test-package"))
+            try { req.resolve("missing-bbun-fixture") } catch (e) { console.log(e.code) }
+        "#
+        let result=launch(bbun()?,["-e",script.clone()],5000,dir)?
+        assert code(result)?==0
+        assert lines(result.stdout)=="true true 0\ntrue 5 5 1 17\nMODULE_NOT_FOUND\n"
+    }
+}

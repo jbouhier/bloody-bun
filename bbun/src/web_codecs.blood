@@ -5,6 +5,7 @@ fn web_constructor(name:str) -> bool {
 }
 
 fn Vm.install_web_codecs(mut vm:Vm) fails {Fault} {
+    for name in ["atob","btoa"] {vm.global(name,.Native(name.clone()))}
     vm.install_prototype("TextEncoder",["encode","encodeInto"])?
     vm.install_prototype("TextDecoder",["decode"])?
     vm.install_prototype("URL",["toString","toJSON"])?
@@ -279,4 +280,25 @@ fn Vm.text_codec(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value
     vm.put(result,"read",.Num(read.to_f64()))?
     vm.put(result,"written",.Num(n.to_f64()))?
     result
+}
+
+// Web base64 functions operate on binary strings, one code unit per byte.
+// Buffer's decoder also accepts URL-safe punctuation, which atob must reject.
+fn Vm.binary_string_codec(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    if args.is_empty() {fail web_error("$name requires 1 argument (a string)")}
+    let input=vm.string_arg(tree,args[0],false)?
+    let units=vm.units_of(input)?
+    if name=="atob" {
+        let decoded=decode_bytes(units,std.u64.MAX,false,false,"loose")
+        if decoded.invalid {fail Fault {kind:"InvalidCharacterError",message:"The string contains invalid characters."}}
+        let text=""
+        for byte in decoded.data {text.push(std.text.from_scalar(byte.to_u32()))}
+        return .Text(move text)
+    }
+    let data=Vec.with_capacity<u8>(units.len())
+    for unit in units {
+        if unit>255 {fail Fault {kind:"InvalidCharacterError",message:"The string contains invalid characters."}}
+        data.push(unit.to_u8())
+    }
+    .Text(encode_bytes(data,false,false,true))
 }

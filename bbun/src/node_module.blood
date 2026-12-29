@@ -1,0 +1,134 @@
+namespace bbun
+
+// A lookup probes exactly one search directory. Module.paths may contain
+// custom roots before or after the normal node_modules hierarchy.
+fn Vm.node_module_call(mut vm:Vm,name:str,a:Value,b:Value,opts:Value) -> Value needs {Runtime} fails {Fault} {
+    let path=path_of(vm,a)?
+    let win=std.os.target() is .Windows
+    if name=="realpathSync" {
+        let resolved=std.sys.Fs.resolve(path) catch {
+            e=>{
+                let code=match e.kind {.NotFound=>"ENOENT",.NotDir=>"ENOTDIR",.Denied=>"EACCES",_=>"EIO"}
+                let message="$code: realpath '$path'"
+                let error=vm.exception_value(Fault {message:message.clone()})
+                vm.put(error,"code",.Text(code.clone()))?
+                vm.put(error,"path",.Text(path.clone()))?
+                fail Fault {message:move message,thrown:.Some(move error)}
+            }
+        }
+        return path_display(resolved,win)
+    }
+    if name=="module.stat" {
+        let info=std.sys.Fs.stat(path) ?? {return .Num(-1.0)}
+        return .Num(if info.kind is .Dir {1.0} else {0.0})
+    }
+    if name=="module.load" {
+        let file=read_module(source_path(path)) ?? {fail Fault {message:"Cannot load $path"}}
+        return vm.load_file(file,false)?
+    }
+    let dir=source_path(path_of(vm,b)?)
+    let found=if opts is .Bool(true) {
+        let request=if win {path.replace("\\","/")} else {path.clone()}
+        resolve_local(resolve_host(dir,request,win),true)
+    } else {package_file(path,dir,false,true)}
+    let .Some(file)=move found else {return .Undefined}
+    path_display(std.sys.Fs.resolve(file.path) ?? file.path.clone(),win)
+}
+
+fn node_module_source() -> str {
+    r#"
+module.exports = function(find, load, stat) {
+    const path = require("path")
+    const win = process.platform === "win32"
+    const sep = win ? "\\" : "/"
+    function Module(id = "", parent) {
+        this.id = id
+        this.filename = null
+        this.exports = {}
+        this.loaded = false
+        this.children = []
+        this.parent = parent
+        this.paths = Module._nodeModulePaths(path.dirname(id))
+        if (parent && Array.isArray(parent.children)) parent.children.push(this)
+    }
+    Module.Module = Module
+    Module.globalPaths = []
+    Module.builtinModules = ["module","events","util","url","async_hooks","os","tty","child_process",
+        "stream","stream/promises","http","crypto","buffer","fs","fs/promises","path","path/posix",
+        "process","timers","timers/promises"]
+    const builtins = new Set(Module.builtinModules)
+    Module.isBuiltin = name => typeof name === "string" && builtins.has(name.startsWith("node:") ? name.slice(5) : name)
+    Module._stat = file => file === "" ? -1 : stat(String(file))
+    Module._nodeModulePaths = from => {
+        if (typeof from !== "string") throw new TypeError("Expected a directory")
+        let dir = path.resolve(from)
+        const result = []
+        const root = win ? 3 : 1
+        while (dir.length > root) {
+            const split = dir.lastIndexOf(sep)
+            if (dir.slice(split+1) !== "node_modules") result.push(dir + sep + "node_modules")
+            dir = dir.slice(0,Math.max(root,split))
+        }
+        result.push(dir + "node_modules")
+        return result
+    }
+    Module._resolveFilename = (request, parent, isMain, options) => {
+        if (typeof request !== "string") throw new TypeError("Expected a module name")
+        let dirs = options && options.paths
+        if (dirs != null && !Array.isArray(dirs)) {
+            const error = new TypeError("Expected an array for options.paths")
+            error.code = "ERR_INVALID_ARG_TYPE"
+            throw error
+        }
+        if (Module.isBuiltin(request)) return request
+        const local = request.startsWith("./") || request.startsWith("../") || request.startsWith("/") ||
+            request === "." || request === ".." || (win && (request[1] === ":" || request.startsWith(".\\") || request.startsWith("..\\")))
+        if (dirs != null) {
+            if (!local) {
+                const expanded = []
+                for (const dir of dirs) expanded.push(...Module._nodeModulePaths(dir))
+                dirs = expanded
+            }
+        } else {
+            const dir = parent && parent.filename ? path.dirname(parent.filename) : "."
+            dirs = local ? [dir] : (parent && parent.paths) || Module._nodeModulePaths(dir)
+        }
+        if (request) for (const dir of dirs) {
+            const resolved = find(request,path.resolve(dir),local)
+            if (resolved) return resolved
+        }
+        const error = new Error("Cannot find module '" + request + "'")
+        error.code = "MODULE_NOT_FOUND"
+        throw error
+    }
+    Module.prototype.require = function(request) {
+        const file = Module._resolveFilename(request,this,false)
+        return Module.isBuiltin(file) ? require(file) : load(file)
+    }
+    function boundRequire(parent) {
+        const req = request => parent.require(request)
+        req.resolve = (request,options) => Module._resolveFilename(request,parent,false,options)
+        return req
+    }
+    Module.createRequire = filename => {
+        if (typeof filename !== "string" || !(filename.startsWith("/") || (win && filename[1] === ":"))) {
+            throw new TypeError("Expected an absolute filename")
+        }
+        if (filename.endsWith("/") || (win && filename.endsWith(sep))) filename += "noop.js"
+        const parent = new Module(filename)
+        parent.filename = filename
+        return boundRequire(parent)
+    }
+    Module.wrapper = ["(function (exports, require, module, __filename, __dirname) { ", "\n});"]
+    Module.wrap = code => Module.wrapper[0] + code + Module.wrapper[1]
+    Module.prototype._compile = function(code,filename) {
+        const run = new Function("exports","require","module","__filename","__dirname",code)
+        this.filename = filename
+        const result = run.call(this.exports,this.exports,boundRequire(this),this,filename,path.dirname(filename))
+        this.loaded = true
+        return result
+    }
+    return Module
+}
+"#
+}

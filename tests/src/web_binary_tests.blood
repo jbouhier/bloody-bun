@@ -1,0 +1,74 @@
+namespace integration
+
+// Adapted from oven-sh/bun dab3439b, test/js/web/util/atob.test.js.
+test "Web base64: padding, whitespace, Latin-1 and malformed input" {
+    provide {std.sys.Host} {
+        compare(r#"
+            for(const value of ["YQ==","YWI=","YWJj","YWJjZA==","YWJjZGU=","YWJjZGVm",
+                                "zzzz","",null,"6ek=","6ek","gIE=","zz","zzz","zzz="," YQ==","YQ==\n"]){
+                const text=atob(value);
+                console.log(JSON.stringify(text),btoa(text));
+            }
+            console.log(btoa(null),btoa(undefined),btoa("🧐éé".substring(2)),btoa("\u0080\u0081"));
+            for(const value of [undefined," abcd===","abcd=== ","abcd ===","тест","z","zzz==",
+                                "zzz===","zzz====","zzzzz","z=zz","=","==","===","====","=====","-_"]){
+                try {console.log(atob(value))} catch(e){console.log(e.name)}
+            }
+            for(const fn of [()=>atob(),()=>btoa(),()=>btoa("☃"),()=>btoa("\ud800")]){
+                try {console.log(fn())} catch(e){console.log(e.name)}
+            }
+        "#)?
+    }
+}
+
+test "Web random values: bound calls fill only integer views and return the view" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const fill=crypto.getRandomValues.bind(crypto);
+            console.log(typeof crypto.getRandomValues,typeof require("node:crypto").getRandomValues);
+            const pool=new Uint8Array(36).fill(33);
+            const view=new Uint16Array(pool.buffer,2,16);
+            console.log(fill(view)===view,pool[0],pool[1],pool[34],pool[35],pool.some(v=>v!==33));
+            for(const array of [new BigInt64Array(1),new Uint8ClampedArray(1),new Uint8Array(0)]){
+                console.log(fill(array)===array);
+            }
+            for(const item of [null,{},new DataView(pool.buffer),pool.buffer,new Float32Array(1)]){
+                try {fill(item);console.log("accepted")} catch(e){console.log(e.name)}
+            }
+        "#)?
+        // Measure the Web quota in bytes even for multi-byte views.
+        assert lines(evaluate(r#"
+            try {crypto.getRandomValues(new Uint32Array(16385))} catch(e){console.log(e.name)}
+        "#)?)=="QuotaExceededError\n"
+    }
+}
+
+test "package exports: honor condition order for Bun, require and import" {
+    provide {std.sys.Host} {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let base="$dir/node_modules/conditions"
+        std.sys.Fs.make_dir_all(base)?
+        save("$base/package.json",r#"{"exports":{
+            ".":{"types":"./missing.d.ts","bun":"./web.cjs","require":"./load.cjs","import":"./module.mjs"},
+            "./specific":{"import":"./module.mjs","require":"./load.cjs","bun":"./web.cjs"},
+            "./fallback":{"default":"./fallback.cjs","bun":"./web.cjs"},
+            "./nested":{"bun":{"require":"./load.cjs","import":"./module.mjs"},"node":"./fallback.cjs"}
+        }}"#)?
+        save("$base/web.cjs","module.exports=atob('d2Vi')")?
+        save("$base/module.mjs","export default 'esm'")?
+        save("$base/load.cjs","module.exports='cjs'")?
+        save("$base/fallback.cjs","module.exports='fallback'")?
+        save("$dir/index.js",r#"
+            import a from "conditions";
+            import b from "conditions/specific";
+            import c from "conditions/nested";
+            console.log(a,require("conditions"),b,require("conditions/specific"),
+                require("conditions/fallback"),c,require("conditions/nested"));
+        "#)?
+        let p=launch(bbun()?,["$dir/index.js"])?
+        assert code(p)?==0
+        assert lines(p.stdout)=="web web esm cjs fallback esm cjs\n"
+    }
+}
