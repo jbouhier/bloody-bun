@@ -125,7 +125,7 @@ fn fetch_worker(lane:u64,queue:std.sync.Channel<HostRequest>,output:std.sync.Sin
             // the kernel can clamp a listener's backlog to 128 sockets.
             // On Windows, start writing connected sockets sooner so the
             // peer can process the first wave while later sockets connect.
-            let limit=if std.os.target() is .MacOs {24u64} else if std.os.target() is .Windows {32u64} else {128u64}
+            let limit=if std.os.target() is .MacOs {24u64} else if std.os.target() is .Windows {16u64} else {128u64}
             loop {
                 for _ in 0..limit {
                     let .Ok(req)=queue.try_recv() else {break}
