@@ -648,6 +648,44 @@ def check_fetch_scheduling():
         subprocess.run([BBUN, "-e", source], check=True, timeout=10)
 
 
+def check_fetch_ownership():
+    # Identical local cursor numbers on different workers must never cross
+    # streams. Include both DNS paths and abort just one of each adjacent pair.
+    with server("""
+        const s=Bun.serve({port:0,fetch(req,s){
+            const path=new URL(req.url).pathname;
+            if(path==="/stop") s.stop();
+            return new Response(path);
+        }});
+        console.log(s.port);
+    """) as port:
+        source = """
+            const base="http://127.0.0.1:@PORT";
+            const jobs=[];
+            for(let i=0;i<48;i++){
+                const ctl=new AbortController();
+                const origin=i%3?base:"http://localhost:@PORT";
+                const opts=i%4===0?{}:{signal:ctl.signal};
+                jobs.push(fetch(origin+"/"+i,opts).then(async response=>{
+                    const copy=response.clone();
+                    if(i%4===1 || i%4===2){
+                        ctl.abort();
+                        try {await copy.text()} catch (e) {
+                            if(e.name==="AbortError") return;
+                            throw e;
+                        }
+                        throw Error("missing abort");
+                    }
+                    if(await copy.text()!=="/"+i || await response.text()!=="/"+i)
+                        throw Error("misrouted body");
+                }));
+            }
+            await Promise.all(jobs);
+            await (await fetch(base+"/stop")).text();
+        """.replace("@PORT", str(port))
+        subprocess.run([BBUN, "-e", source], check=True, timeout=15)
+
+
 def check_worker_wakeups():
     # Exercise the job budget and a final completion after the listener closes.
     with tempfile.TemporaryDirectory() as tmp:
@@ -921,6 +959,7 @@ if __name__ == "__main__":
     check_truncated_clones()
     check_abandoned_body()
     check_fetch_scheduling()
+    check_fetch_ownership()
     check_worker_wakeups()
     check_file_overlap()
     check_outbound_overlap()

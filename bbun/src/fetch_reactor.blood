@@ -36,6 +36,7 @@ linear struct FetchHandles {
 }
 
 linear struct FetchDriver {
+    lane:u64
     core:http.ClientReactorCore
     roots:Vec<std.sync.Shared<tls.TrustStore>>=Vec.new_linear<std.sync.Shared<tls.TrustStore>>()
     by_ticket:Map<u64,u64>=Map.new()
@@ -56,7 +57,7 @@ priv fn fetch_ticket(slot:u32,gen:u32) -> u64 {
 
 fn FetchDriver.complete(mut d:FetchDriver,id:u64,move result:HostReply) {
     if id==std.u64.MAX {return}
-    d.replies.push(DbCompletion {client:std.u64.MAX,lane:FETCH_START,promise:id,result:.Host(move result),connected:false})
+    d.replies.push(DbCompletion {client:std.u64.MAX,lane:d.lane,promise:id,result:.Host(move result),connected:false})
 }
 
 fn FetchDriver.failed(mut d:FetchDriver,id:u64,message:str) {
@@ -149,7 +150,7 @@ fn FetchDriver.opened(mut d:FetchDriver,i:u64,move response:http.OpenedResponse)
     d.next+=2
     d.by_token.insert(token,i)
     d.slots[i].readers.push(FetchCursor {token})
-    d.complete(d.slots[i].opening,.Fetch(.Response(status.to_u64(),move fields,[],FETCH_START,token)))
+    d.complete(d.slots[i].opening,.Fetch(.Response(status.to_u64(),move fields,[],d.lane,token)))
     d.slots[i].opening=std.u64.MAX
 }
 
@@ -169,7 +170,7 @@ fn FetchDriver.chunk(mut d:FetchDriver,i:u64,move chunk:http.ClientBodyChunk) ne
             return
         }}
         let fields=std.mem.replace(mut d.slots[i].fields,http.ClientHeaders.new())
-        d.complete(d.slots[i].opening,.Fetch(.Response(status,move fields,move text,FETCH_START,0)))
+        d.complete(d.slots[i].opening,.Fetch(.Response(status,move fields,move text,d.lane,0)))
         d.retire(i)
         return
     }

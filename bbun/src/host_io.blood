@@ -4,6 +4,9 @@ namespace bbun
 // while unrelated file operations and lookups run on separate workers.
 const FILE_LANES:u64=4
 const DNS_LANES:u64=2
+// Windows divides socket creation and WSAPoll registrations across two
+// lazily started workers. Keep the same process-wide idle socket budget.
+fn fetch_lanes() -> u64 { if std.os.target() is .Windows {2} else {1} }
 const FETCH_IDLE:u64=512
 const FETCH_START:u64=FILE_LANES+DNS_LANES
 
@@ -11,7 +14,7 @@ enum HostWork {
     File(FileJob)
     Dns(DnsJob)
     Fetch(FetchJob)
-    Resolve(FetchRequest,str,bool)
+    Resolve(FetchRequest,str,bool,u64)
     Stop
 }
 
@@ -36,13 +39,14 @@ linear struct HostPool {
     started:Vec<bool>=[]
     file:u64=0
     dns:u64=0
-    fetch_wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>=std.sync.Shared.new_mutex<Option<std.sys.Waker>>(.None)
+    fetch:u64=0
+    fetch_wake:Vec<std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>>=Vec.new_linear<std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>>()
     next_clone:u64=1
 }
 
 fn HostPool.release(move pool:HostPool) {
     let HostPool {start,queues,fetch_wake,..}=move pool
-    release_wake(move fetch_wake)
+    for w in move fetch_wake {release_wake(move w)}
     Vec.drain_with(move start) {move s=>std.sync.Sink.release(move s)}
     Vec.drain_with(move queues) {move s=>std.sync.Sink.release(move s)}
 }
@@ -74,14 +78,14 @@ fn HostWork.run(work:HostWork) -> HostReply needs {std.sys.Fs,std.sys.Dns} fails
     }
 }
 
-fn host_worker(lane:u64,queues:Vec<std.sync.Channel<HostRequest>>,output:std.sync.Sink<DbCompletion>,wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>,fetch_wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) needs {std.sys.Fs,std.sys.Dns,FetchRuntime} {
-    if lane==FETCH_START {
-        fetch_worker(queues[lane],output,wake,fetch_wake)
+fn host_worker(lane:u64,queues:Vec<std.sync.Channel<HostRequest>>,output:std.sync.Sink<DbCompletion>,wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>,fetch_wake:Vec<std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>>) needs {std.sys.Fs,std.sys.Dns,FetchRuntime} {
+    if lane>=FETCH_START {
+        fetch_worker(lane,queues[lane],output,wake,fetch_wake[lane-FETCH_START])
         return
     }
     loop {
         let request=queues[lane].recv() ?? {break}
-        if request.work is .Resolve(req,host,watched) {
+        if request.work is .Resolve(req,host,watched,owner) {
             // DNS may block. Hand the resolved request to the socket owner
             // directly so it needs no intermediate interpreter turn.
             let addresses=std.sys.Dns.resolve(host) ?? {[]}
@@ -92,8 +96,8 @@ fn host_worker(lane:u64,queues:Vec<std.sync.Channel<HostRequest>>,output:std.syn
                 continue
             }
             let job=FetchJob.Start(req.clone(),move addresses)
-            if queues[FETCH_START].send(HostRequest {lane:FETCH_START,promise:request.promise,work:.Fetch(move job)}) is .Ok(_) {
-                notify_command(fetch_wake)
+            if queues[owner].send(HostRequest {lane:owner,promise:request.promise,work:.Fetch(move job)}) is .Ok(_) {
+                notify_command(fetch_wake[owner-FETCH_START])
                 continue
             }
         }
@@ -104,14 +108,14 @@ fn host_worker(lane:u64,queues:Vec<std.sync.Channel<HostRequest>>,output:std.syn
 
 // The supervisor only wakes on a lane's first submission. Subsequent
 // requests go straight to that lane, including cleanup of abandoned bodies.
-fn start_host_lanes(start:std.sync.Channel<u64>,queues:Vec<std.sync.Channel<HostRequest>>,output:std.sync.Sink<DbCompletion>,wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>,fetch_wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) needs {std.tasks.Tasks,std.sys.Fs,std.sys.Dns,FetchRuntime} {
+fn start_host_lanes(start:std.sync.Channel<u64>,queues:Vec<std.sync.Channel<HostRequest>>,output:std.sync.Sink<DbCompletion>,wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>,fetch_wake:Vec<std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>>) needs {std.tasks.Tasks,std.sys.Fs,std.sys.Dns,FetchRuntime} {
     let lane=start.recv() ?? {return}
     scope {
         let worker=fork {host_worker(lane,queues,output,wake,fetch_wake)}
         start_host_lanes(start,queues,output,wake,fetch_wake)
-        if lane==FETCH_START {
+        if lane>=FETCH_START {
             let _=queues[lane].send(HostRequest {lane,work:.Stop})
-            notify_command(fetch_wake)
+            notify_command(fetch_wake[lane-FETCH_START])
         }
         queues[lane].close()
         std.tasks.Task.join_ok(move worker)
@@ -125,12 +129,17 @@ fn Vm.run_host_pool(mut vm:Vm,tree:Vec<Node>,root:u64,record:Value,pattern:Optio
     defer std.sync.Sink.release(move output)
     let wake=vm.io.wake.share()
     defer release_wake(move wake)
-    let fetch_wake=vm.io.host.fetch_wake.share()
-    defer release_wake(move fetch_wake)
+    let fetch_wake=Vec.new_linear<std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>>()
+    for _ in 0..fetch_lanes() {
+        let signal=std.sync.Shared.new_mutex<Option<std.sys.Waker>>(.None)
+        vm.io.host.fetch_wake.push_linear(signal.share())
+        fetch_wake.push_linear(move signal)
+    }
+    defer {for w in move fetch_wake {release_wake(move w)}}
     let queues=Vec.new_linear<std.sync.Channel<HostRequest>>()
     defer {Vec.drain_with(move queues) {move queue=>std.sync.Channel.release(move queue)}}
     vm.io.host.start.push_linear(start.sink())
-    while queues.len()<=FETCH_START {
+    while queues.len()<FETCH_START+fetch_lanes() {
         let queue=std.sync.Channel.unbounded<HostRequest>()
         vm.io.host.queues.push_linear(queue.sink())
         vm.io.host.started.push(false)
@@ -161,11 +170,19 @@ fn Vm.submit_host(mut vm:Vm,move work:HostWork) -> Value fails {Fault} {
         let parsed=std.url.parse_view(req.request.url) ?? {fail web_error("Invalid URL")}
         let host="${parsed.host}"
         if host.is_empty() || host.contains("\0") {fail web_error("Invalid hostname")}
-        vm.start_host(FETCH_START)?
+        // Sequential requests stay on the first pool for keep-alive reuse.
+        // Choose the owner before DNS so cancellation follows the same route.
+        if vm.io.active==0 {vm.io.host.fetch=0}
+        // Keep short bursts on the primary poller. Group submissions
+        // so both workers can drain contiguous batches without alternating
+        // the producer's wake socket for every individual command.
+        let lane=FETCH_START+vm.io.host.fetch/16
+        vm.io.host.fetch=(vm.io.host.fetch+1)%(16*fetch_lanes())
+        vm.start_host(lane)?
         if http.parse_ip(host) is .Some(_) {
-            return vm.submit_host_at(.Fetch(.Start(req.clone(),[move host])),FETCH_START)?
+            return vm.submit_host_at(.Fetch(.Start(req.clone(),[move host])),lane)?
         }
-        work=.Resolve(req.clone(),move host,watched)
+        work=.Resolve(req.clone(),move host,watched,lane)
     }
     let lane=match work {
         .File(_)=>{
@@ -173,7 +190,7 @@ fn Vm.submit_host(mut vm:Vm,move work:HostWork) -> Value fails {Fault} {
             vm.io.host.file=(n+1)%FILE_LANES
             n
         }
-        .Dns(_) | .Resolve(_,_,_)=>{
+        .Dns(_) | .Resolve(_,_,_,_)=>{
             let n=vm.io.host.dns
             vm.io.host.dns=(n+1)%DNS_LANES
             FILE_LANES+n
@@ -187,10 +204,14 @@ fn Vm.submit_host_at(mut vm:Vm,move work:HostWork,lane:u64) -> Value fails {Faul
     if vm.io.active>=4096 {fail Fault {message:"Too many pending I/O requests"}}
     vm.start_host(lane)?
     let id=vm.alloc_index(Object {kind:"pending"})
+    if work is .Resolve(_,_,_,owner) {vm.heap[id].details[0].body_lane=owner}
     if vm.io.host.queues[lane].send(HostRequest {lane,promise:id,work:move work}) is .Err(_) {
         fail Fault {message:"I/O worker stopped"}
     }
-    if lane==FETCH_START {notify_command(vm.io.host.fetch_wake)}
+    if lane>=FETCH_START {
+        vm.heap[id].details[0].body_lane=lane
+        notify_command(vm.io.host.fetch_wake[lane-FETCH_START])
+    }
     vm.track_io(id)
     .Ref(id)
 }
@@ -198,7 +219,7 @@ fn Vm.submit_host_at(mut vm:Vm,move work:HostWork,lane:u64) -> Value fails {Faul
 fn Vm.post_host_at(mut vm:Vm,move work:HostWork,lane:u64) {
     if lane<vm.io.host.started.len() && vm.io.host.started[lane] {
         let _=vm.io.host.queues[lane].send(HostRequest {lane,work:move work})
-        if lane==FETCH_START {notify_command(vm.io.host.fetch_wake)}
+        if lane>=FETCH_START {notify_command(vm.io.host.fetch_wake[lane-FETCH_START])}
     }
 }
 

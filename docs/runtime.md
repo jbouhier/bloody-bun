@@ -331,7 +331,7 @@ JavaScript runs on one thread. CPU work and synchronous I/O can delay every conn
 
 ### Outbound I/O
 
-External HTTP and HTTPS requests share a [nonblocking client](../bbun/src/fetch_reactor.blood). One worker polls sockets across origins. DNS lookups run separately. Version 1.0.0 pools up to 512 idle connections in total, with a 30-second idle timeout. Use `fetch(url, {keepalive: false})` for a fresh connection that closes after the response.
+External HTTP and HTTPS requests share a [nonblocking client](../bbun/src/fetch_reactor.blood). On Windows, two workers split bursts in groups of 16 with up to 256 idle sockets each. Smaller bursts stay on the first worker. Linux and macOS use one worker. Each stream stays on its original worker through cancellation and cloning. DNS lookups run separately. Version 1.0.0 pools up to 512 idle connections in total, with a 30-second idle timeout. Use `fetch(url, {keepalive: false})` for a fresh connection that closes after the response.
 
 Plain fixed-length and chunked responses resolve when headers arrive. Call `response.text()`, `response.json()` or `response.body.getReader()` to consume the body. Cancel an unwanted body with `await response.body.cancel()`. A truncated transfer rejects the read. Brotli responses still require full decoding before delivery.
 

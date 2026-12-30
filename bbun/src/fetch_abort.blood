@@ -48,9 +48,9 @@ fn Vm.abort_fetches(mut vm:Vm,signal:u64,why:Value) {
             vm.settle(id,true,why.clone())
             continue
         }
-        if watch.token==0 {vm.post_host_at(.Fetch(.AbortOpen(id)),FETCH_START)}
+        if watch.token==0 {vm.post_host_at(.Fetch(.AbortOpen(id)),vm.details(id).body_lane)}
         else if vm.details(id).home==Value.Ref(signal) {
-            vm.post_host_at(.Fetch(.Cancel(watch.token)),FETCH_START)
+            vm.post_host_at(.Fetch(.Cancel(watch.token)),vm.details(id).body_lane)
         }
         vm.settle(id,true,why.clone())
     }
@@ -59,9 +59,10 @@ fn Vm.abort_fetches(mut vm:Vm,signal:u64,why:Value) {
 fn Vm.complete_fetch(mut vm:Vm,tree:Vec<Node>,id:u64,result:DbResult) needs {Runtime} {
     if vm.heap[id].kind=="pending" && result is .Host(.Resolved(request,addresses)) {
         let work=HostWork.Fetch(.Start(request.clone(),addresses.clone()))
-        if vm.io.host.queues[FETCH_START].send(HostRequest {lane:FETCH_START,promise:id,work:move work}) is .Ok(_) {
+        let owner=vm.details(id).body_lane
+        if vm.io.host.queues[owner].send(HostRequest {lane:owner,promise:id,work:move work}) is .Ok(_) {
             vm.track_io(id)
-            notify_command(vm.io.host.fetch_wake)
+            notify_command(vm.io.host.fetch_wake[owner-FETCH_START])
             return
         }
     }
@@ -83,7 +84,7 @@ fn Vm.complete_fetch(mut vm:Vm,tree:Vec<Node>,id:u64,result:DbResult) needs {Run
     vm.settle_io(tree,id,result,.Undefined)
     if home is .Ref(s) {
         if result is .Host(.Fetch(.Chunk(data))) && data.is_empty() {
-            vm.detach_body(s,FETCH_START)
+            vm.detach_body(s,vm.details(s).body_lane)
         } else if result is .Host(.Fetch(.Response(_,_,_,_,token))) &&
             vm.heap[id].kind=="promise" && vm.heap[id].items[0] is .Ref(response) {
             if token==0 {vm.heap[response].details[0].home=home.clone()}

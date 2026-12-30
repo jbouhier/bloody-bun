@@ -104,12 +104,12 @@ fn FetchDriver.command(mut d:FetchDriver,req:HostRequest) needs {FetchRuntime} {
     }
 }
 
-fn fetch_worker(queue:std.sync.Channel<HostRequest>,output:std.sync.Sink<DbCompletion>,wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>,fetch_wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) needs {FetchRuntime} {
-    // The transport owns one poller for all origins. Separate VM and fetch
+fn fetch_worker(lane:u64,queue:std.sync.Channel<HostRequest>,output:std.sync.Sink<DbCompletion>,wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>,fetch_wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) needs {FetchRuntime} {
+    // Each worker owns its poller and idle pool. Separate VM and fetch
     // wakers let each side sleep until a command or a completion arrives.
-    let config=http.ClientReactorConfig {allow_http:true,allow_private_ips:true,max_idle_per_host:FETCH_IDLE,max_idle_total:FETCH_IDLE,max_stream_body_bytes:.Some(fetch_limit())}
+    let config=http.ClientReactorConfig {allow_http:true,allow_private_ips:true,max_idle_per_host:FETCH_IDLE/fetch_lanes(),max_idle_total:FETCH_IDLE/fetch_lanes(),max_stream_body_bytes:.Some(fetch_limit())}
     if (try http.ClientReactorCore.open(config)) is .Ok(core) {
-        let d=FetchDriver {core:move core}
+        let d=FetchDriver {lane,core:move core}
         defer FetchDriver.release(move d)
         if (try d.core.waker(std.sys.WAKE_TOKEN)) is .Ok(signal) {
             std.sync.Shared.with_mutex(fetch_wake) {mut target=>
@@ -168,7 +168,7 @@ fn fetch_worker(queue:std.sync.Channel<HostRequest>,output:std.sync.Sink<DbCompl
         let req=queue.recv() ?? {break}
         if req.work is .Stop {return}
         if req.promise!=std.u64.MAX {
-            send_completion(output,wake,DbCompletion {client:std.u64.MAX,lane:FETCH_START,promise:req.promise,result:.Host(.Error("TypeError","HTTP client unavailable")),connected:false})
+            send_completion(output,wake,DbCompletion {client:std.u64.MAX,lane,promise:req.promise,result:.Host(.Error("TypeError","HTTP client unavailable")),connected:false})
         }
     }
 }
