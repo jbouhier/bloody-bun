@@ -25,6 +25,34 @@ outcome, prints the reduced source and both results, then exits nonzero.
 Timeouts skip reduction. Replay the original seed at the same commit. Confirm
 the expected behavior before adding the reduced case to the runtime tests.
 
+## Bounded Promise checks
+
+```sh
+bun tests/fuzz/promise-states.mjs           # all three models
+bun tests/fuzz/promise-states.mjs A         # replay stale rejection during adoption
+bun tests/fuzz/promise-states.mjs FRP-2021-10
+bun tests/fuzz/promise-states.mjs +xcr
+```
+
+The runner compares Bun and bbun separately against each model. It batches
+64 independent traces per process and splits failures to isolate a replay.
+A zero-delay timer reads the logs after the microtask queue drains.
+
+- **Lifecycle** covers all 11,111 sequences of zero through four actions.
+  `F/R` fulfill or reject, `T` subscribes, `M` queues a marker, `D/E` queue
+  fulfillment or rejection, `S` resolves to self and `G` throws from the
+  then getter. `A/B` adopt a thenable that tries the stale resolver pair
+  before fulfilling or rejecting through the fresh pair.
+- **Groups** covers 408 scenarios for each of `all`, `any`, `race` and
+  `allSettled`. The three fields encode source states, input indices and
+  late settlement order. Lowercase `f/r` settle before subscription,
+  uppercase `F/R` settle afterwards and `P` stays pending. The suite includes
+  empty, singleton, reordered and repeated inputs.
+- **Chains** covers 1,640 sequences starting fulfilled (`+`) or rejected
+  (`-`) with up to three handlers. `t/x` return or throw in then, `c/y`
+  return or throw in catch, `p/q` return a fulfilled or rejected promise
+  from either branch, and `f/g/r` fulfill, throw or reject in finally.
+
 ## Native stress tests
 
 `task stress:native` runs the root Blood tests separately under ASan, UBSan,

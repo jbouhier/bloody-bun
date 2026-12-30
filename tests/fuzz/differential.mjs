@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { bbun, reference, run, version } from "./engines.mjs";
 import { parseArgs } from "node:util";
 import { generate } from "./generate.mjs";
 
@@ -14,24 +14,6 @@ function integer(raw, min) {
 const start = integer(values.seed ?? "0", 0);
 const count = integer(values.count ?? (values.seed === undefined ? "100" : "1"), 1);
 if (start + count > 2 ** 32) throw Error("Seed range exceeds uint32");
-const bbun = process.env.BBUN || (process.platform === "win32" ? "./build/bin/bbun.exe" : "./build/bin/bbun");
-const reference = process.execPath;
-function run(binary, ...args) {
-  const { stdout, stderr, status, signal, error } = spawnSync(binary, args, {
-    encoding: "utf8", timeout: 5000, killSignal: "SIGKILL",
-  });
-  if (error && error.code !== "ETIMEDOUT") throw error;
-  const exit = error?.code ?? signal ?? status;
-  const output = stdout.replaceAll("\r\n", "\n");
-  if (binary === reference && (exit !== 0 || !output)) throw Error("Invalid reference run: " + exit + " " + stderr);
-  return { exit, output, ...(exit !== 0 && { stderr }) };
-}
-const version = (await Bun.file("package.blood").text()).match(/version: "([^"]+)"/)[1];
-for (const [binary, expected] of [[reference, "1.5.0"], [bbun, version]]) {
-  const result = run(binary, "--version");
-  if (result.exit !== 0 || result.output.trim() !== expected)
-    throw Error(binary + " expected " + expected + ", got " + JSON.stringify(result));
-}
 
 function compare(source) {
   const bun = run(reference, "-e", source);
