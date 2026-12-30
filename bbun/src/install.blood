@@ -35,6 +35,10 @@ fn stage(path: str, data: str, sync: std.os.SyncMode) needs { std.sys.Fs } fails
 fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, lock_text: str, sync: std.os.SyncMode) -> u8
     needs { std.tasks.Tasks, http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.json.Bad, std.sys.IoError } {
     let cmd = args[0].clone()
+    // Delay validation only for large Windows removals. For small locks
+    // the saved decode time does not cover starting a second task.
+    let deferred = cmd == "remove" && std.os.target() is .Windows && lock_text.len() >= 262144
+    let old: Map<str,Pin> = if deferred { Map.new() } else { std.json.decode<Map<str,Pin>>(lock_text)? }
     let prod = dependencies(project,"dependencies")?
     let dev = dependencies(project,"devDependencies")?
     let fresh: Vec<str> = []
@@ -87,8 +91,7 @@ fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, lock_te
     let prune = cmd == "remove" && roots.is_empty()
     // Final removal never consults individual pins. On Windows a large
     // lock can be checked while the manifest is flushed to staging.
-    let overlap = prune && std.os.target() is .Windows && lock_text.len() >= 65536
-    let old: Map<str,Pin> = if overlap { Map.new() } else { std.json.decode<Map<str,Pin>>(lock_text)? }
+    if deferred && !prune { old = std.json.decode<Map<str,Pin>>(lock_text)? }
     if !prune { std.sys.Fs.make_dir_all(".bbun-stage/node_modules")? }
     while cursor < pending.len() {
         let job = pending[cursor].clone()
@@ -146,7 +149,7 @@ fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, lock_te
             doc.insert("devDependencies",std.json.Value.parse(std.json.encode(dev))?)
         }
         let content = std.json.format_pretty(std.json.encode(doc))?
-        if overlap {
+        if deferred && prune {
             scope {
                 // This worker only reads an immutable string. Always join it
                 // before either cleanup or the first change to a live path.

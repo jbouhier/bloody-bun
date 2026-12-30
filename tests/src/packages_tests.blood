@@ -212,9 +212,9 @@ test "packages: final removal validates every pin before committing a large proj
         save("$dir/node_modules/foo/index.js","kept")?
         let pin=r#"{"spec":"1.0.0","version":"1.0.0","url":"https://registry.npmjs.org/foo/-/foo-1.0.0.tgz","integrity":"sha512-test","deps":{}}"#
         let entries:Vec<str>=[]
-        for i in 0..600 { entries.push("\"dep$i\":$pin") }
+        for i in 0..3000 { entries.push("\"dep$i\":$pin") }
         let body=std.text.join(entries,",")
-        assert body.len()>=65536
+        assert body.len()>=262144
         let invalid="{$body,\"foo\":{}}"
         save("$dir/bbun.lock",invalid)?
         let result=launch(bbun()?,["remove","foo"],10000,dir,["BBUN_SYNC=stable"])?
