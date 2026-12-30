@@ -1,7 +1,9 @@
 """Wire-level checks for bbun's HTTP server, using only Python's standard library."""
 import concurrent.futures
 import contextlib
+import hashlib
 import http.client
+import http.server
 import json
 import math
 import os
@@ -772,6 +774,61 @@ def profile_waits():
         request("stop")
 
 
+def check_https_client(openssl, tmp):
+    # Use a different TLS implementation for the server. Only the private
+    # root is passed to fetch. The server presents its signed leaf.
+    def generate(*args):
+        subprocess.run([openssl, *args], cwd=tmp, check=True, stderr=subprocess.PIPE)
+
+    key_args = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"]
+    generate("req", "-x509", *key_args, "-days", "1", "-subj", "/CN=bbun test root",
+             "-addext", "basicConstraints=critical,CA:TRUE",
+             "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+             "-keyout", "root.key", "-out", "root.pem")
+    generate("req", "-new", *key_args, "-subj", "/CN=localhost",
+             "-keyout", "leaf.key", "-out", "leaf.csr")
+    with open(os.path.join(tmp, "leaf.ext"), "w", encoding="ascii") as ext:
+        ext.write("basicConstraints=critical,CA:FALSE\nsubjectAltName=IP:127.0.0.1\n"
+                  "keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n")
+    generate("x509", "-req", "-in", "leaf.csr", "-CA", "root.pem", "-CAkey", "root.key",
+             "-set_serial", "2", "-days", "1", "-extfile", "leaf.ext", "-out", "leaf.pem")
+
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    ctx.load_cert_chain(os.path.join(tmp, "leaf.pem"), os.path.join(tmp, "leaf.key"))
+    received = []
+
+    class Echo(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self):
+            payload = self.rfile.read(int(self.headers["Content-Length"]))
+            received.append((self.connection.version(), self.path, payload))
+            self.send_response_only(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(payload)
+
+    with http.server.HTTPServer(("127.0.0.1", 0), Echo) as peer:
+        peer.socket = ctx.wrap_socket(peer.socket, server_side=True)
+        peer.timeout = 10
+        source = """
+            const body="0123456789abcdef".repeat(4096)+"done";
+            const res=await fetch("https://127.0.0.1:@PORT/echo",{
+                method:"POST",body,tls:{ca:Bun.file(@ROOT)},signal:AbortSignal.timeout(5000)
+            });
+            console.log(res.status,await res.text()===body);
+        """.replace("@PORT", str(peer.server_port)).replace("@ROOT", json.dumps(os.path.join(tmp, "root.pem")))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as worker:
+            request = worker.submit(peer.handle_request)
+            outcome = subprocess.check_output([BBUN, "-e", source], text=True, timeout=10)
+            request.result(timeout=10)
+        assert outcome.strip() == "200 true", outcome
+        assert received == [("TLSv1.3", "/echo", b"0123456789abcdef" * 4096 + b"done")]
+    print("HTTPS client passed TLS 1.3 private CA and 65540-byte POST echo with Python", ssl.OPENSSL_VERSION)
+
+
 def check_https():
     # macOS ships LibreSSL in /usr/bin. Its generated identity is rejected
     # by the TLS parser. Prefer Homebrew OpenSSL on the macOS runner.
@@ -785,7 +842,13 @@ def check_https():
             raise RuntimeError("HTTPS tests require OpenSSL on CI runners")
         print("Skipping HTTPS fixture generation, openssl unavailable")
         return
+    with open(shutil.which(BBUN) or BBUN, "rb") as binary:
+        digest = hashlib.sha256(binary.read()).hexdigest()
+    print("HTTPS CLI SHA-256", digest, "Python", sys.version.split()[0],
+          "fixture generator", subprocess.check_output([openssl, "version"], text=True).strip())
     with tempfile.TemporaryDirectory() as tmp:
+        check_https_client(openssl, tmp)
+
         def identity(name):
             cert = os.path.join(tmp, name + ".pem")
             key = os.path.join(tmp, name + "-key.pem")
@@ -919,6 +982,7 @@ def check_https():
                         break
                     assert result == b"early" and time.monotonic() < deadline, result
                 assert conn.getresponse().read() == f"https://127.0.0.1:{port}/test ".encode() + body
+    print("HTTPS listener, request trust isolation and concurrent progress passed")
 
 
 if __name__ == "__main__":
@@ -939,6 +1003,9 @@ if __name__ == "__main__":
         if sys.argv[1:] == ["--profile"]:
             check_async_collection(profile=True)
         profile_waits()
+        sys.exit(0)
+    if sys.argv[1:] == ["--https"]:
+        check_https()
         sys.exit(0)
     check_partial_request()
     check_overlapping_requests()
