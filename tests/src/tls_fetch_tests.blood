@@ -60,3 +60,17 @@ test "TLS listener: unsupported client authentication releases the listener" {
         assert lines(output)=="TypeError TLS client authentication is unsupported\nok\n"
     }
 }
+
+// Reject each unavailable verification or client identity setting explicitly.
+test "TLS fetch: unsupported identity settings give a specific configuration error" {
+    provide {std.sys.Host} {
+        let output=evaluate(r#"
+            for(const tls of [{rejectUnauthorized:false},{checkServerIdentity(){}},
+                {serverName:"localhost"},{servername:"localhost"},{cert:"cert"},{key:"key"}]){
+                try {await fetch("https://127.0.0.1:1/",{tls})}
+                catch(e){console.log(e.name,e.message)}
+            }
+        "#)?
+        assert lines(output)=="TypeError TLS verification is required\nTypeError Unsupported TLS option: checkServerIdentity\nTypeError Unsupported TLS option: serverName\nTypeError Unsupported TLS option: servername\nTypeError Unsupported TLS option: cert\nTypeError Unsupported TLS option: key\n"
+    }
+}
