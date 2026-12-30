@@ -736,6 +736,8 @@ def profile_cold(width):
     samples = sorted(profile_batch(width, cold=True) for _ in range(20))
     print(f"{width} outbound requests, 20 cold batches, median {statistics.median(samples):.1f} ms, "
           f"p95 {samples[18]:.1f} ms, max {samples[-1]:.1f} ms")
+    if width == 256 and samples[18] >= 100:
+        raise AssertionError("256 cold outbound requests exceeded the 100 ms p95 target")
 
 
 def profile_batch(width, cold=False):
