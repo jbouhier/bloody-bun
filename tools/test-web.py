@@ -235,7 +235,9 @@ def check_fetch_batch():
                 for peer, reader in peers:
                     line = reader.readline()
                     assert line.startswith(b"GET /"), line
-                    assert http.client.parse_headers(reader).get("Connection", "").lower() != "close"
+                    headers = http.client.parse_headers(reader)
+                    assert headers.get("Connection", "").lower() != "close"
+                    assert headers.get_all("Accept-Encoding") == ["br"], headers
                     replies.append((peer, line.split()[1][1:]))
                 for peer, body in reversed(replies):
                     peer.sendall(f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
