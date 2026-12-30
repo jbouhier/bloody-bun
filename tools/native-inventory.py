@@ -18,7 +18,7 @@ for block in (root / "package.lock").read_text().split("LockedDep {")[1:]:
 calls = {}
 for source in sorted((root / "bbun/src").glob("*.blood")):
     symbols = sorted(set(re.findall(
-        r"\b(?:std\.crypto|crypto\.awslc|tls\.awslc|crypto\.argon2|tls\.Tls|tls\.io)\.[\w.]+",
+        r"\b(?:std\.crypto|crypto\.awslc|tls\.awslc|crypto\.argon2|crypto\.hmac|tls\.Tls|tls\.io)\.[\w.]+",
         source.read_text(encoding="utf-8"))))
     if symbols:
         calls[source.name] = symbols

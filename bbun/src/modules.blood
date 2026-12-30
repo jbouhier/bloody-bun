@@ -1,5 +1,11 @@
 namespace bbun
 
+@derive(Copy)
+struct ModuleCall {
+    program:u64
+    depth:u64
+}
+
 // Select the first applicable export condition or array fallback. Bound
 // recursion even for untrusted package manifests.
 fn target(value:std.json.Cursor,importing:bool,depth:u64=0) -> str {
@@ -326,11 +332,12 @@ priv fn Vm.cached_exports(mut vm:Vm,record:Value,importing:bool) -> Value needs 
     if importing && record is .Ref(data) && vm.heap[data].kind=="data-module" {return vm.get(record,"namespace")?}
     if record is .Ref(r) && vm.heap[r].code==2 {fail Fault {message:"Module evaluation failed",thrown:.Some(vm.details(r).home.clone())}}
     if importing && record is .Ref(root) && vm.heap[root].code==1 {vm.link_cycle(root)?}
-    let value=vm.get(record,"exports")?
+    if importing && record is .Ref(c) && vm.heap[c].kind=="cjs-module" && vm.details(c).home is .Ref(ns) {return .Ref(ns)}
+    // CommonJS modules may expose exports through an accessor.
+    let value=vm.read_property([],record,"exports")?
     if importing && record is .Ref(r) && vm.heap[r].kind=="cjs-module" {
         // require() continues to read the live record. Imports share one
         // namespace, including when require() evaluated the file first.
-        if vm.details(r).home is .Ref(ns) {return .Ref(ns)}
         let ns=vm.commonjs_namespace(value)?
         vm.heap[r].details[0].home=ns.clone()
         return ns
@@ -421,8 +428,10 @@ fn Vm.load_file(mut vm:Vm,file:ModuleSource,importing:bool) -> Value needs {Runt
     if vm.suite.keep_syntax {
         vm.suite.compiled.push(ParsedIndex {program:vm.program,root,module,importing})
     }
+    vm.module_calls.push(ModuleCall {program:vm.program,depth:vm.calls.len()})
     let _ = vm.eval(parsed.nodes,root) catch {
         e => {
+            let _=try vm.module_calls.pop()
             vm.program = parent
             vm.scope = scope
             if module && !e.resolution && record is .Ref(index) {
@@ -432,6 +441,7 @@ fn Vm.load_file(mut vm:Vm,file:ModuleSource,importing:bool) -> Value needs {Runt
             fail e
         }
     }
+    let _=try vm.module_calls.pop()
     if record is .Ref(index) {
         vm.heap[index].code=0
         if !module {

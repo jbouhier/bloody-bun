@@ -74,7 +74,7 @@ fn Vm.ws_ready(mut vm:Vm,tree:Vec<Node>,mut poll:std.sys.Poller,event:std.sys.Po
             return
         }
         vm.web.sockets[id].connecting=false
-        vm.web.sockets[id].addresses=[]
+        if vm.web.sockets[id].upload.is_empty() || vm.web.sockets[id].upload[0].tls_interest.is_empty() {vm.web.sockets[id].addresses=[]}
     }
     if !vm.web.sockets[id].upload.is_empty() {
         if vm.web.sockets[id].closing {return}

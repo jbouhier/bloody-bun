@@ -76,3 +76,15 @@ test "bundle resolutions respect directory and import mode across siblings" {
         assert g.paths.len()==6
     }
 }
+
+test "string joins handle partial reads, separator coercion, holes and surrogate pairs" {
+    provide {std.sys.Host,std.tasks.PoolTasks,std.os.Libc,crypto.Unaudited,tls.Unaudited,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+        let data="const s='<東'.repeat(1200),t='&lt;東'.repeat(1200),b=[s+'a',s+'b',s+'c',s+'d'].map(Bun.escapeHTML);"
+        assert result_of("$data let i=2; b[1]; b.join('🙂')===[t+'a',t+'b',t+'c',t+'d'].join('🙂')&&b[i]===t+'c'")?=="true"
+        assert result_of("$data let n=0;const x=b.join({toString(){n++;b[1]='x';delete b[2];return '|'}}); n===1&&x===t+'a|x||'+t+'d'")?=="true"
+        assert result_of("$data const r=b.join({toString(){b.length=1;return ','}});r===t+'a,,,'")?=="true"
+        assert result_of("let n=0;let a=['a','b'];Object.defineProperty(a,1,{get(){n++;return 'c'}});a.join('')==='ac'&&n===1")?=="true"
+        assert result_of("['\\ud83d','\\ude42'].join('')==='🙂'&&['x','y'].join('\\ud800').charCodeAt(1)===55296")?=="true"
+        assert result_of("'01'!='1' && '1'==1 && '1'!==1 && '東京'==='東京' && NaN!==NaN")?=="true"
+    }
+}

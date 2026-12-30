@@ -27,7 +27,10 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
     }
     if callee is .Native(name) {
         if !vm.series.is_empty() {
-            if receiver is .Ref(a) && name!="Array.prototype.at" {vm.expand_series(a)}
+            if receiver is .Ref(a) && name!="Array.prototype.at" {
+                let group=vm.heap[a].series
+                if name!="Array.prototype.join" || group==0 || vm.series[group-1].prefix.is_empty() {vm.expand_series(a)}
+            }
             if name!="JSON.stringify" {
                 for arg in args {if arg is .Ref(a) {vm.expand_series(a)}}
             }
@@ -88,6 +91,9 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
             }
         }
         if name=="RegExp" || name=="new RegExp" {return vm.regexp_constructor(tree,args,name=="RegExp")?}
+        if name=="crypto.createHmac" || name=="crypto.timingSafeEqual" || name=="Hmac.update" || name=="Hmac.digest" {return vm.node_hmac(tree,name,receiver,args)?}
+        if name.starts_with("CallSite.") {return vm.call_site(name,receiver)?}
+        if name=="Error.captureStackTrace" {return vm.capture_stack(tree,arg_at(args,0),arg_at(args,1))?}
         if name=="Error.isError" {return .Bool(arg_at(args,0) is .Ref(i) && vm.heap[i].kind=="error")}
         if name.starts_with("Error.prototype.") {return vm.error_method(tree,name,receiver,arg_at(args,0))?}
         if native_error(name) {return vm.new_error(tree,name,args,.Undefined)?}
@@ -921,12 +927,15 @@ fn Vm.local_array_read(vm:Vm,tree:Vec<Node>,node:Node) -> Option<Value> {
         if key.text=="length" && !key.encoded_source {return .Some(.Num(vm.indexed_length(a).to_f64()))}
         return .None
     }
-    if vm.heap[a].series!=0 || !vm.details(a).getters.is_empty() {return .None}
+    let group=vm.heap[a].series
+    if group!=0 && vm.series[group-1].prefix.is_empty() || !vm.details(a).getters.is_empty() {return .None}
     let scope=vm.loop_local(key.text) ?? {return .None}
     let .Some(.Num(n))=vm.frames[scope].vars.get_view(key.text) else {return .None}
     if !(n>=0.0 && n<vm.heap[a].items.len().to_f64() && n.trunc()==n) {return .None}
     let item=vm.heap[a].items[n.to_u64()]
     if item is .Hole {return .None}
+    // Return an owned string directly instead of caching and copying it.
+    if group!=0 && item is .Uninitialized {return .Some(vm.series[group-1].joined_text(n.to_u64()))}
     .Some(item.clone())
 }
 

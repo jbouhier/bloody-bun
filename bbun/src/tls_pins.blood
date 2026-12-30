@@ -1,0 +1,69 @@
+namespace bbun
+
+priv fn pin_name(anchor:tls.TrustAnchor,span:std.bytes.Span) -> [u8] from {anchor} {
+    anchor.der.view_of()[span.off.to_u64()..span.off.to_u64()+span.len.to_u64()]
+}
+
+priv fn self_issued_leaf(anchor:tls.TrustAnchor) -> bool {
+    !anchor.cert.ca && std.bytes.eq(pin_name(anchor,anchor.cert.subject),pin_name(anchor,anchor.cert.issuer))
+}
+
+// AWS-LC can select the first self-issued leaf of a matching subject
+// before checking its key. Only reconsider explicit, small pin bundles.
+// Keep every anchor, and bound each request to at most three extra dials.
+fn pin_alternative(roots:tls.TrustStore,after:u64) -> u64 {
+    let pins=roots.anchors()
+    if pins.len()<2 || pins.len()>16 {return 0}
+    let count=0u64
+    for i in 1..pins.len() {
+        if !self_issued_leaf(pins[i]) {continue}
+        for j in 0..i {
+            if self_issued_leaf(pins[j]) && std.bytes.eq(pin_name(pins[i],pins[i].cert.subject),pin_name(pins[j],pins[j].cert.subject)) && !std.bytes.eq(pins[i].der.view_of(),pins[j].der.view_of()) {
+                count+=1
+                if count>3 {return 0}
+                if i>after {return i}
+                break
+            }
+        }
+    }
+    0
+}
+
+fn pin_store(move roots:tls.TrustStore,first:u64) -> tls.TrustStore fails {Fault} {
+    if first==0 {return move roots}
+    let pins=roots.anchors()
+    if first>=pins.len() {fail web_error("Invalid TLS pin index")}
+    let ordered=tls.TrustStore.new()
+    ordered.insert_der(pins[first].der.view_of()) ?? {fail web_error("Invalid TLS pin")}
+    for i in 0..pins.len() {
+        if i!=first {ordered.insert_der(pins[i].der.view_of()) ?? {fail web_error("Invalid TLS anchor")}}
+    }
+    move ordered
+}
+
+// HTTP groups peer alerts with local certificate failures. Only a local
+// leaf verification failure proves that zero request bytes were sent.
+// Compare the provider's own rendering and fail closed on an unknown detail.
+fn rejected_leaf(err:http.ClientError) -> bool {
+    if err is .Request {kind:.Tls {kind,detail},..} && (kind is .UnknownCa | .BadCert) {
+        for fault in [tls.CertError.UnknownIssuer,tls.CertError.BadSignature,tls.CertError.NotCa] {
+            if detail==std.text.show(tls.Error.Cert {fault,depth:0}) {return true}
+        }
+    }
+    false
+}
+
+test "TLS: a remote alert cannot initiate another upload" {
+    let errors=[
+        tls.Error.Alert {code:42,at:.Connected},
+        tls.Error.Alert {code:48,at:.Connected},
+        tls.Error.Cert {fault:.BadSignature,depth:1},
+        tls.Error.Cert {fault:.NameMismatch,depth:0},
+        tls.Error.Cert {fault:.Expired,depth:0}
+    ]
+    for err in errors {
+        let detail=std.text.show(err)
+        let failure=http.ClientError.Request {method:.Post,url:"https://localhost/",kind:.Tls {kind:.BadCert,detail}}
+        assert !rejected_leaf(failure)
+    }
+}

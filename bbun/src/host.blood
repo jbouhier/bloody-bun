@@ -56,7 +56,7 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     vm.put(bun,"spawn",.Native("Bun.spawn"))?
     vm.put(bun,"spawnSync",.Native("Bun.spawnSync"))?
     vm.put(bun,"randomUUIDv7",.Native("Bun.randomUUIDv7"))?
-    let crypto=vm.namespace_object("crypto",["randomUUID","randomFillSync","getRandomValues"])?
+    let crypto=vm.namespace_object("crypto",["randomUUID","randomFillSync","getRandomValues","createHmac","timingSafeEqual"])?
     vm.core.insert("crypto",move crypto)
     vm.install_typed_arrays()?
     vm.install_web_codecs()?
@@ -113,6 +113,8 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     for key in ["parse","normalize","resolve","dirname","basename","extname","join","relative"] {
         vm.put(posix,key,.Native("posix.$key"))?
     }
+    vm.put(path,"posix",posix.clone())?
+    vm.put(posix,"posix",posix.clone())?
     vm.core.insert("path/posix",move posix)
     let timers = vm.alloc(Object {kind:"object"})
     for key in ["setTimeout","setInterval","clearTimeout","clearInterval","queueMicrotask"] {

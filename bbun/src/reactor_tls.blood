@@ -22,7 +22,12 @@ fn SlotTls.begin(mut state:SlotTls,servers:Vec<tls.Server>,move socket:std.os.Fd
 // descriptor unregistered, and rearm only when it returns a waiting state.
 fn SlotTls.handshake(mut state:SlotTls) -> str needs {Runtime} fails {Fault} {
     let hs=state.opening.pop_linear() ?? {fail web_error("Missing TLS handshake")}
-    let step=hs.advance() ?? {fail web_error("TLS handshake failed")}
+    let step=hs.advance() catch {e=>{
+        if e is .Cert {fault,depth:0} && (fault is .UnknownIssuer | .BadSignature | .NotCa) {
+            fail Fault {kind:"RejectedPin",message:"TLS certificate rejected"}
+        }
+        fail web_error("TLS handshake failed")
+    }}
     match step {
         .Waiting(next)=>{
             let interest=if next.wants_write() {"write"} else {"read"}

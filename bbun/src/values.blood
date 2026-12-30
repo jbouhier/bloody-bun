@@ -106,6 +106,7 @@ struct Vm {
     realm:u64=0
     realms:Vec<Realm>=[]
     zips:Vec<ZipState>=[]
+    module_calls:Vec<ModuleCall>=[]
     calls:Vec<u64>=[]
     call_args:Vec<Vec<Value>>=[]
     has_with:bool=false
@@ -390,6 +391,7 @@ fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
             }
         }
         if name=="ThrowTypeError" && key=="name" {return .Text("")}
+        if name=="Error" && key=="captureStackTrace" {return .Native("Error.captureStackTrace")}
         if name=="Error" && key=="isError" {return .Native("Error.isError")}
         if key=="\0Symbol.species" && (name=="Array" || name=="Promise" || name=="RegExp" || name=="Map" || name=="Set" || name=="ArrayBuffer" || name=="SharedArrayBuffer" || name=="TypedArray" || element_size(name)>0) {return v.clone()}
         if vm.symbol_keys.contains(key) {return .Undefined}
@@ -619,6 +621,11 @@ fn Vm.binary(vm: Vm, op: str, a: Value, b: Value) -> Value fails { Fault } {
     }
     if op=="&&" || op=="||" || op=="??" {return b.clone()}
     if a is .Big(_) || b is .Big(_) {return big_binary(op,a,b)?}
+    // Equality of strings never parses a number. Unit strings and BigInts
+    // have already taken their respective comparison paths above.
+    if op=="===" {return .Bool(a==b)}
+    if op=="!==" {return .Bool(a!=b)}
+    if (op=="==" || op=="!=") && a is .Text(_) && b is .Text(_) {return .Bool((a==b)==(op=="=="))}
     let x = number(a)
     let y = number(b)
     match op {
@@ -638,12 +645,9 @@ fn Vm.binary(vm: Vm, op: str, a: Value, b: Value) -> Value fails { Fault } {
         ">" => .Bool(x>y)
         "<=" => .Bool(x<=y)
         ">=" => .Bool(x>=y)
-        "===" => .Bool(a==b)
-        "!==" => .Bool(a!=b)
         "==" | "!=" => {
             let equal = if a is .Null | .Undefined { b is .Null | .Undefined || b==Value.Native("IsHTMLDDA") }
                 else if b is .Null | .Undefined { a==Value.Native("IsHTMLDDA") }
-                else if a is .Text(_) && b is .Text(_) { a == b }
                 else { a == b || x == y }
             .Bool(equal == (op == "=="))
         }

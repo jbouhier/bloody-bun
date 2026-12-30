@@ -3,10 +3,13 @@ namespace bbun
 priv fn upload_config(mut upload:NodeUpload) -> tls.ClientConfig needs {Runtime} fails {Fault} {
     let server_name=tls.ServerName.parse(upload.host) ?? {fail web_error("Invalid TLS hostname")}
     let roots=if upload.ca is .Some(pem) {
-        tls.TrustStore.from_pem(pem.view_of()) ?? {fail web_error("Invalid TLS CA bundle")}
+        let store=tls.TrustStore.from_pem(pem.view_of()) ?? {fail web_error("Invalid TLS CA bundle")}
+        let first=upload.pin
+        upload.pin=pin_alternative(store,first)
+        pin_store(move store,first)?
     } else {tls.TrustStore.system() ?? {fail web_error("Cannot load TLS roots")}}
     if roots.len()==0 {fail web_error("No trusted TLS roots")}
-    upload.ca=.None
+    if upload.pin==0 {upload.ca=.None}
     tls.ClientConfig {server_name,roots,alpn:["http/1.1"]}
 }
 
@@ -32,7 +35,17 @@ fn SlotTls.connect_upload(mut state:SlotTls,mut ws:WsPeer,mut poll:std.sys.Polle
     if ws.upload[0].tls_interest=="start" {
         state.start_upload(mut ws.upload[0],std.os.from_raw(ws.fd)) ?? {ws.fd= -1;ws.disconnect();return false}
     }
-    let next=state.handshake() ?? {ws.fd= -1;ws.disconnect();return false}
+    let next=state.handshake() catch {e=>{
+        ws.fd= -1
+        if e.kind=="RejectedPin" && ws.upload[0].pin!=0 && ws.sent==0 && ws.next_address>0 {
+            ws.upload[0].tls_interest="start"
+            ws.upload[0].local_port=0
+            ws.next_address-=1
+            ws.dial()
+        } else {ws.disconnect()}
+        return false
+    }}
+    if next=="open" {ws.upload[0].ca=.None;ws.addresses=[]}
     ws.upload[0].tls_interest=next.clone()
     next=="open"
 }

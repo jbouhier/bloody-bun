@@ -14,7 +14,11 @@ TLS remains experimental and unaudited. This internal review covers bbun's HTTPS
 
 ### Same-subject certificates
 
-The wire tests include both bundle orders for certificates with explicit subject and authority key identifiers. With self-signed leaves sharing a subject and no authority key identifier, the 0.0.28 integration on macOS rejected a bundle when the unrelated leaf was first. Bun 1.5.0 accepted both orders. Prefer distinct identities or explicit identifiers for test fixtures. This remains a compatibility gap.
+AWS-LC can select the first self-issued leaf when two pins share a subject and lack authority key identifiers. For explicit bundles of up to 16 anchors, bbun may try up to three alternate leaves with the same subject on new connections. Every attempt retains all supplied anchors and verifies the URL host. Larger bundles keep provider ordering.
+
+Only local leaf verification failures for an unknown issuer, bad signature or non-CA issuer qualify. The HTTP provider groups some peer alerts with certificate failures, so fetch also checks the exact rendered local error. An unfamiliar error stops the request. Buffered fetch requests retain a snapshot while an alternate pin is available. Streaming uploads retain queued bytes until verification succeeds.
+
+The wire tests exercise both certificate orders with and without authority key identifiers. For the ambiguous case they serve each peer in turn, count POST and streamed PUT deliveries and check unrelated pins and hostname mismatches.
 
 ## Reproduce
 

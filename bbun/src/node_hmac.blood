@@ -1,0 +1,59 @@
+namespace bbun
+
+priv fn Vm.crypto_bytes(vm:Vm,v:Value,encoding:Value) -> Vec<u8> needs {Runtime} fails {Fault} {
+    if v is .Text(_) | .Units(_) {
+        return vm.encode_buffer(v,if encoding is .Text(s) {std.text.ascii_lower_str(s)} else {"utf8"})?
+    }
+    if vm.buffer_store(v)==0 {fail web_error("Expected string or byte view")}
+    vm.bytes_of(v)?
+}
+
+fn Vm.node_hmac(mut vm:Vm,tree:Vec<Node>,name:str,receiver:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let a=arg_at(args,0)
+    let b=arg_at(args,1)
+    if name=="crypto.timingSafeEqual" {
+        if vm.buffer_store(a)==0 || vm.buffer_store(b)==0 {fail web_error("Expected byte views")}
+        let left=vm.bytes_of(a)?
+        let right=vm.bytes_of(b)?
+        if left.len()!=right.len() {fail Fault {kind:"RangeError",message:"Byte lengths must match"}}
+        return .Bool(std.crypto.ct_eq(left.view_of(),right.view_of()))
+    }
+    if name=="crypto.createHmac" {
+        if std.text.ascii_lower_str(vm.text(a)?)!="sha256" {fail web_error("Unsupported HMAC digest")}
+        let options=arg_at(args,2)
+        let encoding=if vm.is_object(options) {vm.get(options,"encoding")?} else {Value.Undefined}
+        let key=vm.crypto_bytes(b,encoding)?
+        let size=key.len()
+        let secret=vm.make_buffer(move key,size,false)
+        let data=vm.make_buffer([],0,false)
+        // Keep the snapshots outside indexed properties of the JS receiver.
+        let state=vm.alloc(Object {kind:"array",items:[move secret,move data]})
+        let obj=vm.alloc(Object {kind:"hmac",details:[ObjectDetails {home:move state}]})
+        vm.hidden(obj,"update",.Native("Hmac.update"))?
+        vm.hidden(obj,"digest",.Native("Hmac.digest"))?
+        return move obj
+    }
+    if receiver is .Ref(i) && vm.heap[i].kind=="hmac" && vm.details(i).home is .Ref(state) {
+        let key=vm.buffer_store(vm.heap[state].items[0])-1
+        let data=vm.buffer_store(vm.heap[state].items[1])-1
+        if name=="Hmac.update" {
+            let chunk=vm.crypto_bytes(a,b)?
+            if chunk.len()+vm.stores[data].bytes.len()>buffer_allocation_limit() {fail web_error("HMAC input too large")}
+            vm.allocated_bytes+=chunk.len()
+            for byte in chunk {vm.stores[data].bytes.push(byte)}
+            return receiver.clone()
+        }
+        vm.heap[i].details[0].home=.Undefined
+        let result=try crypto.hmac.sha256(vm.stores[key].bytes.view_of(),vm.stores[data].bytes.view_of())
+        std.crypto.Wipe.wipe_in_place(mut vm.stores[key].bytes)
+        let mac=match move result {
+            .Ok(value)=>move value
+            .Err(_)=>{fail web_error("HMAC failed")}
+        }
+        let bytes=vm.bytes(mac)
+        let buffer=vm.as_node_buffer(bytes)
+        if a is .Undefined || a==Value.Text("buffer") {return move buffer}
+        return vm.node_buffer(tree,"Buffer.prototype.toString",buffer,[a.clone()])?
+    }
+    fail web_error("Invalid or finalized HMAC")
+}
