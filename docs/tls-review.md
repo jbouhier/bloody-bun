@@ -1,0 +1,23 @@
+# TLS integration review
+
+TLS remains experimental and unaudited. This internal review covers bbun's HTTPS integration at `a764230` and regression tests on this branch. The pinned Blood [HTTP](https://github.com/anomalyco/blood/tree/0d07ddcf89721ce27cff19f8a346029fc0f28937/pkg/http), [TLS and TLS I/O](https://github.com/anomalyco/blood/tree/0d07ddcf89721ce27cff19f8a346029fc0f28937/pkg/tls) packages own transport and certificate verification. The review covers how bbun uses those interfaces. An external audit remains open.
+
+## Controls and evidence
+
+| Boundary | Implementation | Observable checks |
+| --- | --- | --- |
+| Caller to fetch worker | [fetch_ca](../bbun/src/https.blood) copies CA bytes before dispatch and rejects disabled verification, identity overrides and client credentials. | [Blood tests](../tests/src/tls_fetch_tests.blood) check six configuration errors and empty or invalid bundles. The [wire tests](../tools/test-web.py) change a byte array immediately after dispatch. The original request succeeds and the next request sees the changed bytes. |
+| Worker to HTTP pool | [FetchDriver.start](../bbun/src/fetch_reactor.blood) supplies explicit roots per request or shares the worker's system roots. Blood handles pool selection. | The wire tests alternate system trust, a trusted certificate, an unrelated certificate with the same subject and a combined bundle at one origin. Only requests that trust the listener should succeed. This checks observable behavior without asserting which connection the pool chose. |
+| Local HTTPS | [web.blood](../bbun/src/web.blood) routes same-process HTTPS through the network client. | The wire tests check that the handler stays idle until the caller trusts the generated certificate. A separate process checks that overriding the Host header leaves URL identity checks in effect. |
+| Listener and cleanup | [configure_https](../bbun/src/https.blood) rejects client authentication requests and configures HTTP/1.1. [SlotTls](../bbun/src/reactor_tls.blood) tracks handshake, stream and shutdown state. | Blood tests check listener recovery and worker reuse after timeout. Python checks TLS 1.3, HTTP/1.1, keep-alive, multi-record traffic and concurrent progress during a stalled handshake. |
+
+## Reproduce
+
+Follow the [development setup](development.md) and build the CLI first. With OpenSSL available, run `python tools/test-web.py` from the repository root and `blood test -k TLS` from `tests`. The [engine workflow](../.github/workflows/engine.yml) runs both suites on Linux x86-64, Windows x86-64 and macOS arm64 when dispatched manually. GitHub Actions requires OpenSSL for HTTPS fixtures. Local runs print a skip message if OpenSSL is unavailable. Record the commit, platform, toolchain versions, test output and skips for each run.
+
+## Brief for an independent reviewer
+
+1. Record the exact runtime and dependency revisions from [package.lock](../package.lock). Account for changes since this review. Document which platform trust sources each build uses.
+2. Review the caller, worker, pool and listener boundaries above against the [runtime contract](runtime.md). Include retries, cancellation, shutdown and handling of temporary key material. Record evidence for each supported OS.
+3. Track database clients separately. MySQL uses [its own TLS adapter](../bbun/src/mysql_tls.blood) and [optional live tests](../tests/src/mysql_tests.blood) with a disposable database. PostgreSQL, Redis, registry clients and upstream cryptography are outside this HTTPS review. List the status and scope of any separate upstream assessment.
+4. Deliver a dated report with reviewer identity, independence, scope, exclusions, results, remediation owners and retest evidence. Use the [private reporting process](../SECURITY.md) for sensitive details. Keep the experimental designation pending independent review and an explicit support decision.

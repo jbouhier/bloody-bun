@@ -781,16 +781,23 @@ def check_https():
                  for name in ("openssl", "openssl@4", "openssl@3")]
         openssl = shutil.which("openssl", path=os.pathsep.join(paths)) or openssl
     if not openssl:
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            raise RuntimeError("HTTPS tests require OpenSSL on CI runners")
         print("Skipping HTTPS fixture generation, openssl unavailable")
         return
     with tempfile.TemporaryDirectory() as tmp:
-        cert = os.path.join(tmp, "cert.pem")
-        key = os.path.join(tmp, "key.pem")
-        subprocess.run([
-            openssl, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-            "-nodes", "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=localhost",
-            "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "basicConstraints=CA:FALSE",
-        ], check=True, stderr=subprocess.PIPE)
+        def identity(name):
+            cert = os.path.join(tmp, name + ".pem")
+            key = os.path.join(tmp, name + "-key.pem")
+            subprocess.run([
+                openssl, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                "-nodes", "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=localhost",
+                "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "basicConstraints=CA:FALSE",
+            ], check=True, stderr=subprocess.PIPE)
+            return cert, key
+
+        cert, key = identity("server")
+        unrelated, _ = identity("unrelated")
         # A local listener must take the same verification path as a remote
         # listener. The generated certificate is outside the system roots.
         local = """
@@ -854,6 +861,34 @@ def check_https():
             checked = subprocess.check_output([BBUN, "-e", probe], text=True, timeout=15)
             assert checked.splitlines() == ["TypeError", "pong", "TypeError", "pong",
                                             "TypeError", "TypeError"], checked
+
+            # Two explicit trust bundles for the same origin and subject.
+            # Alternate them on a warm pool, then change the caller's bytes
+            # immediately after dispatch to check per-request ownership.
+            isolation = """
+                const url="https://127.0.0.1:@PORT/ping";
+                const trusted=await Bun.file(@CERT).text();
+                const other=await Bun.file(@OTHER).text();
+                async function ping(ca) {
+                    try {
+                        const res=await fetch(url,{tls:{ca},signal:AbortSignal.timeout(5000)});
+                        return await res.text();
+                    } catch(e) {return e.name}
+                }
+                for(const ca of [trusted,other,[other,trusted],other]){
+                    console.log(await ping(ca));
+                }
+                const bytes=new TextEncoder().encode(trusted);
+                const pending=ping(bytes);
+                bytes.fill(0);
+                console.log(await pending);
+                console.log(await ping(bytes));
+                console.log(await ping(trusted));
+            """.replace("@PORT", str(port)).replace("@CERT", json.dumps(cert)).replace(
+                "@OTHER", json.dumps(unrelated))
+            checked = subprocess.check_output([BBUN, "-e", isolation], text=True, timeout=15)
+            assert checked.splitlines() == ["pong", "TypeError", "pong", "TypeError",
+                                            "pong", "TypeError", "pong"], checked
 
             def client():
                 return contextlib.closing(http.client.HTTPSConnection(
