@@ -198,3 +198,37 @@ test "packages: last removal rejects a malformed lock before changing the projec
         assert !std.sys.Fs.exists("$dir/.bbun-stage")?
     }
 }
+
+// Exercise both outcomes past the Windows parallel validation threshold.
+test "packages: final removal validates every pin before committing a large project" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let manifest=r#"{"private":true,"dependencies":{"foo":"1.0.0"}}"#
+        save("$dir/package.json",manifest)?
+        std.sys.Fs.make_dir_all("$dir/node_modules/foo")?
+        save("$dir/node_modules/.bbun-managed","bbun\n")?
+        save("$dir/node_modules/foo/index.js","kept")?
+        let pin=r#"{"spec":"1.0.0","version":"1.0.0","url":"https://registry.npmjs.org/foo/-/foo-1.0.0.tgz","integrity":"sha512-test","deps":{}}"#
+        let entries:Vec<str>=[]
+        for i in 0..600 { entries.push("\"dep$i\":$pin") }
+        let body=std.text.join(entries,",")
+        assert body.len()>=65536
+        let invalid="{$body,\"foo\":{}}"
+        save("$dir/bbun.lock",invalid)?
+        let result=launch(bbun()?,["remove","foo"],10000,dir,["BBUN_SYNC=stable"])?
+        assert code(result)?==1
+        assert std.sys.Fs.read_text("$dir/package.json")?==manifest
+        assert std.sys.Fs.read_text("$dir/bbun.lock")?==invalid
+        assert std.sys.Fs.read_text("$dir/node_modules/foo/index.js")?=="kept"
+        assert !std.sys.Fs.exists("$dir/.bbun-stage")?
+        save("$dir/bbun.lock","{$body,\"foo\":$pin}")?
+        let ok=launch(bbun()?,["remove","foo"],10000,dir,["BBUN_SYNC=stable"])?
+        assert code(ok)?==0
+        assert std.json.Cursor.new(std.sys.Fs.read_text("$dir/package.json")?).get_field("dependencies")? is .None
+        for path in ["node_modules","bbun.lock",".bbun-stage"] {
+            assert !std.sys.Fs.exists("$dir/$path")?
+        }
+    }
+}
