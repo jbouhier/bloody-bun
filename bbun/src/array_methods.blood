@@ -111,6 +111,9 @@ fn Vm.array_join(mut vm:Vm,tree:Vec<Node>,obj:Value,key:str,len:u64,args:Vec<Val
     let local=key=="toLocaleString"
     let sep=if local || arg_at(args,0) is .Undefined {Value.Text(",")} else {vm.string_arg(tree,args[0],false)?}
     for active in vm.joining {if active==obj {return .Text("")}}
+    if !local && obj is .Ref(a) && sep is .Text(s) && vm.join_text(a,len,s) is .Some(joined) {
+        return .Text(move joined)
+    }
     vm.joining.push(obj.clone())
     let text=vm.join_items(tree,obj,len,vm.units_of(sep)?,local,args) catch {
         e=>{vm.joining.pop() ?? Value.Undefined;fail e}
@@ -133,4 +136,35 @@ fn Vm.join_items(mut vm:Vm,tree:Vec<Node>,obj:Value,len:u64,sep:Vec<u16>,local:b
         for unit in vm.units_of(value)? {data.push(unit)}
     }
     string_units(data)
+}
+
+// Separator coercion has already run. Read only dense own primitive strings.
+// Copy UTF-8 directly into one allocation, including any unflattened pieces.
+// Holes, accessors, isolated surrogates and coercions use join_items.
+priv fn Vm.join_text(vm:Vm,a:u64,len:u64,sep:str) -> Option<str> {
+    if vm.heap[a].kind!="array" || vm.heap[a].code!=0 || vm.heap[a].realm!=vm.realm ||
+        vm.heap[a].items.len()!=len || !vm.details(a).getters.is_empty() ||
+        !vm.details(a).setters.is_empty() {return .None}
+    let group=vm.heap[a].series
+    let size=0u64
+    for j in 0..len {
+        if j>0 {size+=sep.len()}
+        let item=vm.heap[a].items[j]
+        if item is .Text(s) {size+=s.len()}
+        else if item is .Uninitialized && group!=0 && !vm.series[group-1].prefix.is_empty() {
+            size+=vm.series[group-1].prefix.len()+vm.series[group-1].suffixes[j].len()
+        } else {return .None}
+        // Bound speculative preallocation for very large separators.
+        if size>256*1024*1024 {return .None}
+    }
+    let out=std.text.Builder.with_capacity(size)
+    for j in 0..len {
+        if j>0 {out.push_str(sep)}
+        if vm.heap[a].items[j] is .Text(s) {out.push_str(s)}
+        else {
+            out.push_str(vm.series[group-1].prefix)
+            out.push_str(vm.series[group-1].suffixes[j])
+        }
+    }
+    .Some(out.finish())
 }

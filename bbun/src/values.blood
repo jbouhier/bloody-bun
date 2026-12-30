@@ -618,6 +618,11 @@ fn Vm.binary(vm: Vm, op: str, a: Value, b: Value) -> Value fails { Fault } {
     }
     if op=="&&" || op=="||" || op=="??" {return b.clone()}
     if a is .Big(_) || b is .Big(_) {return big_binary(op,a,b)?}
+    // Equality of strings never parses a number. Unit strings and BigInts
+    // have already taken their respective comparison paths above.
+    if op=="===" {return .Bool(a==b)}
+    if op=="!==" {return .Bool(a!=b)}
+    if (op=="==" || op=="!=") && a is .Text(_) && b is .Text(_) {return .Bool((a==b)==(op=="=="))}
     let x = number(a)
     let y = number(b)
     match op {
@@ -637,12 +642,9 @@ fn Vm.binary(vm: Vm, op: str, a: Value, b: Value) -> Value fails { Fault } {
         ">" => .Bool(x>y)
         "<=" => .Bool(x<=y)
         ">=" => .Bool(x>=y)
-        "===" => .Bool(a==b)
-        "!==" => .Bool(a!=b)
         "==" | "!=" => {
             let equal = if a is .Null | .Undefined { b is .Null | .Undefined || b==Value.Native("IsHTMLDDA") }
                 else if b is .Null | .Undefined { a==Value.Native("IsHTMLDDA") }
-                else if a is .Text(_) && b is .Text(_) { a == b }
                 else { a == b || x == y }
             .Bool(equal == (op == "=="))
         }
