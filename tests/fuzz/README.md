@@ -1,4 +1,38 @@
-# 100 fixed JavaScript conformance cases
+# JavaScript conformance
+
+## Seeded differential tests
+
+Run from the repository root after setup.
+
+```sh
+task build
+task fuzz                          # seeds 0..99
+task fuzz -- --seed 1842           # one program
+task fuzz -- --seed 500 --count 25 # seeds 500..524
+task stress                        # seeds 0..4095
+task stress -- --seed 4096         # next 4096
+```
+
+Each unsigned 32-bit seed generates one bounded program. Seeds cycle through
+numeric loops, coercion, Unicode, regular expressions and promise ordering.
+Each program runs in fresh Bun and bbun processes with a five-second limit.
+Set `BBUN` to test a different executable matching the manifest version.
+
+The runner compares exit outcomes and stdout with CRLF normalized. Programs
+print caught exception names. On the first difference the runner prints the
+seed, greedily removes inputs while preserving a mismatch with the same exit
+outcome, prints the reduced source and both results, then exits nonzero.
+Timeouts skip reduction. Replay the original seed at the same commit. Confirm
+the expected behavior before adding the reduced case to the runtime tests.
+
+## Native stress tests
+
+`task stress:native` runs the root Blood tests separately under ASan, UBSan,
+and guard pages for overflow and underflow. Filter with
+`task stress:native -- -k 'last removal'`. These optional local checks run
+independently of the JS differential suite and release workflows.
+
+## 100 fixed JavaScript conformance cases
 
 Run from the repository root with Bun 1.5.0 and Blood 0.0.22.
 
