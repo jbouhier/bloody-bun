@@ -29,7 +29,7 @@ Add the PATH line to your shell profile for future sessions.
 
 ### Install a specific version
 
-Download the archive for Windows x64, Linux x64 or macOS ARM64 and `SHA256SUMS.txt` from the [1.0.0 release](https://github.com/notacatco/bloody-bun/releases/tag/v1.0.0). [Verify the checksum](development.md#releases), extract the archive and run `.\bbun.exe --version` in PowerShell or `./bbun --version` on Linux and macOS. Expect `1.0.0`.
+Download the archive for Windows x64, Linux x64 or macOS ARM64 and `SHA256SUMS.txt` from the [1.1.0 release](https://github.com/notacatco/bloody-bun/releases/tag/v1.1.0). [Verify the checksum](development.md#releases), extract the archive and run `.\bbun.exe --version` in PowerShell or `./bbun --version` on Linux and macOS. Expect `1.1.0`. Read the [upgrade notes](../RELEASE-1.1.0.md#upgrade) for changes since 1.0.0.
 
 Upgrading from 0.9.1? Keep your existing `bbun.lock`. Review the [export resolution and test timeout changes](../RELEASE-1.0.0.md#upgrade).
 
