@@ -1,0 +1,119 @@
+namespace integration
+
+// Based on oven-sh/bun dab3439b test/js/node/http/
+// node-http-request-body-order.test.ts. A server-gated second write
+// proves the first binary bytes crossed the socket before end().
+test "node-upload: flush headers then release a blocked producer on the first binary bytes" {
+    provide {std.sys.Host} {
+        let result=evaluate(r#"
+            const http=require("node:http")
+            let client
+            const server=http.createServer((req,res)=>{
+                const bytes=[]
+                console.log(req.headers["transfer-encoding"]||req.headers["content-length"])
+                req.on("data",chunk=>{
+                    for(const byte of chunk) bytes.push(byte)
+                    if(bytes.length===2) client.end(Buffer.from([0,128]))
+                })
+                req.on("end",()=>{
+                    res.write("received:")
+                    res.end(bytes.join(","))
+                })
+                client.write(Buffer.from([255,1]))
+            })
+            server.listen(0,"127.0.0.1",async ()=>{
+                for(const headers of [{"Content-Length":4},{}]) {
+                    await new Promise(resolve=>{
+                        const events=[]
+                        client=http.request({port:server.address().port,host:"127.0.0.1",method:"POST",headers},res=>{
+                            let text=""
+                            res.setEncoding("utf8")
+                            res.on("data",chunk=>text+=chunk)
+                            res.on("end",()=>{
+                                console.log(text,events.join(","),client.headersSent)
+                                resolve()
+                            })
+                        })
+                        client.on("socket",socket=>{
+                            events.push(socket.readyState)
+                            socket.on("connect",()=>events.push(socket.readyState))
+                            socket.on("ready",()=>events.push("ready"))
+                        })
+                        client.flushHeaders()
+                    })
+                }
+                server.close()
+            })
+        "#,8000)?
+        assert lines(result)=="4\nreceived:255,1,0,128 opening,open,ready true\nchunked\nreceived:255,1,0,128 opening,open,ready true\n"
+    }
+}
+
+// node-http-incoming-socket.test.ts, plain HTTP. IncomingMessage owns
+// socket while connection remains an alias on the prototype.
+test "node-upload: incoming messages expose own socket and inherited connection" {
+    provide {std.sys.Host} {
+        compare(r#"
+            const http=require("node:http")
+            function inspect(message) {
+                const own=Object.prototype.hasOwnProperty
+                console.log(own.call(message,"socket"),own.call(message,"connection"),message.connection===message.socket,message.socket.encrypted)
+            }
+            const server=http.createServer((req,res)=>{inspect(req);res.end("ok")})
+            server.listen(0,"127.0.0.1",()=>{
+                http.get({port:server.address().port,host:"127.0.0.1"},res=>{
+                    inspect(res)
+                    res.on("end",()=>server.close())
+                    res.resume()
+                })
+            })
+        "#,8000)?
+    }
+}
+
+// node-http-write-drain.test.ts, applied to the client upload writer.
+test "node-upload: backpressure across multiple slices preserves byte order" {
+    provide {std.sys.Host} {
+        let result=evaluate(r#"
+            const http=require("node:http")
+            const server=http.createServer((req,res)=>{
+                let count=0,last
+                req.on("data",chunk=>{count+=chunk.length;last=chunk[chunk.length-1]})
+                req.on("end",()=>res.end(count+":"+last))
+            })
+            server.listen(0,"127.0.0.1",()=>{
+                const req=http.request({port:server.address().port,host:"127.0.0.1",method:"PUT"},res=>{
+                    let text=""
+                    res.on("data",chunk=>text+=chunk)
+                    res.on("end",()=>{console.log(text);server.close()})
+                })
+                req.once("drain",()=>req.end("!"))
+                console.log(req.write("a".repeat(131073)),req.writableNeedDrain)
+            })
+        "#,8000)?
+        assert lines(result)=="false true\n131074:33\n"
+    }
+}
+
+test "node-upload: invalid lengths release the agent without sending extra bytes" {
+    provide {std.sys.Host} {
+        let result=evaluate(r#"
+            const http=require("node:http")
+            const agent=new http.Agent({maxSockets:1})
+            const server=http.createServer((req,res)=>req.resume())
+            server.listen(0,"127.0.0.1",async ()=>{
+                for(const headers of [{"content-length":"1"},{"content-length":4},{"content-length":3,"Transfer-Encoding":"chunked"}]){
+                    await new Promise(resolve=>{
+                        const req=http.request({port:server.address().port,host:"127.0.0.1",method:"POST",agent,headers})
+                        req.on("error",e=>console.log(e.message,agent.totalSocketCount))
+                        req.on("close",resolve)
+                        req.write("abc")
+                        req.end()
+                    })
+                }
+                server.close()
+            })
+        "#,8000)?
+        assert lines(result)=="Upload exceeds Content-Length 0\nUpload shorter than Content-Length 0\nConflicting body framing 0\n"
+    }
+}

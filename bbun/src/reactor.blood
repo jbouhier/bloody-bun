@@ -310,7 +310,7 @@ fn Vm.run_reactor(mut vm:Vm,tree:Vec<Node>,result:Value,nested:Option<u64>) need
             deadline=std.num.min(deadline,vm.web.sockets[id].write_deadline)
             if vm.web.sockets[id].fd<0 {continue}
             vm.web.sockets[id].arm_ws(mut r.poll)?
-            watching=true
+            if vm.web.sockets[id].watch!=std.sys.Interest.empty() {watching=true}
         }
         if nested is .None && (vm.heap.len()-vm.free_objects.len()>=limit || vm.allocated_bytes>=4*1024*1024) {
             vm.collect_http_heap(result,r.slots)

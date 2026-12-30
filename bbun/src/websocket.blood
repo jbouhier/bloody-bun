@@ -26,6 +26,7 @@ fn Web.free_peer(mut web:Web,id:u64) {
 struct WsPeer {
     token:u64=0
     watch:std.sys.Interest=std.sys.Interest.empty()
+    upload:Vec<NodeUpload>=[]
     connecting:bool=false
     addresses:Vec<std.sys.IpAddr>=[]
     next_address:u64=0

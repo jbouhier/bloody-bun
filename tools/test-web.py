@@ -440,6 +440,47 @@ def check_outbound_overlap(fixed=False, reader=False):
                         assert slow.getresponse().read() == b"abcdef"
 
 
+def check_node_upload():
+    # An independent peer gates each write. Waiting for end() before
+    # transmitting the head or first bytes deadlocks this exchange.
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(5)
+        source = """
+            const http=require("node:http")
+            const req=http.request({host:"127.0.0.1",port:@PORT,method:"POST",
+                headers:{Expect:"100-continue"}},res=>{
+                let text=""
+                res.on("data",chunk=>{
+                    text+=chunk
+                    if(text==="go") req.end("!")
+                })
+                res.on("end",()=>console.log(req.socket.localPort,text))
+            })
+            req.on("continue",()=>req.write(Buffer.from([255,0])))
+            req.flushHeaders()
+        """.replace("@PORT", str(listener.getsockname()[1]))
+        with subprocess.Popen([BBUN, "-e", source], stdout=subprocess.PIPE, text=True) as proc:
+            try:
+                peer, addr = listener.accept()
+                with peer, peer.makefile("rb") as request:
+                    peer.settimeout(5)
+                    assert request.readline() == b"POST / HTTP/1.1\r\n"
+                    headers = http.client.parse_headers(request)
+                    assert headers.get("expect") == "100-continue"
+                    assert headers.get("transfer-encoding") == "chunked"
+                    assert headers.get("content-length") is None
+                    peer.sendall(b"HTTP/1.1 100 Continue\r\n\r\n")
+                    assert request.read(7) == b"2\r\n\xff\x00\r\n"
+                    peer.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\ngo\r\n")
+                    assert request.read(11) == b"1\r\n!\r\n0\r\n\r\n"
+                    peer.sendall(b"1\r\n!\r\n0\r\n\r\n")
+                    output, _ = proc.communicate(timeout=5)
+                    assert proc.returncode == 0 and output.strip() == f"{addr[1]} go!", output
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+
 def check_fetch_reader(fixed=False):
     with socket.create_server(("127.0.0.1", 0)) as listener:
         listener.settimeout(5)
@@ -912,6 +953,7 @@ if __name__ == "__main__":
     check_https()
     check_stream()
     check_websocket()
+    check_node_upload()
     check_fetch_reader()
     check_fetch_reader(fixed=True)
     check_keep_alive()

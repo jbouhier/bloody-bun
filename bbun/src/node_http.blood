@@ -34,6 +34,11 @@ function IncomingMessage(message) {
     this.once("end", () => { this.complete = true })
 }
 inherits(IncomingMessage, Readable)
+Object.defineProperty(IncomingMessage.prototype,"connection",{
+    configurable:true,
+    get() {return this.socket},
+    set(value) {this.socket=value}
+})
 IncomingMessage.prototype.push = function(chunk, encoding) {
     if (this.req && this.req._timeout) this.req._refresh()
     return Readable.prototype.push.call(this,chunk,encoding)
@@ -64,11 +69,6 @@ OutgoingMessage.prototype.hasHeader = function(name) { return this.getHeader(nam
 OutgoingMessage.prototype.removeHeader = function(name) {
     if (this.headersSent) throw new Error("Headers already sent")
     delete this._headers[name.toLowerCase()]
-}
-OutgoingMessage.prototype._write = function(chunk, encoding, done) {
-    this.headersSent = true
-    this._body.push(chunk)
-    done()
 }
 function ServerResponse(req, resolve) {
     OutgoingMessage.call(this)
@@ -161,7 +161,7 @@ Server.prototype.listen = function(port, host, callback) {
     this._server = Bun.serve({port:port ?? 0, _nodeUploads:true, fetch: request => new Promise((resolve,reject) => {
         const req = new IncomingMessage(request)
         const res = new ServerResponse(req,resolve)
-        const socket = req.socket = req.connection = res.socket = res.connection = new EventEmitter()
+        const socket = req.socket = res.socket = res.connection = new EventEmitter()
         socket.localAddress = socket.remoteAddress = "127.0.0.1"
         socket.localFamily = socket.remoteFamily = "IPv4"
         socket.localPort = this._server.port
@@ -270,7 +270,9 @@ const globalAgent = new Agent({keepAlive:true})
 function HttpSocket(req) {
     EventEmitter.call(this)
     this._req = req
-    this.connecting = true
+    this.readyState = "opening"
+    this.pending = this.connecting = true
+    this.readable = this.writable = true
     this.destroyed = false
     this.timeout = 0
 }
@@ -279,11 +281,13 @@ HttpSocket.prototype.destroy = function(error) {
     if (this._req) this._req.destroy(error)
     return this
 }
-HttpSocket.prototype._close = function() {
+HttpSocket.prototype._close = function(error) {
     this._req = null
     this.destroyed = true
-    this.connecting = false
-    this.emit("close")
+    this.readyState = "closed"
+    this.readable = this.writable = false
+    this.connecting = this.pending = false
+    this.emit("close",!!error)
 }
 HttpSocket.prototype.setTimeout = function(ms, callback) {
     if (callback) this.once("timeout",callback)
@@ -294,7 +298,6 @@ HttpSocket.prototype.setTimeout = function(ms, callback) {
 
 function ClientRequest(input, options, callback) {
     OutgoingMessage.call(this)
-    this._body = []
     if (typeof options === "function") { callback = options; options = undefined }
     if (callback) this.once("response",callback)
     if (typeof input === "string" || input instanceof URL) {
@@ -363,42 +366,135 @@ ClientRequest.prototype.abort = function() {
 ClientRequest.prototype._destroy = function(error,done) {
     if (this._timer) clearTimeout(this._timer)
     if (this._signal) this._signal.removeEventListener("abort",this._abort)
-    this._body = []
+    this._body = undefined
+    if (this._upload) Bun._httpUpload(this._upload,"close")
+    const pending = this._pending
+    this._pending = null
+    if (pending) pending.done(error || new Error("Request closed"))
+    for (const item of this._writes.splice(0)) {
+        if (item.cb) queueMicrotask(() => item.cb(error || new Error("Request closed")))
+    }
     if (this.res && !this.res.complete) this.res.destroy()
     if (!this.res || !this.res.complete) this._control.abort()
     if (this.agent._release) this.agent._release(this)
-    if (this.socket) this.socket._close()
+    if (this.socket) this.socket._close(error)
     done(error)
+}
+ClientRequest.prototype._connected = function() {
+    const socket = this.socket
+    if (!socket.connecting) return
+    socket.connecting = socket.pending = false
+    socket.readyState = "open"
+    socket.remotePort = this._port
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(this.host)) {
+        socket.remoteAddress = this.host
+        socket.remoteFamily = "IPv4"
+    }
+    socket.emit("connect")
+    if (!this.destroyed) socket.emit("ready")
+}
+ClientRequest.prototype._response = function(response, streamed) {
+    if (this.destroyed) return
+    this._refresh()
+    this._connected()
+    if (this.destroyed) return
+    if (streamed) response._nodeUpload = true
+    const res = this.res = new IncomingMessage(response)
+    res.req = this
+    res.socket = this.socket
+    if (streamed) res._read = () => Bun._httpUpload(this._upload,"read")
+    res.once("end", () => this.destroy())
+    res.once("close", () => this.destroy())
+    if (!this.emit("response",res)) res.resume()
+}
+ClientRequest.prototype._event = function(name,value) {
+    if (this.destroyed) return false
+    this._refresh()
+    if (name === "connect") {
+        if (value) this.socket.localPort = value
+        this._connected()
+    }
+    if (name === "continue") this.emit("continue")
+    if (name === "drain") this._continue()
+    if (name === "response") this._response(value,true)
+    if (name === "data") return this.res.push(value)
+    if (name === "end") this.res.push(null)
+    if (name === "error") {
+        const error = new Error("socket hang up")
+        error.code = "ECONNRESET"
+        if (this.res) {
+            this.res.aborted = true
+            this.res.emit("aborted")
+            this.res.destroy(error)
+        } else this.destroy(error)
+    }
+    return true
 }
 ClientRequest.prototype._send = function() {
     if (!this.socket || !this._ready || this.destroyed || this._sent) return
     this._sent = true
     this._refresh()
-    const body = this._body.length ? Buffer.concat(this._body) : undefined
-    this._body = []
+    if (this._streamed) {
+        try {
+            this._upload = Bun._httpUpload({url:this._url, method:this.method, headers:this._headers,
+                event:(name,value) => this._event(name,value)},"open")
+            this._pump()
+        } catch (error) { this.destroy(error) }
+        return
+    }
+    const body = this._body
+    this._body = undefined
     fetch(this._url,{method:this.method,headers:this._headers,body,signal:this._control.signal,keepalive:this.agent.keepAlive}).then(
-        response => {
-            if (this.destroyed) return
-            this._refresh()
-            this.socket.connecting = false
-            this.socket.remotePort = this._port
-            if (/^\d+\.\d+\.\d+\.\d+$/.test(this.host)) {
-                this.socket.remoteAddress = this.host
-                this.socket.remoteFamily = "IPv4"
-            }
-            this.socket.emit("connect")
-            if (this.destroyed) return
-            const res = this.res = new IncomingMessage(response)
-            res.req = this
-            res.socket = res.connection = this.socket
-            res.once("end", () => this.destroy())
-            res.once("close", () => this.destroy())
-            if (!this.emit("response",res)) res.resume()
-        },
+        response => this._response(response,false),
         error => this.destroy(error)
     )
 }
+// Transfer ownership of one bounded slice to the nonblocking writer.
+// Writable retains its watermark until every byte has left the queue.
+ClientRequest.prototype._pump = function() {
+    const p = this._pending
+    if (!p || !this._upload || this.destroyed) return
+    try {
+        const chunk = p.chunk && p.chunk.subarray(p.offset,p.offset+65536)
+        if (chunk) p.offset += chunk.length
+        if (!Bun._httpUpload(this._upload,chunk ? "write" : "end",chunk)) this._continue()
+    } catch (error) { this.destroy(error) }
+}
+ClientRequest.prototype._continue = function() {
+    const p = this._pending
+    if (!p) return
+    if (p.chunk && p.offset < p.chunk.length) return this._pump()
+    this._pending = null
+    p.done()
+}
+ClientRequest.prototype.flushHeaders = function() {
+    if (this.headersSent || this.destroyed) return
+    this.headersSent = true
+    this._streamed = ["POST","PUT","PATCH","DELETE"].includes(this.method)
+    this._ready = this._streamed
+    this._send()
+}
+ClientRequest.prototype.end = function(chunk,encoding,callback) {
+    this._ending = true
+    return Writable.prototype.end.call(this,chunk,encoding,callback)
+}
+ClientRequest.prototype._write = function(chunk,encoding,done) {
+    if (!this._ending || this.hasHeader("transfer-encoding") || this.hasHeader("content-length")) this.flushHeaders()
+    if (this.destroyed) return done(this.errored || new Error("Request closed"))
+    this.headersSent = true
+    if (!this._streamed) {
+        this._body = this._body ? Buffer.concat([this._body,chunk]) : chunk
+        return done()
+    }
+    this._pending = {chunk,offset:0,done}
+    this._pump()
+}
 ClientRequest.prototype._final = function(done) {
+    if (this._streamed) {
+        this._pending = {done}
+        this._pump()
+        return
+    }
     this.headersSent = true
     this._ready = true
     this._send()

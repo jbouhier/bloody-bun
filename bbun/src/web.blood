@@ -27,6 +27,7 @@ fn Vm.install_web(mut vm:Vm,bun:Value) fails {Fault} {
         vm.global(name,.Native(name.clone()))
     }
     vm.global("fetch",.Native("fetch"))
+    vm.hidden(bun,"_httpUpload",.Native("_httpUpload"))?
     vm.put(bun,"serve",.Native("serve"))?
 }
 

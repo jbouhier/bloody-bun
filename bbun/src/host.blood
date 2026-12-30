@@ -316,6 +316,7 @@ fn Vm.host_call(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtim
     if name=="write" || name=="writeFile" || name=="appendFile" {
         return vm.write_file(name,a,b,opts) catch {e=>vm.rejection(e)}
     }
+    if name=="_httpUpload" {return vm.upload_call(args)?}
     if name=="serve" || name=="fetch" || name=="Response.json" || name=="new Request" || name=="new Response" || name=="new Headers" {
         return vm.web_call(name,args)?
     }
