@@ -106,6 +106,7 @@ struct Vm {
     realm:u64=0
     realms:Vec<Realm>=[]
     zips:Vec<ZipState>=[]
+    module_calls:Vec<ModuleCall>=[]
     calls:Vec<u64>=[]
     call_args:Vec<Vec<Value>>=[]
     has_with:bool=false
@@ -390,6 +391,7 @@ fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
             }
         }
         if name=="ThrowTypeError" && key=="name" {return .Text("")}
+        if name=="Error" && key=="captureStackTrace" {return .Native("Error.captureStackTrace")}
         if name=="Error" && key=="isError" {return .Native("Error.isError")}
         if key=="\0Symbol.species" && (name=="Array" || name=="Promise" || name=="RegExp" || name=="Map" || name=="Set" || name=="ArrayBuffer" || name=="SharedArrayBuffer" || name=="TypedArray" || element_size(name)>0) {return v.clone()}
         if vm.symbol_keys.contains(key) {return .Undefined}

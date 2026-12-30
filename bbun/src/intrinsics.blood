@@ -153,7 +153,7 @@ fn intrinsic_arity(name: str) -> u64 {
     if name=="Collator.prototype.get compare" || name.ends_with(".get format") {return 0}
     if format_class(name) || name.ends_with(".resolvedOptions") {return 0}
     if name.ends_with(".supportedLocalesOf") || name.starts_with("ListFormat.prototype.") {return 1}
-    if name=="AggregateError" {return 2}
+    if name=="AggregateError" || name=="Error.captureStackTrace" {return 2}
     if name=="Error.prototype.get stack" || name=="Error.prototype.toString" {return 0}
     if native_error(name) || name=="Error.isError" || name=="Error.prototype.set stack" {return 1}
     if name.starts_with("Locale.prototype.") {return 0}

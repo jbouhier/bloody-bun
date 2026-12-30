@@ -637,6 +637,10 @@ test "cli: resolution cache respects parents, cycles, reassigned exports and fai
       exports.read=()=>require("./cycle.cjs");
       exports.seen=exports.read().state;
     "#)?
+        save("$dir1/getter.cjs", r#"
+      let count=0;
+      Object.defineProperty(module,"exports",{get(){return ++count}});
+    "#)?
         save("$dir1/retry.cjs", r#"
       if(!globalThis.retried){globalThis.retried=true;throw Error("first")}
       module.exports=42;
@@ -644,6 +648,7 @@ test "cli: resolution cache respects parents, cycles, reassigned exports and fai
         save("$dir1/main.cjs", r#"
       const one=require("./one/entry.cjs"),two=require("./two/entry.cjs");
       console.log(one(),two(),one(),two());
+      console.log(require("./getter.cjs"),require("./getter.cjs"));
       const cycle=require("./cycle.cjs"),peer=require("./peer.cjs");
       console.log(peer.seen,peer.read().state,cycle===peer.read());
       cycle.replace();
@@ -656,7 +661,7 @@ test "cli: resolution cache respects parents, cycles, reassigned exports and fai
     "#)?
         let p1 = launch(bbun()?, ["$dir1/main.cjs"])?
         assert p1.stderr == ""
-        assert p1.stdout == "one two one two\npartial ready true\n0 0\nfirst\n42\n7\n"
+        assert p1.stdout == "one two one two\n1 2\npartial ready true\n0 0\nfirst\n42\n7\n"
     }
 }
 

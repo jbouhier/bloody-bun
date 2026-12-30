@@ -100,7 +100,7 @@ def check_bundles(trees, rows, failed):
 def check(trees, matrix):
     pins = json.loads((HERE / "package.json").read_text())["dependencies"]
     probes = json.loads((HERE / "probes.json").read_text(encoding="utf-8"))
-    if probes.keys() != pins.keys() or len(probes) != 200 or len(APPS) != 30:
+    if probes.keys() != pins.keys() or len(probes) != 207 or len(APPS) != 30:
         raise SystemExit("Probe list and manifest disagree")
     for folder in trees.values():
         for name, version in pins.items():

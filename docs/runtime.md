@@ -53,7 +53,11 @@ console.log((await response.bytes()).length);
 
 ## Unreleased changes
 
-The [compatibility matrix](../tests/compat/README.md) now checks 200 npm operations and 30 application fixtures. Buffered fetch uploads transfer ownership to the HTTP worker. Only GET and HEAD keep a request for a possible retry on a stale connection.
+The [compatibility matrix](../tests/compat/README.md) now checks 207 npm operations and 30 application fixtures. Buffered fetch uploads transfer ownership to the HTTP worker. Only GET and HEAD keep a request for a possible retry on a stale connection.
+
+CommonJS respects getters on `module.exports`. The path module exposes `path.posix`. `Error.captureStackTrace` supports constructor skipping and structured frames through `Error.prepareStackTrace`. Frame line and column numbers are unavailable.
+
+The experimental `node:crypto` subset includes `createHmac("sha256", key)` with chained updates and a single digest, plus `timingSafeEqual` for equal-length byte views. Updates buffer up to 256 MiB per operation. The [package probes](../tests/compat/probes.json) cover cookie signing, verification and rejection of an altered value.
 
 ### Node HTTP and HTTPS uploads
 

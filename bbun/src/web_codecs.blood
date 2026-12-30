@@ -46,7 +46,7 @@ priv fn byte_pair(a:u8,b:u8) -> u16 {
     a.to_u16() | (b.to_u16()<<8)
 }
 
-priv fn Vm.encode_buffer(vm:Vm,input:Value,encoding:str) -> Vec<u8> fails {Fault} {
+fn Vm.encode_buffer(vm:Vm,input:Value,encoding:str) -> Vec<u8> fails {Fault} {
     if encoding=="utf8" || encoding=="utf-8" || encoding=="" {return std.bytes.of_str(vm.text(input)?)}
     let units=vm.units_of(input)?
     if utf16_buffer(encoding) {

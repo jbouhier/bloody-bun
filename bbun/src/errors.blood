@@ -24,10 +24,75 @@ fn Vm.install_errors(mut vm:Vm) fails {Fault} {
     }
 }
 
-fn Vm.error_trace(vm:Vm,label:str) -> str {
+fn Vm.call_site(vm:Vm,name:str,receiver:Value) -> Value fails {Fault} {
+    if receiver is .Ref(i) && vm.heap[i].kind=="callsite" {
+        if name=="CallSite.getFileName" {return vm.get(receiver,"file")?}
+        if name=="CallSite.getFunctionName" {return vm.get(receiver,"name")?}
+        if name=="CallSite.isEval" {return .Bool(false)}
+        // The VM tracks programs and functions but has no source coordinates here.
+        return .Null
+    }
+    fail web_error("Invalid CallSite")
+}
+
+fn Vm.capture_stack(mut vm:Vm,tree:Vec<Node>,target:Value,skip:Value) -> Value needs {Runtime} fails {Fault} {
+    if !vm.is_object(target) {fail web_error("Expected an object")}
+    let prepare=vm.get(.Native("Error"),"prepareStackTrace")?
+    let trace=if vm.callable(prepare) {
+        let frames:Vec<Value>=[]
+        let hiding=vm.callable(skip)
+        let calls=vm.calls.len()
+        let modules=vm.module_calls.len()
+        for _ in 0..(calls+modules+1) {
+            let function=calls>0 && (modules==0 || calls>vm.module_calls[modules-1].depth)
+            let index=0u64
+            let program=0u64
+            if function {
+                calls-=1
+                index=vm.calls[calls]
+                program=vm.details(index).program
+            } else if modules>0 {
+                modules-=1
+                program=vm.module_calls[modules].program
+            }
+            if hiding {
+                if function && skip==Value.Ref(index) {hiding=false}
+                continue
+            }
+            let file=vm.paths.get_cloned(program) ?? "[eval]"
+            let name=if function {vm.details(index).fields.get_cloned("name") ?? Value.Null} else {Value.Null}
+            let site=vm.alloc(Object {kind:"callsite"})
+            vm.hidden(site,"file",.Text(move file))?
+            vm.hidden(site,"name",name)?
+            for method in ["getFileName","getFunctionName","getLineNumber","getColumnNumber","isEval","getEvalOrigin"] {
+                vm.hidden(site,method,.Native("CallSite.$method"))?
+            }
+            frames.push(move site)
+        }
+        let sites=vm.alloc(Object {kind:"array",items:move frames})
+        vm.invoke_with(tree,prepare,[target.clone(),move sites],.Native("Error"))?
+    } else {
+        let label=vm.error_method(tree,"Error.prototype.toString",target,.Undefined)?
+        Value.Text(vm.error_trace(vm.text(label)?,skip))
+    }
+    let desc=vm.alloc(Object {kind:"bare"})
+    vm.put(desc,"value",trace)?
+    vm.put(desc,"configurable",.Bool(true))?
+    vm.put(desc,"writable",.Bool(true))?
+    vm.put(desc,"enumerable",.Bool(false))?
+    vm.define_property(tree,target,"stack",desc)?
+    .Undefined
+}
+
+fn Vm.error_trace(vm:Vm,label:str,skip:Value=.Undefined) -> str {
     let trace=label.clone()
+    let hiding=skip is .Ref(i) && vm.heap[i].kind=="fn"
     for j in 0..vm.calls.len() {
         let index=vm.calls[vm.calls.len()-1-j]
+        if hiding {
+            if skip==Value.Ref(index) {hiding=false}
+            continue
+        }
         let file=vm.paths.get_cloned(vm.details(index).program) ?? "[eval]"
         let name=vm.details(index).fields.get_cloned("name") ?? Value.Undefined
         if name is .Text(s) && !s.is_empty() {trace.push("\n    at $s ($file)")}

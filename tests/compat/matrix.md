@@ -4,6 +4,7 @@ accepts@1.3.8 | required | pass | pass | pass | pass
 acorn@8.15.0 | required | pass | pass | pass | pass
 ansi-escapes@4.3.2 | required | pass | pass | pass | pass
 ansi-regex@5.0.1 | required | pass | pass | pass | pass
+ansi-styles@4.3.0 | required | pass | pass | pass | pass
 anymatch@3.1.3 | required | pass | pass | pass | pass
 arg@5.0.2 | required | pass | pass | pass | pass
 astring@1.9.0 | required | pass | pass | pass | pass
@@ -16,6 +17,7 @@ bytes@3.1.2 | required | pass | pass | pass | pass
 call-bound@1.0.4 | required | pass | pass | pass | pass
 camelcase@6.3.0 | required | pass | pass | pass | pass
 camelcase-keys@6.2.2 | required | pass | pass | pass | pass
+chalk@4.1.2 | required | pass | pass | pass | pass
 classnames@2.5.1 | required | pass | pass | pass | pass
 cli-truncate@2.1.0 | required | pass | pass | pass | pass
 clsx@2.1.1 | required | pass | pass | pass | pass
@@ -26,6 +28,7 @@ concat-map@0.0.1 | required | pass | pass | pass | pass
 content-disposition@0.5.4 | required | pass | pass | pass | pass
 content-type@1.0.5 | required | pass | pass | pass | pass
 cookie@0.7.2 | required | pass | pass | pass | pass
+cookie-signature@1.2.2 | required | pass | pass | pass | pass
 cross-env@7.0.3 | required | pass | pass | pass | pass
 css-what@6.2.2 | required | pass | pass | pass | pass
 cssesc@3.0.0 | required | pass | pass | pass | pass
@@ -71,12 +74,14 @@ fresh@0.5.2 | required | pass | pass | pass | pass
 function-bind@1.1.2 | required | pass | pass | pass | pass
 get-intrinsic@1.3.0 | required | pass | pass | pass | pass
 get-value@2.0.6 | required | pass | pass | pass | pass
+glob-parent@6.0.2 | required | pass | pass | pass | pass
 has-flag@4.0.0 | required | pass | pass | pass | pass
 hasown@2.0.2 | required | pass | pass | pass | pass
 he@1.2.0 | required | pass | pass | pass | pass
 hono@4.13.28 | required | pass | pass | pass | pass
 html-entities@2.5.2 | required | pass | pass | pass | pass
 html-escaper@3.0.3 | required | pass | pass | pass | pass
+http-errors@2.0.0 | required | pass | pass | pass | pass
 ieee754@1.2.1 | required | pass | pass | pass | pass
 ignore@5.3.2 | required | pass | pass | pass | pass
 indent-string@4.0.0 | required | pass | pass | pass | pass
@@ -111,6 +116,7 @@ leven@3.1.0 | required | pass | pass | pass | pass
 levn@0.4.1 | required | pass | pass | pass | pass
 lines-and-columns@1.2.4 | required | pass | pass | pass | pass
 lodash@4.18.1 | required | pass | pass | pass | pass
+log-symbols@4.1.0 | required | pass | pass | pass | pass
 lru-cache@10.4.3 | required | pass | pass | pass | pass
 luxon@3.5.0 | required | pass | pass | pass | pass
 map-obj@4.3.0 | required | pass | pass | pass | pass
@@ -195,6 +201,7 @@ vary@1.1.2 | required | pass | pass | pass | pass
 which-typed-array@1.1.19 | required | pass | pass | pass | pass
 word-wrap@1.2.5 | required | pass | pass | pass | pass
 wordwrap@1.0.0 | required | pass | pass | pass | pass
+wrap-ansi@7.0.0 | required | pass | pass | pass | pass
 wrappy@1.0.2 | required | pass | pass | pass | pass
 yaml@2.8.3 | required | pass | pass | pass | pass
 yargs-parser@21.1.1 | required | pass | pass | pass | pass
