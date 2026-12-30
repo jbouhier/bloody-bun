@@ -54,6 +54,10 @@ fn SlotTls.read(mut state:SlotTls,mut data:std.bytes.Bytes) -> str needs {Runtim
 // A write can consume all plaintext while leaving ciphertext queued. Advance
 // sent exactly once and flush before reporting completion or sealing more.
 fn SlotTls.send(mut state:SlotTls,mut slot:HttpSlot) -> str needs {Runtime} fails {Fault} {
+    state.write_buffer(slot.output,mut slot.sent)?
+}
+
+fn SlotTls.write_buffer(mut state:SlotTls,output:std.bytes.Bytes,mut sent:u64) -> str needs {Runtime} fails {Fault} {
     if state.streams.is_empty() {fail web_error("Missing TLS stream")}
     for _ in 0..4 {
         if state.streams[0].wants_write() {
@@ -63,21 +67,21 @@ fn SlotTls.send(mut state:SlotTls,mut slot:HttpSlot) -> str needs {Runtime} fail
                 .Done=>()
             }
         }
-        if slot.sent==slot.output.len() {return "done"}
-        let end=std.num.min(slot.output.len(),slot.sent+16384)
+        if sent==output.len() {return "done"}
+        let end=std.num.min(output.len(),sent+16384)
         let stream=state.streams.pop_linear() ?? {fail web_error("Missing TLS stream")}
-        let (next,flow)=stream.write(slot.output.view_of()[slot.sent..end])
+        let (next,flow)=stream.write(output.view_of()[sent..end])
         state.streams.push_linear(move next)
         match flow {
             .Moved(n)=>{
                 if n==0 {fail web_error("TLS write stalled")}
-                slot.sent+=n
+                sent+=n
             }
             .Blocked=>return "write"
             _=>fail web_error("TLS write failed")
         }
     }
-    if slot.sent==slot.output.len() && !state.streams[0].wants_write() {"done"} else {"write"}
+    if sent==output.len() && !state.streams[0].wants_write() {"done"} else {"write"}
 }
 
 // Keep the descriptor until poll deregistration, even after the alert drains.

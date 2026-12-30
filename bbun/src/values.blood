@@ -141,6 +141,7 @@ struct Vm {
     super_depth:u64=0
     depth: u64 = 0
     suite: Suite = Suite {}
+    upload_tls:Vec<SlotTls>=Vec.new_linear<SlotTls>()
     https:Vec<tls.TlsServer>=Vec.new_linear<tls.TlsServer>()
     web: Web = Web {}
     children:Vec<ChildSlot>=Vec.new_linear<ChildSlot>()

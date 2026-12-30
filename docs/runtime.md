@@ -45,6 +45,16 @@ console.log((await response.bytes()).length);
 - The [Node module adapter](../bbun/src/node_module.blood) supports CommonJS lookup, compilation and `createRequire` for absolute filenames. File URL arguments remain unsupported.
 - `atob` and `btoa` work with binary strings. `crypto.getRandomValues` fills integer typed arrays up to 65,536 bytes with system randomness.
 
+## Unreleased Node HTTP and HTTPS uploads
+
+Use `http.request()` or `https.request()` with `POST`, `PUT`, `PATCH` or `DELETE`. Call `flushHeaders()` to send the request head before the first write. Supply a byte count in `Content-Length` or let the client use HTTP/1.1 chunked transfer encoding. The request emits `continue` on a 100 response. After `write()` returns false, wait for `drain` before resuming production.
+
+The [upload transport](../bbun/src/node_upload.blood) uses a dedicated connection per stream and retains the agent's concurrency limit. It sends slices up to 64 KiB and closes the connection after the response. End-only requests without explicit framing still use the fetch pool. The Node server accepts fixed-length and chunked uploads up to 1 MiB of decoded data on IPv4 loopback.
+
+Streamed request sockets expose `localPort`, `pending`, `connecting`, `readyState` and the `connect`, `ready`, `timeout` and `close` events. They remain request-scoped handles with limited operations. Raw TCP access and per-agent connection pools remain unsupported. See the [Blood cases](../tests/src/node_upload_tests.blood) and [wire tests](../tools/test-web.py).
+
+The experimental [HTTPS client](../bbun/src/node_upload_tls.blood) supports `node:https` and `https` with `request`, `get`, `Agent` and `globalAgent`. It checks the URL host and uses system roots by default. An explicit `ca` PEM string, buffer or list replaces those roots for the request. A request can override an agent's CA. Streamed sockets emit `secureConnect` after verification. Disabling verification, overriding identity, client credentials and `https.createServer()` remain unsupported. TLS is unaudited. Use disposable credentials in isolated development environments.
+
 ## ECMAScript
 
 The Blood interpreter passed **103,970 of 103,970 scenarios (100%)** from [Test262 revision 3bdf15a6](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7) on [macOS ARM64, Linux x64 and Windows x64](https://github.com/notacatco/bloody-bun/actions/runs/52640805083) at commit 24d829b before the 1.0.0 version change. The run covered every test file in that checkout, including Intl and staging. Each applicable mode counts separately. All 54,111 files ran with zero skips, failures, crashes or timeouts.

@@ -440,6 +440,92 @@ def check_outbound_overlap(fixed=False, reader=False):
                         assert slow.getresponse().read() == b"abcdef"
 
 
+def check_node_upload(cert=None, key=None):
+    # An independent peer gates each write. Waiting for end() before
+    # transmitting the head or first bytes deadlocks this exchange.
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(5)
+        source = """
+            const http=require("@MODULE")
+            const ca=@CA
+            let secure=false
+            const req=http.request({host:"127.0.0.1",port:@PORT,method:"POST",ca,
+                headers:{Expect:"100-continue"}},res=>{
+                let text=""
+                res.on("data",chunk=>{
+                    text+=chunk
+                    if(text==="go") req.end("!")
+                })
+                res.on("end",()=>console.log(req.socket.localPort,text))
+            })
+            req.on("socket",socket=>socket.on("secureConnect",()=>{
+                secure=socket.encrypted && socket.authorized
+            }))
+            req.on("continue",()=>{
+                if(ca && !secure) throw new Error("expected verified TLS")
+                req.write(Buffer.from([255,0]))
+            })
+            if(ca) ca[0]=0
+            req.flushHeaders()
+        """.replace("@PORT", str(listener.getsockname()[1]))
+        source = source.replace("@MODULE", "node:https" if cert else "node:http")
+        source = source.replace("@CA", "require('fs').readFileSync(" + json.dumps(cert) + ")" if cert else "undefined")
+        with subprocess.Popen([BBUN, "-e", source], stdout=subprocess.PIPE, text=True) as proc:
+            try:
+                peer, addr = listener.accept()
+                peer.settimeout(5)
+                if cert:
+                    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                    context.load_cert_chain(cert, key)
+                    context.set_alpn_protocols(["http/1.1"])
+                    peer = context.wrap_socket(peer, server_side=True)
+                    assert peer.selected_alpn_protocol() == "http/1.1"
+                with peer, peer.makefile("rb") as request:
+                    peer.settimeout(5)
+                    assert request.readline() == b"POST / HTTP/1.1\r\n"
+                    headers = http.client.parse_headers(request)
+                    assert headers.get("expect") == "100-continue"
+                    assert headers.get("transfer-encoding") == "chunked"
+                    assert headers.get("content-length") is None
+                    peer.sendall(b"HTTP/1.1 100 Continue\r\n\r\n")
+                    assert request.read(7) == b"2\r\n\xff\x00\r\n"
+                    peer.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\ngo\r\n")
+                    assert request.read(11) == b"1\r\n!\r\n0\r\n\r\n"
+                    peer.sendall(b"1\r\n!\r\n0\r\n\r\n")
+                    output, _ = proc.communicate(timeout=5)
+                    assert proc.returncode == 0 and output.strip() == f"{addr[1]} go!", output
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+
+def check_https_upload_abort(cert):
+    # Hold the TLS handshake open until a request timeout interrupts it.
+    # A blocking handshake would prevent the JavaScript timer from running.
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(5)
+        source = """
+            const https=require("https")
+            const agent=new https.Agent({ca:require("fs").readFileSync(@CERT),maxSockets:1})
+            const control=new AbortController()
+            const req=https.request({host:"127.0.0.1",port:@PORT,method:"POST",agent,signal:control.signal})
+            req.on("error",err=>console.log(err.code))
+            req.on("close",()=>console.log(agent.totalSocketCount))
+            req.setTimeout(500,()=>control.abort())
+            req.flushHeaders()
+        """.replace("@PORT", str(listener.getsockname()[1])).replace("@CERT", json.dumps(cert))
+        with subprocess.Popen([BBUN, "-e", source], stdout=subprocess.PIPE, text=True) as proc:
+            try:
+                with listener.accept()[0] as peer:
+                    peer.settimeout(4)
+                    assert peer.recv(1) == b"\x16"
+                    output, _ = proc.communicate(timeout=4)
+                    assert proc.returncode == 0 and output.splitlines() == ["ABORT_ERR", "0"], output
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+
 def check_fetch_reader(fixed=False):
     with socket.create_server(("127.0.0.1", 0)) as listener:
         listener.settimeout(5)
@@ -831,6 +917,8 @@ def check_https():
             "-nodes", "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=localhost",
             "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "basicConstraints=CA:FALSE",
         ], check=True, stderr=subprocess.PIPE)
+        check_node_upload(cert, key)
+        check_https_upload_abort(cert)
         # A local listener must take the same verification path as a remote
         # listener. The generated certificate is outside the system roots.
         local = """
@@ -895,6 +983,31 @@ def check_https():
             assert checked.splitlines() == ["TypeError", "pong", "TypeError", "pong",
                                             "TypeError", "TypeError"], checked
 
+            # Node uploads use a distinct TLS stream from fetch. Reuse one
+            # Agent slot across failed, verified, and wrong-identity dials.
+            uploads = """
+                const https=require("node:https")
+                const pem=await Bun.file(@CERT).text()
+                const agent=new https.Agent({maxSockets:1})
+                for(const [host,ca] of [["127.0.0.1",undefined],["127.0.0.1",[pem]],["localhost",pem],["127.0.0.1",undefined]]){
+                    await new Promise(resolve=>{
+                        const req=https.request({host,ca,agent,port:@PORT,path:"/ping",method:"PUT",
+                            headers:{Host:"127.0.0.1","Content-Length":98305}},res=>{
+                            let result=""
+                            res.on("data",bytes=>result+=bytes)
+                            res.on("end",()=>console.log(result))
+                        })
+                        req.on("error",()=>console.log("rejected"))
+                        req.on("close",resolve)
+                        req.write("a".repeat(98304))
+                        req.end("!")
+                    })
+                }
+                console.log(agent.totalSocketCount)
+            """.replace("@PORT", str(port)).replace("@CERT", json.dumps(cert))
+            checked = subprocess.check_output([BBUN, "-e", uploads], text=True, timeout=15)
+            assert checked.splitlines() == ["rejected", "pong", "rejected", "rejected", "0"], checked
+
             def client():
                 return contextlib.closing(http.client.HTTPSConnection(
                     "127.0.0.1", port, timeout=4, context=ctx
@@ -952,6 +1065,7 @@ if __name__ == "__main__":
     check_https()
     check_stream()
     check_websocket()
+    check_node_upload()
     check_fetch_reader()
     check_fetch_reader(fixed=True)
     check_keep_alive()

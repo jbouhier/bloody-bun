@@ -54,7 +54,7 @@ module.exports = function(find, load, stat) {
     Module.Module = Module
     Module.globalPaths = []
     Module.builtinModules = ["module","events","util","url","async_hooks","os","tty","child_process",
-        "stream","stream/promises","http","crypto","buffer","fs","fs/promises","path","path/posix",
+        "stream","stream/promises","http","https","crypto","buffer","fs","fs/promises","path","path/posix",
         "process","timers","timers/promises"]
     const builtins = new Set(Module.builtinModules)
     Module.isBuiltin = name => typeof name === "string" && builtins.has(name.startsWith("node:") ? name.slice(5) : name)
