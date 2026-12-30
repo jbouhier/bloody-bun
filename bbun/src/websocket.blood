@@ -26,6 +26,7 @@ fn Web.free_peer(mut web:Web,id:u64) {
 struct WsPeer {
     token:u64=0
     watch:std.sys.Interest=std.sys.Interest.empty()
+    upload:Vec<NodeUpload>=[]
     connecting:bool=false
     addresses:Vec<std.sys.IpAddr>=[]
     next_address:u64=0
@@ -226,8 +227,9 @@ fn Vm.ws_read(mut vm:Vm,tree:Vec<Node>,id:u64) needs {Runtime} fails {Fault} {
     vm.ws_frames(tree,id)?
 }
 
-fn Vm.close_peers(mut vm:Vm) needs {std.sys.Net} {
+fn Vm.close_peers(mut vm:Vm) needs {std.sys.Net,tls.Tls} {
     for id in 0..vm.web.sockets.len() {
+        vm.close_upload_tls(id)
         if vm.web.sockets[id].fd>=0 {
             std.sys.Net.close_quiet(std.os.from_raw(vm.web.sockets[id].fd))
         }

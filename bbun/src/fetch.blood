@@ -1,6 +1,6 @@
 namespace bbun
 
-// One socket owner multiplexes the shared HTTP pool. Commands and replies
+// Each stream stays with its original socket owner. Commands and replies
 // carry only transport data, never references into the interpreter heap.
 struct FetchRequest {
     queued:u64=0

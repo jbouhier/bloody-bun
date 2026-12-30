@@ -48,11 +48,16 @@ fn FetchDriver.flush(mut d:FetchDriver,i:u64) needs {FetchRuntime} {
     if wanted {d.issue(i)}
 }
 
-fn FetchDriver.command(mut d:FetchDriver,req:HostRequest) needs {FetchRuntime} {
-    let .Fetch(job)=req.work else {return}
-    let id=req.promise
+fn FetchDriver.command(mut d:FetchDriver,move req:HostRequest) needs {FetchRuntime} {
+    let HostRequest {promise:id,work,..}=move req
+    let .Fetch(job)=move work else {return}
     let token=match job {
-        .Start(request,addresses)=>{d.start(id,FetchOpen {queued:request.queued,dns_ns:request.dns_ns,request:request.request.clone(),ca:request.ca.clone(),addresses:addresses.clone()},false);return}
+        .Start(_,_)=>{
+            let .Start(payload,addresses)=move job else {return}
+            let FetchRequest {queued,dns_ns,request,ca}=move payload
+            d.start(id,FetchOpen {queued,dns_ns,request:move request,ca:move ca,addresses:move addresses},false)
+            return
+        }
         .Read(t)=>t
         .Collect(t,_)=>t
         .Clone(t,_)=>t
@@ -106,18 +111,18 @@ fn FetchDriver.command(mut d:FetchDriver,req:HostRequest) needs {FetchRuntime} {
     }
 }
 
-fn fetch_worker(queue:std.sync.Channel<HostRequest>,output:std.sync.Sink<DbCompletion>,wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>,fetch_wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) needs {FetchRuntime} {
-    // The transport owns one poller for all origins. Separate VM and fetch
+fn fetch_worker(lane:u64,queue:std.sync.Channel<HostRequest>,output:std.sync.Sink<DbCompletion>,wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>,fetch_wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) needs {FetchRuntime} {
+    // Each worker owns its poller and idle pool. Separate VM and fetch
     // wakers let each side sleep until a command or a completion arrives.
-    let config=http.ClientReactorConfig {allow_http:true,allow_private_ips:true,max_idle_per_host:FETCH_IDLE,max_idle_total:FETCH_IDLE,max_stream_body_bytes:.Some(fetch_limit())}
+    let config=http.ClientReactorConfig {allow_http:true,allow_private_ips:true,max_idle_per_host:FETCH_IDLE/fetch_lanes(),max_idle_total:FETCH_IDLE/fetch_lanes(),max_stream_body_bytes:.Some(fetch_limit())}
     if (try http.ClientReactorCore.open(config)) is .Ok(core) {
-        let d=FetchDriver {core:move core}
+        let d=FetchDriver {lane,serial:lane-FETCH_START,core:move core}
         defer FetchDriver.release(move d)
         if (try d.core.waker(std.sys.WAKE_TOKEN)) is .Ok(signal) {
             std.sync.Shared.with_mutex(fetch_wake) {mut target=>
                 if std.mem.replace(mut target,.Some(signal.share())) is .Some(old) {std.sys.Waker.release(move old)}
             }
-            std.sys.Waker.release(move signal)
+            defer std.sys.Waker.release(move signal)
             defer {
                 std.sync.Shared.with_mutex(fetch_wake) {mut target=>
                     if std.mem.replace(mut target,.None) is .Some(w) {std.sys.Waker.release(move w)}
@@ -125,12 +130,19 @@ fn fetch_worker(queue:std.sync.Channel<HostRequest>,output:std.sync.Sink<DbCompl
             }
             // Service readiness between smaller bursts on macOS, where
             // the kernel can clamp a listener's backlog to 128 sockets.
-            let limit=if std.os.target() is .MacOs {24u64} else {128u64}
+            // On Windows, start writing connected sockets sooner so the
+            // peer can process the first wave while later sockets connect.
+            // Count actual dials separately. Reused connections, body
+            // reads and cancellation need no listen-queue budget.
+            let darwin=std.os.target() is .MacOs
+            let limit=if std.os.target() is .Windows {16u64} else {128u64}
             loop {
+                let initial=d.core.dials()
                 for _ in 0..limit {
                     let .Ok(req)=queue.try_recv() else {break}
                     if req.work is .Stop {return}
-                    d.command(req)
+                    d.command(move req)
+                    if darwin && d.core.dials()-initial>=12 {break}
                 }
                 for _ in 0..8 {
                     if !d.core.has_events() {break}
@@ -144,6 +156,13 @@ fn fetch_worker(queue:std.sync.Channel<HostRequest>,output:std.sync.Sink<DbCompl
                     for reply in move replies {let _=output.send(move reply)}
                     notify_fetch(wake)
                 }
+                if std.os.target() is .Windows && !d.core.has_events() && queue.len()==0 {
+                    std.sync.Shared.with_mutex(fetch_wake) {mut target=>
+                        if target is .None && std.mem.replace(mut target,.Some(signal.share())) is .Some(old) {std.sys.Waker.release(move old)}
+                    }
+                }
+                // Recheck after arming. A racing command is either visible
+                // here or has a live waker to interrupt a blocking poll.
                 let wait:Option<u64>=if d.core.has_events() || queue.len()>0 {.Some(0)} else {.None}
                 let _=d.core.poll_once(wait) ?? {
                     for i in 0..d.slots.len() {
@@ -161,7 +180,7 @@ fn fetch_worker(queue:std.sync.Channel<HostRequest>,output:std.sync.Sink<DbCompl
         let req=queue.recv() ?? {break}
         if req.work is .Stop {return}
         if req.promise!=std.u64.MAX {
-            send_completion(output,wake,DbCompletion {client:std.u64.MAX,lane:FETCH_START,promise:req.promise,result:.Host(.Error("TypeError","HTTP client unavailable")),connected:false})
+            send_completion(output,wake,DbCompletion {client:std.u64.MAX,lane,promise:req.promise,result:.Host(.Error("TypeError","HTTP client unavailable")),connected:false})
         }
     }
 }

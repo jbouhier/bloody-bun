@@ -59,6 +59,10 @@
       "tls.io.Handshake",
       "tls.io.Handshake.client_manual"
     ],
+    "node_upload_tls.blood": [
+      "std.crypto.Wipe.wipe_in_place",
+      "tls.io.Handshake.client_manual"
+    ],
     "npm.blood": [
       "std.crypto.sha512"
     ],
