@@ -75,13 +75,16 @@ for (const page of pages) {
   }
 }
 
-const release = base + 'docs/releases/1.0.0/'
+const version = read('../package.blood').match(/version: "([^"]+)"/)[1]
+const release = base + `docs/releases/${version}/`
 const home = read(dist + '/index.html')
 assert.ok(home.includes(`href="${release}"`))
+assert.ok(home.includes(`>v${version.split('.').slice(0, 2).join('.')}</a>`))
 assert.ok(read(dist + '/docs/index.html').includes(`href="${release}"`))
 assert.ok(home.includes('github.com/notacatco/bloody-bun/releases/latest/download/SHA256SUMS.txt'))
 assert.ok(!home.includes('install-dev'))
-const notes = read(dist + '/docs/releases/1.0.0/index.html')
+assert.ok(read(dist + '/docs/releases/1.0.0/index.html').includes('id="upgrade"'))
+const notes = read(dist + `/docs/releases/${version}/index.html`)
 assert.ok(notes.includes('href="' + base + 'docs/compatibility/#1x-support-policy"'))
 assert.ok(notes.includes('id="upgrade"'))
 

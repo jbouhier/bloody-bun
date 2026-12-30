@@ -22,6 +22,7 @@ export const groups = {
     ['docs/html-profile.md', 'engineering/html-escaping/', 'HTML escaping'],
   ],
   Project: [
+    ['RELEASE-1.1.0.md', 'docs/releases/1.1.0/', '1.1.0 release notes'],
     ['RELEASE-1.0.0.md', 'docs/releases/1.0.0/', '1.0.0 release notes'],
     ['docs/development.md', 'docs/development/', 'Development'],
     ['docs/media.md', 'docs/media/', 'Media kit'],

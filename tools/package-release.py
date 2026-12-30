@@ -45,6 +45,9 @@ licenses = pkg.parent / "native" / digest / "licenses"
 for name in ("LICENSE.argon2", "LICENSE.aws-lc", "NOTICE.aws-lc"):
     files[name] = licenses / name
 
+for notes in sorted(Path(".").glob("RELEASE-*.md")):
+    files[notes.name] = notes
+
 for directory in ("docs", "bench/fixtures", "skills/bbun"):
     for path in sorted(Path(directory).rglob("*")):
         if path.is_file():
@@ -81,6 +84,8 @@ with tempfile.TemporaryDirectory() as tmp:
         sys.exit("Extracted executable has different build metadata")
     if not version or f'version: "{version}"' not in Path("package.blood").read_text():
         sys.exit(f"Unexpected bbun version {version!r}")
+    if not (Path(tmp) / f"RELEASE-{version}.md").is_file():
+        sys.exit(f"Missing release notes for {version}")
     if os.getenv("GITHUB_REF_TYPE") == "tag":
         if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version):
             sys.exit("Only stable versions can be published")

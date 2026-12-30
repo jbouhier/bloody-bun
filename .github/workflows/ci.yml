@@ -77,6 +77,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            RELEASE-*.md
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
           name: desktop-release
@@ -87,7 +93,7 @@ jobs:
           sha256sum --strict -c SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "bloody-bun $GITHUB_REF_NAME" \
-            --notes "Download the archive for Windows x64, Linux x64, or macOS ARM64. Verify it against SHA256SUMS.txt and extract it. Run bbun --version to check the CLI." \
+            --notes-file "RELEASE-${GITHUB_REF_NAME#v}.md" \
             bbun-linux-x86_64.tar.gz bbun-macos-arm64.tar.gz bbun-windows-x86_64.zip SHA256SUMS.txt
 
   pages:

@@ -14,7 +14,7 @@ The latest 1.x release receives fixes while 1.x is current. Experimental APIs ca
 
 ## Native providers
 
-Bloody Bun 1.0.0 uses [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28). The executable supplies [tls.awslc](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/tls/awslc) for TLS 1.3 clients and servers and [crypto.awslc](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/crypto/awslc) for cryptographic service requests, including PostgreSQL SCRAM. The crypto provider uses the reference Argon2 library for password hashing. Existing PHC records keep their encoded parameters. New Argon2id hashes use 65,536 KiB, two passes and one lane by default.
+Bloody Bun 1.1.0 uses [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28). The executable supplies [tls.awslc](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/tls/awslc) for TLS 1.3 clients and servers and [crypto.awslc](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/crypto/awslc) for cryptographic service requests, including PostgreSQL SCRAM. The crypto provider uses the reference Argon2 library for password hashing. Existing PHC records keep their encoded parameters. New Argon2id hashes use 65,536 KiB, two passes and one lane by default.
 
 The native bindings run with the privileges of the hosting process. They remain experimental and unaudited. Local bcrypt, direct MySQL authentication hashes and npm archive SHA-512 continue to use their existing implementations. `bbun doctor --json` identifies the providers in a build. Release archives include `build.json` with the target-specific archive digest.
 
@@ -51,7 +51,7 @@ console.log((await response.bytes()).length);
 - The [Node module adapter](../bbun/src/node_module.blood) supports CommonJS lookup, compilation and `createRequire` for absolute filenames. File URL arguments remain unsupported.
 - `atob` and `btoa` work with binary strings. `crypto.getRandomValues` fills integer typed arrays up to 65,536 bytes with system randomness.
 
-## Unreleased changes
+## Runtime changes in [1.1.0](../RELEASE-1.1.0.md)
 
 The [compatibility matrix](../tests/compat/README.md) now checks 207 npm operations and 30 application fixtures. Buffered fetch uploads transfer ownership to the HTTP worker. Only GET and HEAD retry stale connections. An explicit bundle containing ambiguous self-issued leaf pins may retain an upload snapshot for [another verification attempt](tls-review.md#same-subject-certificates) before transmission.
 
