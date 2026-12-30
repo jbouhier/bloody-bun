@@ -1,0 +1,78 @@
+namespace bbun
+
+test "expression startup admits only closed programs" {
+    for source in ["console.log(3+4)","Math.floor(4.8)","'abc'.repeat(2).length","[1,2].join(',')"] {
+        let p=new_parser(source)?
+        let root=p.block("")?
+        assert closed_expressions(p.nodes,root)
+    }
+    for source in ["fetch('x')","console.log(process.env)","Bun.file('x')","Math.constructor('return 3')()",
+        "console.log(require('path'))","Math['s'+'in'](1)","let x=1;x","function f(){return 1}f()"] {
+        let p=new_parser(source)?
+        let root=p.block("")?
+        assert !closed_expressions(p.nodes,root)
+    }
+}
+
+test "global match counts preserve contexts, zero matches, hooks and errors" {
+    provide {std.sys.Host,std.tasks.PoolTasks,std.os.Libc,crypto.Unaudited,tls.Unaudited,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+        let data="const s='abc:1 de:22 '.repeat(8);const r=/[a-z]+:[0-9]+/g;"
+        assert result_of("$data r.lastIndex=2;[s.match(r).length,r.lastIndex,RegExp.lastMatch,RegExp.leftContext.length,RegExp.rightContext].join('|')")?=="16|0|de:22|90| "
+        assert result_of("$data r.lastIndex=9;try{'x'.repeat(50).match(r).length}catch(e){e.name+' '+r.lastIndex}")?=="TypeError 0"
+        assert result_of("$data Object.freeze(r);try{s.match(r).length}catch(e){e.name}")?=="TypeError"
+        assert result_of("$data let calls=0;r[Symbol.match]=()=>({get length(){calls++;return 23}});[s.match(r).length,calls].join()")?=="23,1"
+        assert result_of("$data let calls=0;Object.defineProperty(r,'exec',{get(){calls++;return RegExp.prototype.exec}});[s.match(r).length,calls].join()")?=="16,17"
+        assert result_of("$data let calls=0;Object.defineProperty(RegExp.prototype,'global',{get(){calls++;return false}});[s.match(r).length,calls].join()")?=="1,1"
+        assert result_of("$data const hits=s.match(r);[hits.length,hits[0],hits.at(-1)].join()")?=="16,abc:1,de:22"
+    }
+}
+
+test "shared escaped strings preserve contents through reads, writes, iteration and resizing" {
+    provide {std.sys.Host,std.tasks.PoolTasks,std.os.Libc,crypto.Unaudited,tls.Unaudited,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+        let batch="const s='<東'.repeat(1400),prefix='&lt;東'.repeat(1400),a=[s+'🙂<',s+'🙃>',s+'🙂&',s+'🙃x'];"
+        let map="const b=a.map(Bun.escapeHTML);"
+        let looped="const b=new Array(a.length);for(let i=0;i<a.length;i++)b[i]=Bun.escapeHTML(a[i]);"
+        for build in [map.clone(),looped] {
+            let code="$batch$build"
+            assert result_of("$code a[0]='changed';(b[0]===prefix+'🙂&lt;')&&(b.at(-1)===prefix+'🙃x')")?=="true"
+            assert result_of("$code JSON.stringify(b)===JSON.stringify([prefix+'🙂&lt;',prefix+'🙃&gt;',prefix+'🙂&amp;',prefix+'🙃x'])")?=="true"
+            assert result_of("$code b[2]='changed';delete b[1];[b[0].endsWith('🙂&lt;'),1 in b,b[2],b[3].endsWith('🙃x')].join()")?=="true,false,changed,true"
+            assert result_of("$code b.length=2;b.length=4;[b[1]===prefix+'🙃&gt;',2 in b,3 in b].join()")?=="true,false,false"
+            assert result_of("$code const copy=[...b];copy.reverse();copy[1]===prefix+'🙂&amp;'")?=="true"
+        }
+        assert result_of("$batch a[2]={toString(){a[3]='<';return '>'}};$map b.slice(2).join()")?=="&gt;,&lt;"
+        assert result_of("$batch a[2]='x';$map b[2]")?=="x"
+    }
+}
+
+test "borrowed reduction arguments stay local and bail out before observable operations" {
+    provide {std.sys.Host,std.tasks.PoolTasks,std.os.Libc,crypto.Unaudited,tls.Unaudited,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+        let data="let first='東'.repeat(2048);const n=3;"
+        let f="function size(x,k){let sum=10;for(let j=0;j<k;j++){const y=Bun.escapeHTML(x);sum+=y.length}return sum}"
+        assert result_of("$data$f [size(first,n),size(first,0),first.length].join()")?=="6154,10,2048"
+        assert result_of("$data$f let calls=0;Bun.escapeHTML=x=>{calls++;first='z';return x};[size(first,n),calls,first].join()")?=="6154,3,z"
+        assert result_of("$data$f size(first,(first='z',n))")?=="6154"
+    }
+}
+
+test "bundle resolutions respect directory and import mode across siblings" {
+    provide {std.sys.MemFs()} {
+        std.sys.Fs.make_dir_all("left")?
+        std.sys.Fs.make_dir_all("right")?
+        std.sys.Fs.write("left/common.ts",b"ts")?
+        std.sys.Fs.write("left/common.jsx",b"jsx")?
+        std.sys.Fs.write("right/common.ts",b"other")?
+        let g=Graph {paths:["left/a.ts","left/b.ts","right/b.ts"],sources:["","",""]}
+        let a=g.edge("./common",true)?
+        assert g.sources[a]=="jsx"
+        let b=g.edge("./common",false)?
+        assert g.sources[b]=="ts"
+        assert g.edge("./common.js",true)?==b
+        g.cursor=1
+        assert g.edge("./common",true)?==a
+        g.cursor=2
+        let c=g.edge("./common",true)?
+        assert g.sources[c]=="other"
+        assert g.paths.len()==6
+    }
+}

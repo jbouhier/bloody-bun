@@ -44,6 +44,7 @@ fn Graph.edge(mut g:Graph,name:str,esm:bool) -> u64 needs {std.sys.Fs} fails {Fa
     let key="$esm:${dir.len()}:$dir$name"
     if g.resolutions.get_cloned(key) is .Some(i) {return i}
     let found=if std.os.target() is .Windows && name.starts_with("./") && !dir.is_empty() &&
+        name.len()>2 && name!="./." && name!="./.." && !name.contains(":") &&
         !name[2..name.len()].contains("/") && !name.contains("\\") && std.text.is_ascii(name) {
         g.sibling(dir,name,esm) ?? resolve_source(name,g.paths[g.cursor],esm)?
     } else {resolve_source(name,g.paths[g.cursor],esm)?}

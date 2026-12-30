@@ -34,7 +34,9 @@ fn Vm.load_row(mut vm:Vm,a:u64,j:u64) {
     let group=vm.heap[a].series
     if group==0 || j>=vm.heap[a].items.len() || !(vm.heap[a].items[j] is .Uninitialized | .RowRef {..}) {return}
     if !vm.series[group-1].prefix.is_empty() {
+        vm.allocated_bytes+=vm.series[group-1].prefix.len()+vm.series[group-1].suffixes[j].len()
         vm.heap[a].items[j]=vm.series[group-1].joined_text(j)
+        vm.series[group-1].suffixes[j]=""
         return
     }
     if vm.series[group-1].loaded==0 {
