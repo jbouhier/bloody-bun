@@ -2,7 +2,7 @@ import { chops } from './chops'
 import { bounce, chop, grab } from './sound'
 import { wasmMascot } from './wasm-mascot'
 
-// Paint the ink once per size. Draw the drips on top.
+// Cache the star field at device resolution.
 const canvas = document.querySelector<HTMLCanvasElement>('#sky')!
 const ctx = canvas.getContext('2d')!
 const stage = canvas.parentElement!
@@ -23,48 +23,25 @@ const random = () => {
   return seed / 2147483647
 }
 const ink = document.createElement('canvas')
-const poster = stage.closest<HTMLElement>('.poster')!
-const rivulets: { x: number; y: number; r: number; length: number; period: number }[] = []
-function splatter() {
+
+function stars() {
   seed = pattern
-  rivulets.length = 0
   ink.width = canvas.width
   ink.height = canvas.height
   const c = ink.getContext('2d')!
   c.translate(ink.width / 2, ink.height / 2)
-  c.scale(ink.width / 560, ink.width / 560)
-  c.fillStyle = '#df0521'
-  // Long tapering streaks with pools at their tips.
-  for (let i = 0; i < 32; i++) {
-    c.save()
-    const angle = random() * tau
-    c.rotate(angle)
-    const r = 158 + random() * 94,
-      d = 2 + random() ** 3 * 14
+  c.scale(ink.width / 1150, ink.width / 1150)
+  for (let i = 0; i < 75; i++) {
+    const x = random() * 1100 - 550,
+      y = random() * 780 - 390
+    c.fillStyle = i % 3 ? '#ffebd6' : '#ff3347'
     c.beginPath()
-    if (d > 5 && Math.abs(Math.cos(angle) * r) > 145) {
-      rivulets.push({
-        x: Math.cos(angle) * r,
-        y: Math.sin(angle) * r,
-        r: d * 0.54,
-        length: 35 + d * 4,
-        period: 3 + d * 0.37,
-      })
+    c.arc(x, y, random() * 2 + 0.5, 0, tau)
+    c.fill()
+    if (i % 11 === 0) {
+      c.fillRect(x - 10, y - 0.8, 20, 1.6)
+      c.fillRect(x - 0.8, y - 10, 1.6, 20)
     }
-    c.moveTo(70, -36)
-    c.quadraticCurveTo(r - 40, 2, r, -d)
-    c.arc(r, 0, d, -Math.PI / 2, Math.PI / 2)
-    c.quadraticCurveTo(r - 40, -2, 70, 36)
-    c.fill()
-    c.restore()
-  }
-  for (let i = 0; i < 245; i++) {
-    const a = random() * tau,
-      r = 160 + random() * 110,
-      d = 0.6 + random() ** 5 * 7
-    c.beginPath()
-    c.ellipse(Math.cos(a) * r, Math.sin(a) * r, d * (1 + random()), d, a, 0, tau)
-    c.fill()
   }
 }
 const tau = Math.PI * 2
@@ -162,28 +139,6 @@ function paint(t: number) {
   ctx.scale(scale, scale)
   x += (hoverX - x) * 0.06
   y += (hoverY - y) * 0.06
-  // Gravity stretches the large spots before the neck snaps.
-  for (const spot of rivulets) {
-    const { x, y, r, length, period } = spot
-    const p = (phase / period + r) % 1
-    const end = y + length * (0.08 + 0.92 * Math.min(1, p / 0.78) ** 2)
-    const neck = r * (0.85 - 0.71 * Math.min(1, p / 0.78))
-    const fall = Math.max(0, (p - 0.78) / 0.22)
-    ctx.fillStyle = '#df0521'
-    ctx.globalAlpha = 1 - fall
-    ctx.beginPath()
-    ctx.moveTo(x - r, y)
-    ctx.bezierCurveTo(x - neck, y + r, x - neck, end - r, x - r, end)
-    ctx.arc(x, end, r, Math.PI, 0, true)
-    ctx.bezierCurveTo(x + neck, end - r, x + neck, y + r, x + r, y)
-    ctx.fill()
-    if (fall) {
-      ctx.beginPath()
-      ctx.ellipse(x, end + fall * fall * 154, r, r * (1 + fall), 0, 0, tau)
-      ctx.fill()
-    }
-  }
-  ctx.globalAlpha = 1
   for (const point of trail) {
     const life = 1 - (t - point.time) / 230
     ctx.globalAlpha = life * 0.42
@@ -214,7 +169,7 @@ new ResizeObserver(() => {
   canvas.width = w * d
   canvas.height = h * d
   ctx.setTransform(d, 0, 0, d, 0, 0)
-  splatter()
+  stars()
   start()
 }).observe(stage)
 new IntersectionObserver(([entry]) => {
@@ -234,7 +189,9 @@ stage.onpointerleave = () => {
 }
 function react() {
   chop()
-  poster.dispatchEvent(new Event('splat'))
+  const ring = stage.querySelector('.ring')!
+  if (!reduce.matches)
+    ring.animate([{ scale: 1 }, { scale: 1.1 }, { scale: 1 }], { duration: 460 })
 }
 function launch(dx: number, dy: number) {
   react()

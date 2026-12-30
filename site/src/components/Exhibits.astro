@@ -1,0 +1,159 @@
+---
+const base = import.meta.env.BASE_URL
+---
+
+<section class="proof">
+  <div>
+    <h2>Dependency tree</h2>
+    <p>
+      Remove is-odd and its unused dependency falls away. Add is-number directly to keep it.
+    </p>
+    <a class="more" href={base + 'docs/packages/'}>Package manager ↗</a>
+  </div>
+  <div>
+    <div class="demo">
+      <button id="pin" aria-pressed="false">+ Pin is-number</button
+      ><button id="prune">− Remove is-odd</button>
+    </div>
+    <canvas aria-hidden="true" class="scene" id="tree" width="1440" height="730"></canvas>
+    <div id="log" aria-live="polite"></div>
+  </div>
+</section>
+<section class="proof" id="pooling">
+  <div>
+    <h2>Connection pool</h2>
+    <p>
+      Send six requests to one host. Change the socket limit to see which requests wait and
+      which reuse a connection.
+    </p>
+    <a class="more" href={base + 'docs/compatibility/'}>Runtime docs ↗</a>
+  </div>
+  <div>
+    <div class="demo">
+      <label
+        >Max sockets
+        <select id="limit">
+          <option>1</option>
+          <option selected>2</option>
+          <option>3</option>
+        </select></label
+      ><button id="send">Send 6 requests ▶</button>
+    </div>
+    <canvas class="scene" width="1440" height="580" id="pool" aria-hidden="true"></canvas>
+    <output id="pool-state" aria-live="polite"></output>
+  </div>
+</section>
+<section class="proof" id="deadlines">
+  <div>
+    <h2>Test deadlines</h2>
+    <p>
+      This test needs 3,200 ms. Move the deadline and see whether the probe reaches the moon
+      before time runs out.
+    </p>
+    <a class="more" href={base + 'docs/cli/#deadlines-and-resource-checks'}>Test runner ↗</a>
+  </div>
+  <div>
+    <div class="demo">
+      <label for="deadline">Timeout</label><input
+        id="deadline"
+        type="range"
+        min="500"
+        max="6000"
+        step="100"
+        value="5000"
+      ><output id="budget" for="deadline"></output><button id="test">Run test ▶</button>
+    </div>
+    <canvas class="scene" width="1440" height="500" id="clock" aria-hidden="true"></canvas>
+    <output id="result" aria-live="polite"></output>
+  </div>
+</section>
+<section class="proof" id="escape">
+  <div>
+    <h2>HTML escaping</h2>
+    <p>Type a string. Select a highlighted character to see how Bun.escapeHTML encodes it.</p>
+    <a id="try" class="more" href={base + 'play/'}>Open in playground ↗</a>
+  </div>
+  <div>
+    <input id="raw" aria-label="Text to escape" maxlength="70" value={'<bun id="42"> & tea'}>
+    <div id="letters"></div>
+    <div class="scan">
+      <span id="before"></span
+      ><svg viewBox="0 0 220 70" aria-hidden="true">
+        <path d="M0 35H220" stroke="currentColor" stroke-dasharray="2 5" />
+        {Array.from({ length: 9 }, (_, i) => (
+          <ellipse
+            cx={70 + i * 10}
+            cy="35"
+            rx="10"
+            ry={32 - Math.abs(4 - i) * 4}
+            stroke="currentColor"
+            fill="none"
+          />
+        ))}
+        <circle cx="0" cy="35" r="4" />
+      </svg><span id="after"></span>
+    </div>
+    <output id="encoded"></output>
+  </div>
+</section>
+<script>
+  import { exhibits } from '../scripts/exhibits'
+  exhibits()
+</script>
+<style>
+  input {
+    font: inherit;
+    min-width: 0;
+    accent-color: var(--red);
+  }
+  #deadline {
+    flex: 1;
+  }
+  #raw {
+    width: 100%;
+    background: #191919;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 12px;
+    color: var(--fg);
+  }
+  #letters {
+    margin-top: 18px;
+    display: flex;
+    flex-wrap: wrap;
+    min-height: 32px;
+  }
+  #letters :global(*) {
+    width: 1.45em;
+    text-align: center;
+  }
+  #letters :global(button) {
+    color: var(--red);
+    border-bottom: 1px solid;
+  }
+  #letters :global([aria-pressed="true"]) {
+    background: var(--red);
+    color: black;
+  }
+  .scan {
+    display: grid;
+    grid-template-columns: 1fr 42% 1fr;
+    align-items: center;
+    text-align: center;
+    font-size: clamp(16px, 2.6vw, 32px);
+    margin: 24px 0;
+  }
+  .scan svg {
+    color: #958881;
+    fill: var(--red);
+    width: 100%;
+  }
+  #encoded {
+    overflow-wrap: anywhere;
+    color: var(--fg);
+    white-space: pre-wrap;
+  }
+  #after {
+    color: var(--red);
+  }
+</style>

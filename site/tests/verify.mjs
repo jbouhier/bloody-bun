@@ -48,7 +48,7 @@ try {
       fullPage: true,
     })
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-    assert.equal(await page.locator('.hero .commands,.hero .snippet,[data-orbit]').count(), 0)
+    assert.equal(await page.locator('.hero #install .snippet:visible').count(), 1)
     assert.equal(await page.locator('.intro h1').innerText(), 'BLOODY BUN')
     await page.locator('[data-target="macos"]').click()
     assert.ok(await page.locator('#terminal').isVisible())
@@ -91,7 +91,7 @@ try {
     await page.locator('#sound').click()
     await page.locator('[data-operation="1"]').click()
     assert.equal(await page.locator('#operation').innerText(), 'bbun add is-odd@3.0.1')
-    await page.locator('.hero #watch').click()
+    await page.locator('#watch').click()
     await page.locator('#trailer[open]').waitFor({ timeout: 3000 })
     await page.keyboard.press('Escape')
     const tabs = page.getByRole('tab')
@@ -150,7 +150,11 @@ try {
     await tabs.last().press('ArrowRight')
     assert.equal(await tabs.first().getAttribute('aria-selected'), 'true')
     assert.equal(await page.locator('header nav a[href^="#"]').count(), 0)
-    assert.deepEqual(await page.locator('header nav a').allTextContents(), ['Docs', 'GitHub'])
+    assert.deepEqual(await page.locator('header nav a').allTextContents(), [
+      'Play',
+      'Docs',
+      'GitHub',
+    ])
     await page.locator('header nav').getByText('Docs', { exact: true }).click()
     const docs = page.locator('aside details')
     if (!(await docs.evaluate((el) => el.open))) await docs.locator('summary').click()

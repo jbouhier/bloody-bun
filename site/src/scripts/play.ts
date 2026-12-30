@@ -67,17 +67,17 @@ let worker: Worker | undefined,
 const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-lang]')]
 const theme = EditorView.theme(
   {
-    '&': { height: '100%', fontSize: 'clamp(16px,1.3vw,18px)', color: '#f7eee8' },
+    '&': { height: '100%', fontSize: 'clamp(14px,1.18vw,17px)', color: '#f7eee8' },
     '.cm-scroller': { fontFamily: '"Space Mono",monospace', lineHeight: '1.8' },
     '.cm-content': { padding: '1.15em 0', caretColor: '#ff3753' },
     '.cm-line': { padding: '0 .9em' },
     '.cm-gutters': {
       backgroundColor: 'transparent',
       border: 'none',
-      color: '#987f85',
+      color: '#797977',
       paddingLeft: '.6em',
     },
-    '.cm-activeLine': { background: '#311b2166' },
+    '.cm-activeLine': { background: '#ffffff08' },
     '.cm-cursor': { borderLeftColor: '#ff3753' },
     '&.cm-focused': { outline: '1px solid #b43148', outlineOffset: '-1px' },
     '&.cm-focused .cm-selectionBackground,.cm-selectionBackground': { background: '#6e2837' },
@@ -86,9 +86,9 @@ const theme = EditorView.theme(
 )
 const highlight = HighlightStyle.define([
   { tag: [tags.keyword, tags.operator], color: '#ff566c' },
-  { tag: tags.string, color: '#ffce92' },
+  { tag: tags.string, color: '#efe1c3' },
   { tag: [tags.number, tags.bool], color: '#f7a7d0' },
-  { tag: [tags.typeName, tags.propertyName], color: '#89ddd2' },
+  { tag: [tags.typeName, tags.propertyName], color: '#b3cacd' },
   { tag: tags.comment, color: '#aaa1a2', fontStyle: 'italic' },
 ])
 function state(source: string) {

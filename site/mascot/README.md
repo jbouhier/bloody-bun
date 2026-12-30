@@ -15,7 +15,7 @@ The exports leave the current frame untouched on undersized buffers.
 | `simulate` (9–12) | 636 × 660 | 28,000 |
 | `simulate` (13–16) | 636 × 660 | 326,920 |
 | `knife` | 636 × 660 | None |
-| `carve` (17) | 636 × 660 | 610,200 |
+| `carve` (17) | 636 × 660 | 909,120 (610,200 without blinking) |
 
 Run `task site:test -- physics` for the bounds, timing and
 physics regressions. The browser tests use Playwright's clock to keep frame
@@ -54,7 +54,7 @@ with `MIN_BUN=13` to test just these four.
 
 ## Logo and cleaver (17)
 
-The host rasterizes `public/bun.svg` into the material map at state offset 28,000. The `knife` export draws the cleaver cursor with its hotspot on the blade tip.
+The host rasterizes `public/bun.svg` into the material map at state offset 28,000. A second copy at offset 610,200 compresses the eyes in local SVG coordinates for the blink. Both poses pass through the same cut deformation. The browser draws the 64 px Butcher cursor and pivots it around its tip at (4, 44) on click. The `knife` export remains available for older hosts.
 The `carve` export takes 1 to 4,096 local coordinate pairs. At capacity,
 the host updates the last pair and the renderer continues from the previous tip. Dragging
 opens a cut as the pointer moves. Each stroke has a 4 px distance grid

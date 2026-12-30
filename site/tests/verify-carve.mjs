@@ -29,20 +29,27 @@ try {
       null,
       { timeout: 5000 },
     )
-    // Sample the flat red fill above the rounded crease, including after respawn.
+    // Check the halftone texture against the SVG material map after each respawn.
     const checkLogo = async () => {
       // Double dough extends into both margins of the old silhouette.
       const edges = await canvas.evaluate((c) =>
         [24, 612].map((x) => c.getContext('2d').getImageData(x, 190 + 250, 1, 1).data[3]),
       )
       assert.deepEqual(edges, [255, 255])
-      const pixel = await canvas.evaluate((c) =>
-        Array.from(c.getContext('2d').getImageData(318, 190 + 245, 1, 1).data),
-      )
-      assert.ok(
-        [229, 0, 25, 255].every((v, i) => Math.abs(pixel[i] - v) <= 2),
-        String(pixel),
-      )
+      const matches = await canvas.evaluate(async (c) => {
+        const logo = new Image()
+        logo.src = document.querySelector('.logo img').src
+        await logo.decode()
+        const reference = document.createElement('canvas')
+        reference.width = 636
+        reference.height = 470
+        const g = reference.getContext('2d')
+        g.drawImage(logo, 0, 0, 636, 470)
+        const expected = g.getImageData(306, 240, 24, 12).data
+        const actual = c.getContext('2d').getImageData(306, 430, 24, 12).data
+        return expected.every((value, i) => Math.abs(value - actual[i]) <= 2)
+      })
+      assert.ok(matches, 'Mascot should use the same artwork as the header logo')
     }
     await checkLogo()
     const shot = (state) =>
@@ -69,8 +76,8 @@ try {
     assert.equal(await button.evaluate((el) => getComputedStyle(el).cursor), 'none')
     const checkTip = async (px, py) => {
       const box = await knife.boundingBox()
-      assert.equal(Math.round(box.width), 180)
-      assert.ok(Math.abs(box.x + 4.5 - px) < 1 && Math.abs(box.y + 108 - py) < 1)
+      assert.equal(Math.round(box.width), 64)
+      assert.ok(Math.abs(box.x + 4 - px) < 1 && Math.abs(box.y + 44 - py) < 1)
     }
     await checkTip(right, y + h * 0.5)
     await page.mouse.down()
@@ -85,6 +92,7 @@ try {
       { x: left + 5, y: y + h * 0.5 },
       { timeout: 1000 },
     )
+    assert.equal(await knife.evaluate((el) => el.getAnimations().length), 0)
     await shot('a')
     await page.mouse.up()
     await page.waitForTimeout(270)
@@ -93,10 +101,19 @@ try {
     await shot('c')
     assert.equal(await alpha(318, 235), 0)
     assert.equal(await alpha(318, 145), 255)
+    await knife.evaluate((el) => {
+      window.swings = 0
+      const animate = el.animate.bind(el)
+      el.animate = (...args) => {
+        window.swings++
+        return animate(...args)
+      }
+    })
     for (let i = 0; i < 4; i++) {
       await button.click()
       await page.waitForTimeout(550)
     }
+    assert.equal(await page.evaluate(() => window.swings), 4)
     // The ghost is the only drawing left in the mascot framebuffer.
     const death = await canvas.evaluate((c) => {
       const pixels = c.getContext('2d').getImageData(0, 0, 636, 660).data
@@ -134,7 +151,7 @@ try {
     await page.waitForTimeout(1550)
     assert.equal(await alpha(318, 324), 0)
     await shot('curve')
-    for (const selector of ['.intro h1', '.intro p']) {
+    for (const selector of ['.intro h1', '.intro > p']) {
       const rect = await page.locator(selector).evaluate((el) => {
         const range = document.createRange()
         range.selectNodeContents(el.querySelector('strong') || el)

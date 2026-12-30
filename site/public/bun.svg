@@ -1,36 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 636 470" width="1272" height="940">
-  <title>Bloody Bun · Double dough</title>
-  <defs>
-    <path id="body" d="M318 70 C220 -16 65 39 37 201 2 397 194 477 318 367 C442 477 634 397 599 201 571 39 416 -16 318 70Z"/>
-    <clipPath id="inside"><use href="#body"/></clipPath>
-    <filter id="ink" x="-5%" y="-6%" width="110%" height="112%" color-interpolation-filters="sRGB">
-      <feTurbulence type="fractalNoise" baseFrequency=".15" numOctaves="3" seed="37" result="noise"/>
-      <feDisplacementMap in="SourceGraphic" in2="noise" scale="3" xChannelSelector="R" yChannelSelector="G"/>
-    </filter>
-    <pattern id="flecks" width="121" height="109" patternUnits="userSpaceOnUse" fill="#190908">
-      <path d="M7 27l1-1 1.1 1-.6 1.5-1.4-.2zM77 16l1.5-1 1 1.6-1.5.8zM99 76l1.8-1.5 1.4 1.8-2 1.3z"/>
-      <circle cx="20" cy="12" r=".6"/><circle cx="24" cy="34" r=".8"/>
-      <circle cx="53" cy="72" r=".5"/><circle cx="37" cy="92" r="1.25"/>
-      <circle cx="88" cy="104" r=".7"/><circle cx="112" cy="49" r=".8"/>
-      <circle cx="32" cy="88" r=".55"/><circle cx="67" cy="31" r=".75"/>
-    </pattern>
-    <g id="eye">
-      <path d="M210 127h28v36h-28z"/>
-      <circle cx="228" cy="138" r="5" fill="#fff4df"/>
-      <path d="M172 176h48v16h-48z" fill="#ff8289"/>
-    </g>
-    <g id="strip">
-      <rect x="-63.5" y="-19.5" width="127" height="39" rx="7" stroke="#170a08" stroke-width="7" fill="#fff1dc"/>
-      <path stroke="#170a08" stroke-linecap="round" stroke-width="4" d="M-51-6h.1m0 12h.1M-40 0h.1M-30-6h.1m0 12h.1M51-6h.1m0 12h.1M40 0h.1M30-6h.1m0 12h.1"/>
-    </g>
-  </defs>
- <use href="#body" fill="white" stroke="white" stroke-linejoin="round" stroke-width="36"/>
- <g fill="#170a08" filter="url(#ink)">
- <use href="#body" fill="#e50019"/>
- <g clip-path="url(#inside)"><path fill="#790014" d="M-8 186 C36 394 231 460 318 309 C396 460 600 394 644 186 V490 H-8Z"/><use href="#body" fill="none" stroke="url(#flecks)" stroke-width="130"/>
- <path d="M311 290 q7 -16 14 0 C328 333 342 356 394 423 H242 C294 356 308 333 311 290Z"/></g>
- <use href="#body" stroke="#170a08" stroke-width="18" fill="none" stroke-linejoin="round"/>
- <g><use href="#eye"/><use href="#eye" transform="translate(636) scale(-1 1)"/><path d="M285 162Q318 192 351 162" stroke="#170a08" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" fill="none"/></g>
- <g transform="translate(470 284) rotate(41)"><use href="#strip" transform="rotate(90)"/><use href="#strip"/></g>
- </g>
+<title>Bloody Bun</title>
+<defs>
+ <path id="body" d="M0 -190 C-147 -325 -352 -209 -354 25 C-355 236 -150 313 0 180 C150 313 355 236 354 25 C352 -209 147 -325 0 -190Z"/>
+ <clipPath id="inside"><use href="#body"/></clipPath>
+ <pattern id="dot" width="6" height="12" patternUnits="userSpaceOnUse"><path d="M0 0h6v12H0z" fill="#ff3044"/><path d="M0 0l3 3 3-3M0 6l3-3 3 3-3 3zM0 12l3-3 3 3" fill="#101010"/></pattern>
+ <radialGradient id="light" cx=".35" cy=".22" r=".8">
+  <stop stop-color="#ff5361"/><stop offset=".48" stop-color="#ff3044" stop-opacity=".95"/>
+  <stop offset=".83" stop-color="#ff3044" stop-opacity="0"/><stop offset="1" stop-color="#100d0e" stop-opacity=".88"/>
+ </radialGradient>
+ <pattern id="shine" width="7" height="7" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.65" fill="#ffd6bc"/></pattern>
+ <g id="lobe"><ellipse cx="0" cy="0" rx="208" ry="253" fill="url(#light)"/><ellipse cx="-67" cy="-142" rx="52" ry="32" transform="rotate(-30 -67 -142)" fill="url(#shine)" opacity=".7"/></g>
+ <g id="eye"><path d="M-15-84h31v42h-31z"/><circle cx="5" cy="-74" r="5" fill="#fff4dc"/></g>
+ <g id="strip"><rect x="-73" y="-21" width="146" height="42" rx="8" fill="#fff1d8" stroke="#101010" stroke-width="6"/><path d="M-55 -7h.1m15 0h.1m0 14h.1m-15 0h.1M40 -7h.1m15 0h.1m0 14h.1m-15 0h.1" stroke="#101010" stroke-width="5" stroke-linecap="round"/></g>
+</defs>
+<g transform="translate(318 235) scale(.86) rotate(-5)" fill="#101010">
+ <use href="#body" fill="url(#dot)"/>
+ <g clip-path="url(#inside)"><use href="#lobe" x="-155"/><use href="#lobe" x="155"/></g>
+ <use href="#body" fill="none" stroke="#ff3044" stroke-width="7"/>
+ <g id="eyes"><use href="#eye" x="-109"/><use href="#eye" x="109"/></g>
+ <path d="M-169-25h50v13h-50zM119-25h50v13h-50z" fill="#ff958b"/>
+ <path id="smile" d="M-34-50Q0-14 34-50" stroke="#101010" stroke-width="10" fill="none" stroke-linecap="round"/>
+ <g transform="translate(181 88) rotate(40)"><use href="#strip"/><use href="#strip" transform="rotate(90)"/></g>
+</g>
 </svg>

@@ -1,3 +1,5 @@
+import { butcher } from './butcher'
+import { gaze } from './gaze'
 import { knockout, loadKnockout } from './sound'
 
 // Blood owns the framebuffer. The host forwards input and presents RGBA frames.
@@ -5,7 +7,6 @@ type Renderer = WebAssembly.Exports & {
   memory: WebAssembly.Memory
   __wasm_call_ctors: () => void
   blood_alloc: (bytes: number, alignment: number) => number
-  knife: (ptr: number, length: number) => void
   carve: (
     ptr: number,
     length: number,
@@ -71,12 +72,15 @@ export function wasmMascot(
   let hits = 0,
     last = -10000,
     timer = 0
-  const capacity = mode === 17 ? 610200 : 28000 + (mode >= 13 ? 636 * 470 : 0)
+  const logoPixels = 636 * 470
+  const capacity = mode === 17 ? 610200 + logoPixels : 28000 + (mode >= 13 ? 636 * 470 : 0)
   let previewing = false,
     points = 0
   let path = [318, 215]
   let input: Float64Array
   const trail: { x: number; y: number; time: number }[] = []
+  let updateFace: ((time: number) => void) | undefined
+  let swing: (() => void) | undefined
   let slash: HTMLCanvasElement
   let silhouette: Uint8ClampedArray
   function touchesMascot() {
@@ -117,25 +121,20 @@ export function wasmMascot(
     ctx.save()
     ctx.scale(d, d)
     ctx.translate(r.left, r.top)
-    ctx.scale(r.width / 636, r.height / 470)
+    // Draw in CSS pixels so the line stays hairline-thin at every hero size.
     ctx.lineCap = 'round'
-    // Taper the streak toward the oldest samples and fade it when the blade stops.
-    for (const [color, width] of [
-      ['#ff163680', 24],
-      ['#fff5cf', 10],
-    ] as const) {
-      ctx.strokeStyle = color
-      for (let i = 1; i < trail.length; i++) {
-        const a = trail[i - 1],
-          b = trail[i]
-        const life = 1 - Math.max(0, t - b.time) / lifetime
-        ctx.globalAlpha = life
-        ctx.lineWidth = width * life * Math.sqrt(i / (trail.length - 1))
-        ctx.beginPath()
-        ctx.moveTo(a.x, a.y)
-        ctx.lineTo(b.x, b.y)
-        ctx.stroke()
-      }
+    ctx.strokeStyle = '#fff1d8'
+    for (let i = 1; i < trail.length; i++) {
+      const a = trail[i - 1],
+        b = trail[i]
+      const life = 1 - Math.max(0, t - b.time) / lifetime
+      if (life <= 0) continue
+      ctx.globalAlpha = life
+      ctx.lineWidth = 1.8 * Math.sqrt(i / (trail.length - 1))
+      ctx.beginPath()
+      ctx.moveTo((a.x * r.width) / 636, (a.y * r.height) / 470)
+      ctx.lineTo((b.x * r.width) / 636, (b.y * r.height) / 470)
+      ctx.stroke()
     }
     ctx.restore()
   }
@@ -148,7 +147,7 @@ export function wasmMascot(
     drag = 0,
     lift = 0
   async function init() {
-    const response = await fetch(import.meta.env.BASE_URL + 'mascot.wasm?skin=logo')
+    const response = await fetch(import.meta.env.BASE_URL + 'mascot.wasm?skin=orbit')
     if (!response.ok) throw new Error('Blood renderer unavailable')
     const { instance } = await WebAssembly.instantiate(await response.arrayBuffer())
     engine = instance.exports as Renderer
@@ -161,19 +160,35 @@ export function wasmMascot(
       new Float64Array(engine.memory.buffer, state, capacity).fill(0)
     }
     if (mode === 17) {
-      // Place the logo viewBox in the 636 × 470 material map before the first frame.
-      const logo = new Image()
-      logo.src = import.meta.env.BASE_URL + 'bun.svg'
-      await logo.decode()
-      ctx.drawImage(logo, 0, 0, 636, 470)
-      const pixels = ctx.getImageData(0, 0, 636, 470).data
-      new Float64Array(engine.memory.buffer, state, capacity).set(
-        new Uint32Array(pixels.buffer),
-        28000,
-      )
       points = engine.blood_alloc(8192 * 8, 16)
       if (!points) throw new Error('Could not allocate stroke')
       input = new Float64Array(engine.memory.buffer, points, 8192)
+      // Rasterize both poses from the same SVG before applying any cuts.
+      const material = new Float64Array(engine.memory.buffer, state, capacity)
+      const url = import.meta.env.BASE_URL + 'bun.svg?orbit-face'
+      const source = await (await fetch(url)).text()
+      const svg = new DOMParser().parseFromString(source, 'image/svg+xml')
+      // Compress around the eye center in the logo's local coordinates, before rotation.
+      svg
+        .getElementById('eyes')!
+        .setAttribute('transform', 'translate(0 -63) scale(1 .16) translate(0 63)')
+      svg.querySelector('#eye circle')?.remove()
+      const closed =
+        'data:image/svg+xml;charset=utf-8,' +
+        encodeURIComponent(new XMLSerializer().serializeToString(svg))
+      for (const [pose, offset] of [
+        [url, 28000],
+        [closed, 610200],
+      ] as const) {
+        const logo = new Image()
+        logo.src = pose
+        await logo.decode()
+        ctx.clearRect(0, 0, 636, 470)
+        ctx.drawImage(logo, 0, 0, 636, 470)
+        const pixels = ctx.getImageData(0, 0, 636, 470).data
+        material.set(new Uint32Array(pixels.buffer), offset)
+      }
+      updateFace = await gaze(button, svg, material, reduce)
     }
     frame = new ImageData(
       new Uint8ClampedArray(engine.memory.buffer as ArrayBuffer, ptr, count * 4),
@@ -181,40 +196,14 @@ export function wasmMascot(
       canvas.height,
     )
     if (mode === 17) {
-      engine.knife(ptr, count)
-      ctx.putImageData(frame, 0, 0)
-      const icon = document.createElement('canvas')
-      icon.width = 320
-      icon.height = 212
-      icon.getContext('2d')!.drawImage(canvas, 0, 0)
-      icon.id = 'cleaver'
-      icon.setAttribute('aria-hidden', 'true')
-      icon.style.cssText =
-        'position:fixed;top:0;left:0;width:180px;height:auto;pointer-events:none;z-index:9999'
-      icon.hidden = true
+      swing = butcher(button, reduce)
       slash = document.createElement('canvas')
       slash.id = 'slash'
       slash.setAttribute('aria-hidden', 'true')
       slash.style.cssText =
         'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:9998'
       slash.hidden = true
-      document.body.append(slash, icon)
-      function moveKnife(e: PointerEvent) {
-        if (e.pointerType === 'touch' || !e.isPrimary) return
-        // The blade tip is at (8, 192) in the source frame.
-        icon.style.translate = `calc(${e.clientX}px - 2.5%) calc(${e.clientY}px - 90.566%)`
-        icon.hidden = false
-        button.style.cursor = 'none'
-      }
-      function hideKnife() {
-        icon.hidden = true
-        button.style.cursor = 'crosshair'
-      }
-      button.addEventListener('pointerenter', moveKnife)
-      button.addEventListener('pointermove', moveKnife)
-      button.addEventListener('pointerleave', hideKnife)
-      button.addEventListener('pointercancel', hideKnife)
-      window.addEventListener('blur', hideKnife)
+      document.body.append(slash)
       button.removeAttribute('title')
       ctx.clearRect(0, 0, canvas.width, canvas.height)
     }
@@ -229,6 +218,7 @@ export function wasmMascot(
     if (!frame) return
     const age = reduce.matches ? 0.75 : Math.max(0, t - last) / 1000
     if (mode === 17) {
+      updateFace?.(t)
       input.set(path)
       if (
         engine.carve(
@@ -291,6 +281,7 @@ export function wasmMascot(
         wake()
         return false
       }
+      if (at && !start) swing?.()
       void loadKnockout()
     }
     if (simulation) {

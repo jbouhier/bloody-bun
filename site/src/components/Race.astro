@@ -8,14 +8,13 @@ const groups = suites.map(({ source, unit }, i) => ({
   unit,
   rows: source.rows,
 }))
-const base = import.meta.env.BASE_URL
 ---
 
-<section id="race" aria-labelledby="race-title">
+<section class="proof" id="race" aria-labelledby="race-title">
   <aside>
     <h2 id="race-title">Race the runtimes</h2>
     <Platform {platform} section="race" />
-    <p>Replay the median of {runtime.runs} runs. Both lanes use the same slow motion.</p>
+    <p>Replay the median of {runtime.runs} runs. One orbit per run, in slow motion.</p>
     <button data-sound aria-pressed="true">Sound <span>on</span></button>
   </aside>
   <div class="circuit">
@@ -39,48 +38,36 @@ const base = import.meta.env.BASE_URL
       <button class="go" data-fx>Race ▶</button>
     </div>
     <div class="track">
+      <canvas width="1440" height="710" class="scene" aria-hidden="true"></canvas>
       {['bbun', 'Bun'].map((name, i) => (
         <div class="lane">
-          <div>
-            <strong>{name}</strong>
-            <small>{runtime.versions[i ? 0 : 1]}</small>
-          </div>
-          <div class="road">
-            <div class="trail"></div>
-            <img src={base + 'bun.svg'} alt="" />
-          </div>
+          <strong>{name}</strong>
+          <small>{runtime.versions[i ? 0 : 1]}</small>
           <span class="time">0.00 ms</span>
         </div>
       ))}
-      <canvas aria-hidden="true"></canvas>
     </div>
-    <div class="board">
-      <div class="lights" aria-hidden="true">
-        <i></i>
-        <i></i>
-        <i></i>
-      </div>
-      <div class="verdict" role="status">Choose a benchmark to race.</div>
-    </div>
+    <div class="verdict" role="status">Choose a benchmark to race.</div>
   </div>
 </section>
 <script>
+  import { orbitChart } from '../scripts/exhibits'
   import { impact, rush, tone } from '../scripts/sound'
   const root = document.querySelector('#race')!
   const select = root.querySelector('select')!
   const go = root.querySelector<HTMLButtonElement>('.go')!
   const verdict = root.querySelector<HTMLElement>('.verdict')!
-  const lights = [...root.querySelectorAll('i')]
+
   const lanes = [...root.querySelectorAll<HTMLElement>('.lane')]
   const times = lanes.map((el) => el.querySelector('.time')!)
   const canvas = root.querySelector('canvas')!,
-    ctx = canvas.getContext('2d')!
+    draw = orbitChart(canvas)
   const reduce = matchMedia('(prefers-reduced-motion: reduce)')
   let frame = 0
   const reset = () => {
     cancelAnimationFrame(frame)
-    ctx.clearRect(0, 0, canvas.width, canvas.height)
-    lights.forEach((l) => l.classList.remove('lit'))
+    draw(0, 0)
+
     for (const lane of lanes) {
       lane.style.setProperty('--pos', '0%')
       lane.classList.remove('winner')
@@ -93,6 +80,7 @@ const base = import.meta.env.BASE_URL
           select.selectedOptions[0].dataset.unit === 'ns' ? '0.0 ns' : '0.00 ms'),
     )
   }
+  reset()
   const raceIndex = Number(new URLSearchParams(location.search).get('race'))
   if (Number.isInteger(raceIndex) && raceIndex > 0 && raceIndex < select.length) {
     select.selectedIndex = raceIndex
@@ -121,20 +109,8 @@ const base = import.meta.env.BASE_URL
     const saved = Number(option.dataset.saved)
     const start = performance.now()
     const done = [false, false]
-    const d = Math.min(2, devicePixelRatio)
-    canvas.width = canvas.clientWidth * d
-    canvas.height = canvas.clientHeight * d
-    ctx.scale(d, d)
-    const sparks: {
-      x: number
-      y: number
-      vx: number
-      vy: number
-      t: number
-      color: string
-    }[] = []
     go.textContent = 'Stop'
-    lights.forEach((l) => l.classList.add('lit'))
+
     if (!reduce.matches) {
       verdict.innerText = 'Racing…'
       tone(915, 980, 0.27)
@@ -142,7 +118,7 @@ const base = import.meta.env.BASE_URL
     }
     function paint(now: number) {
       const t = reduce.matches ? duration : Math.max(0, now - start)
-      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      draw(Math.min(1, t / finish[0]), Math.min(1, t / finish[1]))
       lanes.forEach((lane, i) => {
         const pos = Math.min(1, t / finish[i])
         lane.style.setProperty('--pos', pos * 100 + '%')
@@ -154,41 +130,8 @@ const base = import.meta.env.BASE_URL
           done[i] = true
           if (i === winner) lane.classList.add('winner')
           impact(i === winner ? 1 : 0.45)
-          if (!reduce.matches) {
-            const box = lane.querySelector('img')!.getBoundingClientRect(),
-              rect = canvas.getBoundingClientRect()
-            for (let k = 0; k < (i === winner ? 65 : 18); k++) {
-              const angle = Math.random() * Math.PI * 2,
-                v = 35 + Math.random() * 195
-              sparks.push({
-                x: box.x + box.width / 2 - rect.x,
-                y: box.y + box.height / 2 - rect.y,
-                vx: Math.cos(angle) * v - 65,
-                vy: Math.sin(angle) * v,
-                t: now,
-                color: k % 3 ? '#ff1636' : '#990014',
-              })
-            }
-          }
         }
       })
-      for (const p of sparks) {
-        const a = (now - p.t) / 1000
-        if (a > 0.68) continue
-        ctx.globalAlpha = 1 - a / 0.68
-        ctx.fillStyle = p.color
-        ctx.beginPath()
-        ctx.ellipse(
-          p.x + p.vx * a,
-          p.y + p.vy * a + 200 * a * a,
-          6 - a * 5,
-          3 - a * 2,
-          Math.atan2(p.vy + 400 * a, p.vx),
-          0,
-          Math.PI * 2,
-        )
-        ctx.fill()
-      }
       if (t >= duration && go.textContent === 'Stop') {
         go.textContent = 'Replay ↻'
         verdict.innerText =
@@ -197,189 +140,45 @@ const base = import.meta.env.BASE_URL
             : (winner ? 'Bun' : 'bbun') + ' wins · ' + saved.toFixed(1) + '% less time'
         tone(550, 1150, 0.28, 0.07, 'triangle')
       }
-      if (!reduce.matches && t < duration + 700) frame = requestAnimationFrame(paint)
+      if (!reduce.matches && t < duration) frame = requestAnimationFrame(paint)
     }
     paint(performance.now())
   }
 </script>
 <style>
-  #race {
-    display: grid;
-    grid-template-columns: 30% minmax(0, 1fr);
-    padding-bottom: 6em;
-    scroll-margin: 3em;
-  }
-  h2 {
-    margin: 0;
-  }
-  p {
-    color: var(--muted);
-    max-width: 23em;
-    padding-right: 2em;
-  }
-  .controls,
-  .board,
-  .lights {
-    display: flex;
-    align-items: center;
-    gap: 1em;
-  }
-  select {
-    min-width: 0;
-    flex: 1;
-    background: #171314;
-    border: 1px solid #583137;
-    color: #fff1e9;
-    padding: 0.7em;
-    font: inherit;
-    text-overflow: ellipsis;
-  }
-  .go {
-    background: var(--red);
-    color: #0c0b0b;
-    min-width: 7.6em;
-    align-self: stretch;
-    font-weight: bold;
-  }
-  .go:hover {
-    background: #fff0df;
-    color: #111;
-  }
   .track {
-    margin: 1.2em 0;
     position: relative;
-    border-block: 1px solid #694047;
-    background: radial-gradient(ellipse at right, #520b1638, transparent 70%);
   }
   .lane {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
     display: grid;
-    grid-template-columns: 5em 1fr 8em;
-    align-items: center;
-    height: 6.6em;
-    --pos: 0%;
-    --color: #ff2d49;
+    justify-items: center;
+    gap: 0.3em;
+    color: var(--fg);
+    width: 28%;
+    font-size: clamp(11px, 1.1vw, 16px);
   }
-  .lane + .lane {
-    --color: #f8e0c5;
-    border-top: 1px dashed #63424a;
+  .lane:nth-child(2) {
+    left: 0;
+    color: var(--red);
   }
-  .lane + .lane img {
-    filter: grayscale(1) sepia(0.5) brightness(2);
-  }
-  strong {
-    font: 1.6em Anton;
-    color: var(--color);
-  }
-  small {
-    display: block;
-    color: var(--muted);
-    font-size: 0.72em;
-  }
-  .road {
-    height: 100%;
-    margin-inline: 1.6em;
-    position: relative;
-    background:
-      repeating-linear-gradient(to right, #ffffff36 0 1px, transparent 1px 5%) left bottom /
-      100% 7px no-repeat;
-  }
-  .road:after {
-    content: "";
-    position: absolute;
-    right: -0.45em;
-    width: 0.9em;
-    height: 100%;
-    opacity: 0.65;
-    background: repeating-conic-gradient(#f8e0c5 0 25%, transparent 0 50%) 0 0 / 0.9em 0.9em;
-  }
-  img {
-    width: 3.2em;
-    position: absolute;
-    z-index: 1;
-    top: 50%;
-    left: var(--pos);
-    transform: translate(-50%, -50%) rotate(12deg);
-  }
-  .trail {
-    position: absolute;
-    top: 50%;
-    width: max(0px, calc(var(--pos) - 1.15em));
-    height: 2px;
-    background: linear-gradient(90deg, transparent, var(--color));
-    box-shadow: 0 0 12px var(--color);
-  }
-  .trail:before,
-  .trail:after {
-    content: "";
-    position: absolute;
+  .lane:last-child {
     right: 0;
-    bottom: 0.5em;
-    width: 47%;
-    height: 1px;
-    background: inherit;
   }
-  .trail:after {
-    bottom: -0.48em;
-    width: 27%;
+  .lane strong {
+    font-size: 1.4em;
   }
-  .time {
-    text-align: right;
-    white-space: nowrap;
+  .lane small {
+    color: var(--muted);
   }
-  .winner .time {
-    color: var(--color);
-    font-weight: bold;
+  .winner strong {
+    text-decoration: underline;
+    text-underline-offset: 4px;
   }
-  canvas {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    pointer-events: none;
-    z-index: 2;
-  }
-  .lights {
-    gap: 0.4em;
-  }
-  i {
-    width: 0.7em;
-    height: 0.7em;
-    border-radius: 50%;
-    background: #53242b;
-  }
-  .lit {
-    background: var(--red);
-    box-shadow: 0 0 12px var(--red);
-  }
-  .board {
-    min-height: 3.4em;
-  }
-  @media (max-width: 800px) {
-    #race {
-      display: block;
-    }
-    aside {
-      margin-bottom: 1em;
-    }
-    p {
-      max-width: none;
-    }
-    .circuit {
-      font-size: 0.85em;
-    }
-  }
-  @media (max-width: 520px) {
-    .lane {
-      grid-template-columns: 3.4em 1fr 7.7em;
-    }
-    .controls {
-      gap: 0.5em;
-    }
-    .go {
-      min-width: 6em;
-    }
-    .board {
-      font-size: 0.92em;
-    }
+  [data-sound] {
+    font-size: 12px;
+    color: var(--muted);
   }
 </style>

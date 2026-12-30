@@ -1,17 +1,12 @@
 ---
 import '@fontsource/anton/latin-400.css'
 import '@fontsource/space-mono/latin-400.css'
-import '@fontsource/permanent-marker/latin-400.css'
-import '../styles/base.css'
-import '../styles/poster.css'
-
+import '../styles/orbit.css'
 import { benchmarkPlatform, repo } from '../benchmarks'
 import BenchmarkDefault from '../components/BenchmarkDefault.astro'
 import Costumes from '../components/Costumes.astro'
-import Ink from '../components/Ink.astro'
-import Playground from '../components/Playground.astro'
+import Exhibits from '../components/Exhibits.astro'
 import Race from '../components/Race.astro'
-import Scene from '../components/Scene.astro'
 import SiteFooter from '../components/SiteFooter.astro'
 import SiteHeader from '../components/SiteHeader.astro'
 const platform = benchmarkPlatform(Astro.params.platform)
@@ -65,30 +60,88 @@ const base = import.meta.env.BASE_URL
     <meta property="og:image" content="https://notacatco.github.io/bloody-bun/horizontal.png">
   </head>
   <body>
-    <script>
-      import '../scripts/blood'
+    <script is:inline data-play={base + 'play/'}>
+      if (
+        location.hash === '#playground' ||
+        new URLSearchParams(location.hash.slice(1)).has('source')
+      )
+        location.replace(document.currentScript.dataset.play + location.hash)
     </script>
     <div class="poster">
       <SiteHeader />
       <section class="hero">
-        <Ink />
         <div class="intro">
-          <div class="hero-title">
+          <div class="wordmark">
             <h1>BLOODY BUN</h1>
-            <a href={base + 'docs/releases/1.0.0/'} aria-label="1.0 release notes">1.0</a>
+            <a href={base + 'docs/releases/1.0.0/'} aria-label="1.0 release notes">v1.0</a>
           </div>
           <p>
-            <strong> Bun, rewritten in <a href="https://blood-lang.org/">Blood</a>. </strong>
-            Run JavaScript and TypeScript on Windows, Linux, and macOS.
+            Bun, rewritten in <a href="https://blood-lang.org/">Blood</a>.<br>Run JavaScript
+            and TypeScript.
           </p>
-          <button id="watch" aria-haspopup="dialog">
-            <span aria-hidden="true">▶</span> Watch trailer
-          </button>
+          <section id="install" class="guide">
+            <aside>
+              <div class="targets" role="group" aria-label="Install platform">
+                {targets.map(({ id, label, archive, script, command }) => (
+                  <button
+                    data-target={id}
+                    data-archive={archive}
+                    data-script={script}
+                    data-command={command}
+                    aria-pressed="false"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p id="install-status" aria-live="polite">Choose your desktop OS and CPU.</p>
+              <noscript>
+                <a href={base + 'docs/#install-bbun'}>Installation guide</a>
+              </noscript>
+            </aside>
+            <div>
+              <div id="install-options" hidden>
+                <div class="choices">
+                  <button aria-pressed="true" data-mode="terminal" id="shell">
+                    Terminal
+                  </button>
+                  <button aria-pressed="false" data-mode="agent">Agent</button>
+                </div>
+                <div class="install-panels">
+                  <div id="terminal">
+                    <div class="snippet">
+                      <code id="installer"></code>
+                      <button data-copy="installer">copy</button>
+                    </div>
+                    <a id="install-source" download> Inspect installer ↓ </a>
+                  </div>
+                  <div id="agent" inert>
+                    <div class="snippet">
+                      <code id="prompt"></code>
+                      <button data-copy="prompt">copy</button>
+                    </div>
+                    <a href={repo + '/blob/main/skills/bbun/SKILL.md'}
+                      >Read the agent skill ↗</a
+                    >
+                  </div>
+                </div>
+                <details class="binaries">
+                  <summary>Downloads & checksums</summary>
+                  <a id="binary" download></a>
+                  <a id="checksums" href={repo + '/releases/latest/download/SHA256SUMS.txt'}
+                    >SHA-256</a
+                  >
+                </details>
+              </div>
+              <p>
+                <a href={base + 'docs/#install-bbun'}>Setup</a> ·{' '}
+                <a href={base + 'docs/compatibility/'}>Compatibility</a>
+              </p>
+            </div>
+          </section>
         </div>
         <div class="orbit">
-          <div class="target"></div>
           <canvas id="sky" aria-hidden="true"></canvas>
-          <Scene />
           <button id="mascot" aria-label="Animate the mascot">
             <span class="doll">
               <img src={base + 'bun.svg'} width="636" height="470" alt="">
@@ -114,35 +167,8 @@ const base = import.meta.env.BASE_URL
               <Costumes />
             </span>
           </button>
-          <div class="hint">
-            <span>Chop me!</span>
-            <svg
-              width="80"
-              height="48"
-              viewBox="0 0 80 48"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="3"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M74 3Q68 47 6 35m13-12L5 35l14 10" />
-            </svg>
-            <svg
-              class="slice-arrow"
-              viewBox="0 0 112 102"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="3"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path
-                d="M106 4C103 37 53 48 58 26C62 8 90 36 65 62Q46 82 7 96M16 77L7 96L29 98"
-              />
-            </svg>
-          </div>
+          <div class="ring" aria-hidden="true"></div>
+          <div class="hint"><span>Slice me!</span> Click or drag</div>
         </div>
       </section>
     </div>
@@ -155,65 +181,9 @@ const base = import.meta.env.BASE_URL
           <track kind="captions" srclang="en" label="English" src={base + 'trailer.vtt'}>
         </video>
       </dialog>
-      <Playground embedded />
-      <section id="install" class="guide">
-        <aside>
-          <h2>Install bbun</h2>
-          <div class="targets" role="group" aria-label="Install platform">
-            {targets.map(({ id, label, archive, script, command }) => (
-              <button
-                data-target={id}
-                data-archive={archive}
-                data-script={script}
-                data-command={command}
-                aria-pressed="false"
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <p id="install-status" aria-live="polite">Choose your desktop OS and CPU.</p>
-          <noscript>
-            <a href={base + 'docs/#install-bbun'}>Installation guide</a>
-          </noscript>
-        </aside>
-        <div>
-          <div id="install-options" hidden>
-            <div class="choices">
-              <button aria-pressed="true" data-mode="terminal" id="shell">Terminal</button>
-              <button aria-pressed="false" data-mode="agent">Agent</button>
-            </div>
-            <div class="install-panels">
-              <div id="terminal">
-                <div class="snippet">
-                  <code id="installer"></code>
-                  <button data-copy="installer">copy</button>
-                </div>
-                <a id="install-source" download> Inspect installer ↓ </a>
-              </div>
-              <div id="agent" inert>
-                <div class="snippet">
-                  <code id="prompt"></code>
-                  <button data-copy="prompt">copy</button>
-                </div>
-                <a href={repo + '/blob/main/skills/bbun/SKILL.md'}>Read the agent skill ↗</a>
-              </div>
-            </div>
-            <div class="binaries">
-              <a id="binary" download></a>
-              <a id="checksums" href={repo + '/releases/latest/download/SHA256SUMS.txt'}
-                >SHA-256</a
-              >
-            </div>
-          </div>
-          <p>
-            <a href={base + 'docs/#install-bbun'}>Setup</a> ·{' '}
-            <a href={base + 'docs/compatibility/'}>Compatibility</a>
-          </p>
-        </div>
-      </section>
-      <Race {platform} />
       <Benchmarks {platform} />
+      <Race {platform} />
+      <Exhibits />
       <section id="npm" class="guide">
         <aside>
           <h2>npm packages</h2>
@@ -243,18 +213,10 @@ const base = import.meta.env.BASE_URL
         </div>
       </section>
     </main>
-    <SiteFooter />
+    <button id="watch" aria-haspopup="dialog">▶ Watch trailer</button><SiteFooter />
     <script>
       import '../scripts/orbit'
       import '../scripts/install'
-      const poster = document.querySelector<HTMLElement>('.poster')!
-      poster.addEventListener('splat', () => {
-        if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-          poster.classList.remove('hit')
-          void poster.offsetWidth
-          poster.classList.add('hit')
-        }
-      })
       const modes = document.querySelectorAll<HTMLButtonElement>('[data-mode]')
       modes.forEach(
         (b) =>
@@ -308,223 +270,5 @@ const base = import.meta.env.BASE_URL
           history.replaceState(history.state, '', location.pathname + location.search)
       }
     </script>
-    <style>
-      .snippet {
-        margin: 1em 0;
-        background: #1b1617;
-        padding: 1em;
-        gap: 0.7em;
-        justify-content: space-between;
-      }
-      code {
-        font: inherit;
-        overflow-wrap: anywhere;
-      }
-      .snippet button {
-        color: var(--muted);
-      }
-      #trailer {
-        --player-width: 92vw;
-        --player-height: 92dvh;
-        --close-height: 44px;
-        /* Fit the 16:9 frame below the close control, up to native resolution. */
-        width: min(
-          1920px,
-          var(--player-width),
-          calc((var(--player-height) - var(--close-height)) * 16 / 9)
-        );
-        max-width: 100%;
-        max-height: 100dvh;
-        margin: auto;
-        padding: 0;
-        border: 0;
-        background: none;
-      }
-      #trailer::backdrop {
-        background: #000d;
-      }
-      #trailer form {
-        display: flex;
-        justify-content: flex-end;
-      }
-      #trailer button {
-        height: var(--close-height);
-        padding: 0 12px;
-        font-size: 16px;
-      }
-      #trailer button:focus-visible {
-        outline-offset: -4px;
-      }
-      #trailer video {
-        display: block;
-        width: 100%;
-        aspect-ratio: 16 / 9;
-        background: black;
-        object-fit: contain;
-      }
-      @media (max-width: 1024px) {
-        #trailer {
-          --player-width: 96vw;
-          --player-height: 96dvh;
-        }
-      }
-      @media (max-width: 600px), (max-height: 500px) {
-        #trailer {
-          --player-width: 100vw;
-          --player-height: 100dvh;
-        }
-      }
-      #install {
-        padding-top: 3.6em;
-      }
-      .targets {
-        display: grid;
-        gap: 0.45em;
-        justify-items: start;
-      }
-      .targets button {
-        padding: 0.45em 0.75em;
-        color: #fff1df;
-        border: 0;
-        transform: none;
-      }
-      .targets button:hover {
-        box-shadow: inset 0 -2px var(--red);
-      }
-      .targets button[aria-pressed="true"] {
-        background: var(--red);
-        color: #100709;
-        font-weight: bold;
-        transform: rotate(-1deg);
-      }
-      #install-status {
-        font-size: 0.88em;
-        padding-right: 2em;
-        max-width: 25em;
-      }
-      #install code,
-      .binaries a {
-        overflow-wrap: anywhere;
-      }
-      .binaries {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 0.7em 1.5em;
-        margin: 1.4em 0;
-      }
-      #binary {
-        color: #fff1df;
-        font-weight: bold;
-        border-bottom: 2px solid var(--red);
-      }
-      #binary:hover {
-        color: var(--red);
-      }
-      @media (max-width: 800px) {
-        .targets {
-          display: flex;
-          flex-wrap: wrap;
-          font-size: clamp(11px, 2.9vw, 14px);
-          gap: 0.1em;
-        }
-        .targets button {
-          padding: 0.7em 0.43em;
-        }
-        #install-status {
-          max-width: none;
-          padding: 0;
-        }
-      }
-      .guide {
-        display: grid;
-        grid-template-columns: 30% minmax(0, 1fr);
-        padding-bottom: 6em;
-        scroll-margin: 3em;
-      }
-      .guide p {
-        color: var(--muted);
-        margin-top: 0;
-        max-width: 52em;
-      }
-      .guide aside p {
-        margin-top: 1em;
-      }
-      .guide .snippet {
-        max-width: 100%;
-      }
-      .guide code {
-        min-width: 0;
-      }
-      @media (max-width: 800px) {
-        .guide {
-          display: block;
-        }
-        .guide aside {
-          margin-bottom: 1em;
-        }
-      }
-      .choices {
-        display: flex;
-        align-items: center;
-        gap: 1.35em;
-        font-size: 0.95em;
-        margin-bottom: 1em;
-      }
-      .guide .snippet {
-        border-left: 2px solid var(--red);
-      }
-      .guide .snippet button:hover {
-        color: var(--red);
-      }
-      /* Both modes size the same grid cell, even when their text wraps. */
-      #install .choices button {
-        transform: none;
-        border-bottom-width: 3px;
-      }
-      #install .choices button[aria-pressed="false"] {
-        border-color: transparent;
-      }
-      .install-panels {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr);
-        margin-bottom: 1em;
-      }
-      .install-panels > div {
-        grid-area: 1 / 1;
-        display: flex;
-        flex-direction: column;
-      }
-      .install-panels > [inert] {
-        visibility: hidden;
-      }
-      .install-panels .snippet {
-        flex: 1;
-        margin-top: 0;
-      }
-      .install-panels .snippet code {
-        align-self: flex-start;
-      }
-      .install-panels .snippet button {
-        flex: 0 0 8ch;
-        text-align: right;
-        align-self: flex-start;
-      }
-      .install-panels a {
-        align-self: flex-start;
-      }
-      #prompt {
-        color: #ffede9;
-      }
-      @media (max-width: 580px) {
-        .choices {
-          font-size: 0.83em;
-          gap: 1em;
-        }
-        .guide {
-          padding-bottom: 4em;
-        }
-      }
-    </style>
   </body>
 </html>

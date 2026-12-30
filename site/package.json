@@ -21,7 +21,7 @@
   },
   "private": true,
   "scripts": {
-    "mascot": "cd mascot && blood build --release --target wasm32-unknown-unknown --emit cdylib -o ../public/mascot.wasm",
+    "mascot": "cd mascot && sh build.sh",
     "dev": "bun --bun astro dev",
     "build": "bun --bun astro build",
     "preview": "bun --bun astro preview",

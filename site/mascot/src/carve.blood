@@ -80,6 +80,8 @@ fn chop_at(mut s:[f64],n:u64,x:f64,y:f64) {
 }
 
 fn fragments(mut p:[u32],s:[f64],n:u64,age:f64,fall:f64,spawn:f64,blink:bool) {
+    // The closed pose follows the five stroke grids. Older hosts provide only the open pose.
+    let surface:u64=if blink && s.len()>=610200+636*470 {610200} else {28000}
     let opening=unit(age*4.7)
     let pop=unit(spawn*1.7)
     let bounce=std.f64.sin(spawn*std.f64.PI*2.0)*(1.0-spawn)
@@ -90,11 +92,8 @@ fn fragments(mut p:[u32],s:[f64],n:u64,age:f64,fall:f64,spawn:f64,blink:bool) {
         for i in 0..636 {
             let x=i.to_f64()
             // The shared SVG supplies the whole surface, including the face and crease.
-            let color=s[28000+j*636+i].to_u32()
+            let color=s[surface+j*636+i].to_u32()
             if color==0 {continue}
-            if blink && (y-145.0).abs()<20.0 && ((x-318.0).abs()-94.0).abs()<16.0 {
-                color=if (y-145.0).abs()<4.0 {0xff080a17} else {0xff1900e5}
-            }
             let px=x
             let py=y
             let edge=100.0
