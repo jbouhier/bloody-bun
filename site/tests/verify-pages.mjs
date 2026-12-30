@@ -32,6 +32,14 @@ for (const name of [
   assert.ok(read(dist + '/index.html').includes('data-archive="' + name + '"'))
   if (process.env.CI) assert.ok(statSync(dist + '/downloads/' + name).size > 0)
 }
+const wasm = await WebAssembly.instantiate(readFileSync(dist + '/bench.wasm'))
+const lines = wasm.instance.exports
+lines.__wasm_call_ctors()
+assert.equal(lines.extent(0.4, 2, 0), 0)
+assert.equal(lines.extent(0.4, 2, 1), 0.4)
+assert.equal(lines.extent(0.4, 2, -1), 0.4)
+assert.ok(lines.extent(0.4, 0, 0.2) > lines.extent(0.4, 1, 0.2))
+
 const kit = unzipSync(readFileSync(dist + '/bloody-bun-media.zip'))
 const assets = [
   'trailer.mp4',
@@ -67,15 +75,21 @@ for (const page of pages) {
   }
 }
 
+const release = base + 'docs/releases/1.0.0/'
+const home = read(dist + '/index.html')
+assert.ok(home.includes(`href="${release}"`))
+assert.ok(read(dist + '/docs/index.html').includes(`href="${release}"`))
+assert.ok(home.includes('github.com/notacatco/bloody-bun/releases/latest/download/SHA256SUMS.txt'))
+assert.ok(!home.includes('install-dev'))
+const notes = read(dist + '/docs/releases/1.0.0/index.html')
+assert.ok(notes.includes('href="' + base + 'docs/compatibility/#1x-support-policy"'))
+assert.ok(notes.includes('id="upgrade"'))
+
 const compatibility = read(dist + '/docs/compatibility/index.html')
 assert.ok(compatibility.includes('id="ecmascript"'))
 assert.ok(compatibility.includes('github.com/tc39/test262/tree/'))
 assert.ok(read('../README.md').includes('docs/runtime.md#ecmascript'))
-for (const file of [
-  '../docs/runtime.md',
-  dist + '/index.html',
-  dist + '/docs/compatibility/index.html',
-]) {
+for (const file of ['../docs/runtime.md', dist + '/docs/compatibility/index.html']) {
   assert.ok(
     read(file).includes('103,970'),
     file + ' should show the verified Test262 scenario count',

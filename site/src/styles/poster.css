@@ -63,7 +63,7 @@
   translate: 3px 3px;
   box-shadow: 1px 1px var(--type);
 }
-.hero h1 {
+.hero-title {
   display: block;
   position: relative;
   width: max-content;
@@ -75,6 +75,27 @@
   letter-spacing: -0.025em;
   color: var(--blood);
   text-shadow: -0.035em 0.045em var(--shadow);
+}
+.hero-title h1 {
+  font: inherit;
+  margin: 0;
+}
+.hero-title a {
+  position: absolute;
+  top: -0.52em;
+  right: -0.6em;
+  padding: 0.16em;
+  font:
+    400 0.42em / 1 "Permanent Marker",
+    cursive;
+  letter-spacing: normal;
+  color: var(--type);
+  rotate: 12deg;
+  text-shadow: 0.04em 0.05em var(--paper);
+}
+.hero-title a:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 0.1em;
 }
 .hero p,
 .poster + main p {
@@ -157,10 +178,13 @@
     padding: 0;
     text-align: center;
   }
-  .poster h1 {
+  .poster .hero-title {
     width: max-content;
     font-size: min(19vw, 112px);
     margin: 0 auto 0.36em;
+  }
+  .hero-title a {
+    right: -0.25em;
   }
   .poster .orbit {
     width: min(68vw, 315px);
@@ -241,7 +265,7 @@
   .poster .orbit {
     margin: 10px auto;
   }
-  .poster h1 {
+  .poster .hero-title {
     margin-bottom: 0.45em;
   }
   .hint {

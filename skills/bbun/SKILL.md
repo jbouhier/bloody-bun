@@ -7,9 +7,13 @@ description: Install or update the bbun CLI from notacatco/bloody-bun, run JavaS
 
 The project is bloody-bun. The executable is `bbun`. Source builds support Windows x64, Linux x64 and macOS ARM64. Check the OS and CPU first. Follow `docs/getting-started.md` for platform-specific setup. From a checkout with Blood 0.0.28, Python 3 and a native linker, run `blood pkg fetch`. In PowerShell run `python tools/prepare-build.py`, then use `New-Item -ItemType Directory -Force build/bin` and `blood build -o build/bin/bbun.exe`. On Linux and macOS use `bash tools/build.sh`. Check the local binary with `./build/bin/bbun --version` or `.\build\bin\bbun.exe --version`.
 
-## Optional macOS installer
+## Stable release installers
 
-The published installer targets macOS 15+ on Apple Silicon. Inspect the installer before running it. In a checkout use `site/public/install`. Otherwise fetch the same file from GitHub Pages.
+The [1.0.0 release notes](https://github.com/notacatco/bloody-bun/blob/v1.0.0/RELEASE-1.0.0.md) cover upgrades from 0.9.1. The installers fetch the latest stable release and verify SHA-256.
+
+On Windows x64, review `site/public/install.ps1` or the [published PowerShell script](https://notacatco.github.io/bloody-bun/install.ps1) before running it. It installs `bbun.exe` in `%LOCALAPPDATA%\bbun\bin`.
+
+On Linux x64 and macOS 15+ on Apple Silicon, use Bash. Inspect the installer before running it. In a checkout use `site/public/install`. Otherwise fetch the same file from GitHub Pages.
 
 ```sh
 installer=$(mktemp)
@@ -25,7 +29,7 @@ bbun --version
 bbun -p '6 * 7'
 ```
 
-Expect `42`. The installer verifies the SHA-256 checksum and places the ad hoc signed executable in `~/.local/bin`. Use an absolute `BBUN_BIN_DIR` for an alternate destination. If access fails, identify the missing repository permission or authentication. Keep tokens out of command arguments and logs.
+Expect `42`. The Bash installer places the executable in `~/.local/bin`. Use an absolute `BBUN_BIN_DIR` for an alternate destination. If access fails, identify the missing repository permission or authentication. Keep tokens out of command arguments and logs.
 
 ## Run a project
 

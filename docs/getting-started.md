@@ -8,22 +8,30 @@ To try a snippet without installing anything, open the [playground](https://nota
 
 ## Install bbun
 
-The [install selector](https://notacatco.github.io/bloody-bun/#install) shows the tested development build from main for Windows x64, Linux x64, or macOS ARM64. Check the OS and CPU before installing. Use the buttons to change the target independently of the benchmark selection.
+The [install selector](https://notacatco.github.io/bloody-bun/#install) uses the [latest stable release](https://github.com/notacatco/bloody-bun/releases/latest). Confirm your OS and CPU before running the command. Both installers verify SHA-256 and run `bbun --version`.
 
-The PowerShell installer places `bbun.exe` in `%LOCALAPPDATA%\bbun\bin`. The Bash installer places `bbun` in `~/.local/bin`. Both check SHA-256 and run `bbun --version`. Add the directory to your PATH for future sessions.
+### Install on Windows x64
 
-For a tagged build, check [Releases](https://github.com/notacatco/bloody-bun/releases/latest) for your platform. Download the archive and `SHA256SUMS.txt`, [verify the checksum](development.md#releases), and extract the archive. Run `.\bbun.exe --version` in PowerShell or `./bbun --version` on Linux and macOS. Add the extracted directory to your PATH to use `bbun` from any project.
+```powershell
+Invoke-RestMethod https://notacatco.github.io/bloody-bun/install.ps1 | Invoke-Expression
+```
 
-### Prebuilt installer for macOS 15+ on Apple Silicon
+PowerShell adds `%LOCALAPPDATA%\bbun\bin` to the current session. Add it to your user PATH for future sessions.
 
-The installer puts `bbun` in `~/.local/bin`.
+### Linux x64 and macOS 15+ on Apple Silicon
 
 ```sh
 curl -fsSL https://notacatco.github.io/bloody-bun/install | bash
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Check the installed version with `bbun --version`. The installer downloads the [latest release](https://github.com/notacatco/bloody-bun/releases/latest). Add the PATH line to your shell profile to keep it across sessions.
+Add the PATH line to your shell profile for future sessions.
+
+### Install a specific version
+
+Download the archive for Windows x64, Linux x64 or macOS ARM64 and `SHA256SUMS.txt` from the [1.0.0 release](https://github.com/notacatco/bloody-bun/releases/tag/v1.0.0). [Verify the checksum](development.md#releases), extract the archive and run `.\bbun.exe --version` in PowerShell or `./bbun --version` on Linux and macOS. Expect `1.0.0`.
+
+Upgrading from 0.9.1? Keep your existing `bbun.lock`. Review the [export resolution and test timeout changes](../RELEASE-1.0.0.md#upgrade).
 
 ## Build from source
 

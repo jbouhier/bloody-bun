@@ -10,6 +10,15 @@ try {
   page.on('pageerror', (err) => errors.push(err.message))
   await page.goto(base + 'docs/compatibility/')
   await page.evaluate(() => document.fonts.ready)
+  const menu = page.locator('aside nav')
+  assert.deepEqual(await menu.locator('h2').allTextContents(), [
+    'Start here',
+    'Reference',
+    'Benchmarks',
+    'Internals',
+    'Project',
+  ])
+  assert.equal(await menu.locator('a').first().innerText(), 'Getting started')
   const toc = page.locator('.sections')
   const article = page.locator('article')
   const links = toc.locator('a')
@@ -31,12 +40,13 @@ try {
     await page.goto(url)
     const current = await article.boundingBox()
     if (url === base + 'docs/media/') {
-      const header = await page.locator('header').boundingBox()
+      const header = await page.locator('header.site-header').boundingBox()
       assert.equal(current.x, header.x)
       assert.equal(current.width, header.width)
       assert.equal(await page.locator('aside,.sections').count(), 0)
       continue
     }
+    assert.equal(await menu.locator('[aria-current="page"]').evaluate((a) => a.href), url)
     assert.equal(current.x, box.x, url)
     assert.equal(current.width, box.width, url)
   }

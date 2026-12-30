@@ -5,7 +5,7 @@ const { suites, path: base } = platform
 function comparison(winner: string, ratio: number) {
   if (winner === 'tie') return 'Same time'
   if (ratio < 1.005) return 'Within 0.5%'
-  return (winner === 'bbun' ? '' : 'Bun ') + ratio.toFixed(2) + '×'
+  return ratio.toFixed(2) + (winner === 'bbun' ? '× faster' : '× slower')
 }
 ---
 
@@ -40,25 +40,31 @@ function comparison(winner: string, ratio: number) {
       </aside>
       <div class="chart">
         <div class="key">
-          <small>bbun vs Bun</small>
+          <span>Task</span>
+          <span class="scale">
+            <span>{source.wins === rows.length ? 'bbun' : 'Faster'}</span>
+            <span>{source.wins === rows.length ? 'Bun' : 'Slower'} (100%)</span>
+          </span>
+          <span>Speedup</span>
           <span>bbun {source.versions.at(-1)}</span>
           <span>Bun {source.versions[0]}</span>
         </div>
         {rows.map(({ name, values, winner, ratio }) => (
-          <div class="row">
-            <div class="name">
-              {name}
-              <strong>{comparison(winner, ratio)}</strong>
+          <div class="row" data-winner={winner}>
+            <span class="name">{name}</span>
+            <div
+              class="track-line"
+              aria-hidden="true"
+              data-ratio={Math.min(...values) / Math.max(...values)}
+            >
+              <div
+                class="fill"
+                style={{ width: (100 * Math.min(...values)) / Math.max(...values) + '%' }}
+              ></div>
             </div>
+            <strong>{comparison(winner, ratio)}</strong>
             {values.map((value, j) => (
               <div class="reading">
-                <div
-                  class="fill"
-                  style={{ width: (100 * value) / Math.max(...values) + '%' }}
-                  aria-hidden="true"
-                >
-                  <i></i>
-                </div>
                 <span>
                   <span class="sr">{j ? 'Bun' : 'bbun'} </span>
                   {value.toFixed(unit === 'ms' ? 2 : 1)} {unit}
@@ -79,27 +85,18 @@ function comparison(winner: string, ratio: number) {
 </section>
 <script>
   const tabs = [...document.querySelectorAll<HTMLButtonElement>('#bench [role=tab]')]
-  const rows = new IntersectionObserver(
-    (entries) => {
-      let delay = 0
-      for (const entry of entries) {
-        const row = entry.target as HTMLElement
-        row.style.setProperty('--lag', delay + 'ms')
-        row.classList.toggle('flow', entry.isIntersecting)
-        if (entry.isIntersecting) delay += 55
-      }
+  const section = document.getElementById('bench')!
+  const preload = new IntersectionObserver(
+    ([entry]) => {
+      if (!entry.isIntersecting) return
+      preload.disconnect()
+      import('../scripts/bench-lines')
+        .then(({ benchLines }) => benchLines(section))
+        .catch(console.warn)
     },
-    { rootMargin: '0px 0px -5% 0px' },
+    { rootMargin: '300px' },
   )
-  function reveal(tab: HTMLButtonElement) {
-    rows.disconnect()
-    const panel = document.getElementById(tab.getAttribute('aria-controls')!)!
-    for (const row of panel.querySelectorAll('.row')) {
-      row.classList.remove('flow')
-      row.classList.add('observed')
-      rows.observe(row)
-    }
-  }
+  preload.observe(section)
 
   function select(tab: HTMLButtonElement) {
     for (const button of tabs) {
@@ -111,7 +108,7 @@ function comparison(winner: string, ratio: number) {
     for (const a of document.querySelectorAll<HTMLAnchorElement>('#bench .platforms a')) {
       a.search = tab === tabs[0] ? '' : '?suite=' + tab.id.slice(4)
     }
-    reveal(tab)
+    section.dispatchEvent(new Event('bench-select'))
   }
   const initial = new URLSearchParams(location.search).get('suite')
   select(tabs.find((tab) => tab.id === 'tab-' + initial) ?? tabs[0])
@@ -187,154 +184,87 @@ function comparison(winner: string, ratio: number) {
   }
   .chart {
     grid-area: 1 / 2 / 3 / 3;
+    container-type: inline-size;
+    position: relative;
   }
-  .key {
-    display: flex;
-    gap: 1.65em;
-    justify-content: flex-end;
-    font-size: 0.84em;
-    color: #c0babc;
-    margin: 1.65em 0 0.8em;
-  }
-  small {
-    margin-right: auto;
-    color: var(--muted);
-    font-size: inherit;
-  }
-  .key span:before {
-    content: "";
-    display: inline-block;
-    width: 1.3em;
-    height: 0.52em;
-    background: currentColor;
-    margin-right: 0.6em;
-    vertical-align: middle;
-  }
+  .key,
   .row {
     display: grid;
-    grid-template-columns: 28% 1fr;
-    border-top: 1px solid #ffffff19;
+    grid-template-columns: 24% 1fr 8.6em 7.3em 7.3em;
     align-items: center;
-    padding: 0.65em 0;
-    font-size: 0.92em;
-  }
-  .name {
-    grid-row: span 2;
-    padding-right: 0.6em;
-    color: #d6c9c7;
-  }
-  .name strong {
-    display: block;
-    color: #fff1df;
-    font-size: 1.05em;
-    line-height: 1.4;
-  }
-  .reading {
-    display: grid;
-    grid-template-columns: 1fr 9em;
-    align-items: center;
+    font-size: 0.88em;
     text-align: right;
     color: #b6afb0;
-    font-size: 0.88em;
-    line-height: 1.55;
   }
-  .key span:first-of-type {
-    color: var(--red);
+  .key {
+    margin: 0.9em 0;
+    color: var(--muted);
   }
-  .name + .reading {
+  .scale {
+    display: flex;
+    justify-content: space-between;
+  }
+  .key > span:first-child,
+  .scale,
+  .name {
+    text-align: left;
+  }
+  .row {
+    min-height: 3.1em;
+    line-height: 1.4;
+    padding: 0.48em 0;
+  }
+  .name,
+  strong + .reading {
+    color: #f0eced;
+  }
+  .name {
+    padding-right: 0.7em;
+  }
+  strong {
+    font-weight: 400;
+  }
+  [data-winner="bbun"] strong,
+  .scale span:first-child {
     color: #ff4159;
   }
+  .track-line {
+    height: 1em;
+    background: #ffffff1c;
+  }
   .fill {
-    height: 0.62em;
-    --light: #e4dede;
-    --body: #aaa3a5;
-    --shade: #71686c;
-  }
-  .name + .reading .fill {
-    --light: #ff7886;
-    --body: #f61132;
-    --shade: #9f001b;
-  }
-  .fill i {
-    display: block;
-    position: relative;
     height: 100%;
-    border-radius: 0 1em 1em 0;
-    background: linear-gradient(var(--light), var(--body) 32%, var(--body) 55%, var(--shade));
+    background: currentColor;
   }
-  .fill i:after {
-    content: "";
-    position: absolute;
-    right: 0;
-    top: -10%;
-    height: 120%;
-    width: min(100%, 0.76em);
-    border-radius: 55% 45% 48% 52%;
-    background:
-      radial-gradient(ellipse at 67% 24%, #ffffffaa 0 7%, transparent 19%),
-      linear-gradient(var(--light), var(--body) 42%, var(--shade));
-    transform-origin: right center;
+  [data-winner="bbun"] .fill {
+    color: var(--red);
   }
-  @media (prefers-reduced-motion: no-preference) {
-    .observed:not(.flow) .fill i {
-      width: 0;
-    }
-    .flow .fill i {
-      animation: pour 1050ms var(--lag) cubic-bezier(0.34, 0.03, 0.18, 1) both;
-    }
-    .flow .fill i:after {
-      animation: surge 1050ms var(--lag) ease-in-out both;
-    }
-    .flow .fill i:before {
-      content: "";
-      position: absolute;
-      right: 0;
-      top: 18%;
-      width: 0.38em;
-      height: 0.38em;
-      border-radius: 50%;
-      background: var(--body);
-      animation: bead 1050ms var(--lag) ease-in-out both;
-    }
+  .chart[data-rendered] .track-line {
+    visibility: hidden;
   }
-  @keyframes pour {
-    from {
-      width: 0;
+  @container (max-width: 700px) {
+    .row,
+    .key {
+      grid-template-columns: 1fr 7.3em 7.3em;
     }
-    to {
-      width: 100%;
+    .row {
+      row-gap: 0.45em;
+      padding: 0.7em 0;
     }
-  }
-  @keyframes surge {
-    0%,
-    100% {
-      transform: scale(1);
+    .key > span:first-child,
+    .key > span:nth-child(3) {
+      display: none;
     }
-    22% {
-      transform: scale(1.9, 0.85);
+    .name {
+      grid-column: 1 / 3;
     }
-    52% {
-      transform: scale(1.2, 1.45);
+    strong {
+      grid-column: 3;
+      grid-row: 1;
+      white-space: nowrap;
     }
-    74% {
-      transform: scale(1.55, 0.95);
-    }
-    88% {
-      transform: scale(0.88, 1.22);
-    }
-  }
-  @keyframes bead {
-    0%,
-    22%,
-    72%,
-    100% {
-      transform: translateX(0) scale(0);
-    }
-    40% {
-      transform: translateX(1.1em) scale(1.35, 0.85);
-    }
-    56% {
-      transform: translateX(0.78em) scale(1);
+    .track-line {
+      grid-row: 2;
     }
   }
   .sr {
@@ -395,16 +325,6 @@ function comparison(winner: string, ratio: number) {
     p {
       margin: 0.35em 0;
     }
-    .key {
-      justify-content: start;
-      margin-top: 1.3em;
-      gap: 1em;
-      flex-wrap: wrap;
-    }
-    .row {
-      grid-template-columns: 32% 1fr;
-      font-size: 0.88em;
-    }
     .sources {
       display: flex;
       justify-content: space-between;
@@ -412,29 +332,10 @@ function comparison(winner: string, ratio: number) {
       font-size: 0.8em;
     }
   }
-  @media (max-width: 480px) {
-    .key {
-      font-size: clamp(10px, 2.9vw, 12px);
-      gap: 0.65em;
-    }
+  @container (max-width: 400px) {
+    .key,
     .row {
-      grid-template-columns: 1fr;
-      padding: 0.55em 0;
-    }
-    .name {
-      grid-row: auto;
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 0.2em 0.6em;
-      padding: 0 0 0.25em;
-    }
-    .name strong {
-      font-size: 1em;
-    }
-    .reading {
-      line-height: 1.3;
+      font-size: clamp(11px, 3.8cqi, 13px);
     }
   }
 </style>

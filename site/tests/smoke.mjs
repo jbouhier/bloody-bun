@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 const root = '../build/pages'
 const base = '/bloody-bun/'
-const downloads = 'https://notacatco.github.io/bloody-bun/downloads/'
+const downloads = 'https://github.com/notacatco/bloody-bun/releases/latest/download/'
 const files = new Map()
 for (const path of new Bun.Glob('**/*').scanSync(root)) {
   files.set(

@@ -18,7 +18,7 @@ Version 1.0.0 defines the [1.x compatibility contract](docs/runtime.md#1x-suppor
 
 ## Upgrade
 
-Verify the archive against SHA256SUMS.txt, extract it and run `bbun --version`. The expected output is `1.0.0`. Existing 0.9.1 lockfiles need no migration. Review package export maps with multiple matching conditions. Declaration order now determines which matching entry loads.
+Download the [1.0.0 archive and checksums](https://github.com/notacatco/bloody-bun/releases/tag/v1.0.0) for your platform. Verify the archive against `SHA256SUMS.txt`, extract it and run `bbun --version`. The expected output is `1.0.0`. Existing 0.9.1 lockfiles need no migration. Review package export maps with multiple matching conditions. Declaration order now determines which matching entry loads.
 
 For ambiguous extensionless imports, selection depends on import mode and whether the importing file is in `node_modules`. Each importer keeps its first successful resolution until the next run. Watch restarts pick up new siblings. Tests and hooks have a 5,000 ms default deadline. Set `--timeout` for a suite or pass a timeout to a single test.
 

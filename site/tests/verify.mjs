@@ -81,7 +81,7 @@ try {
     }
     assert.match(
       await page.locator('#installer').innerText(),
-      /^curl -fsSL .+\/install-dev \| bash -s -- macos-arm64$/,
+      /^curl -fsSL .+\/install \| bash -s -- macos-arm64$/,
     )
     assert.equal(await page.locator('#sound').getAttribute('aria-pressed'), 'true')
     await page.locator('#sound').click()
@@ -121,8 +121,13 @@ try {
             ? 'Same time'
             : ratio < 1.005
               ? 'Within 0.5%'
-              : (bbun < bun ? '' : 'Bun ') + ratio.toFixed(2) + '×'
-        assert.equal(await rows.nth(j).locator('.name strong').innerText(), label)
+              : ratio.toFixed(2) + (bbun < bun ? '× faster' : '× slower')
+        assert.equal(await rows.nth(j).locator('strong').innerText(), label)
+        const fill = await rows
+          .nth(j)
+          .locator('.fill')
+          .evaluate((el) => parseFloat(el.style.width))
+        assert.ok(Math.abs(fill - 100 / ratio) < 0.001)
         assert.deepEqual(
           await rows.nth(j).locator('.reading > span').allTextContents(),
           times.map(
@@ -149,7 +154,7 @@ try {
     await page.locator('header nav').getByText('Docs', { exact: true }).click()
     const docs = page.locator('aside details')
     if (!(await docs.evaluate((el) => el.open))) await docs.locator('summary').click()
-    await docs.getByText('Results & methodology', { exact: true }).click()
+    await docs.getByText('Results', { exact: true }).click()
     await page.waitForURL('**/docs/benchmarks/')
     await page.locator('article').getByText('Runtime', { exact: true }).click()
     await page.waitForURL('**/results/#bench')
