@@ -72,11 +72,14 @@ priv fn Vm.take_http(mut vm:Vm,tree:Vec<Node>,mut r:HttpLoop,mut peers:Vec<SlotT
     // requests more. Refill the ready queue between handler batches so
     // clients arriving during JS dispatch need not wait for another poll.
     let darwin=std.os.target() is .MacOs && vm.https.is_empty()
+    // On Windows each accept is relatively expensive. Dispatch a bounded
+    // group before accepting more, overlapping handlers with later dials.
+    let windows=std.os.target() is .Windows && vm.https.is_empty()
     let budget=if darwin {256u64} else {128u64}
     let dispatched=0u64
     let draining=true
     loop {
-        while draining && budget>0 {
+        while draining && budget>0 && (!windows || ready.len()-dispatched<16) {
             budget-=1
             let index=for i in cursor..r.slots.len() {if r.slots[i].fd<0 {break i}} else {r.slots.len()}
             if index==HTTP_LIMIT {draining=false;break}
@@ -110,7 +113,9 @@ priv fn Vm.take_http(mut vm:Vm,tree:Vec<Node>,mut r:HttpLoop,mut peers:Vec<SlotT
             dispatched+=1
             vm.drive_http(tree,mut r.poll,mut r.slots[index],mut peers[index]) ?? {r.slots[index].phase="close"}
         }
-        if !darwin || dispatched==ready.len() || vm.web.listener<0 || vm.web.listener_epoch!=r.epoch {break}
+        if vm.web.listener<0 || vm.web.listener_epoch!=r.epoch {break}
+        if windows && draining && budget>0 {continue}
+        if dispatched==ready.len() {break}
     }
 }
 
