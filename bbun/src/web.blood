@@ -90,6 +90,15 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
         vm.put(server,"url",.Text(move url))?
         return server
     }
+    // A URL-only external GET exposes neither a Request nor its Headers
+    // to JS. Build the transport request directly, retaining normal DNS,
+    // certificate verification, body limits and connection ownership.
+    if name=="fetch" && b is .Undefined && vm.web.listener<0 && a is .Text(url) &&
+        (url.starts_with("http://") || url.starts_with("https://")) {
+        let request=http.ClientRequest.new(.Get,url).with_max_response_bytes(fetch_limit())
+            .with_header("accept-encoding","br") ?? {return vm.rejection(web_error("Invalid header"))}
+        return vm.submit_host(.Fetch(.Open(FetchRequest {request:move request},false)))?
+    }
     let source=if a is .Ref(r) && vm.heap[r].kind=="request" {a.clone()} else {Value.Undefined}
     let raw=vm.option(b,"headers")
     if raw is .Undefined {raw=vm.option(source,"headers")}
