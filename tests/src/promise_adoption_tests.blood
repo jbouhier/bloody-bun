@@ -1,0 +1,29 @@
+namespace integration
+
+test "promise adoption: only the current resolver pair can settle a nested thenable" {
+    provide { std.sys.Host } {
+        compare(r#"
+    for (const stale of ["resolve", "reject"]) {
+      const root = Promise.withResolvers();
+      root.resolve({then(yes, no) {
+        root[stale]("stale root");
+        yes({then(done) {
+          no("stale nested reject");
+          yes("stale nested resolve");
+          queueMicrotask(() => done("adopted"));
+        }});
+      }});
+      root.promise.then(x => console.log("ok", x), e => console.log("error", e));
+    }
+    const delayed = Promise.withResolvers();
+    delayed.resolve({then(yes, no) {
+      queueMicrotask(() => {
+        delayed.reject("stale queued reject");
+        no("adopted rejection");
+        yes("late");
+      });
+    }});
+    delayed.promise.then(x => console.log("ok", x), e => console.log("error", e));
+  "#)?
+    }
+}

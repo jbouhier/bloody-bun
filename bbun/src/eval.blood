@@ -371,9 +371,12 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
         return .Undefined
     }
     if vm.heap[i].kind=="resolve" || vm.heap[i].kind=="reject" {
-        let id=vm.heap[i].code
+        let rejected=vm.heap[i].kind=="reject"
+        let resolve=if rejected {vm.heap[i].code} else {i}
+        if !vm.heap[resolve].typed.is_empty() {return .Undefined}
+        vm.heap[resolve].typed="called"
+        let id=vm.heap[resolve].code
         if vm.heap[id].kind=="pending" && vm.heap[id].typed.is_empty() {
-            let rejected=vm.heap[i].kind=="reject"
             if rejected {vm.settle(id,true,arg_at(args,0))}
             else {vm.resolve_into(tree,id,arg_at(args,0))}
         }

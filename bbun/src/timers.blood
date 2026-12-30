@@ -174,8 +174,11 @@ fn Vm.rejection(mut vm:Vm,e:Fault) -> Value {
 }
 
 fn Vm.promise_pair(mut vm:Vm,id:u64) -> Vec<Value> {
-    let resolve=vm.alloc(Object {kind:"resolve",code:id})
-    let reject=vm.alloc(Object {kind:"reject",code:id})
+    let slot=vm.alloc_index(Object {kind:"resolve",code:id})
+    let resolve=Value.Ref(slot)
+    // Both callbacks share the resolve function's once flag. Each adopted
+    // thenable gets a fresh pair even while the same promise is pending.
+    let reject=vm.alloc(Object {kind:"reject",code:slot})
     vm.promise_function(resolve,1.0)
     vm.promise_function(reject,1.0)
     [move resolve,move reject]
