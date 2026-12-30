@@ -4,6 +4,11 @@ namespace bbun
 // deadline, wakeup and generation machinery used by WebSocket clients.
 // The fetch pool only accepts a complete request body at submission.
 struct NodeUpload {
+    host:str=""
+    ca:Option<Vec<u8>>=.None
+    tls_interest:str=""
+    resume:bool=false
+    local_port:u16=0
     connected:bool=false
     pending:bool=false
     chunked:bool=false
@@ -19,7 +24,8 @@ struct NodeUpload {
 
 priv fn Vm.upload_open(mut vm:Vm,options:Value) -> Value needs {Runtime} fails {Fault} {
     let url=http.parse_url(vm.text(vm.get(options,"url")?)?) ?? {fail web_error("Invalid upload URL")}
-    if !(url.scheme is .Http) {fail web_error("Expected HTTP URL")}
+    let secure=url.scheme is .Https
+    let ca:Option<Vec<u8>>=if secure {vm.fetch_ca(options)?} else {.None}
     let method:http.Method=match vm.text(vm.get(options,"method")?)? {
         "POST"=>.Post,"PUT"=>.Put,"PATCH"=>.Patch,"DELETE"=>.Delete,
         _=>fail web_error("Unsupported upload method")
@@ -54,6 +60,12 @@ priv fn Vm.upload_open(mut vm:Vm,options:Value) -> Value needs {Runtime} fails {
     let token=vm.web.sockets[id].token
     let socket=vm.alloc(Object {kind:"upload",code:token,items:[vm.get(options,"event")?]})
     let state=NodeUpload {chunked:size is .None,remaining:size ?? 0}
+    if secure {
+        while vm.upload_tls.len()<=id {vm.upload_tls.push_linear(SlotTls {})}
+        state.host=url.host.clone()
+        state.ca=move ca
+        state.tls_interest="start"
+    }
     vm.web.sockets[id]=WsPeer {token,port:url.port,socket:socket.clone(),client:true,upload:[move state],output:move output,deadline:std.sys.Clock.now()+5000000000}
     let numeric:Option<std.sys.IpAddr>=try {Option.Some(std.sys.IpAddr.parse(url.host)?)} catch {std.Malformed {..}=>Option.None}
     if numeric is .Some(ip) {
@@ -169,7 +181,17 @@ priv fn NodeUpload.take_body(mut u:NodeUpload,eof:bool) -> (std.bytes.Bytes,bool
 
 fn Vm.upload_read(mut vm:Vm,tree:Vec<Node>,id:u64) needs {Runtime} fails {Fault} {
     let raw=vm.web.sockets[id].fd
-    let eof=vm.web.sockets[id].upload[0].receive(raw) ?? {vm.web.sockets[id].disconnect();return}
+    let eof=false
+    if vm.web.sockets[id].upload[0].tls_interest.is_empty() {
+        eof=vm.web.sockets[id].upload[0].receive(raw) ?? {vm.web.sockets[id].disconnect();return}
+    } else {
+        let state=vm.upload_tls[id].read(mut vm.web.sockets[id].upload[0].input) ?? {vm.web.sockets[id].disconnect();return}
+        vm.web.sockets[id].upload[0].resume=state=="progress"
+        vm.web.sockets[id].upload[0].tls_interest=state.clone()
+        if state=="read" || state=="write" {return}
+        eof=state=="close"
+        if eof && !(vm.web.sockets[id].upload[0].reply is .Some(.UntilClose)) {vm.web.sockets[id].disconnect();return}
+    }
     while vm.web.sockets[id].upload[0].reply is .None {
         let next=vm.web.sockets[id].upload[0].read_head() ?? {vm.web.sockets[id].disconnect();return}
         let .Some(head)=next else {return}

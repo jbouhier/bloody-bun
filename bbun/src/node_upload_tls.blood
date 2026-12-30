@@ -1,0 +1,54 @@
+namespace bbun
+
+// The handshake takes ownership only after a successful TCP dial. Use
+// the parsed URL host for verification, independent of the Host header.
+priv fn SlotTls.start_upload(mut state:SlotTls,mut upload:NodeUpload,move socket:std.os.Fd) needs {Runtime} fails {Fault} {
+    errdefer std.sys.Net.close_quiet(move socket)
+    let server_name=tls.ServerName.parse(upload.host) ?? {fail web_error("Invalid TLS hostname")}
+    let roots=if upload.ca is .Some(pem) {
+        tls.TrustStore.from_pem(pem.view_of()) ?? {fail web_error("Invalid TLS CA bundle")}
+    } else {tls.TrustStore.system() ?? {fail web_error("Cannot load TLS roots")}}
+    if roots.len()==0 {fail web_error("No trusted TLS roots")}
+    upload.ca=.None
+    let seed:[u8;32]=[0u8;32]
+    defer std.mem.volatile_zero(mut seed)
+    let entropy=std.sys.Random.bytes(32) ?? {fail web_error("TLS entropy unavailable")}
+    defer std.crypto.Wipe.wipe_in_place(mut entropy)
+    let _=std.slice.copy_bytes(mut seed,entropy.view_of())
+    let config=tls.ClientConfig {server_name,roots,alpn:["http/1.1"]}
+    state.opening.push_linear(tls.io.Handshake.client_manual(move config,move socket,seed,std.sys.Clock.wall()))
+}
+
+fn SlotTls.connect_upload(mut state:SlotTls,mut ws:WsPeer,mut poll:std.sys.Poller) -> bool needs {Runtime} {
+    // As with an accepted TLS socket, advance may close on failure.
+    // Remove the registration first and restore interests on the next turn.
+    if !ws.watch.is_empty() {
+        std.sys.Poll.deregister(mut poll,ws.fd) ?? {ws.disconnect();return false}
+        ws.watch=std.sys.Interest.empty()
+    }
+    if ws.upload[0].tls_interest=="start" {
+        state.start_upload(mut ws.upload[0],std.os.from_raw(ws.fd)) ?? {ws.fd= -1;ws.disconnect();return false}
+    }
+    let next=state.handshake() ?? {ws.fd= -1;ws.disconnect();return false}
+    ws.upload[0].tls_interest=next.clone()
+    next=="open"
+}
+
+fn SlotTls.send_upload(mut state:SlotTls,mut ws:WsPeer) needs {Runtime} {
+    let before=ws.sent
+    let status=state.write_buffer(ws.output,mut ws.sent) ?? {ws.disconnect();return}
+    if status=="done" {
+        ws.sent=0
+        ws.write_deadline=std.u64.MAX
+        ws.output=std.bytes.Bytes.new()
+    } else if ws.sent>before {ws.write_deadline=std.sys.Clock.now()+10000000000}
+}
+
+// Until handshake ownership transfers, close the raw socket normally.
+// Afterwards only SlotTls can release it, including during VM teardown.
+fn Vm.close_upload_tls(mut vm:Vm,id:u64) needs {std.sys.Net} {
+    if id>=vm.upload_tls.len() {return}
+    if vm.upload_tls[id].opening.is_empty() && vm.upload_tls[id].streams.is_empty() {return}
+    vm.upload_tls[id].reset()
+    vm.web.sockets[id].fd= -1
+}

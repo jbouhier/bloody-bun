@@ -273,6 +273,12 @@ fn Vm.run_reactor(mut vm:Vm,tree:Vec<Node>,result:Value,nested:Option<u64>) need
         let draining=false
         for id in 0..vm.web.sockets.len() {
             if vm.web.sockets[id].token==0 {continue}
+            // TLS can hold multiple decrypted records after a single poll.
+            // Resume at most once per turn, respecting IncomingMessage demand.
+            if !vm.web.sockets[id].closing && !vm.web.sockets[id].upload.is_empty() &&
+                vm.web.sockets[id].upload[0].resume && !vm.web.sockets[id].upload[0].paused {
+                vm.upload_read(tree,id)?
+            }
             let expires=std.num.min(vm.web.sockets[id].deadline,vm.web.sockets[id].write_deadline)
             if expires!=std.u64.MAX && std.sys.Clock.now()>=expires {vm.web.sockets[id].disconnect()}
             if vm.web.sockets[id].closing && vm.web.sockets[id].output.is_empty() {
@@ -309,6 +315,8 @@ fn Vm.run_reactor(mut vm:Vm,tree:Vec<Node>,result:Value,nested:Option<u64>) need
             deadline=std.num.min(deadline,vm.web.sockets[id].deadline)
             deadline=std.num.min(deadline,vm.web.sockets[id].write_deadline)
             if vm.web.sockets[id].fd<0 {continue}
+            if !vm.web.sockets[id].upload.is_empty() && vm.web.sockets[id].upload[0].resume &&
+                !vm.web.sockets[id].upload[0].paused {deadline=0}
             vm.web.sockets[id].arm_ws(mut r.poll)?
             if vm.web.sockets[id].watch!=std.sys.Interest.empty() {watching=true}
         }

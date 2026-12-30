@@ -1,7 +1,11 @@
 namespace bbun
 
-fn node_http_source() -> str {
-    r#"
+fn node_http_source(secure:bool) -> str {
+    let source=if secure {"const secureClient = true\n"} else {"const secureClient = false\n"}
+    source.push(r#"
+const protocol = secureClient ? "https:" : "http:"
+const defaultPort = secureClient ? 443 : 80
+
 const EventEmitter = require("node:events")
 const {Readable, Writable} = require("node:stream")
 const {inherits} = require("node:util")
@@ -215,8 +219,8 @@ function Agent(options = {}) {
 }
 inherits(Agent, EventEmitter)
 Agent.defaultMaxSockets = Infinity
-Agent.prototype.protocol = "http:"
-Agent.prototype.defaultPort = 80
+Agent.prototype.protocol = protocol
+Agent.prototype.defaultPort = defaultPort
 Agent.prototype.getName = function(options = {}) {
     let name = (options.host || "localhost") + ":" + (options.port || "") + ":" + (options.localAddress || "")
     if (options.family === 4 || options.family === 6) name += ":" + options.family
@@ -270,6 +274,7 @@ const globalAgent = new Agent({keepAlive:true})
 function HttpSocket(req) {
     EventEmitter.call(this)
     this._req = req
+    if (secureClient) { this.encrypted = true; this.authorized = false }
     this.readyState = "opening"
     this.pending = this.connecting = true
     this.readable = this.writable = true
@@ -307,14 +312,14 @@ function ClientRequest(input, options, callback) {
         options = input
         const host = options.hostname || options.host || "localhost"
         const port = options.port ? ":" + options.port : ""
-        this._url = "http://" + host + port + (options.path || "/")
+        this._url = protocol + "//" + host + port + (options.path || "/")
     }
-    if (!this._url.startsWith("http://") || options.protocol && options.protocol !== "http:") throw new TypeError("Expected HTTP URL")
+    if (!this._url.startsWith(protocol + "//") || options.protocol && options.protocol !== protocol) throw new TypeError(secureClient ? "Expected HTTPS URL" : "Expected HTTP URL")
     const url = new URL(this._url)
     this.protocol = url.protocol
     this.host = url.hostname
     this.path = url.pathname + url.search
-    this._port = Number(url.port || 80)
+    this._port = Number(url.port || defaultPort)
     this.method = (options.method || "GET").toUpperCase()
     if (options.headers) for (const key of Object.keys(options.headers)) this.setHeader(key,options.headers[key])
     this.agent = options.agent === false ? new Agent() : options.agent ?? module.exports.globalAgent
@@ -322,6 +327,20 @@ function ClientRequest(input, options, callback) {
         const error = new TypeError("Expected an HTTP agent")
         error.code = "ERR_INVALID_ARG_TYPE"
         throw error
+    }
+    if (secureClient) {
+        const defaults = this.agent.options || {}
+        // Snapshot before dispatch, including while this request waits for
+        // an Agent slot. Unsupported identity checks must never be ignored.
+        for (const cfg of [defaults,options]) {
+            if (cfg.rejectUnauthorized === false) throw new TypeError("TLS verification is required")
+            for (const key of ["checkServerIdentity","serverName","servername","cert","key","pfx","secureContext","createConnection","tls"]) {
+                if (cfg[key] != null) throw new TypeError("Unsupported TLS option: " + key)
+            }
+        }
+        const ca = options.ca === undefined ? defaults.ca : options.ca
+        const copy = value => typeof value === "string" ? value : Buffer.from(value)
+        this._tls = ca === undefined ? {} : {ca:Array.isArray(ca) ? ca.map(copy) : copy(ca)}
     }
     this.aborted = false
     this._control = new AbortController()
@@ -391,6 +410,10 @@ ClientRequest.prototype._connected = function() {
         socket.remoteFamily = "IPv4"
     }
     socket.emit("connect")
+    if (secureClient && !this.destroyed) {
+        socket.authorized = true
+        socket.emit("secureConnect")
+    }
     if (!this.destroyed) socket.emit("ready")
 }
 ClientRequest.prototype._response = function(response, streamed) {
@@ -436,7 +459,7 @@ ClientRequest.prototype._send = function() {
     this._refresh()
     if (this._streamed) {
         try {
-            this._upload = Bun._httpUpload({url:this._url, method:this.method, headers:this._headers,
+            this._upload = Bun._httpUpload({url:this._url, method:this.method, headers:this._headers, tls:this._tls,
                 event:(name,value) => this._event(name,value)},"open")
             this._pump()
         } catch (error) { this.destroy(error) }
@@ -444,7 +467,7 @@ ClientRequest.prototype._send = function() {
     }
     const body = this._body
     this._body = undefined
-    fetch(this._url,{method:this.method,headers:this._headers,body,signal:this._control.signal,keepalive:this.agent.keepAlive}).then(
+    fetch(this._url,{method:this.method,headers:this._headers,tls:this._tls,body,signal:this._control.signal,keepalive:this.agent.keepAlive}).then(
         response => this._response(response,false),
         error => this.destroy(error)
     )
@@ -503,6 +526,8 @@ ClientRequest.prototype._final = function(done) {
 function request(input,options,callback) { return new ClientRequest(input,options,callback) }
 function get(input,options,callback) { return request(input,options,callback).end() }
 function createServer(options,listener) { return new Server(options,listener) }
-module.exports = {Agent,globalAgent,get,request,createServer,Server,ClientRequest,IncomingMessage,OutgoingMessage,ServerResponse}
-"#
+module.exports = secureClient ? {Agent,globalAgent,get,request} :
+    {Agent,globalAgent,get,request,createServer,Server,ClientRequest,IncomingMessage,OutgoingMessage,ServerResponse}
+"#)
+    move source
 }

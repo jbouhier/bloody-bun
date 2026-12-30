@@ -229,6 +229,7 @@ fn Vm.ws_read(mut vm:Vm,tree:Vec<Node>,id:u64) needs {Runtime} fails {Fault} {
 
 fn Vm.close_peers(mut vm:Vm) needs {std.sys.Net} {
     for id in 0..vm.web.sockets.len() {
+        vm.close_upload_tls(id)
         if vm.web.sockets[id].fd>=0 {
             std.sys.Net.close_quiet(std.os.from_raw(vm.web.sockets[id].fd))
         }

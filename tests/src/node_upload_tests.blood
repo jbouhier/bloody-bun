@@ -117,3 +117,21 @@ test "node-upload: invalid lengths release the agent without sending extra bytes
         assert lines(result)=="Upload exceeds Content-Length 0\nUpload shorter than Content-Length 0\nConflicting body framing 0\n"
     }
 }
+
+test "node-upload: HTTPS keeps protocol and verification defaults before agent admission" {
+    provide {std.sys.Host} {
+        let result=evaluate(r#"
+            const https=require("node:https")
+            console.log(require("module").isBuiltin("https"),https.globalAgent.protocol,https.globalAgent.defaultPort)
+            for(const config of [{rejectUnauthorized:false},{servername:"other"},{checkServerIdentity(){}},{pfx:"pfx"},{agent:new https.Agent({rejectUnauthorized:false})}]){
+                try {https.request("https://localhost/",config)}
+                catch(e) {console.log(e.name)}
+            }
+            for(const [client,url] of [[https,"http://localhost/"],[require("http"),"https://localhost/"]]){
+                try {client.request(url)} catch(e) {console.log(e.name)}
+            }
+            console.log(https.globalAgent.totalSocketCount)
+        "#,8000)?
+        assert lines(result)=="true https: 443\nTypeError\nTypeError\nTypeError\nTypeError\nTypeError\nTypeError\nTypeError\n0\n"
+    }
+}
