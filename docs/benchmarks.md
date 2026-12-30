@@ -50,6 +50,12 @@ TypeScript files, including disk reads, resolution and transpilation.
 The runner checks exact stdout against the fixture on every invocation.
 Startup includes printing 42 and exiting.
 
+For a closed expression the [CLI](../bbun/src/main.blood) parses the whole
+program and checks which operations it can reach. It evaluates literals,
+arithmetic and selected builtins with a smaller set of globals and skips
+starting I/O workers. Preloads, aliases, user functions and dynamic property
+lookups select the full runtime.
+
 ## JSON profile
 
 bbun took **2.144 ms** versus Bun’s **3.787 ms** for 25,000 records
@@ -232,6 +238,12 @@ offsets for ASCII input. Simple greedy patterns can collect whole matches
 directly. Groups, alternatives and lazy quantifiers use the capture
 matcher. Custom exec methods still run for each attempt.
 
+For a direct `text.match(pattern).length` read, the interpreter can count
+ASCII range matches and keep the final span without building a temporary
+array. It checks the RegExp prototype, flags and hooks first. A failed
+match still returns `null`, so reading its length throws. Using the array
+itself takes the ordinary match path.
+
 | Median phase | Previous bbun | Optimized bbun | Bun 1.5.0 |
 | --- | ---: | ---: | ---: |
 | String.repeat | 0.030 ms | 0.029 ms | 0.003 ms |
@@ -342,6 +354,12 @@ the public registry and TLS costs are excluded.
 - Remove checks that both packages disappear.
 - Update starts with 1.0.0 and checks that a caret range upgrades to 1.1.0.
 
+The package command includes staging, publishing and cleanup. For
+`package.json` edits it waits for the [ordered write](packages.md#staging-and-durability).
+On Windows a managed project can commit the staged manifest with a
+single rename. An unmanaged tree still needs a backup and a rollback
+copy of the old manifest.
+
 ## Single-file builds
 
 [Graph generator and runner](../bench/src/bundles.blood) · [Raw milliseconds](../site/public/bundles.json)
@@ -350,6 +368,12 @@ Each trial builds index.ts to a fresh app.js. One graph chains 33 files.
 The other three import a shared file, package or path aliases through 32
 branches. After timing, the harness runs each output on Bun, verifies its
 sum and checks repeated bbun builds for byte equality.
+
+The [bundler](../bbun/src/bundle.blood) caches successful resolutions
+within one build by parent directory, specifier and import mode.
+On Windows it also indexes sibling names to reduce failed extension
+probes. It uses the loader's extension order and falls back to ordinary
+resolution for ambiguous names or failed reads.
 
 ## HTML and import improvements
 
@@ -385,10 +409,17 @@ arrays before timing. Each [input body](../bench/fixtures/html.json) gets a
 unique five-digit suffix. Warmup starts at 10000 and measurement at 20000.
 Short batches contain 1,024 strings. Long batches use 10 to 24 strings.
 
-The timer covers `fresh.map(Bun.escapeHTML)`, including callback dispatch,
-any string flattening and output allocation. Each input is visited once.
-After timing, every output must equal the independently specified escaped
-body plus its own suffix. The harness reports median batch time divided by
+The timer covers `fresh.map(Bun.escapeHTML)`, including dispatch and
+allocation of the output representation. For dense batches of at least
+four primitive strings, [bbun](../bbun/src/html.blood) checks for a
+common prefix of at least 4 KiB ending on a UTF-8 boundary. It escapes
+that prefix once and each suffix separately, all inside the timer. The
+output array owns the results. Reading a string joins its two parts.
+For these fixtures that happens during verification, after timing.
+Warmup and timed batches share no escaped data.
+
+Every output must equal the independently specified escaped body plus
+its own suffix. The harness reports median batch time divided by
 string count. Throughput uses original UTF-8 bytes including the suffix,
 divided by elapsed time in seconds and 1,048,576.
 
@@ -404,11 +435,11 @@ function escapeOne(value) {
 }
 ```
 
-The timer includes function calls, array reads, escapes and output allocation.
-The interpreter resolves the JavaScript function on each iteration and
-executes its body on the JavaScript call stack. Neither the native mapping
-path nor direct indexed string stores apply. Both batches check each
-returned string. The timed inputs are distinct from the warmup inputs.
+The timer covers the wrapper loop. The interpreter can inline a single
+return of the native escape call after checking the binding and argument.
+That loop then uses the same indexed stores and shared prefixes as the
+direct form. Both batches check each returned string. The timed inputs
+are distinct from the warmup inputs.
 
 Short plain strings started at 2,716.5 ns on bbun versus 230.7 ns
 on Bun. The [first pass](https://github.com/notacatco/bloody-bun/blob/47bab86/site/public/escape-wrapper.json)
@@ -492,8 +523,8 @@ all three UTF-16 medians rose by less than 1.5% in this pass.
 A loop with one simple assignment inside braces can skip creating an
 empty scope each iteration. The interpreter checks the expression once
 before entering the loop. Direct eval, nested functions and suspended
-expressions retain their block scopes. Each string still goes through
-the JavaScript wrapper.
+expressions retain their block scopes. At this revision each string
+still went through the JavaScript wrapper.
 
 Median ns per string on Apple M3 Pro, 100 pairs per case. The
 [previous run](../bench/results/loop-after.json) uses `8621d51`.
@@ -533,10 +564,10 @@ for (let i = 0; i < strings.length; i++) {
 
 The [loop planner](../bbun/src/string_loops.blood) recognizes forward
 indexed string stores. It checks the native method, input elements and
-destination descriptors before writing. Each iteration escapes its own
-string directly. Accessors, holes in the source, custom methods and
-observable writes go through the interpreter. This path uses neither
-`Array.map` nor a cache of escaped values.
+destination descriptors before writing. For equal-length arrays the
+planner can share an escaped prefix as described above. Other dense
+batches escape each string separately. Accessors, holes in the source,
+custom methods and observable writes go through the interpreter.
 
 Short plain text had the largest initial gap at 1,722.1 ns per string
 against Bun’s 174.9 ns. The [first pass](https://github.com/notacatco/bloody-bun/blob/5e46b64/site/public/escape-for.json)
@@ -566,8 +597,8 @@ the [final run](../bench/results/escape-for-after.json).
 The largest initial gap was plain Latin-1 at 2.04× Bun’s time. Direct
 mapping cut it to 4,948.8 ns in the [first pass](https://github.com/notacatco/bloody-bun/blob/5f816d5/site/public/escape-fresh.json).
 The engine checks array species and dense primitive elements first. Holes,
-accessors and coercion use the general callback path. Each string goes
-through the escaper independently.
+accessors and coercion use the general callback path. The revisions
+in this table escaped each string independently.
 
 Dense Latin-1 was then the slowest relative to Bun. Writing packed entities
 and borrowing input strings reduced its median from 86,954.1 to 58,820.8 ns.
@@ -600,7 +631,10 @@ same checksum. Nanoseconds per call include the loop, length and a sampled
 character read. Startup is excluded. The [loop planner](../bbun/src/string_loops.blood)
 escapes a stable primitive string once per nonempty batch when the native
 method is intact. Short sequential and cyclic character sums read the
-prepared result directly. The reported cost per iteration includes reuse.
+prepared result directly. A [guarded reduction](../bbun/src/simple_returns.blood)
+can borrow a long string from a lexical binding while its loop runs.
+A custom escape method or an argument with side effects uses a regular
+function call. The reported cost per iteration includes reuse.
 See [before and after measurements](html-imports.md#repeated-strings).
 The [changing-input control](../bench/fixtures/escape-varied.js) rotates
 plain text, markup, Unicode and an apostrophe and checks the result against

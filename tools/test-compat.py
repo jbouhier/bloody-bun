@@ -25,6 +25,21 @@ APPS = {
     "Legacy redirects": ["redirect.cjs"],
     "HTML report": ["report.cjs"],
     "Event deduplication": ["dedupe.cjs"],
+    "Route matcher": ["routes.cjs"],
+    "Release selection": ["release.cjs"],
+    "Config audit": ["audit.cjs"],
+    "JSON patch": ["patch.cjs"],
+    "Asset manifest": ["assets.cjs"],
+    "Unique slugs": ["tags.cjs"],
+    "HTTP byte ranges": ["ranges.cjs"],
+    "Query filtering": ["filter.cjs"],
+    "Bin inventory": ["inventory.cjs"],
+    "Sales tax": ["receipt.cjs"],
+    "Header negotiation": ["headers.cjs"],
+    "Spelling suggestions": ["aliases.cjs"],
+    "Text export": ["export.cjs"],
+    "Cache keys": ["cache.cjs"],
+    "CLI flags": ["config-cli.cjs", "serve", "--port", "8080", "--verbose"],
     "Session cookie": ["session.cjs"],
 }
 
@@ -85,7 +100,7 @@ def check_bundles(trees, rows, failed):
 def check(trees, matrix):
     pins = json.loads((HERE / "package.json").read_text())["dependencies"]
     probes = json.loads((HERE / "probes.json").read_text(encoding="utf-8"))
-    if probes.keys() != pins.keys() or len(probes) != 100 or len(APPS) != 15:
+    if probes.keys() != pins.keys() or len(probes) != 200 or len(APPS) != 30:
         raise SystemExit("Probe list and manifest disagree")
     for folder in trees.values():
         for name, version in pins.items():

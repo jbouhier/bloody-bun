@@ -51,6 +51,20 @@ console.log((await response.bytes()).length);
 - The [Node module adapter](../bbun/src/node_module.blood) supports CommonJS lookup, compilation and `createRequire` for absolute filenames. File URL arguments remain unsupported.
 - `atob` and `btoa` work with binary strings. `crypto.getRandomValues` fills integer typed arrays up to 65,536 bytes with system randomness.
 
+## Unreleased changes
+
+The [compatibility matrix](../tests/compat/README.md) now checks 200 npm operations and 30 application fixtures. Buffered fetch uploads transfer ownership to the HTTP worker. Only GET and HEAD keep a request for a possible retry on a stale connection.
+
+### Node HTTP and HTTPS uploads
+
+Use `http.request()` or `https.request()` with `POST`, `PUT`, `PATCH` or `DELETE`. Call `flushHeaders()` to send the request head before the first write. Supply a byte count in `Content-Length` or let the client use HTTP/1.1 chunked transfer encoding. The request emits `continue` on a 100 response. After `write()` returns false, wait for `drain` before resuming production.
+
+The [upload transport](../bbun/src/node_upload.blood) uses a dedicated connection per stream and retains the agent's concurrency limit. It sends slices up to 64 KiB and closes the connection after the response. End-only requests without explicit framing still use the fetch pool. The Node server accepts fixed-length and chunked uploads up to 1 MiB of decoded data on IPv4 loopback.
+
+Streamed request sockets expose `localPort`, `pending`, `connecting`, `readyState` and the `connect`, `ready`, `timeout` and `close` events. They remain request-scoped handles with limited operations. Raw TCP access and per-agent connection pools remain unsupported. See the [Blood cases](../tests/src/node_upload_tests.blood) and [wire tests](../tools/test-web.py).
+
+The experimental [HTTPS client](../bbun/src/node_upload_tls.blood) supports `node:https` and `https` with `request`, `get`, `Agent` and `globalAgent`. It checks the URL host and uses system roots by default. An explicit `ca` PEM string, buffer or list replaces those roots for the request. A request can override an agent's CA. Streamed sockets emit `secureConnect` after verification. Disabling verification, overriding identity, client credentials and `https.createServer()` remain unsupported. TLS is unaudited. Use disposable credentials in isolated development environments.
+
 ## ECMAScript
 
 The Blood 0.0.28 candidate passed **103,970 of 103,970 scenarios (100%)** from [Test262 revision 3bdf15a6](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7) on macOS ARM64. Each applicable mode counts separately. All 54,111 files ran with zero skips, failures, crashes or timeouts.
@@ -337,7 +351,7 @@ JavaScript runs on one thread. CPU work and synchronous I/O can delay every conn
 
 ### Outbound I/O
 
-External HTTP and HTTPS requests share a [nonblocking client](../bbun/src/fetch_reactor.blood). One worker polls sockets across origins. DNS lookups run separately. Version 1.0.0 pools up to 512 idle connections in total, with a 30-second idle timeout. Use `fetch(url, {keepalive: false})` for a fresh connection that closes after the response.
+External HTTP and HTTPS requests share a [nonblocking client](../bbun/src/fetch_reactor.blood). On Windows, two workers split bursts in groups of 16 with up to 256 idle sockets each. Smaller bursts stay on the first worker. Linux and macOS use one worker. Each stream stays on its original worker through cancellation and cloning. DNS lookups run separately. Version 1.0.0 pools up to 512 idle connections in total, with a 30-second idle timeout. Use `fetch(url, {keepalive: false})` for a fresh connection that closes after the response.
 
 Plain fixed-length and chunked responses resolve when headers arrive. Call `response.text()`, `response.json()` or `response.body.getReader()` to consume the body. Cancel an unwanted body with `await response.body.cancel()`. A truncated transfer rejects the read. Brotli responses still require full decoding before delivery.
 

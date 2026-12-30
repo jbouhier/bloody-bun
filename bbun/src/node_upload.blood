@@ -1,0 +1,224 @@
+namespace bbun
+
+// Dedicated HTTP/1.1 upload sockets share the nonblocking dial, DNS,
+// deadline, wakeup and generation machinery used by WebSocket clients.
+// The fetch pool only accepts a complete request body at submission.
+struct NodeUpload {
+    host:str=""
+    ca:Option<Vec<u8>>=.None
+    tls_interest:str=""
+    resume:bool=false
+    local_port:u16=0
+    connected:bool=false
+    pending:bool=false
+    chunked:bool=false
+    remaining:u64=0
+    ended:bool=false
+    input:std.bytes.Bytes=std.bytes.Bytes.new()
+    scanned:u64=0
+    reply:Option<http.BodyFraming>=.None
+    decoder:http.ChunkedDecoder=http.ChunkedDecoder.new()
+    received:u64=0
+    paused:bool=false
+}
+
+priv fn Vm.upload_open(mut vm:Vm,options:Value) -> Value needs {Runtime} fails {Fault} {
+    let url=http.parse_url(vm.text(vm.get(options,"url")?)?) ?? {fail web_error("Invalid upload URL")}
+    let secure=url.scheme is .Https
+    let ca:Option<Vec<u8>>=if secure {vm.fetch_ca(options)?} else {.None}
+    let method:http.Method=match vm.text(vm.get(options,"method")?)? {
+        "POST"=>.Post,"PUT"=>.Put,"PATCH"=>.Patch,"DELETE"=>.Delete,
+        _=>fail web_error("Unsupported upload method")
+    }
+    let headers=vm.headers(vm.get(options,"headers")?)?
+    let .Ref(h)=headers else {fail web_error("Expected headers")}
+    let fields=""
+    let size:Option<u64>=.None
+    let chunked=false
+    for key in vm.field_keys(h) {
+        let value=vm.text(vm.get(headers,key)?)?
+        if key=="content-length" {
+            if value.is_empty() {fail web_error("Invalid content length")}
+            for c in std.bytes.of_str(value) {if c<48 || c>57 {fail web_error("Invalid content length")}}
+            size=.Some(std.num.parse_u64(value) ?? {fail web_error("Invalid content length")})
+        } else if key=="transfer-encoding" {
+            if value.lower()!="chunked" {fail web_error("Unsupported transfer encoding")}
+            chunked=true
+        } else if key!="connection" && key!="host" {fields.push("$key: $value\r\n")}
+    }
+    let output=std.bytes.Bytes.new()
+    if size is .Some(n) {
+        if chunked {fail web_error("Conflicting body framing")}
+        output.push_str(http.format_request_head(method,url,"*/*",fields,n,false) ?? {fail web_error("Invalid request head")})
+    } else {
+        let writer=http.begin_chunked_request(mut output,method,url,fields,false) ?? {fail web_error("Invalid request head")}
+        writer.abort()
+    }
+    if output.len()>65536 {fail web_error("Request head too large")}
+    let id=vm.web.reserve_peer()?
+    errdefer vm.web.free_peer(id)
+    let token=vm.web.sockets[id].token
+    let socket=vm.alloc(Object {kind:"upload",code:token,items:[vm.get(options,"event")?]})
+    let state=NodeUpload {chunked:size is .None,remaining:size ?? 0}
+    if secure {
+        while vm.upload_tls.len()<=id {vm.upload_tls.push_linear(SlotTls {})}
+        state.host=url.host.clone()
+        state.ca=move ca
+        state.tls_interest="start"
+    }
+    vm.web.sockets[id]=WsPeer {token,port:url.port,socket:socket.clone(),client:true,upload:[move state],output:move output,deadline:std.sys.Clock.now()+5000000000}
+    let numeric:Option<std.sys.IpAddr>=try {Option.Some(std.sys.IpAddr.parse(url.host)?)} catch {std.Malformed {..}=>Option.None}
+    if numeric is .Some(ip) {
+        vm.web.sockets[id].addresses.push(ip)
+        vm.web.sockets[id].dial()
+    } else {
+        let _=vm.submit_host(.Dns(DnsJob {host:url.host.clone(),peer:token}))?
+    }
+    vm.web.clients+=1
+    move socket
+}
+
+// Only one Writable callback may own transport bytes. A generation check
+// prevents a late destroy or pull from acting on a reused slot.
+fn Vm.upload_call(mut vm:Vm,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
+    let handle=arg_at(args,0)
+    let op=vm.text(arg_at(args,1))?
+    if op=="open" {return vm.upload_open(handle)?}
+    let .Ref(i)=handle else {fail web_error("Expected upload")}
+    if vm.heap[i].kind!="upload" {fail web_error("Expected upload")}
+    let token=vm.heap[i].code
+    let id=ws_index(token)
+    if vm.web.sockets[id].token!=token || vm.web.sockets[id].closing {
+        if op=="close" || op=="read" {return .Undefined}
+        fail web_error("Upload is closed")
+    }
+    if op=="close" {vm.web.sockets[id].disconnect();return .Undefined}
+    if op=="read" {vm.web.sockets[id].upload[0].paused=false;return .Undefined}
+    if vm.web.sockets[id].upload[0].ended || vm.web.sockets[id].upload[0].pending {fail web_error("Upload is busy")}
+    let chunked=vm.web.sockets[id].upload[0].chunked
+    if op=="end" {
+        if vm.web.sockets[id].upload[0].remaining!=0 {fail web_error("Upload shorter than Content-Length")}
+        vm.web.sockets[id].upload[0].ended=true
+        if chunked {vm.web.sockets[id].output.push_str("0\r\n\r\n")}
+    } else if op=="write" {
+        let bytes=vm.bytes_of(arg_at(args,2))?
+        if bytes.is_empty() {return .Bool(false)}
+        if bytes.len()>65536 {fail web_error("Upload slice too large")}
+        if chunked {
+            vm.web.sockets[id].output.push_hex(bytes.len(),0,.Lower)
+            vm.web.sockets[id].output.push_str("\r\n")
+        } else {
+            if bytes.len()>vm.web.sockets[id].upload[0].remaining {fail web_error("Upload exceeds Content-Length")}
+            vm.web.sockets[id].upload[0].remaining-=bytes.len()
+        }
+        vm.web.sockets[id].output.push_bytes(bytes.view_of())
+        if chunked {vm.web.sockets[id].output.push_str("\r\n")}
+    } else {fail web_error("Invalid upload operation")}
+    if vm.web.sockets[id].output.is_empty() {return .Bool(false)}
+    vm.web.sockets[id].upload[0].pending=true
+    vm.web.sockets[id].write_deadline=std.sys.Clock.now()+10000000000
+    .Bool(true)
+}
+
+fn Vm.upload_event(mut vm:Vm,tree:Vec<Node>,id:u64,name:str,value:Value) -> bool needs {Runtime} fails {Fault} {
+    let .Ref(i)=vm.web.sockets[id].socket else {return false}
+    let handler=vm.heap[i].items[0].clone()
+    truth(vm.invoke(tree,handler,[.Text(name.clone()),value.clone()])?)
+}
+
+priv fn NodeUpload.receive(mut u:NodeUpload,raw:i32) -> bool needs {std.sys.Net} fails {Fault} {
+    let fd=std.os.from_raw(raw)
+    defer {let _=std.os.into_raw(move fd)}
+    let n=std.sys.Net.recv_upto(fd,mut u.input,16384) catch {e=>{
+        if e.kind is .WouldBlock {return false}
+        fail web_error("Upload socket read failed")
+    }}
+    if n==0 && !(u.reply is .Some(.UntilClose)) {fail web_error("Incomplete upload response")}
+    n==0
+}
+
+priv fn NodeUpload.read_head(mut u:NodeUpload) -> Option<http.ReplyHead> fails {Fault} {
+    while u.scanned+3<u.input.len() {
+        let i=u.scanned
+        u.scanned+=1
+        if i>=65536 {fail web_error("Response head too large")}
+        let bytes=u.input.view_of()
+        if bytes[i]!=13 || bytes[i+1]!=10 || bytes[i+2]!=13 || bytes[i+3]!=10 {continue}
+        let head=http.parse_reply_head(bytes,false) ?? {fail web_error("Invalid response head")}
+        u.input.consume(head.body_start)
+        u.scanned=0
+        if head.status==101 {fail web_error("Unexpected protocol upgrade")}
+        if head.status<200 {return .Some(move head)}
+        if head.framing is .Sized {len} {if len>fetch_limit() {fail web_error("Response too large")}}
+        u.reply=.Some(head.framing)
+        return .Some(move head)
+    }
+    .None
+}
+
+priv fn NodeUpload.take_body(mut u:NodeUpload,eof:bool) -> (std.bytes.Bytes,bool) fails {Fault} {
+    let out=std.bytes.Bytes.new()
+    let .Some(frame)=u.reply else {fail web_error("Missing response")}
+    let done=false
+    match frame {
+        .Empty=>{done=true}
+        .Sized {len}=>{
+            let n=std.num.min(len-u.received,u.input.len())
+            out.push_bytes(u.input.view_of()[0..n])
+            done=u.received+n==len
+        }
+        .UntilClose=>{out=std.mem.replace(mut u.input,std.bytes.Bytes.new());done=eof}
+        .Chunked=>{
+            let _=u.decoder.feed_bounded(u.input.view_of(),mut out,fetch_limit()-u.received) ?? {fail web_error("Invalid chunked response")}
+            done=u.decoder.is_done()
+        }
+    }
+    u.input.clear()
+    u.received+=out.len()
+    if u.received>fetch_limit() {fail web_error("Response too large")}
+    (move out,done)
+}
+
+fn Vm.upload_read(mut vm:Vm,tree:Vec<Node>,id:u64) needs {Runtime} fails {Fault} {
+    let raw=vm.web.sockets[id].fd
+    let eof=false
+    if vm.web.sockets[id].upload[0].tls_interest.is_empty() {
+        eof=vm.web.sockets[id].upload[0].receive(raw) ?? {vm.web.sockets[id].disconnect();return}
+    } else {
+        let state=vm.upload_tls[id].read(mut vm.web.sockets[id].upload[0].input) ?? {vm.web.sockets[id].disconnect();return}
+        vm.web.sockets[id].upload[0].resume=state=="progress"
+        vm.web.sockets[id].upload[0].tls_interest=state.clone()
+        if state=="read" || state=="write" {return}
+        eof=state=="close"
+        if eof && !(vm.web.sockets[id].upload[0].reply is .Some(.UntilClose)) {vm.web.sockets[id].disconnect();return}
+    }
+    while vm.web.sockets[id].upload[0].reply is .None {
+        let next=vm.web.sockets[id].upload[0].read_head() ?? {vm.web.sockets[id].disconnect();return}
+        let .Some(head)=next else {return}
+        if head.status<200 {
+            if head.status==100 {let _=vm.upload_event(tree,id,"continue",.Undefined)?}
+            if vm.web.sockets[id].closing {return}
+            continue
+        }
+        let headers=vm.alloc(Object {kind:"headers"})
+        for line in head.headers.split("\r\n") {
+            let colon=line.find(":") ?? {continue}
+            vm.put(headers,line[0..colon].lower(),.Text(line[colon+1..line.len()].trim().clone()))?
+        }
+        let response=vm.response(head.status.to_u64(),.Text(""),headers) ?? {vm.web.sockets[id].disconnect();return}
+        let _=vm.upload_event(tree,id,"response",response)?
+        if vm.web.sockets[id].closing {return}
+    }
+    let (data,done)=vm.web.sockets[id].upload[0].take_body(eof) ?? {vm.web.sockets[id].disconnect();return}
+    if !data.is_empty() {
+        let bytes=vm.bytes(data.view_of())
+        let ready=vm.upload_event(tree,id,"data",bytes)?
+        vm.web.sockets[id].upload[0].paused=!ready
+    }
+    if done {
+        vm.web.sockets[id].closing=true
+        vm.web.sockets[id].output.clear()
+        vm.web.sockets[id].sent=0
+        let _=vm.upload_event(tree,id,"end",.Undefined)?
+    }
+}

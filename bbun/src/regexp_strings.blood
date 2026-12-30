@@ -177,10 +177,11 @@ fn Vm.global_matches(mut vm:Vm,obj:Value,input:Value,flags:str) -> Option<Value>
     if legacy && (!ascii && regex_length(text,true)!=data.len() || regex_length(source,true)!=std.utf16.utf8_to_utf16(source).len()) {return .None}
     // Construction already validated the pattern. Exact range runs need no DFA.
     if ascii && flags=="g" && text.len()>=32 && range_runs(source) is .Some(plan) {
-        let matches:Vec<Value>=[]
+        let matches=RangeHits {}
         let .Some(last)=plan.collect(text,mut matches)? else {return .Some(.Null)}
         vm.record_match(i,input,text,data,legacy,false,[.Some(move last)])
-        return .Some(vm.alloc(Object {kind:"array",items:move matches}))
+        let RangeHits {items,..}=move matches
+        return .Some(vm.alloc(Object {kind:"array",items:move items}))
     }
     let .Linear(matcher)=regex_compile(source,flags)? else {return .None}
     let sticky=flags.contains("y")
@@ -223,4 +224,31 @@ fn Vm.global_matches(mut vm:Vm,obj:Value,input:Value,flags:str) -> Option<Value>
     for j in 0..final_caps.len() {spans.push(final_caps.get(j))}
     vm.record_match(i,input,text,data,legacy,false,spans)
     .Some(vm.alloc(Object {kind:"array",items:move hits}))
+}
+
+// A direct length read cannot expose the temporary match array. Check the
+// complete builtin chain before touching lastIndex. Custom hooks, getters
+// and subclasses keep their normal execution order on the generic path.
+fn Vm.match_count(mut vm:Vm,receiver:Value,pattern:Value) -> Option<u64> fails {Fault} {
+    let .Text(text)=receiver else {return .None}
+    let .Ref(i)=pattern else {return .None}
+    if vm.heap[i].kind!="regex" || vm.heap[i].realm!=vm.realm || vm.heap[i].typed!="g" ||
+        vm.details(i).derived || text.len()<32 {return .None}
+    let .Some(.Ref(p))=vm.core.get_cloned("RegExp.prototype") else {return .None}
+    if vm.heap[i].prototype!=.Ref(p) || !vm.details(i).getters.is_empty() ||
+        vm.details(i).fields.len()!=1 || !vm.details(i).fields.contains("lastIndex") {return .None}
+    for name in ["flags","hasIndices","global","ignoreCase","multiline","dotAll","unicode","unicodeSets","sticky"] {
+        if vm.details(p).getters.get_cloned(name)!=.Some(.Native("RegExp.prototype.get $name")) {return .None}
+    }
+    if vm.details(p).getters.contains("\0Symbol.match") || vm.details(p).getters.contains("exec") ||
+        vm.details(p).fields.get_cloned("\0Symbol.match")!=.Some(.Native("RegExp.prototype.match")) ||
+        vm.details(p).fields.get_cloned("exec")!=.Some(.Native("RegExp.prototype.exec")) {return .None}
+    let .Text(source)=vm.heap[i].items[0] else {return .None}
+    let .Some(plan)=range_runs(source) else {return .None}
+    if !std.text.is_ascii(text) {return .None}
+    vm.regex_position_set(pattern,0)?
+    let hits=RangeHits {only_length:true}
+    let .Some(last)=plan.collect(text,mut hits)? else {return .Some(0)}
+    vm.record_match(i,receiver,text,[],true,false,[.Some(move last)])
+    .Some(hits.count)
 }

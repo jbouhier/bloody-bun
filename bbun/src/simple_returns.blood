@@ -113,3 +113,56 @@ fn Vm.simple_return(mut vm:Vm,tree:Vec<Node>,i:u64,args:Vec<Value>) -> Option<Va
     vm.depth-=depth+1
     .Some(move value)
 }
+
+// For a reduction over a large primitive string, the numeric planner can
+// read the caller's binding directly. The scratch frame cannot escape. A
+// rejected plan discards only local numbers and falls back to a normal call.
+fn Vm.direct_reduction(mut vm:Vm,tree:Vec<Node>,i:u64,arg:u64,bound:u64) -> Option<Value> {
+    let fn_node=tree[vm.heap[i].code]
+    if fn_node.kids.len()!=3 || fn_node.asynchronous || fn_node.generator || fn_node.initializer ||
+        fn_node.needs_arguments || vm.suite.deadline!=std.u64.MAX || vm.depth>84 {return .None}
+    let body=tree[fn_node.kids[2]]
+    if body.op!="block" || body.kids.len()!=3 {return .None}
+    let param=tree[fn_node.kids[0]]
+    let limit=tree[fn_node.kids[1]]
+    let acc=tree[body.kids[0]]
+    let loop_node=tree[body.kids[1]]
+    let ret=tree[body.kids[2]]
+    if param.op!="id" || limit.op!="id" || param.text==limit.text || param.text=="arguments" ||
+        limit.text=="arguments" || acc.op!="let" || tree[acc.kids[1]].op!="id" ||
+        tree[acc.kids[0]].op!="num" || loop_node.op!="for" || ret.op!="return" || ret.kids.len()!=1 ||
+        tree[ret.kids[0]].op!="id" || tree[ret.kids[0]].text!=acc.text {return .None}
+    let init=tree[loop_node.kids[0]]
+    let block=tree[loop_node.kids[3]]
+    if init.op!="let" || tree[init.kids[0]].op!="num" || block.op!="block" || block.kids.len()!=2 ||
+        init.text==acc.text || init.text==param.text || init.text==limit.text ||
+        acc.text==param.text || acc.text==limit.text {return .None}
+    let op=tree[block.kids[1]]
+    if op.op!="assign" || tree[op.kids[0]].op!="id" || tree[op.kids[0]].text!=acc.text {return .None}
+    let name=tree[arg].text
+    if name=="arguments" || name=="this" || name=="super" {return .None}
+    let owner=vm.loop_local(name) ?? {return .None}
+    let .Some(input)=vm.frames[owner].vars.get_view(name) else {return .None}
+    if !(input is .Text(s) && s.len()>=1024) {return .None}
+    let count=if tree[bound].op=="num" {std.num.parse_f64(tree[bound].text) ?? {return .None}}
+    else if tree[bound].op=="id" {
+        let key=tree[bound].text
+        if key=="arguments" || key=="this" || key=="super" {return .None}
+        let scope=vm.loop_local(key) ?? {return .None}
+        let .Some(.Num(n))=vm.frames[scope].vars.get_view(key) else {return .None}
+        n
+    } else {return .None}
+    let start=std.num.parse_f64(tree[init.kids[0]].text) ?? {return .None}
+    let initial=std.num.parse_f64(tree[acc.kids[0]].text) ?? {return .None}
+    let frame=Frame {parent:vm.details(i).scope}
+    frame.vars.insert(param.text.clone(),.Link {frame:owner,key:name.clone()})
+    frame.vars.insert(limit.text.clone(),.Num(count))
+    frame.vars.insert(acc.text.clone(),.Num(initial))
+    frame.vars.insert(init.text.clone(),.Num(start))
+    let saved=vm.scope
+    vm.scope=vm.frames.len()
+    vm.frames.push(move frame)
+    defer {vm.leave(saved)}
+    let _=vm.numeric_loop(tree,loop_node) ?? {return .None}
+    vm.frames[vm.scope].vars.get_cloned(acc.text)
+}

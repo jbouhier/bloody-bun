@@ -1,5 +1,56 @@
 namespace integration
 
+test "build: deep static imports run in dependency order and shared modules run once" {
+    provide {std.sys.Host} {
+        let tmp=std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir=tmp.path()
+        save("$dir/m0.ts","console.log('leaf'); export const v: number = 1;")?
+        for i in 1..32 {
+            let prev=i-1
+            save("$dir/m$i.ts","import {v as prior} from './m$prev.ts'; export const v: number = prior + ${i+1};")?
+        }
+        save("$dir/main.ts",r#"
+            import {v} from './m31.ts';
+            import {v as first} from './m0.ts';
+            const __cache = first;
+            console.log(v,__cache);
+        "#)?
+        let bin=bbun()?
+        let built=launch(bin,["build","main.ts","--outfile","out.js"],5000,dir)?
+        assert code(built)?==0
+        for engine in [bin,"bun"] {
+            let result=launch(engine,["out.js"],5000,dir)?
+            assert result.stderr==""
+            assert code(result)?==0
+            assert lines(result.stdout)=="leaf\n528 1\n"
+        }
+    }
+}
+
+test "build: dependency preloading preserves sibling order and leaves dynamic imports lazy" {
+    provide {std.sys.Host} {
+        let tmp=std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir=tmp.path()
+        save("$dir/shared.js","console.log('shared'); export const n=4;")?
+        save("$dir/left.js","import {n} from './shared'; console.log('left',n); export const a=n+1;")?
+        save("$dir/right.js","import {n} from './shared'; console.log('right',n); export const b=n+2;")?
+        save("$dir/lazy.js","throw new Error('unexpected import'); export const c=7;")?
+        for suffix in ["", "export function later(){return import('./lazy')}"] {
+            save("$dir/main.js","import {b} from './right'; import {a} from './left'; console.log(a+b); $suffix")?
+            let bin=bbun()?
+            let built=launch(bin,["build","main.js","--outfile","out.js"],5000,dir)?
+            assert code(built)?==0
+            for engine in [bin,"bun"] {
+                let result=launch(engine,["out.js"],5000,dir)?
+                assert code(result)?==0
+                assert lines(result.stdout)=="shared\nright 4\nleft 4\n11\n"
+            }
+        }
+    }
+}
+
 test "build: build a portable graph without evaluating its entry or reading sources at runtime" {
     provide { std.sys.Host } {
         let tmp1 = std.r#test.TempDir.new()?

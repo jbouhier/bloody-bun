@@ -19,6 +19,8 @@ struct HttpSlot {
     head_only:bool=false
     request:Value=.Undefined
     upload:u64=0
+    chunked:bool=false
+    decoder:http.ChunkedDecoder=http.ChunkedDecoder.new()
     upload_deadline:u64=0
     pending:Value=.Undefined
     stream:Value=.Undefined
@@ -31,14 +33,14 @@ struct HttpSlot {
     upgraded:u64=std.u64.MAX
 }
 
-// The Node handler can consume a fixed-length request starting at the end
+// The Node handler can consume an upload starting at the end
 // of the head. Use the same framing parser and body cap as buffered fetch.
 priv fn node_head(input:[u8],mut scanned:u64) -> http.Parsed {
     match http.next_head(input,mut scanned) {
         .More=>.More
         .Refused {status,at}=>.Refused {status,at}
         .Whole {head,end}=>{
-            if head.chunked || head.content_length>1048576 {return .Refused {status:413,at:end}}
+            if !head.chunked && head.content_length>1048576 {return .Refused {status:413,at:end}}
             .Whole {req:http.WireRequest {head,body:std.bytes.Span {off:end.to_u32(),len:0}}}
         }
     }
@@ -70,8 +72,10 @@ fn Vm.parse_http(mut vm:Vm,mut slot:HttpSlot) fails {Fault} {
                 vm.put(headers,std.text.ascii_lower_str(line[0..colon].clone()),.Text(line[colon+1..line.len()].clone().trim().clone()))?
             }
             vm.put(request,"headers",headers)?
-            if vm.web.node_uploads && req.head.content_length>0 {
-                slot.upload=req.head.content_length
+            if vm.web.node_uploads && (req.head.chunked || req.head.content_length>0) {
+                slot.chunked=req.head.chunked
+                // Keep a sentinel byte while a chunked body awaits its terminator.
+                slot.upload=if slot.chunked {1048577u64} else {req.head.content_length}
                 slot.upload_deadline=slot.deadline
                 vm.hidden(request,"_nodeUpload",.Bool(true))?
             }
@@ -79,7 +83,7 @@ fn Vm.parse_http(mut vm:Vm,mut slot:HttpSlot) fails {Fault} {
             slot.head_only=req.head.method is .Head
             slot.upgradeable=!slot.secure && req.head.method is .Get && req.head.is_upgrade()
             slot.persistent=req.head.minor==1 && req.head.keep_alive && !req.head.is_upgrade()
-            slot.extra=req.wire_len()
+            slot.extra=if slot.chunked {start} else {req.wire_len()}
             slot.phase="wait"
             slot.deadline=std.u64.MAX
         }
@@ -283,10 +287,21 @@ priv fn Vm.http_upload(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot) needs {Runtim
         slot.interest="read"
         return
     }
-    let n=std.num.min(slot.upload,slot.data.len())
-    let bytes=vm.bytes(slot.data.view_of()[0..n])
-    slot.data.consume(n)
-    slot.upload-=n
+    let bytes=if slot.chunked {
+        let out=std.bytes.Bytes.new()
+        let n=slot.decoder.feed_bounded(slot.data.view_of(),mut out,slot.upload-1) ?? {slot.phase="close";return}
+        slot.data.consume(n)
+        slot.upload-=out.len()
+        if slot.decoder.is_done() {slot.upload=0}
+        else if out.is_empty() {slot.phase="read";slot.interest="read";return}
+        vm.bytes(out.view_of())
+    } else {
+        let n=std.num.min(slot.upload,slot.data.len())
+        let part=vm.bytes(slot.data.view_of()[0..n])
+        slot.data.consume(n)
+        slot.upload-=n
+        move part
+    }
     let receive=vm.option(slot.request,"_nodeReceive")
     let _=vm.invoke(tree,receive,[move bytes,.Bool(slot.upload==0)])?
     slot.deadline=0

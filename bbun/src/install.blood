@@ -306,6 +306,14 @@ priv fn publish(manifest: bool, lock_changed: bool, prune: bool) -> bool needs {
     let swaps: Vec<bool> = []
     for path in paths {
         let exists = existing_entry(path) ?? { break }
+        // The manifest is last and already flushed. If no backup remains
+        // to be made, replacing it commits the transaction in a single
+        // rename. A failed rename leaves the live manifest in place.
+        if path=="package.json" && exists && std.os.target() is .Windows &&
+            (!swaps[0] || (std.sys.Fs.exists("${displaced("node_modules")}/.bbun-managed") ?? false)) {
+            std.sys.Fs.rename(".bbun-stage/package.json",path) ?? {break}
+            return true
+        }
         if !move_entry(path,exists,false,prune)? { break }
         swaps.push(exists)
     }
@@ -362,6 +370,22 @@ test "last removal rolls back the entire tree and lock on failed publication" {
             assert std.sys.Fs.read_text("node_modules/foo/index.js")? == "old"
             assert std.sys.Fs.read_text("bbun.lock")? == "pins"
             assert std.sys.Fs.read_text("package.json")? == "manifest"
+        }
+    }
+}
+
+test "failed final manifest rename rolls back both retired entries" {
+    provide {std.sys.Host} {
+        provide {std.sys.MemFs()} {
+            std.sys.Fs.make_dir_all(".bbun-stage")?
+            std.sys.Fs.make_dir_all("node_modules")?
+            std.sys.Fs.write("node_modules/.bbun-managed",b"bbun\n")?
+            std.sys.Fs.write("bbun.lock",b"pins")?
+            std.sys.Fs.write("package.json",b"original")?
+            assert !publish(true,true,true)?
+            assert std.sys.Fs.read_text("package.json")?=="original"
+            assert std.sys.Fs.read_text("bbun.lock")?=="pins"
+            assert std.sys.Fs.exists("node_modules/.bbun-managed")?
         }
     }
 }

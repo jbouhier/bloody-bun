@@ -5,10 +5,20 @@ namespace bbun
 fn WsPeer.arm_ws(mut ws:WsPeer,mut poll:std.sys.Poller) needs {std.sys.Poll} fails {Fault} {
     let interest=std.sys.Interest.empty()
     if ws.connecting || !ws.output.is_empty() {interest=interest.with(.Writable)}
-    if !ws.connecting && !ws.closing && ws.output.len()-ws.sent<1048576 {
+    if !ws.connecting && !ws.closing && ws.output.len()-ws.sent<1048576 && (ws.upload.is_empty() || !ws.upload[0].paused) {
         interest=interest.with(.Readable)
     }
-    if interest==ws.watch || interest==std.sys.Interest.empty() {return}
+    if !ws.upload.is_empty() && !ws.connecting {
+        let tls=ws.upload[0].tls_interest
+        if !ws.upload[0].connected && tls=="read" {interest=std.sys.Interest.of(.Readable)}
+        if tls=="write" {interest=interest.with(.Writable)}
+    }
+    if interest==ws.watch {return}
+    if interest==std.sys.Interest.empty() {
+        std.sys.Poll.deregister(mut poll,ws.fd) ?? {fail web_error("Cannot suspend socket")}
+        ws.watch=interest
+        return
+    }
     let token=std.sys.Token {raw:ws.token%4294967296}
     if ws.watch==std.sys.Interest.empty() {
         std.sys.Poll.register(mut poll,ws.fd,token,interest) ?? {fail web_error("Cannot watch WebSocket")}
@@ -66,6 +76,39 @@ fn Vm.ws_ready(mut vm:Vm,tree:Vec<Node>,mut poll:std.sys.Poller,event:std.sys.Po
         vm.web.sockets[id].connecting=false
         vm.web.sockets[id].addresses=[]
     }
+    if !vm.web.sockets[id].upload.is_empty() {
+        if vm.web.sockets[id].closing {return}
+        if !vm.web.sockets[id].upload[0].connected {
+            if vm.web.sockets[id].upload[0].local_port==0 {
+                let fd=std.os.from_raw(vm.web.sockets[id].fd)
+                let local=std.sys.Net.local_port(fd) ?? 0u16
+                vm.web.sockets[id].fd=std.os.into_raw(move fd)
+                vm.web.sockets[id].upload[0].local_port=local
+            }
+            if !vm.web.sockets[id].upload[0].tls_interest.is_empty() &&
+                !vm.upload_tls[id].connect_upload(mut vm.web.sockets[id],mut poll) {return}
+            vm.web.sockets[id].upload[0].connected=true
+            vm.web.sockets[id].deadline=std.u64.MAX
+            vm.web.sockets[id].write_deadline=std.sys.Clock.now()+10000000000
+            let local=vm.web.sockets[id].upload[0].local_port
+            let _=vm.upload_event(tree,id,"connect",.Num(local.to_f64()))?
+            if vm.web.sockets[id].closing {return}
+        }
+        if event.writable && !vm.web.sockets[id].output.is_empty() {
+            if vm.web.sockets[id].upload[0].tls_interest.is_empty() {vm.web.sockets[id].send_ready()}
+            else {vm.upload_tls[id].send_upload(mut vm.web.sockets[id])}
+            if !vm.web.sockets[id].closing && vm.web.sockets[id].output.is_empty() && vm.web.sockets[id].upload[0].pending {
+                vm.web.sockets[id].upload[0].pending=false
+                let _=vm.upload_event(tree,id,"drain",.Undefined)?
+            }
+        }
+        if !vm.web.sockets[id].closing && !vm.web.sockets[id].upload[0].paused &&
+            (event.readable || event.hangup || event.error || vm.web.sockets[id].upload[0].tls_interest=="write") {
+            vm.upload_read(tree,id)?
+        }
+        if event.error && !vm.web.sockets[id].closing {vm.web.sockets[id].disconnect()}
+        return
+    }
     // A FIN alongside a close frame still permits writing its acknowledgement.
     if (event.writable || event.hangup) && !vm.web.sockets[id].output.is_empty() {vm.web.sockets[id].send_ready()}
     if !vm.web.sockets[id].closing && (event.readable || event.hangup || event.error) {vm.ws_read(tree,id)?}
@@ -75,9 +118,17 @@ fn Vm.ws_ready(mut vm:Vm,tree:Vec<Node>,mut poll:std.sys.Poller,event:std.sys.Po
 // Remove the registration before callbacks can open a replacement socket.
 // The wrapper stays reachable through close, then the slot drops every root.
 fn Vm.ws_retire(mut vm:Vm,tree:Vec<Node>,mut poll:std.sys.Poller,id:u64) needs {Runtime} fails {Fault} {
+    if id<vm.upload_tls.len() && (!vm.upload_tls[id].opening.is_empty() || !vm.upload_tls[id].streams.is_empty()) {
+        if !vm.web.sockets[id].watch.is_empty() {std.sys.Poll.deregister(mut poll,vm.web.sockets[id].fd) ?? ()}
+        vm.close_upload_tls(id)
+    }
     vm.web.sockets[id].close_fd(mut poll)
     defer vm.web.free_peer(id)
     if vm.web.sockets[id].client {vm.web.clients-=1}
+    if !vm.web.sockets[id].upload.is_empty() {
+        if vm.web.sockets[id].failed {let _=vm.upload_event(tree,id,"error",.Undefined)?}
+        return
+    }
     let socket=vm.web.sockets[id].socket.clone()
     vm.put(socket,"readyState",.Num(3.0))?
     let args:Vec<Value>=[Value.Num(vm.web.sockets[id].status.to_f64()),Value.Text(vm.web.sockets[id].reason.clone())]

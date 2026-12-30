@@ -45,6 +45,7 @@ struct FetchEvent {id:u64,phase:str,ns:u64}
 linear struct FetchDriver {
     trace:std.VecDeque<FetchEvent>=std.VecDeque.new<FetchEvent>()
     serial:u64=0
+    lane:u64
     core:http.ClientReactorCore
     roots:Vec<std.sync.Shared<tls.TrustStore>>=Vec.new_linear<std.sync.Shared<tls.TrustStore>>()
     by_ticket:Map<u64,u64>=Map.new()
@@ -58,7 +59,7 @@ linear struct FetchDriver {
 }
 
 priv fn FetchDriver.record(mut d:FetchDriver,id:u64,phase:str,ns:u64) {
-    if d.trace.len()>=4096 {let _=d.trace.pop_front()}
+    if d.trace.len()>=4096/fetch_lanes() {let _=d.trace.pop_front()}
     d.trace.push_back(FetchEvent {id,phase:phase.clone(),ns})
 }
 
@@ -78,7 +79,7 @@ priv fn fetch_ticket(slot:u32,gen:u32) -> u64 {
 
 fn FetchDriver.complete(mut d:FetchDriver,id:u64,move result:HostReply) {
     if id==std.u64.MAX {return}
-    d.replies.push(DbCompletion {client:std.u64.MAX,lane:FETCH_START,promise:id,result:.Host(move result),connected:false})
+    d.replies.push(DbCompletion {client:std.u64.MAX,lane:d.lane,promise:id,result:.Host(move result),connected:false})
 }
 
 fn FetchDriver.failed(mut d:FetchDriver,id:u64,message:str) {
@@ -88,7 +89,7 @@ fn FetchDriver.failed(mut d:FetchDriver,id:u64,message:str) {
 fn FetchDriver.start(mut d:FetchDriver,id:u64,move job:FetchOpen,fresh:bool) needs {FetchRuntime} {
     let start=if job.queued==0 {0u64} else {std.sys.Clock.now()}
     if start!=0 {
-        d.serial+=1
+        d.serial+=fetch_lanes()
         d.record(d.serial,"queue",start-job.queued-job.dns_ns)
         d.record(d.serial,"dns",job.dns_ns)
     }
@@ -107,20 +108,24 @@ fn FetchDriver.start(mut d:FetchDriver,id:u64,move job:FetchOpen,fresh:bool) nee
         }
         .Some(d.roots[0].share())
     } else {.None}
-    let prep=cfg.prepare_request_shared(job.request.clone(),move roots,job.addresses) ?? {d.failed(id,"Fetch failed");return}
+    // Blood only retries a stale pooled connection for GET and HEAD.
+    // Move buffered uploads directly into the reactor instead of retaining a second body.
+    let head=job.request.method is .Head
+    let retry:Option<FetchOpen>=if !fresh && (head || job.request.method is .Get) {.Some(job.clone())} else {.None}
+    let FetchOpen {request,addresses,..}=move job
+    let prep=cfg.prepare_request_shared(move request,move roots,addresses) ?? {d.failed(id,"Fetch failed");return}
     let ticket=d.core.submit_open(move prep,std.sys.Clock.now()) ?? {d.failed(id,"Fetch failed");return}
     let i=d.free.pop() ?? {
         d.slots.push(FetchSlot {ticket})
         d.handles.push_linear(FetchHandles {})
         d.slots.len()-1
     }
-    d.slots[i]=FetchSlot {ticket,opening:id,head:job.request.method is .Head}
+    d.slots[i]=FetchSlot {ticket,opening:id,head,retry:move retry}
     if start!=0 {
         d.slots[i].trace_id=d.serial
         d.slots[i].last_event=start
         d.phase(i,"submit")
     }
-    if !fresh {d.slots[i].retry=.Some(move job)}
     d.by_ticket.insert(fetch_ticket(ticket.slot,ticket.gen),i)
 }
 
@@ -186,7 +191,7 @@ fn FetchDriver.opened(mut d:FetchDriver,i:u64,move response:http.OpenedResponse)
     d.next+=2
     d.by_token.insert(token,i)
     d.slots[i].readers.push(FetchCursor {token})
-    d.complete(d.slots[i].opening,.Fetch(.Response(status.to_u64(),move fields,[],FETCH_START,token)))
+    d.complete(d.slots[i].opening,.Fetch(.Response(status.to_u64(),move fields,[],d.lane,token)))
     d.slots[i].opening=std.u64.MAX
 }
 
@@ -207,7 +212,7 @@ fn FetchDriver.chunk(mut d:FetchDriver,i:u64,move chunk:http.ClientBodyChunk) ne
             return
         }}
         let fields=std.mem.replace(mut d.slots[i].fields,http.ClientHeaders.new())
-        d.complete(d.slots[i].opening,.Fetch(.Response(status,move fields,move text,FETCH_START,0)))
+        d.complete(d.slots[i].opening,.Fetch(.Response(status,move fields,move text,d.lane,0)))
         d.retire(i)
         return
     }
@@ -229,7 +234,7 @@ fn FetchDriver.event(mut d:FetchDriver,move event:http.ReactorEvent) needs {Fetc
                 let id=d.slots[i].opening
                 let retry=std.mem.replace(mut d.slots[i].retry,.None)
                 d.retire(i)
-                if retryable_stale && retry is .Some(job) {d.start(id,job.clone(),true)}
+                if retryable_stale && move retry is .Some(job) {d.start(id,move job,true)}
                 else {d.failed(id,"Fetch failed")}
             }
         }

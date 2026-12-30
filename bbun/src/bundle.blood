@@ -19,8 +19,12 @@ struct Graph {
     paths:Vec<str>
     sources:Vec<str>
     indices:Map<str,u64>=Map.new()
+    resolutions:Map<str,u64>=Map.new()
+    directory:str=""
+    entries:Map<str,bool>=Map.new()
     modules:Vec<BundleModule>=[]
     cursor:u64=0
+    has_runtime_edges:bool=false
     imports:Map<str,str> = Map.new()
 }
 
@@ -34,14 +38,57 @@ fn bundle_external(name:str) -> bool {
 }
 
 fn Graph.edge(mut g:Graph,name:str,esm:bool) -> u64 needs {std.sys.Fs} fails {Fault} {
-    let found=resolve_source(name,g.paths[g.cursor],esm)?
-    if g.indices.get_cloned(found.path) is .Some(i) {return i}
+    // Sibling files resolve the same specifier from the same directory.
+    // Cache only successful reads for the lifetime of this build. Keep the
+    // original spelling and import mode since both affect extension order.
+    let dir=std.path.parent(g.paths[g.cursor]) ?? "."
+    let key="$esm:${dir.len()}:$dir$name"
+    if g.resolutions.get_cloned(key) is .Some(i) {return i}
+    let found=if std.os.target() is .Windows && name.starts_with("./") && !dir.is_empty() &&
+        name.len()>2 && name!="./." && name!="./.." && !name.contains(":") &&
+        !name[2..name.len()].contains("/") && !name.contains("\\") && std.text.is_ascii(name) {
+        g.sibling(dir,name,esm) ?? resolve_source(name,g.paths[g.cursor],esm)?
+    } else {resolve_source(name,g.paths[g.cursor],esm)?}
+    if g.indices.get_cloned(found.path) is .Some(i) {
+        g.resolutions.insert(move key,i)
+        return i
+    }
     let i=g.paths.len()
+    g.resolutions.insert(move key,i)
     if i>=10000 { fail Fault {message:"Too many bundled modules"} }
     g.indices.insert(found.path.clone(),i)
-    g.paths.push(found.path.clone())
-    g.sources.push(found.source.clone())
+    let ModuleSource {path,source}=move found
+    g.paths.push(move path)
+    g.sources.push(move source)
     i
+}
+
+// Windows pays a filesystem round trip per missing extension. Index the
+// current sibling directory once, retaining the runtime's resolution order.
+// An unreadable directory, ambiguous casing or stale hit uses the resolver.
+fn Graph.sibling(mut g:Graph,dir:str,name:str,esm:bool) -> Option<ModuleSource> needs {std.sys.Fs} {
+    if g.directory!=dir {
+        g.directory=dir.clone()
+        g.entries=Map.new()
+        let entries=std.sys.Fs.list(dir) ?? {return .None}
+        for entry in entries {
+            if !std.text.is_ascii(entry.name) {g.entries=Map.new();return .None}
+            let key=std.text.ascii_lower_str(entry.name)
+            if g.entries.contains(key) {g.entries=Map.new();return .None}
+            g.entries.insert(move key,true)
+        }
+    }
+    if g.entries.is_empty() {return .None}
+    let file=name[2..name.len()].clone()
+    let key=std.text.ascii_lower_str(file)
+    let base=std.path.normalize(std.path.join(dir,file))
+    for suffix in module_suffixes(base,esm) {
+        if !g.entries.contains("$key$suffix") {continue}
+        let path="$base$suffix"
+        let source=std.sys.Fs.read_text(path) ?? {return .None}
+        return .Some(ModuleSource {path:move path,source:move source})
+    }
+    .None
 }
 
 // Only references to the imported binding need live access through the
@@ -157,6 +204,7 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64,binding_only:bool=false,w
         let dynamic=t[kids[0]].text=="import"
         let name=t[kids[1]].text.clone()
         if bundle_external(name) {return "${t[kids[0]].text}(${std.json.encode(name)})"}
+        g.has_runtime_edges=true
         let target=g.edge(name,dynamic)?
         if dynamic {return "__import($target)"}
         return "__load($target)"
@@ -359,6 +407,42 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64,binding_only:bool=false,w
     }
 }
 
+// Walk a closed synchronous ESM graph in import order. Emit dependencies
+// before their importers so a deep chain costs a constant number of JS
+// calls. Mixed graphs and cycles still need the loader's in-progress records.
+priv fn Graph.static_order(g:Graph) -> str {
+    if g.has_runtime_edges || g.modules[0].asynchronous || g.modules.len()==1 {return ""}
+    let active:Vec<bool>=[]
+    let next:Vec<u64>=[]
+    for m in g.modules {
+        if !m.esm {return ""}
+        active.push(false)
+        next.push(0)
+    }
+    let stack:Vec<u64>=[0]
+    let order=""
+    let nested=false
+    while !stack.is_empty() {
+        let id=stack[stack.len()-1]
+        active[id]=true
+        let i=next[id]
+        if i==g.modules[id].links.len() {
+            let _=stack.pop() ?? {break}
+            active[id]=false
+            next[id]=std.u64.MAX
+            if id!=0 {order.push("__load($id);")}
+            continue
+        }
+        next[id]+=1
+        if !g.modules[id].links[i].external.is_empty() {return ""}
+        let dep=g.modules[id].links[i].target
+        if active[dep] {return ""}
+        if id!=0 {nested=true}
+        if next[dep]!=std.u64.MAX {stack.push(dep)}
+    }
+    if nested {order} else {""}
+}
+
 // Propagate asynchronous evaluation only across static imports. A dynamic
 // import starts its own evaluation and a CommonJS cycle sees partial exports.
 fn Graph.link(mut g:Graph) -> str {
@@ -442,7 +526,7 @@ fn Graph.link(mut g:Graph) -> str {
         }
         for(const k of Object.keys(names))if(names[k])Object.defineProperty(target,k,{enumerable:true,get:names[k]});
       }
-      return __load(0);
+      ${g.static_order()}return __load(0);
     })();
     """
 }
@@ -452,7 +536,7 @@ fn bundle_graph(path:str,output:str) -> str needs {std.sys.Process,http.Client,s
     graph.indices.insert(path.clone(),0)
     while graph.cursor<graph.paths.len() {
         let i=graph.cursor
-        let source=graph.sources[i].clone()
+        let source=std.mem.take(mut graph.sources[i])
         graph.imports=Map.new()
         graph.modules.push(BundleModule {})
         let format=data_format(graph.paths[i])
@@ -478,7 +562,7 @@ fn bundle_graph(path:str,output:str) -> str needs {std.sys.Process,http.Client,s
         graph.cursor+=1
     }
     let result=graph.link()
-    let paths=graph.paths.clone()
+    let paths=graph.paths
     // Check the destination after creating its parent. Newly created paths
     // containing ".." can alias an input even if the initial stat failed.
     if !output.is_empty() {

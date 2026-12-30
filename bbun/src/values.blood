@@ -143,6 +143,7 @@ struct Vm {
     super_depth:u64=0
     depth: u64 = 0
     suite: Suite = Suite {}
+    upload_tls:Vec<SlotTls>=Vec.new_linear<SlotTls>()
     https:Vec<tls.Server>=Vec.new_linear<tls.Server>()
     web: Web = Web {}
     children:Vec<ChildSlot>=Vec.new_linear<ChildSlot>()
@@ -347,8 +348,9 @@ fn Vm.render(vm: Vm, v: Value, json: bool, depth: u64) -> str fails { Fault } {
                 for j in 0..vm.heap[i].items.len() {
                     let item=vm.heap[i].items[j]
                     if vm.heap[i].series!=0 && item is .Uninitialized {
-                        if !json {parts.push("[object Object]");continue}
                         let rows=vm.series[vm.heap[i].series-1]
+                        if !rows.prefix.is_empty() {parts.push(vm.render(rows.joined_text(j),json,depth+1)?);continue}
+                        if !json {parts.push("[object Object]");continue}
                         let number=if rows.numbers.is_empty() {j} else {rows.numbers[j]}
                         let members:Vec<str>=[]
                         for k in 0..rows.keys.len() {
@@ -466,7 +468,13 @@ fn Vm.get(vm: Vm, v: Value, key: str) -> Value fails { Fault } {
             }
             if key == "length" { return .Num(vm.indexed_length(i).to_f64()) }
             let n = std.num.parse_u64(key) ?? vm.heap[i].items.len()
-            if n < vm.heap[i].items.len() && key=="$n" && !(vm.heap[i].items[n] is .Hole) { return vm.heap[i].items[n].clone() }
+            if n < vm.heap[i].items.len() && key=="$n" && !(vm.heap[i].items[n] is .Hole) {
+                let group=vm.heap[i].series
+                if group!=0 && vm.heap[i].items[n] is .Uninitialized && !vm.series[group-1].prefix.is_empty() {
+                    return vm.series[group-1].joined_text(n)
+                }
+                return vm.heap[i].items[n].clone()
+            }
         }
         let owner = vm.property_owner(i,key)
         if owner!=i && vm.heap[owner].kind=="array" {return vm.get(.Ref(owner),key)?}

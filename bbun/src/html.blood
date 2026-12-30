@@ -211,3 +211,38 @@ test "packed HTML writes preserve UTF-8, long gaps and every block tail" {
         assert html_escape(source.clone())==expected
     }
 }
+
+// HTML substitution is independent on either side of a code point boundary.
+// Store the entire escaped output as one prefix plus the escaped suffix of
+// each element. The batch never borrows from, or pins, the source array.
+fn html_batch(values:Vec<Value>) -> Option<RecordSeries> {
+    if values.len()<4 {return .None}
+    let .Text(first)=values[0] else {return .None}
+    let width=first.len()
+    for i in 1..values.len() {
+        if width<4096 {return .None}
+        let .Text(s)=values[i] else {return .None}
+        width=std.num.min(width,std.bytes.common_prefix_len(first,s))
+    }
+    width=std.bytes.utf8_safe_prefix_len(first,width)
+    if width<4096 {return .None}
+    let prefix=html_escape(first[0..width].clone())
+    let suffixes=Vec.with_capacity<str>(values.len())
+    for item in values {
+        let .Text(text)=item else {return .None}
+        suffixes.push(html_escape(text[width..text.len()].clone()))
+    }
+    .Some(RecordSeries {keys:[],constants:[],column:0,prototype:.Null,prefix:move prefix,suffixes:move suffixes})
+}
+
+fn RecordSeries.joined_text(rows:RecordSeries,j:u64) -> Value {
+    .Text("${rows.prefix}${rows.suffixes[j]}")
+}
+
+fn Vm.store_text_batch(mut vm:Vm,a:u64,move rows:RecordSeries) {
+    let count=rows.suffixes.len()
+    vm.allocated_bytes+=rows.prefix.len()
+    for suffix in rows.suffixes {vm.allocated_bytes+=suffix.len()}
+    let items=vm.series_items(a,move rows,count)
+    vm.heap[a].items=move items
+}

@@ -27,6 +27,7 @@ fn Vm.install_web(mut vm:Vm,bun:Value) fails {Fault} {
         vm.global(name,.Native(name.clone()))
     }
     vm.global("fetch",.Native("fetch"))
+    vm.hidden(bun,"_httpUpload",.Native("_httpUpload"))?
     vm.put(bun,"serve",.Native("serve"))?
 }
 
@@ -89,6 +90,17 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
         vm.put(server,"port",.Num(actual.to_f64()))?
         vm.put(server,"url",.Text(move url))?
         return server
+    }
+    // A URL-only external GET exposes neither a Request nor its Headers
+    // to JS. Build the transport request directly, retaining normal DNS,
+    // certificate verification, body limits and connection ownership.
+    if name=="fetch" && b is .Undefined && vm.web.listener<0 && a is .Text(url) &&
+        (url.starts_with("http://") || url.starts_with("https://")) {
+        let request=http.ClientRequest.new(.Get,url).with_max_response_bytes(fetch_limit())
+            .with_header("accept-encoding","br") ?? {return vm.rejection(web_error("Invalid header"))}
+        let open=FetchRequest {request:move request}
+        if vm.trace_fetch {open.queued=std.sys.Clock.now()}
+        return vm.submit_host(.Fetch(.Open(move open,false)))?
     }
     let source=if a is .Ref(r) && vm.heap[r].kind=="request" {a.clone()} else {Value.Undefined}
     let raw=vm.option(b,"headers")

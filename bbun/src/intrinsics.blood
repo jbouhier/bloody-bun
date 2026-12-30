@@ -39,7 +39,7 @@ fn Vm.install_prototype(mut vm: Vm, name: str, methods: Vec<str>) fails {Fault} 
     vm.core.insert("$name.prototype",move proto)
 }
 
-fn Vm.intrinsics(mut vm: Vm) fails {Fault} {
+fn Vm.intrinsics(mut vm: Vm,expressions:bool=false) fails {Fault} {
     for name in ["encodeURI","encodeURIComponent","decodeURI","decodeURIComponent","escape","unescape","Date","new Date","BigInt","RegExp","new RegExp","Function","new Function","eval","isNaN","isFinite","parseInt","parseFloat"] {
         vm.global(name,.Native(name.clone()))
     }
@@ -106,6 +106,7 @@ fn Vm.intrinsics(mut vm: Vm) fails {Fault} {
     vm.hidden(matches,"\0Symbol.toStringTag",.Text("RegExp String Iterator"))?
     if matches is .Ref(i) {vm.heap[i].details[0].attrs.insert("\0Symbol.toStringTag",Attributes {enumerable:false,writable:false})}
     vm.core.insert("RegExpStringIterator.prototype",move matches)
+    if expressions {return}
     vm.install_buffers()?
     vm.install_atomics()?
     vm.install_temporal()?

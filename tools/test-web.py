@@ -1,7 +1,9 @@
 """Wire-level checks for bbun's HTTP server, using only Python's standard library."""
 import concurrent.futures
 import contextlib
+import hashlib
 import http.client
+import http.server
 import json
 import math
 import os
@@ -251,7 +253,9 @@ def check_fetch_batch(waves=2):
                 for peer, reader in peers:
                     line = reader.readline()
                     assert line.startswith(f"GET /{wave}/".encode()), line
-                    assert http.client.parse_headers(reader).get("Connection", "").lower() != "close"
+                    headers = http.client.parse_headers(reader)
+                    assert headers.get("Connection", "").lower() != "close"
+                    assert headers.get_all("Accept-Encoding") == ["br"], headers
                     replies.append((peer, line.split()[1][1:]))
                 for peer, body in reversed(replies):
                     peer.sendall(f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
@@ -458,6 +462,92 @@ def check_outbound_overlap(fixed=False, reader=False):
                         assert get("/stop") == b"reading"
                         peer.sendall(b"abcdef" if fixed else b"3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n")
                         assert slow.getresponse().read() == b"abcdef"
+
+
+def check_node_upload(cert=None, key=None):
+    # An independent peer gates each write. Waiting for end() before
+    # transmitting the head or first bytes deadlocks this exchange.
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(5)
+        source = """
+            const http=require("@MODULE")
+            const ca=@CA
+            let secure=false
+            const req=http.request({host:"127.0.0.1",port:@PORT,method:"POST",ca,
+                headers:{Expect:"100-continue"}},res=>{
+                let text=""
+                res.on("data",chunk=>{
+                    text+=chunk
+                    if(text==="go") req.end("!")
+                })
+                res.on("end",()=>console.log(req.socket.localPort,text))
+            })
+            req.on("socket",socket=>socket.on("secureConnect",()=>{
+                secure=socket.encrypted && socket.authorized
+            }))
+            req.on("continue",()=>{
+                if(ca && !secure) throw new Error("expected verified TLS")
+                req.write(Buffer.from([255,0]))
+            })
+            if(ca) ca[0]=0
+            req.flushHeaders()
+        """.replace("@PORT", str(listener.getsockname()[1]))
+        source = source.replace("@MODULE", "node:https" if cert else "node:http")
+        source = source.replace("@CA", "require('fs').readFileSync(" + json.dumps(cert) + ")" if cert else "undefined")
+        with subprocess.Popen([BBUN, "-e", source], stdout=subprocess.PIPE, text=True) as proc:
+            try:
+                peer, addr = listener.accept()
+                peer.settimeout(5)
+                if cert:
+                    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                    context.load_cert_chain(cert, key)
+                    context.set_alpn_protocols(["http/1.1"])
+                    peer = context.wrap_socket(peer, server_side=True)
+                    assert peer.selected_alpn_protocol() == "http/1.1"
+                with peer, peer.makefile("rb") as request:
+                    peer.settimeout(5)
+                    assert request.readline() == b"POST / HTTP/1.1\r\n"
+                    headers = http.client.parse_headers(request)
+                    assert headers.get("expect") == "100-continue"
+                    assert headers.get("transfer-encoding") == "chunked"
+                    assert headers.get("content-length") is None
+                    peer.sendall(b"HTTP/1.1 100 Continue\r\n\r\n")
+                    assert request.read(7) == b"2\r\n\xff\x00\r\n"
+                    peer.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\ngo\r\n")
+                    assert request.read(11) == b"1\r\n!\r\n0\r\n\r\n"
+                    peer.sendall(b"1\r\n!\r\n0\r\n\r\n")
+                    output, _ = proc.communicate(timeout=5)
+                    assert proc.returncode == 0 and output.strip() == f"{addr[1]} go!", output
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+
+def check_https_upload_abort(cert):
+    # Hold the TLS handshake open until a request timeout interrupts it.
+    # A blocking handshake would prevent the JavaScript timer from running.
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(5)
+        source = """
+            const https=require("https")
+            const agent=new https.Agent({ca:require("fs").readFileSync(@CERT),maxSockets:1})
+            const control=new AbortController()
+            const req=https.request({host:"127.0.0.1",port:@PORT,method:"POST",agent,signal:control.signal})
+            req.on("error",err=>console.log(err.code))
+            req.on("close",()=>console.log(agent.totalSocketCount))
+            req.setTimeout(500,()=>control.abort())
+            req.flushHeaders()
+        """.replace("@PORT", str(listener.getsockname()[1])).replace("@CERT", json.dumps(cert))
+        with subprocess.Popen([BBUN, "-e", source], stdout=subprocess.PIPE, text=True) as proc:
+            try:
+                with listener.accept()[0] as peer:
+                    peer.settimeout(4)
+                    assert peer.recv(1) == b"\x16"
+                    output, _ = proc.communicate(timeout=4)
+                    assert proc.returncode == 0 and output.splitlines() == ["ABORT_ERR", "0"], output
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
 
 
 def check_fetch_reader(fixed=False):
@@ -668,6 +758,92 @@ def check_fetch_scheduling():
         subprocess.run([BBUN, "-e", source], check=True, timeout=10)
 
 
+def check_fetch_replay():
+    # Close a reused socket after reading a complete request. A dropped
+    # response must never cause the server to receive a second write.
+    for method in ("GET", "HEAD", "POST", "PUT"):
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            listener.settimeout(6)
+            url = f"http://127.0.0.1:{listener.getsockname()[1]}"
+            source = """
+                const base="@URL";
+                await (await fetch(base+"/warm")).text();
+                const method="@METHOD";
+                const read=method==="GET" || method==="HEAD";
+                try {
+                    const r=await fetch(base+"/probe",read?{method}:{method,body:"a".repeat(65537)});
+                    console.log(r.status,await r.text());
+                } catch(e) { console.log(e.name); }
+                console.log(await (await fetch(base+"/done")).text());
+            """.replace("@URL", url).replace("@METHOD", method)
+            with contextlib.ExitStack() as stack:
+                child = stack.enter_context(subprocess.Popen(
+                    [BBUN, "-e", source], stdout=subprocess.PIPE, text=True))
+                stack.callback(child.kill)
+                with listener.accept()[0] as conn, conn.makefile("rb") as reader:
+                    conn.settimeout(5)
+                    assert reader.readline().startswith(b"GET /warm ")
+                    http.client.parse_headers(reader)
+                    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    assert reader.readline().startswith(f"{method} /probe ".encode())
+                    headers = http.client.parse_headers(reader)
+                    if method in ("POST", "PUT"):
+                        assert int(headers["Content-Length"]) == 65537
+                        assert reader.read(65537) == b"a" * 65537
+                if method in ("GET", "HEAD"):
+                    with listener.accept()[0] as retry, retry.makefile("rb") as reader:
+                        retry.settimeout(5)
+                        assert reader.readline().startswith(f"{method} /probe ".encode())
+                        http.client.parse_headers(reader)
+                        retry.sendall(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                with listener.accept()[0] as done, done.makefile("rb") as reader:
+                    done.settimeout(5)
+                    assert reader.readline().startswith(b"GET /done ")
+                    http.client.parse_headers(reader)
+                    done.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                output, _ = child.communicate(timeout=5)
+                expected = "204" if method in ("GET", "HEAD") else "TypeError"
+                assert child.returncode == 0 and output.split() == [expected, "ok"], (method, output)
+
+
+def check_fetch_ownership():
+    # Identical local cursor numbers on different workers must never cross
+    # streams. Include both DNS paths and abort just one of each adjacent pair.
+    with server("""
+        const s=Bun.serve({port:0,fetch(req,s){
+            const path=new URL(req.url).pathname;
+            if(path==="/stop") s.stop();
+            return new Response(path);
+        }});
+        console.log(s.port);
+    """) as port:
+        source = """
+            const base="http://127.0.0.1:@PORT";
+            const jobs=[];
+            for(let i=0;i<48;i++){
+                const ctl=new AbortController();
+                const origin=i%3?base:"http://localhost:@PORT";
+                const opts=i%4===0?{}:{signal:ctl.signal};
+                jobs.push(fetch(origin+"/"+i,opts).then(async response=>{
+                    const copy=response.clone();
+                    if(i%4===1 || i%4===2){
+                        ctl.abort();
+                        try {await copy.text()} catch (e) {
+                            if(e.name==="AbortError") return;
+                            throw e;
+                        }
+                        throw Error("missing abort");
+                    }
+                    if(await copy.text()!=="/"+i || await response.text()!=="/"+i)
+                        throw Error("misrouted body");
+                }));
+            }
+            await Promise.all(jobs);
+            await (await fetch(base+"/stop")).text();
+        """.replace("@PORT", str(port))
+        subprocess.run([BBUN, "-e", source], check=True, timeout=15)
+
+
 def check_worker_wakeups():
     # Exercise the job budget and a final completion after the listener closes.
     with tempfile.TemporaryDirectory() as tmp:
@@ -718,6 +894,8 @@ def profile_cold(width):
     samples = sorted(profile_batch(width, cold=True) for _ in range(20))
     print(f"{width} outbound requests, 20 cold batches, median {statistics.median(samples):.1f} ms, "
           f"p95 {samples[18]:.1f} ms, max {samples[-1]:.1f} ms")
+    if width == 256 and samples[18] >= 100:
+        raise AssertionError("256 cold outbound requests exceeded the 100 ms p95 target")
 
 
 def save_fetch_trace(log):
@@ -820,6 +998,61 @@ def profile_waits():
         request("stop")
 
 
+def check_https_client(openssl, tmp):
+    # Use a different TLS implementation for the server. Only the private
+    # root is passed to fetch. The server presents its signed leaf.
+    def generate(*args):
+        subprocess.run([openssl, *args], cwd=tmp, check=True, stderr=subprocess.PIPE)
+
+    key_args = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"]
+    generate("req", "-x509", *key_args, "-days", "1", "-subj", "/CN=bbun test root",
+             "-addext", "basicConstraints=critical,CA:TRUE",
+             "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+             "-keyout", "root.key", "-out", "root.pem")
+    generate("req", "-new", *key_args, "-subj", "/CN=localhost",
+             "-keyout", "leaf.key", "-out", "leaf.csr")
+    with open(os.path.join(tmp, "leaf.ext"), "w", encoding="ascii") as ext:
+        ext.write("basicConstraints=critical,CA:FALSE\nsubjectAltName=IP:127.0.0.1\n"
+                  "keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n")
+    generate("x509", "-req", "-in", "leaf.csr", "-CA", "root.pem", "-CAkey", "root.key",
+             "-set_serial", "2", "-days", "1", "-extfile", "leaf.ext", "-out", "leaf.pem")
+
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    ctx.load_cert_chain(os.path.join(tmp, "leaf.pem"), os.path.join(tmp, "leaf.key"))
+    received = []
+
+    class Echo(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self):
+            payload = self.rfile.read(int(self.headers["Content-Length"]))
+            received.append((self.connection.version(), self.path, payload))
+            self.send_response_only(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(payload)
+
+    with http.server.HTTPServer(("127.0.0.1", 0), Echo) as peer:
+        peer.socket = ctx.wrap_socket(peer.socket, server_side=True)
+        peer.timeout = 10
+        source = """
+            const body="0123456789abcdef".repeat(4096)+"done";
+            const res=await fetch("https://127.0.0.1:@PORT/echo",{
+                method:"POST",body,tls:{ca:Bun.file(@ROOT)},signal:AbortSignal.timeout(5000)
+            });
+            console.log(res.status,await res.text()===body);
+        """.replace("@PORT", str(peer.server_port)).replace("@ROOT", json.dumps(os.path.join(tmp, "root.pem")))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as worker:
+            request = worker.submit(peer.handle_request)
+            outcome = subprocess.check_output([BBUN, "-e", source], text=True, timeout=10)
+            request.result(timeout=10)
+        assert outcome.strip() == "200 true", outcome
+        assert received == [("TLSv1.3", "/echo", b"0123456789abcdef" * 4096 + b"done")]
+    print("HTTPS client passed TLS 1.3 private CA and 65540-byte POST echo with Python", ssl.OPENSSL_VERSION)
+
+
 def check_https():
     # macOS ships LibreSSL in /usr/bin. Its generated identity is rejected
     # by the TLS parser. Prefer Homebrew OpenSSL on the macOS runner.
@@ -829,16 +1062,33 @@ def check_https():
                  for name in ("openssl", "openssl@4", "openssl@3")]
         openssl = shutil.which("openssl", path=os.pathsep.join(paths)) or openssl
     if not openssl:
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            raise RuntimeError("HTTPS tests require OpenSSL on CI runners")
         print("Skipping HTTPS fixture generation, openssl unavailable")
         return
+    with open(shutil.which(BBUN) or BBUN, "rb") as binary:
+        digest = hashlib.sha256(binary.read()).hexdigest()
+    print("HTTPS CLI SHA-256", digest, "Python", sys.version.split()[0],
+          "fixture generator", subprocess.check_output([openssl, "version"], text=True).strip())
     with tempfile.TemporaryDirectory() as tmp:
-        cert = os.path.join(tmp, "cert.pem")
-        key = os.path.join(tmp, "key.pem")
-        subprocess.run([
-            openssl, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-            "-nodes", "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=localhost",
-            "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "basicConstraints=CA:FALSE",
-        ], check=True, stderr=subprocess.PIPE)
+        check_https_client(openssl, tmp)
+
+        def identity(name):
+            cert = os.path.join(tmp, name + ".pem")
+            key = os.path.join(tmp, name + "-key.pem")
+            subprocess.run([
+                openssl, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                "-nodes", "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=localhost",
+                "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "basicConstraints=CA:FALSE",
+                # Distinguish both same-subject issuers on AWS-LC, regardless of input order.
+                "-addext", "subjectKeyIdentifier=hash", "-addext", "authorityKeyIdentifier=keyid:always",
+            ], check=True, stderr=subprocess.PIPE)
+            return cert, key
+
+        cert, key = identity("server")
+        unrelated, _ = identity("unrelated")
+        check_node_upload(cert, key)
+        check_https_upload_abort(cert)
         # A local listener must take the same verification path as a remote
         # listener. The generated certificate is outside the system roots.
         local = """
@@ -903,6 +1153,58 @@ def check_https():
             assert checked.splitlines() == ["TypeError", "pong", "TypeError", "pong",
                                             "TypeError", "TypeError"], checked
 
+            # Node uploads use a distinct TLS stream from fetch. Reuse one
+            # Agent slot across failed, verified, and wrong-identity dials.
+            uploads = """
+                const https=require("node:https")
+                const pem=await Bun.file(@CERT).text()
+                const agent=new https.Agent({maxSockets:1})
+                for(const [host,ca] of [["127.0.0.1",undefined],["127.0.0.1",[pem]],["localhost",pem],["127.0.0.1",undefined]]){
+                    await new Promise(resolve=>{
+                        const req=https.request({host,ca,agent,port:@PORT,path:"/ping",method:"PUT",
+                            headers:{Host:"127.0.0.1","Content-Length":98305}},res=>{
+                            let result=""
+                            res.on("data",bytes=>result+=bytes)
+                            res.on("end",()=>console.log(result))
+                        })
+                        req.on("error",()=>console.log("rejected"))
+                        req.on("close",resolve)
+                        req.write("a".repeat(98304))
+                        req.end("!")
+                    })
+                }
+                console.log(agent.totalSocketCount)
+            """.replace("@PORT", str(port)).replace("@CERT", json.dumps(cert))
+            checked = subprocess.check_output([BBUN, "-e", uploads], text=True, timeout=15)
+            assert checked.splitlines() == ["rejected", "pong", "rejected", "rejected", "0"], checked
+            # Two explicit trust bundles for the same origin and subject.
+            # Alternate them on a warm pool, then change the caller's bytes
+            # immediately after dispatch to check per-request ownership.
+            isolation = """
+                const url="https://127.0.0.1:@PORT/ping";
+                const trusted=await Bun.file(@CERT).text();
+                const other=await Bun.file(@OTHER).text();
+                async function ping(ca) {
+                    try {
+                        const res=await fetch(url,{tls:{ca},signal:AbortSignal.timeout(5000)});
+                        return await res.text();
+                    } catch(e) {return e.name}
+                }
+                for(const ca of [trusted,other,[other,trusted],[trusted,other],other]){
+                    console.log(await ping(ca));
+                }
+                const bytes=new TextEncoder().encode(trusted);
+                const pending=ping(bytes);
+                bytes.fill(0);
+                console.log(await pending);
+                console.log(await ping(bytes));
+                console.log(await ping(trusted));
+            """.replace("@PORT", str(port)).replace("@CERT", json.dumps(cert)).replace(
+                "@OTHER", json.dumps(unrelated))
+            checked = subprocess.check_output([BBUN, "-e", isolation], text=True, timeout=15)
+            assert checked.splitlines() == ["pong", "TypeError", "pong", "pong", "TypeError",
+                                            "pong", "TypeError", "pong"], checked
+
             def client():
                 return contextlib.closing(http.client.HTTPSConnection(
                     "127.0.0.1", port, timeout=4, context=ctx
@@ -932,6 +1234,7 @@ def check_https():
                         break
                     assert result == b"early" and time.monotonic() < deadline, result
                 assert conn.getresponse().read() == f"https://127.0.0.1:{port}/test ".encode() + body
+    print("HTTPS listener, request trust isolation and concurrent progress passed")
 
 
 if __name__ == "__main__":
@@ -960,6 +1263,9 @@ if __name__ == "__main__":
             check_async_collection(profile=True)
         profile_waits()
         sys.exit(0)
+    if sys.argv[1:] == ["--https"]:
+        check_https()
+        sys.exit(0)
     check_partial_request()
     check_overlapping_requests()
     check_collection_and_timers()
@@ -967,6 +1273,7 @@ if __name__ == "__main__":
     check_https()
     check_stream()
     check_websocket()
+    check_node_upload()
     check_fetch_reader()
     check_fetch_reader(fixed=True)
     check_keep_alive()
@@ -976,6 +1283,8 @@ if __name__ == "__main__":
     check_truncated_clones()
     check_abandoned_body()
     check_fetch_scheduling()
+    check_fetch_replay()
+    check_fetch_ownership()
     check_worker_wakeups()
     check_file_overlap()
     check_outbound_overlap()
