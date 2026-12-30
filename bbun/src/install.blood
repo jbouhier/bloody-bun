@@ -185,10 +185,11 @@ fn install_staged(args:Vec<str>,registry:str) -> u8 needs {http.Client,std.sys.F
     fails {std.sys.IoError,std.Malformed,std.json.Bad} {
     let text = if args[0] == "add" && !std.sys.Fs.exists("package.json")? { "{}" } else { std.sys.Fs.read_text("package.json")? }
     let project = std.json.decode<Map<str,std.json.Value>>(text)?
-    let old: Map<str,Pin> = Map.new()
-    if std.sys.Fs.exists("bbun.lock")? {
-        old = std.json.decode<Map<str,Pin>>(std.sys.Fs.read_text("bbun.lock")?)?
+    let lock = std.sys.Fs.read_text("bbun.lock") catch {
+        std.sys.IoError {kind: .NotFound,..} => "{}"
+        e => { fail e }
     }
+    let old = std.json.decode<Map<str,Pin>>(lock)?
     let sync: std.os.SyncMode = if (std.sys.Env.var("BBUN_SYNC") ?? "") == "stable" { .Stable } else { .Ordered }
     pack(project,args,registry,old,sync)?
 }
@@ -246,7 +247,6 @@ priv fn move_entry(path:str,swap:bool,undo:bool,prune:bool) -> bool needs {std.s
 
 fn backup_modules() -> bool needs { std.sys.Fs, std.sys.Stdio } {
     let old = displaced("node_modules")
-    if std.sys.Fs.exists("$old/.bbun-managed") ?? false { return true }
     let (pid,nonce) = std.sys.Fs.temp_seed(old)
     let dir = ".bbun-backup-$pid-$nonce"
     std.sys.Fs.create_dir_mode(dir,448) ?? { return false }
@@ -275,12 +275,24 @@ priv fn publish(manifest: bool, lock_changed: bool, prune: bool) -> bool needs {
     if lock_changed { paths.push("bbun.lock") }
     if manifest { paths.push("package.json") }
     let swaps: Vec<bool> = []
+    let backup = false
     for path in paths {
         let exists = existing_entry(path) ?? { break }
+        // The manifest is last. If no unmanaged backup remains, a single
+        // atomic rename commits the transaction. On failure the original
+        // manifest is still live and only the tree and lock need restoring.
+        if path == "package.json" && !backup {
+            std.sys.Fs.rename(".bbun-stage/package.json",path) ?? { break }
+            return true
+        }
         if !move_entry(path,exists,false,prune)? { break }
+        if path == "node_modules" && exists {
+            let old = displaced(path)
+            backup = !(std.sys.Fs.exists("$old/.bbun-managed") ?? false)
+        }
         swaps.push(exists)
     }
-    if swaps.len() == paths.len() && (!swaps[0] || backup_modules()) { return true }
+    if swaps.len() == paths.len() && (!backup || backup_modules()) { return true }
     let i = swaps.len()
     while i > 0 {
         i -= 1
@@ -333,6 +345,29 @@ test "last removal rolls back the entire tree and lock on failed publication" {
             assert std.sys.Fs.read_text("node_modules/foo/index.js")? == "old"
             assert std.sys.Fs.read_text("bbun.lock")? == "pins"
             assert std.sys.Fs.read_text("package.json")? == "manifest"
+        }
+    }
+}
+
+test "managed removal commits the manifest without moving it aside" {
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs() } {
+            std.sys.Fs.make_dir_all(".bbun-stage")?
+            std.sys.Fs.make_dir_all("node_modules")?
+            std.sys.Fs.write("node_modules/.bbun-managed",b"bbun")?
+            std.sys.Fs.write("bbun.lock",b"pins")?
+            std.sys.Fs.write("package.json",b"original")?
+            // A missing staged manifest must roll the other entries back.
+            assert !publish(true,true,true)?
+            assert std.sys.Fs.read_text("package.json")? == "original"
+            assert std.sys.Fs.read_text("bbun.lock")? == "pins"
+            assert std.sys.Fs.read_text("node_modules/.bbun-managed")? == "bbun"
+            std.sys.Fs.write(".bbun-stage/package.json",b"edited")?
+            assert publish(true,true,true)?
+            assert std.sys.Fs.read_text("package.json")? == "edited"
+            assert !std.sys.Fs.exists(displaced("package.json"))?
+            assert !std.sys.Fs.exists("node_modules")?
+            assert !std.sys.Fs.exists("bbun.lock")?
         }
     }
 }

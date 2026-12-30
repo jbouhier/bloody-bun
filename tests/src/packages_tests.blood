@@ -178,3 +178,23 @@ test "packages: final removal keeps unmanaged files and handles a missing lock" 
         assert !std.sys.Fs.exists("$dir/.bbun-stage")?
     }
 }
+
+test "packages: last removal rejects a malformed lock before changing the project" {
+    provide { std.sys.Host } {
+        let tmp=std.r#test.TempDir.new()?
+        let dir=tmp.path()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let manifest=r#"{"dependencies":{"foo":"1.0.0"}}"#
+        save("$dir/package.json",manifest)?
+        save("$dir/bbun.lock","bad lock")?
+        std.sys.Fs.make_dir_all("$dir/node_modules/foo")?
+        save("$dir/node_modules/.bbun-managed","bbun\n")?
+        save("$dir/node_modules/foo/index.js","kept")?
+        let p=launch(bbun()?,["remove","foo"],5000,dir,[])?
+        assert code(p)?==1
+        assert std.sys.Fs.read_text("$dir/package.json")?==manifest
+        assert std.sys.Fs.read_text("$dir/bbun.lock")?=="bad lock"
+        assert std.sys.Fs.read_text("$dir/node_modules/foo/index.js")?=="kept"
+        assert !std.sys.Fs.exists("$dir/.bbun-stage")?
+    }
+}
