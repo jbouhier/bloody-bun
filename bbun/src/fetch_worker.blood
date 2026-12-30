@@ -125,12 +125,17 @@ fn fetch_worker(lane:u64,queue:std.sync.Channel<HostRequest>,output:std.sync.Sin
             // the kernel can clamp a listener's backlog to 128 sockets.
             // On Windows, start writing connected sockets sooner so the
             // peer can process the first wave while later sockets connect.
-            let limit=if std.os.target() is .MacOs {24u64} else if std.os.target() is .Windows {16u64} else {128u64}
+            // Count actual dials separately. Reused connections, body
+            // reads and cancellation need no listen-queue budget.
+            let darwin=std.os.target() is .MacOs
+            let limit=if std.os.target() is .Windows {16u64} else {128u64}
             loop {
+                let initial=d.core.dials()
                 for _ in 0..limit {
                     let .Ok(req)=queue.try_recv() else {break}
                     if req.work is .Stop {return}
                     d.command(req)
+                    if darwin && d.core.dials()-initial>=12 {break}
                 }
                 for _ in 0..8 {
                     if !d.core.has_events() {break}
