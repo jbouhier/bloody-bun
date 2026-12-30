@@ -93,7 +93,7 @@ fn Vm.sweep_frames(mut vm:Vm,mut t:HeapTrace) {
 }
 
 fn Vm.store_frame(mut vm:Vm,move frame:Frame) -> u64 {
-    if vm.script_gc && !vm.web.polling && !vm.free_frames.is_empty() {
+    if !vm.free_frames.is_empty() {
         let i=vm.free_frames.pop() ?? 0u64
         vm.recycled+=1
         frame.recycled=vm.recycled

@@ -35,6 +35,16 @@ struct GeneratorState {
     delegated: Option<IteratorRecord> = .None
 }
 
+fn Vm.store_generator(mut vm:Vm,move state:GeneratorState) -> u64 {
+    if vm.web.polling && !vm.free_async.is_empty() {
+        let i=vm.free_async.pop() ?? 0u64
+        vm.generators[i]=move state
+        return i
+    }
+    vm.generators.push(move state)
+    vm.generators.len()-1
+}
+
 fn Vm.iteration(mut vm:Vm,move value:Value,done:bool) -> Value fails {Fault} {
     let obj=vm.alloc(Object {kind:"object"})
     vm.put(obj,"value",value)?

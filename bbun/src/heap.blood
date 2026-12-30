@@ -238,7 +238,7 @@ fn Vm.collect_http_heap(mut vm:Vm,result:Value,slots:Vec<HttpSlot>,barrier:Scrip
         loop {let i=t.work.pop() ?? {break};t.object(vm,vm.heap[i])}
         loop {let i=t.frames.pop() ?? {break};t.frame(vm.frames[i])}
     }
-    // Frame and generator indices are stable. Only trim a dead suffix.
+    // Preserve live indices. Trim the dead suffix and reuse holes below it.
     let end=vm.frames.len()
     while end>0 && !t.scopes[end-1] {end-=1}
     vm.frames.truncate(end)
@@ -246,6 +246,16 @@ fn Vm.collect_http_heap(mut vm:Vm,result:Value,slots:Vec<HttpSlot>,barrier:Scrip
     end=vm.generators.len()
     while end>barrier.generators && vm.generators[end-1].done && vm.generators[end-1].function_promise!=std.u64.MAX {end-=1}
     vm.generators.truncate(end)
+    vm.free_async.clear()
+    if vm.web.polling {
+        // A suspended handler can pin the tail across many GC cycles.
+        // Only completed async calls lack a JS-visible generator ID.
+        for i in barrier.generators..end {
+            if vm.generators[i].done && vm.generators[i].function_promise!=std.u64.MAX {
+                vm.free_async.push(i)
+            }
+        }
+    }
     // A view keeps its owner alive. The owner's update list is a weak
     // reverse index and must lose dead entries before heap slots are reused.
     for i in 0..vm.stores.len() {

@@ -506,11 +506,10 @@ priv fn Vm.invoke_body(mut vm:Vm,tree:Vec<Node>,i:u64,callee:Value,move args:Vec
         }
     }
     if tree[code].generator || tree[code].asynchronous {
-        let index=vm.generators.len()
         let scope=vm.scope
         let program=vm.program
         vm.frames[scope].captured=true
-        vm.generators.push(GeneratorState {scope,program,body:tree[code].kids[params],asynchronous:tree[code].asynchronous})
+        let index=vm.store_generator(GeneratorState {scope,program,body:tree[code].kids[params],asynchronous:tree[code].asynchronous})
         vm.scope=saved
         if !tree[code].generator {
             let id=vm.alloc_index(Object {kind:"pending"})

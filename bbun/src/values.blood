@@ -132,6 +132,7 @@ struct Vm {
     async_arrays: Vec<AsyncArray> = []
     helpers: Vec<IteratorHelper> = []
     generators: Vec<GeneratorState> = []
+    free_async:Vec<u64>=[]
     empty_details:ObjectDetails=ObjectDetails {}
     free_objects:Vec<u64>=[]
     free_frames:Vec<u64>=[]

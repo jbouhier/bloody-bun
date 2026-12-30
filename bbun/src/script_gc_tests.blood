@@ -37,3 +37,37 @@ test "script GC preserves arguments, iterators, escaped closures and suspended j
         assert result_of("let n=0;function more(){const a={n};if(++n<3000)queueMicrotask(more)}queueMicrotask(more);[42]")?=="42"
     }
 }
+
+test "HTTP GC reuses completed requests below a suspended handler" {
+    provide {std.sys.Host,std.tasks.PoolTasks,std.os.Libc,crypto.Unaudited,tls.Unaudited,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+        let vm=runtime([])?
+        defer Vm.close_sql(move vm)
+        vm.web.polling=true
+        // A finished JS generator still has a public identity.
+        let gen=vm.store_generator(GeneratorState {scope:0,program:0,body:0,done:true})
+        let pending=vm.alloc_index(Object {kind:"pending"})
+        for _ in 0..512 {
+            let scope=vm.store_frame(Frame {parent:0})
+            let _=vm.store_generator(GeneratorState {scope,program:0,body:0,done:true,function_promise:pending})
+        }
+        let pinned=vm.store_frame(Frame {parent:0,captured:true})
+        let handler=vm.store_generator(GeneratorState {scope:pinned,program:0,body:0,function_promise:pending})
+        for _ in 0..4 {
+            vm.collect_http_heap(.Undefined,[])
+            assert vm.free_frames.len()==512
+            assert vm.free_async.len()==512
+            for _ in 0..512 {
+                let scope=vm.store_frame(Frame {parent:0})
+                assert scope>0 && scope<pinned
+                let slot=vm.store_generator(GeneratorState {scope,program:0,body:0,done:true,function_promise:pending})
+                assert slot>gen && slot<handler
+            }
+            assert vm.generators[handler].scope==pinned && vm.frames[pinned].captured
+            assert vm.heap[pending].kind=="pending"
+        }
+        vm.generators[handler].done=true
+        vm.collect_http_heap(.Undefined,[])
+        assert vm.generators.len()==gen+1 && vm.free_async.is_empty()
+        assert vm.frames.len()==1 && vm.free_frames.is_empty()
+    }
+}
