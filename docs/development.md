@@ -103,6 +103,7 @@ the Pages deployment without a running dev server.
 | `task site:check` | Check lint, formatting and mascot physics, build GitHub Pages in `build/pages/`, then run static checks and the Blood Browser smoke test. |
 | `task site:smoke` | Repeat the Blood Browser test against the existing Pages build. |
 | `task site:test` | Run desktop and mobile checks against the running site. Select one suite with `task site:test -- play`. |
+| `task site:bench-lines` | Rebuild [bench.wasm](../site/public/bench.wasm) after editing the [Blood shader and animation](../site/bench/src/lines.blood). Requires `wasm-ld` on PATH or `BLOOD_WASM_LD` set to its absolute path. |
 | `task site:playback` | Optional Chromium check for trailer playback and captions. |
 | `task site:audio` | Optional Chromium check for sound effects, mute controls and volume. |
 | `task film` | Render the trailer and preview GIF. |

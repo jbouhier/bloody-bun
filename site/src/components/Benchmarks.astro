@@ -52,13 +52,15 @@ function comparison(winner: string, ratio: number) {
         {rows.map(({ name, values, winner, ratio }) => (
           <div class="row" data-winner={winner}>
             <span class="name">{name}</span>
-            <div class="track-line" aria-hidden="true">
+            <div
+              class="track-line"
+              aria-hidden="true"
+              data-ratio={Math.min(...values) / Math.max(...values)}
+            >
               <div
                 class="fill"
                 style={{ width: (100 * Math.min(...values)) / Math.max(...values) + '%' }}
-              >
-                <i></i>
-              </div>
+              ></div>
             </div>
             <strong>{comparison(winner, ratio)}</strong>
             {values.map((value, j) => (
@@ -83,27 +85,18 @@ function comparison(winner: string, ratio: number) {
 </section>
 <script>
   const tabs = [...document.querySelectorAll<HTMLButtonElement>('#bench [role=tab]')]
-  const rows = new IntersectionObserver(
-    (entries) => {
-      let delay = 0
-      for (const entry of entries) {
-        const row = entry.target as HTMLElement
-        row.style.setProperty('--lag', delay + 'ms')
-        row.classList.toggle('flow', entry.isIntersecting)
-        if (entry.isIntersecting) delay += 55
-      }
+  const section = document.getElementById('bench')!
+  const preload = new IntersectionObserver(
+    ([entry]) => {
+      if (!entry.isIntersecting) return
+      preload.disconnect()
+      import('../scripts/bench-lines')
+        .then(({ benchLines }) => benchLines(section))
+        .catch(console.warn)
     },
-    { rootMargin: '0px 0px -5% 0px' },
+    { rootMargin: '300px' },
   )
-  function reveal(tab: HTMLButtonElement) {
-    rows.disconnect()
-    const panel = document.getElementById(tab.getAttribute('aria-controls')!)!
-    for (const row of panel.querySelectorAll('.row')) {
-      row.classList.remove('flow')
-      row.classList.add('observed')
-      rows.observe(row)
-    }
-  }
+  preload.observe(section)
 
   function select(tab: HTMLButtonElement) {
     for (const button of tabs) {
@@ -115,7 +108,7 @@ function comparison(winner: string, ratio: number) {
     for (const a of document.querySelectorAll<HTMLAnchorElement>('#bench .platforms a')) {
       a.search = tab === tabs[0] ? '' : '?suite=' + tab.id.slice(4)
     }
-    reveal(tab)
+    section.dispatchEvent(new Event('bench-select'))
   }
   const initial = new URLSearchParams(location.search).get('suite')
   select(tabs.find((tab) => tab.id === 'tab-' + initial) ?? tabs[0])
@@ -192,6 +185,7 @@ function comparison(winner: string, ratio: number) {
   .chart {
     grid-area: 1 / 2 / 3 / 3;
     container-type: inline-size;
+    position: relative;
   }
   .key,
   .row {
@@ -235,65 +229,18 @@ function comparison(winner: string, ratio: number) {
     color: #ff4159;
   }
   .track-line {
-    background: repeating-linear-gradient(135deg, #ffffff36 0 1px, transparent 1px 4.25px);
     height: 1em;
-    overflow: hidden;
+    background: #ffffff1c;
   }
   .fill {
     height: 100%;
-    --ink: #b6afb0;
+    background: currentColor;
   }
   [data-winner="bbun"] .fill {
-    --ink: #fa173b;
+    color: var(--red);
   }
-  .fill i {
-    display: block;
-    height: 100%;
-    background: var(--ink);
-    overflow: hidden;
-    isolation: isolate;
-  }
-  /* Threshold the fine dot screen against moving pools of ink. */
-  .fill i:before {
-    content: "";
-    display: block;
-    height: 100%;
-    background:
-      linear-gradient(to right, transparent 67%, #ffffff80),
-      radial-gradient(ellipse, #ffffffa6, transparent 68%) 0 0 / 83px 180%,
-      radial-gradient(ellipse, #ffffff8f, transparent 70%) 0 100% / 57px 150%,
-      repeating-linear-gradient(123deg, #fff, #111 1px, #aaa 2px, #444 3px),
-      #111;
-    filter: contrast(900%);
-    mix-blend-mode: multiply;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .observed:not(.flow) .fill i {
-      width: 0;
-    }
-    .flow .fill i {
-      animation: pour 680ms var(--lag) cubic-bezier(0.22, 0.7, 0.25, 1) both;
-    }
-    .flow .fill i:before {
-      animation: ink 7s calc(-2s - var(--lag) * 12) linear infinite;
-    }
-  }
-  @keyframes pour {
-    from {
-      width: 0;
-    }
-    to {
-      width: 100%;
-    }
-  }
-  @keyframes ink {
-    to {
-      background-position:
-        0 0,
-        166px 0,
-        -57px 100%,
-        0 0;
-    }
+  .chart[data-rendered] .track-line {
+    visibility: hidden;
   }
   @container (max-width: 700px) {
     .row,

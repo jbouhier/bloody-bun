@@ -1,0 +1,51 @@
+namespace bench
+
+// A staggered ease-out with an exact resting length. The host passes
+// negative elapsed time for a still frame (reduced motion).
+@export("extent")
+pub fn extent(target:f64, row:u32, elapsed:f64) -> f64 {
+    if elapsed<0.0 {return target}
+    let t=(elapsed-row.to_f64()*0.038)/0.54
+    if t<=0.0 {return 0.0}
+    if t>=1.0 {return target}
+    let left=1.0-t
+    target*(1.0-left*left*left)
+}
+
+// Screen the two moving ink waves against a stationary pixel pattern.
+// The unfilled length is hatched in CSS pixels, independent of display scale.
+@export("shader")
+pub fn shader(mut out:[u8]) -> u32 {
+    let source:str="""
+    #version 300 es
+    precision highp float;
+    in vec2 uv;
+    uniform vec4 line;
+    out vec4 color;
+    void main() {
+        vec2 p = uv * line.xy;
+        float remaining = abs(line.z) - p.x;
+        if (remaining < 0.0) {
+            float stripe = abs(mod(p.x - p.y, 6.0) - 3.0);
+            float alpha = 0.26 * (1.0 - smoothstep(0.2, 1.1, stripe));
+            color = vec4(vec3(alpha), alpha);
+            return;
+        }
+        float phase = line.w;
+        float wave = sin(0.12*p.x + 3.2*uv.y - phase);
+        float curl = cos(0.055*p.x - 4.1*uv.y + 1.7*wave + 0.7*phase);
+        float coverage = 0.72 + 0.22*curl + 0.12*wave;
+        coverage += 0.30 * (1.0 - smoothstep(0.0, 18.0, remaining));
+        vec2 pixel = floor(gl_FragCoord.xy);
+        float screen = fract(dot(pixel, vec2(0.397, 0.617)) + 0.065*sin(pixel.x*pixel.y));
+        vec3 ink = line.z > 0.0 ? vec3(0.96,0.085,0.21) : vec3(0.76,0.72,0.73);
+        color = vec4(mix(vec3(0.06,0.04,0.05), ink, step(screen, coverage)), 1.0);
+    }
+    """
+    let bytes:[u8]=source
+    if bytes.len()>out.len() {return 0}
+    for i in 0..bytes.len() {out[i]=bytes[i]}
+    bytes.len().to_u32()
+}
+
+pub fn main() {}

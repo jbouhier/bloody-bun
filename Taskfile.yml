@@ -263,6 +263,13 @@ tasks:
       - bun shoot.mjs 3840 0 90
       - bash finish.sh
 
+  site:bench-lines:
+    desc: Rebuild the Blood WebGL benchmark renderer
+    dir: site/bench
+    cmds:
+      - *heading
+      - blood build --release --target wasm32-unknown-unknown --emit cdylib -o ../public/bench.wasm
+
   site:mascot:
     desc: Rebuild site/public/mascot.wasm
     dir: site
