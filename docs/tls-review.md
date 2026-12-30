@@ -1,6 +1,6 @@
 # TLS integration review
 
-TLS remains experimental and unaudited. This internal review covers bbun's HTTPS integration at `a764230` and regression tests on this branch. The pinned Blood [HTTP](https://github.com/anomalyco/blood/tree/0d07ddcf89721ce27cff19f8a346029fc0f28937/pkg/http), [TLS and TLS I/O](https://github.com/anomalyco/blood/tree/0d07ddcf89721ce27cff19f8a346029fc0f28937/pkg/tls) packages own transport and certificate verification. The review covers how bbun uses those interfaces. An external audit remains open.
+TLS remains experimental and unaudited. This internal review covers bbun's HTTPS integration on Blood 0.0.28, including Node uploads. The pinned Blood [HTTP](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/http), [TLS and TLS I/O](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/tls) packages own transport and certificate verification. The review covers how bbun uses those interfaces. An external audit remains open.
 
 ## Controls and evidence
 
@@ -11,6 +11,10 @@ TLS remains experimental and unaudited. This internal review covers bbun's HTTPS
 | Outbound HTTPS | The fetch worker passes the request CA to Blood and sends the request body over HTTPS. | Python’s TLS server presents a leaf signed by a temporary CA. Only the root is given to bbun. Python checks TLS 1.3, the path and all 65,540 POST bytes. bbun checks the status and echoed body. |
 | Local HTTPS | [web.blood](../bbun/src/web.blood) routes same-process HTTPS through the network client. | The wire tests check that the handler stays idle until the caller trusts the generated certificate. A separate process checks that overriding the Host header leaves URL identity checks in effect. |
 | Listener and cleanup | [configure_https](../bbun/src/https.blood) rejects client authentication requests and configures HTTP/1.1. [SlotTls](../bbun/src/reactor_tls.blood) tracks handshake, stream and shutdown state. | Blood tests check listener recovery and worker reuse after timeout. Python checks TLS 1.3, HTTP/1.1, keep-alive, multi-record traffic and concurrent progress during a stalled handshake. |
+
+### Same-subject certificates
+
+The wire tests include both bundle orders for certificates with explicit subject and authority key identifiers. With self-signed leaves sharing a subject and no authority key identifier, the 0.0.28 integration on macOS rejected a bundle when the unrelated leaf was first. Bun 1.5.0 accepted both orders. Prefer distinct identities or explicit identifiers for test fixtures. This remains a compatibility gap.
 
 ## Reproduce
 

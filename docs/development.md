@@ -51,7 +51,7 @@ Run `python3 tools/test-web.py --stress-512` to verify 16 waves on each of four 
 
 Run `python3 tools/test-web.py --profile-outbound` to time batches of 64, 128, 192, 256 and 512 concurrent fetches to a separate loopback process that waits 50 ms per request. The measurement includes reading every response body. CI reports the first batch separately and requires p95 below 100 ms across 30 pooled batches at each width on every platform. A socket-level check verifies that a second wave reuses the same 512 connections. Run `python3 tools/test-web.py --profile-cold` for 20 fresh client and server pairs at 256 requests. Add `512` for a separate 512-request profile. Allow local ports to recover between repeated cold runs. A separate test holds 64 response bodies open until another origin replies.
 
-Set `BBUN_TRACE_FETCH=1` to retain the last 4,096 events in the fetch worker. On shutdown it writes request IDs, phases and nanosecond durations to stderr. The HTTP reactor exposes connection establishment and response headers as a single phase. The 512-request profile and soak check save a failure trace to `build/reports/fetch-trace.txt` when the worker exits normally. Set `BBUN_TRACE_FETCH=0` for an uninstrumented profile.
+Set `BBUN_TRACE_FETCH=1` to retain up to 4,096 events across fetch workers (2,048 per worker on Windows). On shutdown it writes request IDs, phases and nanosecond durations to stderr. The HTTP reactor exposes connection establishment and response headers as a single phase. The 512-request profile and soak check save a failure trace to `build/reports/fetch-trace.txt` when the worker exits normally. Set `BBUN_TRACE_FETCH=0` for an uninstrumented profile.
 
 Run `python3 tools/test-fetch-soak.py` to mix 90 fast requests with 10 timeouts per batch over 100,000 requests. The test checks recovery on the slow origin and samples client memory and file descriptors or Windows handles three times. Pass `--requests 1000000` for a million requests. Use `--hours 24` for a paced run of about 100 requests per second, with resource samples, incomplete uploads and TLS probes every 15 minutes. Keep the host awake and OpenSSL available.
 
@@ -67,7 +67,7 @@ Use `python3 tools/profile-runtime.py` to compare timer scheduling and loopback 
 
 On macOS or Linux, run `python3 tools/test-web.py --profile` to measure server memory and request overlap. Set `BBUN` to compare another binary. The first workload samples resident memory after 500, 1,500 and 3,000 sequential requests that allocate promises, closures and typed arrays. It also checks that a retained closure and an unresolved promise survive. The second workload times three batches each at one and sixteen concurrent connections. Each handler waits 50 ms before responding. The timings include connection setup and client scheduling.
 
-Run `task compat` to compare 100 package probes and 15 apps under Bun and bbun. Run `python3 tools/test-compat.py --install` to repeat the comparison on two clean installs using each runtime's lockfile. All 115 rows in the [matrix](../tests/compat/README.md) must pass for both runtimes on both installs. Each probe covers the exercised API only.
+Run `task compat` to compare 200 package probes and 30 apps under Bun and bbun. Run `python3 tools/test-compat.py --install` to repeat the comparison on two clean installs using each runtime's lockfile. All 230 rows in the [matrix](../tests/compat/README.md) must pass for both runtimes on both installs. Each probe covers the exercised API only.
 
 ### Benchmarks
 

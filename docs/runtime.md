@@ -51,7 +51,11 @@ console.log((await response.bytes()).length);
 - The [Node module adapter](../bbun/src/node_module.blood) supports CommonJS lookup, compilation and `createRequire` for absolute filenames. File URL arguments remain unsupported.
 - `atob` and `btoa` work with binary strings. `crypto.getRandomValues` fills integer typed arrays up to 65,536 bytes with system randomness.
 
-## Unreleased Node HTTP and HTTPS uploads
+## Unreleased changes
+
+The [compatibility matrix](../tests/compat/README.md) now checks 200 npm operations and 30 application fixtures. Buffered fetch uploads transfer ownership to the HTTP worker. Only GET and HEAD keep a request for a possible retry on a stale connection.
+
+### Node HTTP and HTTPS uploads
 
 Use `http.request()` or `https.request()` with `POST`, `PUT`, `PATCH` or `DELETE`. Call `flushHeaders()` to send the request head before the first write. Supply a byte count in `Content-Length` or let the client use HTTP/1.1 chunked transfer encoding. The request emits `continue` on a 100 response. After `write()` returns false, wait for `drain` before resuming production.
 
