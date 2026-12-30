@@ -212,7 +212,7 @@ task site:build
 
 ## Releases
 
-Pull requests and pushes to main run [CI and releases](https://github.com/notacatco/bloody-bun/actions/workflows/ci.yml) on Linux x64 and Windows x64. Each runner tests its extracted CLI with `--version`, an expression, and a TypeScript file. Linux also checks the saved benchmark reports. The site pairs these two builds with the latest verified macOS ARM64 archive and all three measurement datasets from one successful main run. The Mac download can therefore be older than the Linux and Windows downloads.
+Pull requests and pushes to main run [CI and releases](https://github.com/notacatco/bloody-bun/actions/workflows/ci.yml) on Linux x64 and Windows x64. Each runner tests its extracted CLI with `--version`, an expression, and a TypeScript file. Linux also checks the saved benchmark reports. The [site installer](getting-started.md#install-bbun) uses the latest stable GitHub release. The development downloads under `/bloody-bun/downloads/` pair these two builds with the latest verified macOS ARM64 archive and all three measurement datasets from one successful main run. The Mac development build can therefore be older than the Linux and Windows downloads.
 
 Include `[benchmarks]` in the head commit message on a push to main to rebuild all three native binaries and publish fresh measurements together.
 

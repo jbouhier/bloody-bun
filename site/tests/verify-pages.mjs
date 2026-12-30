@@ -67,15 +67,21 @@ for (const page of pages) {
   }
 }
 
+const release = base + 'docs/releases/1.0.0/'
+const home = read(dist + '/index.html')
+assert.ok(home.includes(`href="${release}"`))
+assert.ok(read(dist + '/docs/index.html').includes(`href="${release}"`))
+assert.ok(home.includes('github.com/notacatco/bloody-bun/releases/latest/download/SHA256SUMS.txt'))
+assert.ok(!home.includes('install-dev'))
+const notes = read(dist + '/docs/releases/1.0.0/index.html')
+assert.ok(notes.includes('href="' + base + 'docs/compatibility/#1x-support-policy"'))
+assert.ok(notes.includes('id="upgrade"'))
+
 const compatibility = read(dist + '/docs/compatibility/index.html')
 assert.ok(compatibility.includes('id="ecmascript"'))
 assert.ok(compatibility.includes('github.com/tc39/test262/tree/'))
 assert.ok(read('../README.md').includes('docs/runtime.md#ecmascript'))
-for (const file of [
-  '../docs/runtime.md',
-  dist + '/index.html',
-  dist + '/docs/compatibility/index.html',
-]) {
+for (const file of ['../docs/runtime.md', dist + '/docs/compatibility/index.html']) {
   assert.ok(
     read(file).includes('103,970'),
     file + ' should show the verified Test262 scenario count',

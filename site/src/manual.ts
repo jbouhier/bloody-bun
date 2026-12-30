@@ -1,21 +1,34 @@
 import { posix } from 'node:path'
 
-export const pages = [
-  ['docs/getting-started.md', 'docs/', 'Getting started'],
-  ['docs/cli.md', 'docs/cli/', 'CLI reference'],
-  ['docs/runtime.md', 'docs/compatibility/', 'Compatibility'],
-  ['docs/packages.md', 'docs/packages/', 'Package manager'],
-  ['bbun/README.md', 'docs/portable-engine/', 'Portable engine'],
-  ['docs/playground.md', 'docs/playground/', 'Playground'],
-  ['docs/development.md', 'docs/development/', 'Development'],
-  ['docs/benchmark-results.md', 'docs/benchmarks/', 'Results & methodology'],
-  ['docs/benchmarks.md', 'results/methodology/', 'Reproduce benchmarks'],
-  ['docs/html-imports.md', 'results/html-imports/', 'HTML and import timings'],
-  ['docs/string-simd.md', 'engineering/string-simd/', 'String SIMD'],
-  ['docs/performance.md', 'engineering/performance/', 'Runtime performance'],
-  ['docs/html-profile.md', 'engineering/html-escaping/', 'HTML escaping'],
-  ['docs/media.md', 'docs/media/', 'Media kit'],
-] as const
+export const groups = {
+  'Start here': [
+    ['docs/getting-started.md', 'docs/', 'Getting started'],
+    ['docs/playground.md', 'docs/playground/', 'Playground'],
+  ],
+  Reference: [
+    ['docs/cli.md', 'docs/cli/', 'CLI reference'],
+    ['docs/packages.md', 'docs/packages/', 'Package manager'],
+    ['docs/runtime.md', 'docs/compatibility/', 'Compatibility'],
+  ],
+  Benchmarks: [
+    ['docs/benchmark-results.md', 'docs/benchmarks/', 'Results'],
+    ['docs/benchmarks.md', 'results/methodology/', 'Run benchmarks'],
+    ['docs/html-imports.md', 'results/html-imports/', 'HTML & imports'],
+  ],
+  Internals: [
+    ['bbun/README.md', 'docs/portable-engine/', 'Portable engine'],
+    ['docs/performance.md', 'engineering/performance/', 'Runtime performance'],
+    ['docs/string-simd.md', 'engineering/string-simd/', 'String SIMD'],
+    ['docs/html-profile.md', 'engineering/html-escaping/', 'HTML escaping'],
+  ],
+  Project: [
+    ['RELEASE-1.0.0.md', 'docs/releases/1.0.0/', '1.0.0 release notes'],
+    ['docs/development.md', 'docs/development/', 'Development'],
+    ['docs/media.md', 'docs/media/', 'Media kit'],
+  ],
+} as const
+
+export const pages = Object.values(groups).flat()
 
 const base = import.meta.env.BASE_URL
 export const source = 'https://github.com/notacatco/bloody-bun/blob/main/'

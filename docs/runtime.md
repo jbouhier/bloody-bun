@@ -14,7 +14,7 @@ The latest 1.x release receives fixes while 1.x is current. Experimental APIs ca
 
 ## Native providers
 
-The 1.0 candidate uses [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28). The executable supplies [tls.awslc](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/tls/awslc) for TLS 1.3 clients and servers and [crypto.awslc](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/crypto/awslc) for cryptographic service requests, including PostgreSQL SCRAM. The crypto provider uses the reference Argon2 library for password hashing. Existing PHC records keep their encoded parameters. New Argon2id hashes use 65,536 KiB, two passes and one lane by default.
+Bloody Bun 1.0.0 uses [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28). The executable supplies [tls.awslc](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/tls/awslc) for TLS 1.3 clients and servers and [crypto.awslc](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/crypto/awslc) for cryptographic service requests, including PostgreSQL SCRAM. The crypto provider uses the reference Argon2 library for password hashing. Existing PHC records keep their encoded parameters. New Argon2id hashes use 65,536 KiB, two passes and one lane by default.
 
 The native bindings run with the privileges of the hosting process. They remain experimental and unaudited. Local bcrypt, direct MySQL authentication hashes and npm archive SHA-512 continue to use their existing implementations. `bbun doctor --json` identifies the providers in a build. Release archives include `build.json` with the target-specific archive digest.
 
@@ -42,7 +42,7 @@ console.log((await response.bytes()).length);
 - Pass `{withFileTypes: true}` to `fs.readdirSync` or `fs.promises.readdir` for directory entries, including recursive listings. Special device types have limited classification.
 - `URLSearchParams` iterators now observe changes until exhaustion. `TextDecoder` adds UTF-16LE, UTF-16BE and Windows-1252. `Buffer` adds UTF-16LE. See the [Bun comparison cases](../tests/src/api_parity_tests.blood).
 
-## Runtime changes in 1.0.0
+## Runtime changes in [1.0.0](../RELEASE-1.0.0.md)
 
 - The HTTP client pools up to 512 idle connections. The loopback listener has 1,024 slots.
 - For HTTPS, pass a PEM string, byte view, Bun file or array in `fetch(url, {tls: {ca}})`. These roots replace system roots for this request. The pool separates trust stores. Certificate verification stays enabled. Custom identity callbacks and mutual TLS are unsupported.
@@ -53,7 +53,7 @@ console.log((await response.bytes()).length);
 
 ## ECMAScript
 
-The Blood 0.0.28 candidate passed **103,970 of 103,970 scenarios (100%)** from [Test262 revision 3bdf15a6](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7) on macOS ARM64. Each applicable mode counts separately. All 54,111 files ran with zero skips, failures, crashes or timeouts.
+[Bloody Bun 1.0.0](https://github.com/notacatco/bloody-bun/actions/runs/52765020581) passed **103,970 of 103,970 scenarios (100%)** from [Test262 revision 3bdf15a6](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7) on each of macOS ARM64, Linux x64 and Windows x64. Each applicable mode counts separately. All 54,111 files ran with zero skips, failures, crashes or timeouts.
 
 | Suite directory | Scenarios passed |
 | --- | ---: |
@@ -64,7 +64,7 @@ The Blood 0.0.28 candidate passed **103,970 of 103,970 scenarios (100%)** from [
 | Annex B | 1,353 |
 | Harness | 236 |
 
-The earlier [three-platform run](https://github.com/notacatco/bloody-bun/actions/runs/52640805083) at `24d829b` passed the same revision on macOS ARM64, Linux x64 and Windows x64 using Blood 0.0.22. Both runs used [three workers](../bbun/README.md#test262). The results apply to this suite revision. See [runtime boundaries](#boundaries).
+The results apply to this suite revision. See [runtime boundaries](#boundaries).
 
 ### Comparisons with Bun
 

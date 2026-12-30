@@ -6,6 +6,8 @@
 
 Bloody Bun (`bbun`) is a [Bun](https://github.com/oven-sh/bun) port written in [Blood](https://blood-lang.org/). Run JavaScript and TypeScript, install npm packages, run tests, and bundle code on Windows x64, Linux x64 and macOS ARM64.
 
+[Version 1.0.0](RELEASE-1.0.0.md) adds offline installs with `bbun ci --offline`, test deadlines and HTTP connection pooling. Existing 0.9.1 lockfiles work unchanged.
+
 The [1.x support policy](docs/runtime.md#1x-support-policy) covers the documented subset for trusted scripts. TLS and cryptographic integrations remain experimental and unaudited. See [security guidance](SECURITY.md).
 
 <!-- startup -->

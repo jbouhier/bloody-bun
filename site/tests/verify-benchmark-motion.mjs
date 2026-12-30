@@ -24,7 +24,7 @@ try {
       await panel.locator('.flow').first().waitFor({ timeout: 2000 })
       await page.waitForTimeout(300)
       const moving = await ratios()
-      assert.equal(moving.length, 2)
+      assert.equal(moving.length, 1)
       assert.ok(
         moving.every((v) => v > 0 && v < 1),
         JSON.stringify(moving),

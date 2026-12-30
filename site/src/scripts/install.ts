@@ -3,14 +3,14 @@ const choices = [...section.querySelectorAll<HTMLButtonElement>('[data-target]')
 const message = section.querySelector<HTMLElement>('#install-status')!
 const panels = section.querySelector<HTMLElement>('#install-options')!
 const key = import.meta.env.BASE_URL + 'install-target'
-const site = 'https://notacatco.github.io/bloody-bun/'
+const checksums = section.querySelector<HTMLAnchorElement>('#checksums')!
 let manual = false
 
 function choose(button: HTMLButtonElement, status: string) {
   const { target, archive, command, script } = button.dataset
   for (const other of choices) other.setAttribute('aria-pressed', String(other === button))
   const download = section.querySelector<HTMLAnchorElement>('#binary')!
-  download.href = site + 'downloads/' + archive
+  download.href = new URL(archive!, checksums.href).href
   download.textContent = '↓ ' + archive
   section.querySelector<HTMLAnchorElement>('#install-source')!.href =
     import.meta.env.BASE_URL + script

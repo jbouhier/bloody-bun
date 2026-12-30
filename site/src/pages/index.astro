@@ -22,22 +22,22 @@ const targets = [
     id: 'windows',
     label: 'Windows x64',
     archive: 'bbun-windows-x86_64.zip',
-    script: 'install-dev.ps1',
-    command: `Invoke-RestMethod ${site}install-dev.ps1 | Invoke-Expression`,
+    script: 'install.ps1',
+    command: `Invoke-RestMethod ${site}install.ps1 | Invoke-Expression`,
   },
   {
     id: 'linux',
     label: 'Linux x64',
     archive: 'bbun-linux-x86_64.tar.gz',
-    script: 'install-dev',
-    command: `curl -fsSL ${site}install-dev | bash -s -- linux-x86_64`,
+    script: 'install',
+    command: `curl -fsSL ${site}install | bash -s -- linux-x86_64`,
   },
   {
     id: 'macos',
     label: 'macOS ARM64',
     archive: 'bbun-macos-arm64.tar.gz',
-    script: 'install-dev',
-    command: `curl -fsSL ${site}install-dev | bash -s -- macos-arm64`,
+    script: 'install',
+    command: `curl -fsSL ${site}install | bash -s -- macos-arm64`,
   },
 ]
 const workflows = [
@@ -73,7 +73,10 @@ const base = import.meta.env.BASE_URL
       <section class="hero">
         <Ink />
         <div class="intro">
-          <h1>BLOODY BUN</h1>
+          <div class="hero-title">
+            <h1>BLOODY BUN</h1>
+            <a href={base + 'docs/releases/1.0.0/'} aria-label="1.0 release notes">1.0</a>
+          </div>
           <p>
             <strong> Bun, rewritten in <a href="https://blood-lang.org/">Blood</a>. </strong>
             Run JavaScript and TypeScript on Windows, Linux, and macOS.
@@ -198,19 +201,14 @@ const base = import.meta.env.BASE_URL
             </div>
             <div class="binaries">
               <a id="binary" download></a>
-              <a href={site + 'downloads/SHA256SUMS.txt'}>SHA-256</a>
+              <a id="checksums" href={repo + '/releases/latest/download/SHA256SUMS.txt'}
+                >SHA-256</a
+              >
             </div>
           </div>
           <p>
-            Development builds from <a href={repo + '/tree/main'}>main</a>.{' '}
-            <a href={base + 'docs/#install-bbun'}>Setup and source builds</a> ·{' '}
-            <a href={repo + '/releases/latest'}>Tagged release</a>
-          </p>
-          <p>
-            The Blood source build passed all 103,970 Test262 scenarios on macOS ARM64.{' '}
-            <a href={base + 'docs/compatibility/#ecmascript'}
-              >ECMAScript coverage and limits</a
-            >
+            <a href={base + 'docs/#install-bbun'}>Setup</a> ·{' '}
+            <a href={base + 'docs/compatibility/'}>Compatibility</a>
           </p>
         </div>
       </section>

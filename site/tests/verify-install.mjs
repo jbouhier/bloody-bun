@@ -5,23 +5,23 @@ import { launch } from '../browser.mjs'
 const base = process.env.SITE_URL || 'http://127.0.0.1:4321/'
 const url = 'https://notacatco.github.io/bloody-bun/'
 const builds = {
-  windows: [
-    'bbun-windows-x86_64.zip',
-    `Invoke-RestMethod ${url}install-dev.ps1 | Invoke-Expression`,
-  ],
-  linux: ['bbun-linux-x86_64.tar.gz', `curl -fsSL ${url}install-dev | bash -s -- linux-x86_64`],
-  macos: ['bbun-macos-arm64.tar.gz', `curl -fsSL ${url}install-dev | bash -s -- macos-arm64`],
+  windows: ['bbun-windows-x86_64.zip', `Invoke-RestMethod ${url}install.ps1 | Invoke-Expression`],
+  linux: ['bbun-linux-x86_64.tar.gz', `curl -fsSL ${url}install | bash -s -- linux-x86_64`],
+  macos: ['bbun-macos-arm64.tar.gz', `curl -fsSL ${url}install | bash -s -- macos-arm64`],
 }
 const browser = await launch()
 async function check(page, target) {
   const [archive, command] = builds[target]
   await page.locator(`[data-target="${target}"][aria-pressed=true]`).waitFor()
-  assert.equal(await page.locator('#binary').getAttribute('href'), url + 'downloads/' + archive)
+  assert.equal(
+    await page.locator('#binary').getAttribute('href'),
+    'https://github.com/notacatco/bloody-bun/releases/latest/download/' + archive,
+  )
   assert.equal(await page.locator('#installer').innerText(), command)
   assert.ok((await page.locator('#prompt').textContent()).includes(archive))
   assert.equal(
     await page.locator('#install-source').getAttribute('href'),
-    new URL(target === 'windows' ? 'install-dev.ps1' : 'install-dev', base).pathname,
+    new URL(target === 'windows' ? 'install.ps1' : 'install', base).pathname,
   )
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 }
@@ -47,7 +47,7 @@ try {
       },
       [platform, architecture, bitness],
     )
-    await page.goto(base + 'linux/#install')
+    await page.goto(base + '#install')
     if (expected) {
       await check(page, expected)
       if (!architecture) assert.match(await page.locator('#install-status').innerText(), /Confirm/)
