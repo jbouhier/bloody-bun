@@ -42,7 +42,7 @@ fn WsPeer.dial(mut ws:WsPeer) needs {std.sys.Net,std.sys.Clock} {
         ws.next_address+=1
         let started=std.sys.Net.connect_start(addr) ?? {continue}
         match move started {
-            .Connected {fd}=>{ws.fd=std.os.into_raw(move fd);ws.connecting=false;ws.addresses=[]}
+            .Connected {fd}=>{ws.fd=std.os.into_raw(move fd);ws.connecting=false;if ws.upload.is_empty() || ws.upload[0].tls_interest.is_empty() {ws.addresses=[]}}
             .InProgress {fd}=>{ws.fd=std.os.into_raw(move fd);ws.connecting=true}
         }
         return

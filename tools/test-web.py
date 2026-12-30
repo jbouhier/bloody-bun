@@ -1073,7 +1073,7 @@ def check_https():
     with tempfile.TemporaryDirectory() as tmp:
         check_https_client(openssl, tmp)
 
-        def identity(name):
+        def identity(name, identifiers=True):
             cert = os.path.join(tmp, name + ".pem")
             key = os.path.join(tmp, name + "-key.pem")
             subprocess.run([
@@ -1081,9 +1081,53 @@ def check_https():
                 "-nodes", "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=localhost",
                 "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "basicConstraints=CA:FALSE",
                 # Distinguish both same-subject issuers on AWS-LC, regardless of input order.
-                "-addext", "subjectKeyIdentifier=hash", "-addext", "authorityKeyIdentifier=keyid:always",
+                "-addext", "subjectKeyIdentifier=hash", "-addext",
+                "authorityKeyIdentifier=keyid:always" if identifiers else "authorityKeyIdentifier=none",
             ], check=True, stderr=subprocess.PIPE)
             return cert, key
+
+        # Two self-issued end entities with identical subjects, no authority
+        # key identifiers and different keys. Exercise both possible peers.
+        leaves = [identity(name, False) for name in ("first", "second")]
+        for (leaf, secret), (other, _) in (leaves, leaves[::-1]):
+            with server("""
+                let hits=0;
+                const s=Bun.serve({port:0,tls:{cert:Bun.file(@LEAF),key:Bun.file(@KEY)},
+                    async fetch(req){
+                        if(req.url.endsWith("/done")) {s.stop();return new Response(String(hits))}
+                        return new Response(++hits+" "+(await req.text()).length)
+                    }});
+                console.log(s.port);
+            """.replace("@LEAF", json.dumps(leaf)).replace("@KEY", json.dumps(secret))) as port:
+                script = """
+                    const https=require("node:https"),port=@PORT
+                    const good=await Bun.file(@LEAF).text(),bad=await Bun.file(@OTHER).text()
+                    for(const [host,ca] of [["127.0.0.1",bad],["localhost",[bad,good]],
+                        ["127.0.0.1",[bad,good]],["127.0.0.1",[good,bad]],["127.0.0.1",bad]]){
+                        try {
+                            const res=await fetch("https://"+host+":"+port+"/",{
+                                method:"POST",body:"abc",tls:{ca},signal:AbortSignal.timeout(5000)})
+                            console.log(await res.text())
+                        } catch(e){console.log("rejected")}
+                        await new Promise(resolve=>{
+                            const req=https.request({host,port,ca,method:"PUT",
+                                headers:{"Content-Length":98305}},res=>{
+                                let text=""
+                                res.on("data",d=>text+=d)
+                                res.on("end",()=>console.log(text))
+                            })
+                            req.on("error",()=>console.log("rejected"))
+                            req.on("close",resolve)
+                            req.write("a".repeat(98304))
+                            req.end("!")
+                        })
+                    }
+                    console.log(await (await fetch("https://127.0.0.1:"+port+"/done",{tls:{ca:good}})).text())
+                """.replace("@PORT", str(port)).replace("@LEAF", json.dumps(leaf)).replace(
+                    "@OTHER", json.dumps(other))
+                result = subprocess.check_output([BBUN, "-e", script], text=True, timeout=25)
+                assert result.splitlines() == ["rejected"] * 4 + [
+                    "1 3", "2 98305", "3 3", "4 98305"] + ["rejected"] * 2 + ["4"], result
 
         cert, key = identity("server")
         unrelated, _ = identity("unrelated")

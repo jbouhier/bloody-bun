@@ -53,7 +53,7 @@ console.log((await response.bytes()).length);
 
 ## Unreleased changes
 
-The [compatibility matrix](../tests/compat/README.md) now checks 207 npm operations and 30 application fixtures. Buffered fetch uploads transfer ownership to the HTTP worker. Only GET and HEAD keep a request for a possible retry on a stale connection.
+The [compatibility matrix](../tests/compat/README.md) now checks 207 npm operations and 30 application fixtures. Buffered fetch uploads transfer ownership to the HTTP worker. Only GET and HEAD retry stale connections. An explicit bundle containing ambiguous self-issued leaf pins may retain an upload snapshot for [another verification attempt](tls-review.md#same-subject-certificates) before transmission.
 
 CommonJS respects getters on `module.exports`. The path module exposes `path.posix`. `Error.captureStackTrace` supports constructor skipping and structured frames through `Error.prepareStackTrace`. Frame line and column numbers are unavailable.
 

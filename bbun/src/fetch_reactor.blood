@@ -3,6 +3,7 @@ namespace bbun
 bundle FetchRuntime = {std.sys.Stdio,tls.Tls,std.sys.Net,std.sys.Clock,std.sys.Random,std.sys.Poll,std.sys.TlsRoots}
 
 struct FetchOpen {
+    pin:u64=0
     queued:u64=0
     dns_ns:u64=0
     request:http.ClientRequest
@@ -24,6 +25,7 @@ struct FetchSlot {
     last_event:u64=0
     ticket:http.ReactorTicket
     opening:u64=std.u64.MAX
+    next_pin:u64=0
     retry:Option<FetchOpen>=.None
     head:bool=false
     coding:str=""
@@ -95,12 +97,15 @@ fn FetchDriver.start(mut d:FetchDriver,id:u64,move job:FetchOpen,fresh:bool) nee
     }
     let cfg=d.core.config()
     if fresh {cfg=cfg.with_max_idle_per_host(0)}
+    let next_pin=0u64
     let roots:Option<std.sync.Shared<tls.TrustStore>>=if job.ca is .Some(pem) {
         // An explicit CA bundle replaces the defaults only for this request.
         // The HTTP reactor keys pooled sockets by origin and store fingerprint.
         let store=tls.TrustStore.from_pem(pem.view_of()) ?? {d.failed(id,"Invalid TLS CA bundle");return}
         if store.len()==0 {d.failed(id,"Empty TLS CA bundle");return}
-        .Some(std.sync.Shared.new<tls.TrustStore>(move store))
+        next_pin=pin_alternative(store,job.pin)
+        let ordered=pin_store(move store,job.pin) ?? {d.failed(id,"Invalid TLS CA bundle");return}
+        .Some(std.sync.Shared.new<tls.TrustStore>(move ordered))
     } else if job.request.url.starts_with("https://") {
         if d.roots.is_empty() {
             let store=tls.TrustStore.system() ?? {d.failed(id,"Cannot load system TLS roots");return}
@@ -109,9 +114,9 @@ fn FetchDriver.start(mut d:FetchDriver,id:u64,move job:FetchOpen,fresh:bool) nee
         .Some(d.roots[0].share())
     } else {.None}
     // Blood only retries a stale pooled connection for GET and HEAD.
-    // Move buffered uploads directly into the reactor instead of retaining a second body.
+    // Only ambiguous leaf pins need an upload snapshot for pre-wire verification.
     let head=job.request.method is .Head
-    let retry:Option<FetchOpen>=if !fresh && (head || job.request.method is .Get) {.Some(job.clone())} else {.None}
+    let retry:Option<FetchOpen>=if next_pin!=0 || !fresh && (head || job.request.method is .Get) {.Some(job.clone())} else {.None}
     let FetchOpen {request,addresses,..}=move job
     let prep=cfg.prepare_request_shared(move request,move roots,addresses) ?? {d.failed(id,"Fetch failed");return}
     let ticket=d.core.submit_open(move prep,std.sys.Clock.now()) ?? {d.failed(id,"Fetch failed");return}
@@ -120,7 +125,7 @@ fn FetchDriver.start(mut d:FetchDriver,id:u64,move job:FetchOpen,fresh:bool) nee
         d.handles.push_linear(FetchHandles {})
         d.slots.len()-1
     }
-    d.slots[i]=FetchSlot {ticket,opening:id,head,retry:move retry}
+    d.slots[i]=FetchSlot {ticket,opening:id,head,next_pin,retry:move retry}
     if start!=0 {
         d.slots[i].trace_id=d.serial
         d.slots[i].last_event=start
@@ -229,13 +234,22 @@ fn FetchDriver.event(mut d:FetchDriver,move event:http.ReactorEvent) needs {Fetc
                 let _=d.core.submit_close(move body,.Abort,std.sys.Clock.now()) ?? {return}
             }
         }
-        .OpenFailed {slot,gen,retryable_stale,..}=>{
+        .OpenFailed {slot,gen,retryable_stale,err}=>{
             if d.by_ticket.get_cloned(fetch_ticket(slot,gen)) is .Some(i) {
                 let id=d.slots[i].opening
                 let retry=std.mem.replace(mut d.slots[i].retry,.None)
+                let pin=d.slots[i].next_pin
                 d.retire(i)
-                if retryable_stale && move retry is .Some(job) {d.start(id,move job,true)}
-                else {d.failed(id,"Fetch failed")}
+                if move retry is .Some(job) {
+                    // Restrict stale socket recovery to idempotent requests.
+                    if retryable_stale && (job.request.method is .Get | .Head) {d.start(id,move job,true);return}
+                    if pin!=0 && rejected_leaf(err) {
+                        job.pin=pin
+                        d.start(id,move job,true)
+                        return
+                    }
+                }
+                d.failed(id,"Fetch failed")
             }
         }
         .ReadDone {slot,gen,chunk}=>{

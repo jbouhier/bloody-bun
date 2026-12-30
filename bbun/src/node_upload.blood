@@ -5,6 +5,7 @@ namespace bbun
 // The fetch pool only accepts a complete request body at submission.
 struct NodeUpload {
     host:str=""
+    pin:u64=0
     ca:Option<Vec<u8>>=.None
     tls_interest:str=""
     resume:bool=false
