@@ -137,12 +137,13 @@ fn TimerQueue.next_due(q:TimerQueue) -> u64 {
 }
 
 // Re-arm before invoking JS so an interval can cancel itself.
-fn TimerQueue.take(mut q:TimerQueue) -> Option<Timer> needs {std.sys.Clock} {
+fn TimerQueue.take(mut q:TimerQueue,virtual_now:u64=0) -> Option<Timer> needs {std.sys.Clock} {
     if !q.jobs.is_empty() {return q.jobs.pop_front()}
     if q.heap.is_empty() {return .None}
     let slot=q.heap[0]
     if q.entries[slot].repeat==0 {return q.remove_slot(slot)}
-    q.entries[slot].due=std.sys.Clock.now()+q.entries[slot].repeat
+    let now=if virtual_now==0 {std.sys.Clock.now()} else {virtual_now}
+    q.entries[slot].due=now+q.entries[slot].repeat
     q.entries[slot].order=q.sequence
     q.sequence+=1
     q.sink(0)
@@ -196,5 +197,22 @@ test "timer microtasks preempt intervals and unref is idempotent" {
         q.cancel(id)
         q.set_ref(id,true)
         assert q.next_due()==std.u64.MAX && q.referenced==0 && !q.has_ref(id)
+    }
+}
+
+test "timer queue re-arms an interval under virtual time" {
+    provide {std.sys.Clock.Test} {
+        let q = TimerQueue {}
+        let id = q.add(Timer {
+            callback: .Undefined, args: [], due: std.sys.Clock.now() + 10000000, repeat: 10000000
+        })
+        std.sys.Clock.Test.advance(std.time.millis(9))
+        assert q.next_due() > std.sys.Clock.now()
+        std.sys.Clock.Test.advance(std.time.millis(1))
+        assert q.next_due() == std.sys.Clock.now()
+        let _ = q.take() ?? { assert false; return }
+        assert q.deadline(id) == 20000000
+        q.cancel(id)
+        assert q.next_due() == std.u64.MAX
     }
 }

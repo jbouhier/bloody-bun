@@ -71,14 +71,17 @@ fn host_worker(lane:u64,queues:Vec<std.sync.Channel<HostRequest>>,output:std.syn
         if request.work is .Resolve(req,host,watched) {
             // DNS may block. Hand the resolved request to the socket owner
             // directly so it needs no intermediate interpreter turn.
+            let resolved=req.clone()
+            let start=if resolved.queued!=0 {std.sys.Clock.now()} else {0u64}
             let addresses=std.sys.Dns.resolve(host) ?? {[]}
+            if start!=0 {resolved.dns_ns=std.sys.Clock.now()-start}
             // With a signal, let the VM check cancellation before dialing.
             if watched {
-                let result=HostReply.Resolved(req.clone(),move addresses)
+                let result=HostReply.Resolved(move resolved,move addresses)
                 send_completion(output,wake,DbCompletion {client:std.u64.MAX,lane,promise:request.promise,result:.Host(move result),connected:false})
                 continue
             }
-            let job=FetchJob.Start(req.clone(),move addresses)
+            let job=FetchJob.Start(move resolved,move addresses)
             if queues[FETCH_START].send(HostRequest {lane:FETCH_START,promise:request.promise,work:.Fetch(move job)}) is .Ok(_) {
                 notify_fetch(fetch_wake)
                 continue

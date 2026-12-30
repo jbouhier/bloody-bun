@@ -1,0 +1,50 @@
+--- a/bbun/src/parser.blood
++++ b/bbun/src/parser.blood
+@@ -16,2 +16,39 @@
+     c==10 || c==13 || c==226 && i+2<s.len() && s.byte(i+1)==128 && (s.byte(i+2)==168 || s.byte(i+2)==169)
++}
++
++// The caller consumed one ASCII byte. Only inspect lookahead for
++// punctuation that can start a longer operator.
++priv fn operator_end(s:str, start:u64) -> u64 {
++    let i = start + 1
++    if i >= s.len() {return i}
++    let c = s.byte(start)
++    let next = s.byte(i)
++    match c {
++        46 => { // ...
++            if next == 46 && i+1 < s.len() && s.byte(i+1) == 46 {return i+2}
++            return i
++        }
++        63 => { // ?. or ??
++            if next == 46 && (i+1 == s.len() || !digit(s.byte(i+1))) {return i+1}
++            if next != 63 {return i}
++            i += 1
++        }
++        33 | 61 => { // ! or =
++            if c == 61 && next == 62 {return i+1}
++            if next != 61 {return i}
++            i += 1
++        }
++        43 | 45 => { // + or -
++            if next == c {return i+1}
++        }
++        38 | 42 | 60 | 62 | 124 => { // & * < > |
++            if next == c {
++                i += 1
++                if c == 62 && i < s.len() && s.byte(i) == 62 {i += 1}
++            }
++        }
++        37 | 47 | 94 => {} // % / ^
++        _ => {return i}
++    }
++    if i < s.len() && s.byte(i) == 61 {i+1} else {i}
+ }
+@@ -244,6 +281,3 @@
+             if c >= 128 { fail Fault { message: "Unsupported identifier at $start" } }
+-            for op in [">>>=",">>>","<<=",">>=","**=","&&=","||=","??=","<<",">>","%=","&=","|=","^=","...","?.","===","!==","=>","==","!=","<=",">=","&&","||","??","**","++","--","+=","-=","*=","/="] {
+-                if op=="?." && start+2<s.len() && digit(s.byte(start+2)) {continue}
+-                if s[start..s.len()].starts_with(op) { i = start+op.len(); break }
+-            }
++            i = operator_end(s, start)
+         }

@@ -1,0 +1,16 @@
+case,bun_source,bbun_source,bun_build_on_bun,bun_build_on_bbun,bbun_build_on_bun,bbun_build_on_bbun
+Hono API,pass,pass,pass,pass,pass,pass
+SQLite,pass,pass,pass,pass,pass,pass
+CLI,pass,pass,pass,pass,pass,pass
+stream,pass,pass,pass,pass,pass,pass
+TypeScript,pass,pass,pass,pass,pass,pass
+Link editor,pass,pass,pass,pass,pass,pass
+CSV inventory,pass,pass,pass,pass,pass,pass
+Config merge,pass,pass,pass,pass,pass,pass
+Checkout,pass,pass,pass,pass,pass,pass
+Renewal reminders,pass,pass,pass,pass,pass,pass
+Contact cleanup,pass,pass,pass,pass,pass,pass
+Legacy redirects,pass,pass,pass,pass,pass,pass
+HTML report,pass,pass,pass,pass,pass,pass
+Event deduplication,pass,pass,pass,pass,pass,pass
+Session cookie,pass,pass,pass,pass,pass,pass

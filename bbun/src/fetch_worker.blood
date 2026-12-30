@@ -52,7 +52,7 @@ fn FetchDriver.command(mut d:FetchDriver,req:HostRequest) needs {FetchRuntime} {
     let .Fetch(job)=req.work else {return}
     let id=req.promise
     let token=match job {
-        .Start(request,addresses)=>{d.start(id,FetchOpen {request:request.request.clone(),ca:request.ca.clone(),addresses:addresses.clone()},false);return}
+        .Start(request,addresses)=>{d.start(id,FetchOpen {queued:request.queued,dns_ns:request.dns_ns,request:request.request.clone(),ca:request.ca.clone(),addresses:addresses.clone()},false);return}
         .Read(t)=>t
         .Collect(t,_)=>t
         .Clone(t,_)=>t
@@ -63,6 +63,7 @@ fn FetchDriver.command(mut d:FetchDriver,req:HostRequest) needs {FetchRuntime} {
                 if d.handles[i].values.is_empty() {
                     let _=d.core.submit_cancel(d.slots[i].ticket,std.sys.Clock.now())
                 }
+                d.phase(i,"cancel")
                 d.fail_slot(i,"Fetch aborted")
                 break
             }
@@ -92,6 +93,7 @@ fn FetchDriver.command(mut d:FetchDriver,req:HostRequest) needs {FetchRuntime} {
             return
         }
         if job is .Cancel(_) {
+            d.phase(i,"cancel")
             while d.slots[i].readers[j].reads.pop_front() is .Some(pending) {d.complete(pending,.Fetch(.Chunk([])))}
             let _=d.slots[i].readers.swap_remove(j) ?? {return}
             let _=d.by_token.remove(token)

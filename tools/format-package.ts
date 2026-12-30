@@ -1,4 +1,4 @@
-// Temporary formatter for the root manifest on Blood 0.0.22.
+// Temporary formatter for the root manifest on Blood 0.0.28.
 // Reject unfamiliar syntax (including comments) before writing anything.
 const file = Bun.file("package.blood")
 const source = await file.text()

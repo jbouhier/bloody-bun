@@ -159,6 +159,7 @@ fn HeapTrace.roots(mut t:HeapTrace,vm:Vm) {
     t.mark(vm.web.data)
     t.mark(vm.web.current)
     for peer in vm.web.sockets {if peer.token!=0 {t.mark(peer.socket)}}
+    for i in vm.suite.fake.heap {t.timer(vm.suite.fake.entries[i])}
     for i in vm.timers.heap {t.timer(vm.timers.entries[i])}
     for i in 0..vm.timers.jobs.len() {
         if vm.timers.jobs.get(i) is .Some(job) {t.timer(job)}
@@ -293,7 +294,7 @@ fn Vm.collect_http_heap(mut vm:Vm,result:Value,slots:Vec<HttpSlot>,barrier:Scrip
 }
 
 test "active WebSockets root their wrappers until retirement" {
-    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+    provide {std.sys.Host,std.tasks.PoolTasks,std.os.Libc,crypto.Unaudited,tls.Unaudited,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
         let vm=runtime([])?
         defer Vm.close_sql(move vm)
         let id=vm.web.reserve_peer()?
@@ -310,7 +311,7 @@ test "active WebSockets root their wrappers until retirement" {
 }
 
 test "server heap reuses cycles and preserves live responses and queued arguments" {
-    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+    provide {std.sys.Host,std.tasks.PoolTasks,std.os.Libc,crypto.Unaudited,tls.Unaudited,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
         let vm=runtime([])?
         defer Vm.close_sql(move vm)
         let kept=vm.response(200,.Text("live"),vm.headers(.Undefined)?)?
@@ -334,7 +335,7 @@ test "server heap reuses cycles and preserves live responses and queued argument
 }
 
 test "server collection follows pending reactions, closure frames and surviving byte views" {
-    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+    provide {std.sys.Host,std.tasks.PoolTasks,std.os.Libc,crypto.Unaudited,tls.Unaudited,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
         let vm=runtime([])?
         defer Vm.close_sql(move vm)
         let base=vm.frames.len()
@@ -377,7 +378,7 @@ test "server collection follows pending reactions, closure frames and surviving 
 }
 
 test "a reader keeps its stream alive and a recycled controller points at the new stream" {
-    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+    provide {std.sys.Host,std.tasks.PoolTasks,std.os.Libc,crypto.Unaudited,tls.Unaudited,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
         let vm=runtime([])?
         defer Vm.close_sql(move vm)
         let stream=vm.new_stream([],.Undefined)?
@@ -398,7 +399,7 @@ test "a reader keeps its stream alive and a recycled controller points at the ne
 }
 
 test "server heap pins only promises with outstanding worker replies through cancellation" {
-    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+    provide {std.sys.Host,std.tasks.PoolTasks,std.os.Libc,crypto.Unaudited,tls.Unaudited,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
         let vm=runtime([])?
         defer Vm.close_sql(move vm)
         let host=vm.alloc_index(Object {kind:"pending"})
@@ -427,7 +428,7 @@ test "server heap pins only promises with outstanding worker replies through can
 }
 
 test "server heap resets marks across recycled slots and compacts live views in order" {
-    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+    provide {std.sys.Host,std.tasks.PoolTasks,std.os.Libc,crypto.Unaudited,tls.Unaudited,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
         let vm=runtime([])?
         defer Vm.close_sql(move vm)
         let bytes:Vec<u8>=[1,2,3]

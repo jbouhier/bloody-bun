@@ -46,6 +46,13 @@ fn Vm.invoke_target(mut vm:Vm,tree:Vec<Node>,callee:Value,args:Vec<Value>,receiv
         if name=="import" || name=="import.source" || name=="import.defer" {
             return vm.dynamic_import(tree,args,name) catch {e=>{vm.rejection(e)}}
         }
+        if name.starts_with("meta.require.") {
+            let .Text(request)=arg_at(args,0) else {fail Fault {message:"Expected module name"}}
+            let parent=vm.program
+            defer {vm.program=parent}
+            vm.program=std.num.parse_u64(name[13..name.len()]) ?? parent
+            return vm.load(request,false)?
+        }
         if name == "require" {
             let .Text(request) = args.get_cloned(0) ?? Value.Undefined else { fail Fault { message: "Expected module name" } }
             return vm.load(request,false)?
@@ -1197,6 +1204,7 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
             if vm.import_metadata.get_cloned(program) is .Some(meta) {return meta.clone()}
             let meta=vm.alloc(Object {kind:"bare"})
             vm.put(meta,"main",.Bool(program==0))?
+            if vm.core.contains("fs") {vm.put(meta,"require",.Native("meta.require.$program"))?}
             vm.import_metadata.insert(program,meta.clone())
             meta
         }

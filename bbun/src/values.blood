@@ -95,6 +95,7 @@ struct Vm {
     // Zero denotes the empty async context. Otherwise this is a heap index + 1.
     async_context:u64=0
     uuid_sequence:std.uuid.Sequence=std.uuid.Sequence {}
+    trace_fetch:bool=false
     clients:Vec<ClientHandle>=[]
     io:DbIo=DbIo {}
     databases:Vec<SqlDb>=Vec.new_linear<SqlDb>()
@@ -141,7 +142,7 @@ struct Vm {
     super_depth:u64=0
     depth: u64 = 0
     suite: Suite = Suite {}
-    https:Vec<tls.TlsServer>=Vec.new_linear<tls.TlsServer>()
+    https:Vec<tls.Server>=Vec.new_linear<tls.Server>()
     web: Web = Web {}
     children:Vec<ChildSlot>=Vec.new_linear<ChildSlot>()
     timers:TimerQueue=TimerQueue {}
@@ -150,9 +151,7 @@ struct Vm {
     sources:Vec<str>=[]
     trees: Vec<Vec<Node>> = []
     paths: Vec<str> = []
-    last_program:u64=std.u64.MAX
-    last_request:str=""
-    last_path:str=""
+    resolved:Map<str,str>=Map.new()
     deferred_modules: Map<str,Value> = Map.new()
     modules: Map<str,Value> = Map.new()
     registry: Map<str,Value> = Map.new()

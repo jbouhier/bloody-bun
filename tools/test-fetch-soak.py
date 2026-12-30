@@ -74,6 +74,7 @@ CLIENT = """
             if(await (await fetch(slow+"ok")).text()!=="ok")throw Error("recovery");
             fs.writeFileSync(base+checkpoint,String(n));
             while(!fs.existsSync(base+checkpoint+".go")) Bun.sleepSync(5);
+            if(fs.existsSync(base+"abort"))break;
         }
     }
     fs.writeFileSync(base+"done",String(completed));
@@ -90,7 +91,9 @@ def run(count, seconds=0):
         for key, step in zip(("@WARM", "@HALF", "@COUNT"), (count // 5, count // 2, count)):
             source = source.replace(key, str(step))
         readings, sizes = [], []
-        with subprocess.Popen([BBUN, "-e", source]) as child:
+        env = dict(os.environ, BBUN_TRACE_FETCH="1")
+        with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as trace, subprocess.Popen(
+                [BBUN, "-e", source], env=env, stderr=trace) as child:
             try:
                 checkpoint = 0
                 while True:
@@ -118,6 +121,21 @@ def run(count, seconds=0):
                             sock.sendall(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 42\r\n\r\nx")
                         memory["wire"]["check_https"]()
                     Path(path + ".go").touch()
+            except Exception:
+                # On a leak the client is waiting at the checkpoint. Ask it to
+                # close both origins and flush the bounded event queue.
+                Path(base + "abort").touch()
+                Path(base + str(checkpoint) + ".go").touch()
+                try:
+                    child.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+                trace.seek(0)
+                diagnostics = trace.read()
+                memory["wire"]["save_fetch_trace"](diagnostics)
+                print("\n".join(x for x in diagnostics.splitlines() if not x.startswith("bbun-fetch ")))
+                raise
             finally:
                 if child.poll() is None:
                     child.kill()

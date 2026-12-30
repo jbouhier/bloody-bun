@@ -1,11 +1,18 @@
 namespace bbun
 
-bundle Runtime = { std.sys.Process, std.tasks.Tasks, std.sys.Dns, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Net, http.Client, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs }
+bundle Runtime = { std.os.Libc, crypto.Crypto, tls.Tls, std.sys.Process, std.tasks.Tasks, std.sys.Dns, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Net, http.Client, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Fs }
 
 fn Vm.builtin(mut vm: Vm, name: str, args: Vec<Value>) -> Value
     needs { Runtime } fails { Fault } {
     let arg = args.get_cloned(0) ?? Value.Undefined
     match name {
+        "process.exit" => {
+            let proc=vm.core.get_cloned("process") ?? Value.Undefined
+            let n=number(if arg is .Undefined {vm.get(proc,"exitCode")?} else {arg.clone()})
+            if !n.is_finite() || n!=n.trunc() {fail Fault {kind:"TypeError",message:"Expected an integer exit code"}}
+            std.os.exit((bits(n) & 255).to_u8())
+            .Undefined
+        }
         "console.log" | "console.error" => {
             let parts: Vec<str> = []
             for v in args { parts.push(vm.text(v)?) }
@@ -63,7 +70,16 @@ fn Vm.builtin(mut vm: Vm, name: str, args: Vec<Value>) -> Value
         "Bun.sleepSync" => {
             let ms = number(arg)
             if ms < 0.0 { fail Fault { message: "RangeError: negative delay" } }
-            if ms > 0.0 && ms <= 2147483647.0 { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
+            if ms > 0.0 && ms <= 2147483647.0 {
+                let delay=ms.to_i64()
+                if vm.suite.deadline!=std.u64.MAX {
+                    let now=std.sys.Clock.now()
+                    if now>=vm.suite.deadline {vm.check_timeout()?}
+                    delay=std.num.min(delay,((vm.suite.deadline-now+999999)/1000000).to_i64())
+                }
+                std.sys.Clock.sleep(std.time.millis(delay))
+                vm.check_timeout()?
+            }
             .Undefined
         }
         "Bun.escapeHTML" => {
@@ -89,7 +105,7 @@ fn Vm.namespace_object(mut vm: Vm, name: str, methods: Vec<str>) -> Value fails 
 }
 
 fn runtime(argv: Vec<str>) -> Vm needs { Runtime } fails { Fault } {
-    let vm = Vm { started: std.sys.Clock.now() }
+    let vm = Vm { started: std.sys.Clock.now(),trace_fetch:(std.sys.Env.var("BBUN_TRACE_FETCH") ?? "")=="1" }
     errdefer Vm.close_sql(move vm)
     vm.frames.push(Frame {})
     vm.install_global(argv)?
@@ -162,6 +178,7 @@ fn Vm.install_global(mut vm:Vm,argv:Vec<str>) needs {Runtime} fails {Fault} {
     vm.put(proc,"platform",.Text(move platform))?
     vm.put(proc,"arch",.Text(move arch))?
     vm.put(proc,"exitCode",.Num(0.0))?
+    vm.put(proc,"exit",.Native("process.exit"))?
     let items: Vec<Value> = []
     for arg in argv { items.push(.Text(arg.clone())) }
     let args = vm.alloc(Object { kind: "array", items: move items })
@@ -187,6 +204,14 @@ fn evaluate(source:str,argv:Vec<str>,config:Bunfig=Bunfig {}) -> (str,u8) needs 
     (vm.text(result)?,status)
 }
 
+@derive(std.Json)
+struct Doctor {
+    version:str,revision:str,compiler:str,platform:str,arch:str
+    tls:str="tls.awslc"
+    crypto:str="crypto.awslc"
+    argon2:str="reference"
+}
+
 pub fn run(args: Vec<str>) -> u8 needs { Runtime, WatchHost } {
     let first_arg=args.get_cloned(0) ?? "--help"
     let explicit=first_arg=="--config" || first_arg.starts_with("--config=")
@@ -194,6 +219,15 @@ pub fn run(args: Vec<str>) -> u8 needs { Runtime, WatchHost } {
         else if explicit {first_arg[9..first_arg.len()].clone()} else {"bunfig.toml"}
     let offset=if first_arg=="--config" {2u64} else if explicit {1u64} else {0u64}
     let cmd=args.get_cloned(offset) ?? "--help"
+    if cmd=="doctor" && !explicit {
+        if args.len()>2 || args.len()==2 && args[1]!="--json" {std.sys.Stdio.eprintln("Usage: bbun doctor [--json]");return 2}
+        let platform = match std.os.target() { .Windows => "win32", .MacOs => "darwin", _ => "linux" }
+        let arch = if std.os.host_cpu() is .Aarch64 { "arm64" } else { "x64" }
+        let info=Doctor {version:build_version(),revision:build_revision(),compiler:build_compiler(),platform,arch}
+        if args.len()==2 {print_line(std.json.encode(info))}
+        else {print_line("bbun ${info.version} (${info.revision}) ${info.platform} ${info.arch}\n${info.compiler} · ${info.tls} · ${info.crypto}")}
+        return 0
+    }
     if cmd=="--test262" {return conformance(args)}
     let config=read_bunfig(path,explicit) catch {e=>{std.sys.Stdio.eprintln(e.message);return 2}}
     if !explicit {return configured_run(args,config)}
@@ -204,7 +238,7 @@ pub fn run(args: Vec<str>) -> u8 needs { Runtime, WatchHost } {
 
 fn configured_run(args:Vec<str>,config:Bunfig) -> u8 needs {Runtime,WatchHost} {
     let cmd=args.get_cloned(0) ?? "--help"
-    if cmd=="install" || cmd=="add" || cmd=="update" || cmd=="remove" {
+    if cmd=="ci" || cmd=="install" || cmd=="add" || cmd=="update" || cmd=="remove" {
         return manage(args,config.registry) ?? { std.sys.Stdio.eprintln("Cannot install dependencies"); return 1 }
     }
     if cmd == "build" {
@@ -221,11 +255,12 @@ fn configured_run(args:Vec<str>,config:Bunfig) -> u8 needs {Runtime,WatchHost} {
     }
     if cmd == "--help" || cmd == "-h" {
         print_line("bbun [--config path] [run] [--watch] file.js|file.ts [args...] | -e code | -p expression")
-        print_line("bbun build entry [--outfile file | --outdir dir] | test [--watch] [paths...] [-t pattern]")
-        print_line("bbun install | add [-D] packages... | update [packages...] | remove packages...")
+        print_line("bbun build entry [--outfile file | --outdir dir] | test [--watch] [--timeout ms] [--file-timeout ms] [--check-resources] [paths...] [-t pattern]")
+        print_line("bbun install [--frozen-lockfile] [--offline] | ci [--offline] | doctor [--json]")
+        print_line("bbun add [-D] packages... | update [packages...] | remove packages...")
         return 0
     }
-    if cmd == "-v" || cmd == "--version" { print_line("1.0.0"); return 0 }
+    if cmd == "-v" || cmd == "--version" { print_line(build_version()); return 0 }
     let first=if cmd=="run" {1u64} else {0u64}
     if args.get_cloned(first)==.Some("--watch") {
         if first+1>=args.len() {std.sys.Stdio.eprintln("Missing script"); return 2}
@@ -259,7 +294,7 @@ fn run_script(args:Vec<str>,config:Bunfig) -> u8 needs { Runtime } {
 }
 
 pub fn main() -> u8 {
-    provide { std.os.Libc, std.sys.Host, http.DnsLookup, std.tasks.PoolTasks, http.Client.Reactor(http.ClientReactorConfig {allow_http:true,allow_private_ips:true,max_idle_per_host:FETCH_IDLE,max_idle_total:FETCH_IDLE}) } { run(std.os.args()) }
+    provide { std.os.Libc, std.sys.Host, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, std.tasks.PoolTasks, http.Client.Reactor(http.ClientReactorConfig {allow_http:true,allow_private_ips:true,max_idle_per_host:FETCH_IDLE,max_idle_total:FETCH_IDLE}) } { run(std.os.args()) }
 }
 
 fn print_line(s: str) needs { std.sys.Stdio } {

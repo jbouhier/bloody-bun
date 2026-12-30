@@ -21,11 +21,11 @@ linear struct SqlStatement {
     safe:bool=false
 }
 
-fn Vm.close_sql(move vm:Vm) needs {std.sys.Process,http.Client,std.sys.Fs,std.sys.Net,std.sys.Poll} {
+fn Vm.close_sql(move vm:Vm) needs {std.sys.Process,http.Client,std.sys.Fs,std.sys.Net,std.sys.Poll,tls.Tls} {
     vm.close_peers()
     vm.stop_server()
     let Vm {databases,io,children,https,..}=move vm
-    Vec.drain_with(move https) {move server=>server.close()}
+    Vec.drain_with(move https) {move server=>tls.Tls.close_server(move server)}
     Vec.drain_with(move children) {move slot=>ChildSlot.release(move slot)}
     DbIo.release(move io)
     Vec.drain_with(move databases) {move db=>SqlDb.close(move db)}
@@ -94,6 +94,9 @@ fn Vm.open_sqlite(mut vm:Vm,deserialize:bool,args:Vec<Value>) -> Value needs {Ru
     } else {bsqlite.c_bs_open(std.bytes.of_str(name),flags,mut handle)}
     if rc!=bsqlite.ABI_OK {fail Fault {kind:"SQLiteError",message:"Cannot open SQLite database ($rc)"}}
     errdefer {let _=bsqlite.c_bs_close(handle)}
+    let seed=std.sys.Random.bytes(32) ?? {fail Fault {kind:"SQLiteError",message:"Cannot seed SQLite random generator"}}
+    defer std.crypto.Wipe.wipe_in_place(mut seed)
+    sql_check(handle,bsqlite.c_bs_set_random_seed(handle,seed.view_of()))?
     sql_check(handle,bsqlite.c_bs_set_real_clock(handle,1))?
     let connection=SqlDb {handle:handle,strict:truth(vm.option(options,"strict")),safe:truth(vm.option(options,"safeIntegers"))}
     vm.databases.push_linear(move connection)

@@ -47,11 +47,11 @@ jobs:
       - name: Check Blood formatting
         if: runner.os == 'Linux'
         run: bash tools/fmt.sh --check
-      - name: Verify the pure interpreter
+      - name: Verify the Blood interpreter
         shell: python
         run: |
           import os, subprocess, sys
-          subprocess.run([sys.executable, "tools/prepare-sqlite.py"], check=True)
+          subprocess.run([sys.executable, "tools/prepare-build.py"], check=True)
           os.makedirs("build/bin", exist_ok=True)
           exe = "bbun.exe" if os.name == "nt" else "bbun"
           for args in [["pkg", "fetch"], ["check"], ["lint"], ["test"], ["build", "-o", "build/bin/" + exe]]:
@@ -65,6 +65,10 @@ jobs:
         working-directory: tests
         run: blood test
 
+      - name: Check native grants and provider calls
+        run: python tools/native-inventory.py
+      - name: Check generated module graphs and timer behavior
+        run: python tests/fuzz/modules.py build/bin/${{ runner.os == 'Windows' && 'bbun.exe' || 'bbun' }} --check
       - name: Check fixed JavaScript cases against Bun
         run: bun tests/fuzz/run.mjs
       - run: bun tests/fuzz/url-pathname.js
@@ -81,6 +85,8 @@ jobs:
           BBUN_WAIT_BATCHES: "30"
         run: python tools/test-web.py --profile-outbound
 
+      - name: Stress four 512-connection pools and 100 timed batches
+        run: python tools/test-web.py --stress-512
       - name: Measure cold connections independently
         run: python tools/test-web.py --profile-cold
       - run: bun install --cwd tests/compat --frozen-lockfile --ignore-scripts
@@ -88,14 +94,24 @@ jobs:
         run: python tools/test-compat.py
       - name: Check clean installs with bbun
         run: python tools/test-compat.py --install
+      - name: Check the release contract against 0.9.1 and Bun
+        run: python tools/test-contract.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: compatibility-${{ matrix.target }}
-          path: build/reports/compat.md
+          path: |
+            build/reports/compat.md
+            build/reports/contract.json
           retention-days: 7
       - name: Check fetch recovery and resources
         run: python tools/test-fetch-soak.py --requests ${{ (inputs.benchmarks || startsWith(github.ref, 'refs/tags/v')) && '1000000' || '100000' }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fetch-trace-${{ matrix.target }}
+          path: build/reports/fetch-trace.txt
+          if-no-files-found: ignore
       - name: Measure interpreter costs
         run: python tools/test-loop-cost.py
       - name: Check JSON and script memory after warmup

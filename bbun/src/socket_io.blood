@@ -1,6 +1,6 @@
 namespace bbun
 
-bundle SocketIo = {std.sys.Net,std.sys.Poll,std.sys.Clock}
+bundle SocketIo = {tls.Tls,std.sys.Net,std.sys.Poll,std.sys.Clock}
 
 fn socket_ready(fd:std.os.BorrowedFd,want:std.sys.Interest,deadline:u64) needs {SocketIo} fails {Fault} {
     let poll=std.sys.Poll.open() ?? {fail web_error("Socket poll failed")}

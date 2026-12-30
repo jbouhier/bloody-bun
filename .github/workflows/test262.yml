@@ -26,7 +26,7 @@ jobs:
         shell: python
         run: |
           import os, subprocess, sys
-          subprocess.run([sys.executable, "tools/prepare-sqlite.py"], check=True)
+          subprocess.run([sys.executable, "tools/prepare-build.py"], check=True)
           os.makedirs("build/bin", exist_ok=True)
           ext = ".exe" if os.name == "nt" else ""
           subprocess.run(["blood", "pkg", "fetch"], check=True)

@@ -50,7 +50,7 @@ fn read_bunfig(path:str,explicit:bool) -> Bunfig needs {std.sys.Fs} fails {Fault
 fn Vm.preload(mut vm:Vm,config:Bunfig,testing:bool) needs {Runtime} fails {Fault} {
     let paths=if testing {config.test_preload.clone()} else {config.preload.clone()}
     for path in paths {
-        let file=resolve_local(local_path(path,config.path)) ?? {resolve_source(path,config.path,true)?}
+        let file=resolve_local(local_path(path,config.path),false,true) ?? {resolve_source(path,config.path,true)?}
         let _=vm.load_file(file,true)?
     }
 }

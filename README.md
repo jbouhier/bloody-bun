@@ -9,7 +9,7 @@ Bloody Bun (`bbun`) is a [Bun](https://github.com/oven-sh/bun) port written in [
 The [1.x support policy](docs/runtime.md#1x-support-policy) covers the documented subset for trusted scripts. TLS and cryptographic integrations remain experimental and unaudited. See [security guidance](SECURITY.md).
 
 <!-- startup -->
-**4.28 ms to start** with bbun 0.9.0 vs 10.18 ms with Bun 1.5.0. Median of [100 runs on Apple M1 (Virtual)](https://notacatco.github.io/bloody-bun/results/methodology/).
+**2.89 ms to start** with bbun 1.0.0 vs 7.26 ms with Bun 1.5.0. Median of [100 runs on Apple M3 Pro](https://notacatco.github.io/bloody-bun/results/methodology/).
 <!-- /startup -->
 
 [Compatibility](docs/runtime.md#ecmascript) · [Build from source](docs/getting-started.md#build-from-source) · [Development](docs/development.md#project-commands)

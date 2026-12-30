@@ -1,6 +1,11 @@
 namespace bbun
 
 fn date_now() -> f64 needs {std.sys.Clock} {(std.sys.Clock.wall().ns/1000000).to_f64()}
+fn Vm.date_ms(vm:Vm) -> f64 needs {std.sys.Clock} {
+    if vm.suite.fake_now>0 {return vm.suite.wall}
+    date_now()
+}
+
 fn time_clip(n:f64) -> f64 {
     if n.abs()>8640000000000000.0 {return std.f64.NAN}
     if n.trunc()==0.0 {return 0.0}
@@ -68,12 +73,12 @@ fn parse_date(text:str) -> f64 needs {std.sys.Clock} {
 }
 
 fn Vm.date_constructor(mut vm:Vm,tree:Vec<Node>,name:str,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
-    if name=="Date.now" {return .Num(date_now())}
+    if name=="Date.now" {return .Num(vm.date_ms())}
     if name=="Date.parse" {return .Num(parse_date(vm.text(vm.string_arg(tree,arg_at(args,0),false)?)?))}
-    if name=="Date" {return .Text(display_date(date_now(),"toString"))}
+    if name=="Date" {return .Text(display_date(vm.date_ms(),"toString"))}
     let utc=name=="Date.UTC"
     let ms=if args.is_empty() {
-        if utc {std.f64.NAN} else {date_now()}
+        if utc {std.f64.NAN} else {vm.date_ms()}
     } else if args.len()==1 && !utc {
         let first=arg_at(args,0)
         if first is .Ref(i) && vm.heap[i].kind=="date" {number(vm.heap[i].items[0])}

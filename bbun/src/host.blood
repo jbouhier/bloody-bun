@@ -67,6 +67,12 @@ fn Vm.install_host(mut vm: Vm,bun: Value,proc: Value) needs { Runtime } fails { 
     for key in ["Symbol","new String","Proxy","new Proxy"] {vm.global(key,.Native(key.clone()))}
     let api = vm.alloc(Object {kind:"object"})
     for name in ["test","it","expect","describe","beforeAll","beforeEach","afterEach","afterAll"] { vm.put(api,name,.Native(name.clone()))? }
+    let jest=vm.alloc(Object {kind:"object"})
+    for key in ["useFakeTimers","useRealTimers","advanceTimersByTime","runAllTimers","getTimerCount","clearAllTimers","setSystemTime","now"] {
+        vm.put(jest,key,.Native("jest.$key"))?
+    }
+    vm.put(api,"jest",jest)?
+    vm.put(api,"vi",jest)?
     vm.core.insert("bun:test",move api)
     let env = vm.alloc(Object { kind:"env" })
     for pair in std.sys.Env.vars_bytes() {
@@ -345,6 +351,11 @@ fn Vm.method(mut vm: Vm, tree: Vec<Node>, receiver: Value, key: str, args: Vec<V
         }
         if kind=="timer" {
             let id = vm.heap[i].code
+            if id>=4294967296 {
+                if key=="hasRef" {return .Bool(vm.suite.fake.has_ref(id))}
+                if key=="ref" || key=="unref" {vm.suite.fake.set_ref(id,key=="ref")}
+                return receiver.clone()
+            }
             if key=="hasRef" {return .Bool(vm.timers.has_ref(id))}
             if key=="ref" || key=="unref" {vm.timers.set_ref(id,key=="ref")}
             return receiver.clone()

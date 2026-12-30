@@ -1,5 +1,5 @@
 Package {
     name: "bsqlite"
     src: "src"
-    caps: [.Clock, .Fs, .Stdio]
+    caps: [.Clock, .Fs, .Random, .Stdio]
 }

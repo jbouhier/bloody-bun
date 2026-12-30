@@ -1,6 +1,6 @@
 # 100 fixed JavaScript conformance cases
 
-Run from the repository root with Bun 1.5.0 and Blood 0.0.22.
+Run from the repository root with Bun 1.5.0 and Blood 0.0.28.
 
 ```sh
 bash tools/build.sh
@@ -56,3 +56,7 @@ values and throws on the first difference from the hand-calculated result.
 | Alternating | 5 + 8 | 13 |
 | Repeated positives | 6 + 6 | 12 |
 | Last positive | 1 | 1 |
+
+## Generated module graphs
+
+Run `python3 tests/fuzz/modules.py build/bin/bbun --check` for 391 deterministic comparisons with Bun. The corpus covers every pair of nine extensions across two locations, two loading modes and source versus bundle, all 24 orderings of four export conditions in each mode, CommonJS default imports, a file appearing during execution, test deadlines and fake timers. A difference exits 1. For a regression, reduce the named pair or condition order to a small integration fixture.

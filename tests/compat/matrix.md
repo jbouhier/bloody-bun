@@ -115,3 +115,68 @@ Legacy redirects | required | pass | pass | pass | pass
 HTML report | required | pass | pass | pass | pass
 Event deduplication | required | pass | pass | pass | pass
 Session cookie | required | pass | pass | pass | pass
+
+Case | Install | Bundler | Bun | bbun
+--- | --- | --- | --- | ---
+Hono API | bun | bun | pass | pass
+Hono API | bun | bbun | pass | pass
+Hono API | bbun | bun | pass | pass
+Hono API | bbun | bbun | pass | pass
+SQLite | bun | bun | pass | pass
+SQLite | bun | bbun | pass | pass
+SQLite | bbun | bun | pass | pass
+SQLite | bbun | bbun | pass | pass
+CLI | bun | bun | pass | pass
+CLI | bun | bbun | pass | pass
+CLI | bbun | bun | pass | pass
+CLI | bbun | bbun | pass | pass
+stream | bun | bun | pass | pass
+stream | bun | bbun | pass | pass
+stream | bbun | bun | pass | pass
+stream | bbun | bbun | pass | pass
+TypeScript | bun | bun | pass | pass
+TypeScript | bun | bbun | pass | pass
+TypeScript | bbun | bun | pass | pass
+TypeScript | bbun | bbun | pass | pass
+Link editor | bun | bun | pass | pass
+Link editor | bun | bbun | pass | pass
+Link editor | bbun | bun | pass | pass
+Link editor | bbun | bbun | pass | pass
+CSV inventory | bun | bun | pass | pass
+CSV inventory | bun | bbun | pass | pass
+CSV inventory | bbun | bun | pass | pass
+CSV inventory | bbun | bbun | pass | pass
+Config merge | bun | bun | pass | pass
+Config merge | bun | bbun | pass | pass
+Config merge | bbun | bun | pass | pass
+Config merge | bbun | bbun | pass | pass
+Checkout | bun | bun | pass | pass
+Checkout | bun | bbun | pass | pass
+Checkout | bbun | bun | pass | pass
+Checkout | bbun | bbun | pass | pass
+Renewal reminders | bun | bun | pass | pass
+Renewal reminders | bun | bbun | pass | pass
+Renewal reminders | bbun | bun | pass | pass
+Renewal reminders | bbun | bbun | pass | pass
+Contact cleanup | bun | bun | pass | pass
+Contact cleanup | bun | bbun | pass | pass
+Contact cleanup | bbun | bun | pass | pass
+Contact cleanup | bbun | bbun | pass | pass
+Legacy redirects | bun | bun | pass | pass
+Legacy redirects | bun | bbun | pass | pass
+Legacy redirects | bbun | bun | pass | pass
+Legacy redirects | bbun | bbun | pass | pass
+HTML report | bun | bun | pass | pass
+HTML report | bun | bbun | pass | pass
+HTML report | bbun | bun | pass | pass
+HTML report | bbun | bbun | pass | pass
+Event deduplication | bun | bun | pass | pass
+Event deduplication | bun | bbun | pass | pass
+Event deduplication | bbun | bun | pass | pass
+Event deduplication | bbun | bbun | pass | pass
+Session cookie | bun | bun | pass | pass
+Session cookie | bun | bbun | pass | pass
+Session cookie | bbun | bun | pass | pass
+Session cookie | bbun | bbun | pass | pass
+
+15/15 bundles matched source on both engines with both bundlers

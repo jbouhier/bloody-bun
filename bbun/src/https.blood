@@ -8,7 +8,7 @@ fn Vm.configure_https(mut vm:Vm,options:Value) needs {Runtime} fails {Fault} {
     let key=vm.bytes_of(vm.get(cfg,"key")?)?
     defer std.crypto.Wipe.wipe_in_place(mut key)
     let identity=tls.ServerIdentity.from_pem(cert.view_of(),key.view_of(),[]) ?? {fail web_error("Invalid TLS certificate or private key")}
-    let server=tls.TlsServer.from_config(tls.ServerConfig {identities:[move identity],fallback:.Some(0),alpn:["http/1.1"]}) ?? {fail web_error("Invalid TLS identity")}
+    let server=tls.Tls.open_server(tls.ServerConfig {identities:[move identity],fallback:.Some(0),alpn:["http/1.1"]}) ?? {fail web_error("Invalid TLS identity")}
     vm.https.push_linear(move server)
 }
 

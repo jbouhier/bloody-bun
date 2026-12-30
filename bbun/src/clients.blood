@@ -7,14 +7,14 @@ linear struct ClientSlot {
     cache:Vec<redis.Client>=Vec.new_linear<redis.Client>()
 }
 
-fn ClientSlot.dispose(move slot:ClientSlot) needs {std.sys.Net,std.sys.Poll} {
+fn ClientSlot.dispose(move slot:ClientSlot) needs {std.sys.Net,std.sys.Poll,tls.Tls} {
     let ClientSlot {postgres,cache,mysql,..}=move slot
     Vec.drain_with(move mysql) {move conn=>MyConn.close(move conn)}
     Vec.drain_with(move postgres) {move conn=>pg.Conn.close(move conn)}
     Vec.drain_with(move cache) {move conn=>redis.Client.close(move conn)}
 }
 
-fn ClientSlot.shutdown(mut slot:ClientSlot) needs {std.sys.Net,std.sys.Poll} {
+fn ClientSlot.shutdown(mut slot:ClientSlot) needs {std.sys.Net,std.sys.Poll,tls.Tls} {
     if !slot.mysql.is_empty() {
         let conn=slot.mysql.pop_linear() ?? {return}
         MyConn.close(move conn)

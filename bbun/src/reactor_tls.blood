@@ -8,15 +8,14 @@ linear struct SlotTls {
     closing:Vec<tls.io.Wire>=Vec.new_linear<tls.io.Wire>()
 }
 
-fn SlotTls.begin(mut state:SlotTls,servers:Vec<tls.TlsServer>,move socket:std.os.Fd) needs {Runtime} fails {Fault} {
-    errdefer std.sys.Net.close_quiet(move socket)
-    if servers.is_empty() {fail web_error("Missing TLS listener")}
+fn SlotTls.begin(mut state:SlotTls,servers:Vec<tls.Server>,move socket:std.os.Fd) needs {Runtime} fails {Fault} {
+    if servers.is_empty() {std.sys.Net.close_quiet(move socket);fail web_error("Missing TLS listener")}
     let seed:[u8;32]=[0u8;32]
     defer std.mem.volatile_zero(mut seed)
-    let entropy=std.sys.Random.bytes(32) ?? {fail web_error("TLS entropy unavailable")}
+    let entropy=std.sys.Random.bytes(32) ?? {std.sys.Net.close_quiet(move socket);fail web_error("TLS entropy unavailable")}
     defer std.crypto.Wipe.wipe_in_place(mut entropy)
     let _=std.slice.copy_bytes(mut seed,entropy.view_of())
-    state.opening.push_linear(tls.io.Handshake.server_manual(servers[0],move socket,seed))
+    state.opening.push_linear(tls.io.Handshake.server_manual(servers[0],move socket,seed) ?? {fail web_error("TLS handshake failed")})
 }
 
 // advance consumes and closes the socket on failure. Call this with the
@@ -93,7 +92,7 @@ fn SlotTls.shutdown(mut state:SlotTls) -> str needs {Runtime} fails {Fault} {
     }
 }
 
-fn SlotTls.reset(mut state:SlotTls) needs {std.sys.Net} {
+fn SlotTls.reset(mut state:SlotTls) needs {std.sys.Net,tls.Tls} {
     loop {
         let hs=state.opening.pop_linear() ?? {break}
         hs.close()
@@ -108,7 +107,7 @@ fn SlotTls.reset(mut state:SlotTls) needs {std.sys.Net} {
     }
 }
 
-fn SlotTls.release(move state:SlotTls) needs {std.sys.Net} {
+fn SlotTls.release(move state:SlotTls) needs {std.sys.Net,tls.Tls} {
     let SlotTls {opening,streams,closing}=move state
     Vec.drain_with(move opening) {move hs=>hs.close()}
     Vec.drain_with(move streams) {move stream=>stream.close()}

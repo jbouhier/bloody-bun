@@ -1,0 +1,77 @@
+{
+  "pin": {
+    "spec": "3.1.2",
+    "version": "3.1.2",
+    "url": "https://registry.npmjs.org/bytes/-/bytes-3.1.2.tgz",
+    "integrity": "sha512-/Nf7TyzTx6S3yRJObOAV7956r8cr2+Oj8AC5dt8wSP3BQAoeX58NoHyCU8P8zGkNXStjTSi6fzO6F0pBdcYbEg==",
+    "deps": {}
+  },
+  "results": {
+    "print": {
+      "exit": 0,
+      "stdout": "42\n"
+    },
+    "argv": {
+      "exit": 0,
+      "stdout": "abc/xyz\n"
+    },
+    "exit": {
+      "exit": 1,
+      "stdout": ""
+    },
+    "syntax": {
+      "exit": 1
+    },
+    "error kind": {
+      "exit": 0,
+      "stdout": "TypeError\n"
+    },
+    "URI error": {
+      "exit": 0,
+      "stdout": "URIError\n"
+    },
+    "async": {
+      "exit": 0,
+      "stdout": "done\n"
+    },
+    "json": {
+      "exit": 0,
+      "stdout": "{\"answer\":42,\"valid\":true}\n"
+    },
+    "URL": {
+      "exit": 0,
+      "stdout": "https://example.org/b\n"
+    },
+    "pathname": {
+      "exit": 0,
+      "stdout": "https://shop.example/sale\n"
+    },
+    "body": {
+      "exit": 0,
+      "stdout": "test true\n"
+    },
+    "sqlite": {
+      "exit": 0,
+      "stdout": "42\n"
+    },
+    "module": {
+      "exit": 0,
+      "stdout": "42\n"
+    },
+    "test pass": {
+      "exit": 0
+    },
+    "test fail": {
+      "exit": 1
+    },
+    "lock": {
+      "exit": 0,
+      "unchanged": true,
+      "installed": true
+    },
+    "exitCode": {
+      "exit": 7,
+      "stdout": ""
+    }
+  }
+}

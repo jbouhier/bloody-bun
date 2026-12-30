@@ -1,0 +1,296 @@
+case,bun,bbun
+local require .js .mjs,.js,.js
+local built require .js .mjs,.js,.js
+local require .js .cjs,.cjs,.js
+local built require .js .cjs,.cjs,.js
+local require .js .ts,.ts,.js
+local built require .js .ts,.ts,.js
+local require .js .mts,.js,.js
+local built require .js .mts,.js,.js
+local require .js .cts,.cts,.js
+local built require .js .cts,.cts,.js
+local require .js .jsx,.jsx,.js
+local built require .js .jsx,.jsx,.js
+local require .js .tsx,.tsx,.js
+local built require .js .tsx,.tsx,.js
+local require .js .json,.js,.js
+local built require .js .json,.js,.js
+local require .mjs .cjs,.cjs,.mjs
+local built require .mjs .cjs,.cjs,.mjs
+local require .mjs .ts,.ts,.mjs
+local built require .mjs .ts,.ts,.mjs
+local require .mjs .mts,.mjs,.mjs
+local built require .mjs .mts,.mjs,.mjs
+local require .mjs .cts,.cts,.mjs
+local built require .mjs .cts,.cts,.mjs
+local require .mjs .jsx,.jsx,.mjs
+local built require .mjs .jsx,.jsx,.mjs
+local require .mjs .tsx,.tsx,.mjs
+local built require .mjs .tsx,.tsx,.mjs
+local require .mjs .json,.mjs,.mjs
+local built require .mjs .json,.mjs,.mjs
+local require .cjs .ts,.ts,.cjs
+local built require .cjs .ts,.ts,.cjs
+local require .cjs .mts,.cjs,.cjs
+local built require .cjs .mts,.cjs,.cjs
+local require .cjs .cts,.cts,.cjs
+local built require .cjs .cts,.cts,.cjs
+local require .cjs .jsx,.jsx,.cjs
+local built require .cjs .jsx,.jsx,.cjs
+local require .cjs .tsx,.tsx,.cjs
+local built require .cjs .tsx,.tsx,.cjs
+local require .cjs .json,.cjs,.cjs
+local built require .cjs .json,.cjs,.cjs
+local require .ts .mts,.ts,.ts
+local built require .ts .mts,.ts,.ts
+local require .ts .cts,.ts,.ts
+local built require .ts .cts,.ts,.ts
+local require .ts .jsx,.ts,.ts
+local built require .ts .jsx,.ts,.ts
+local require .ts .tsx,.tsx,.ts
+local built require .ts .tsx,.tsx,.ts
+local require .ts .json,.ts,.ts
+local built require .ts .json,.ts,.ts
+local require .mts .cts,.cts,.mts
+local built require .mts .cts,.cts,.mts
+local require .mts .jsx,.jsx,.mts
+local built require .mts .jsx,.jsx,.mts
+local require .mts .tsx,.tsx,.mts
+local built require .mts .tsx,.tsx,.mts
+local require .mts .json,.mts,.mts
+local built require .mts .json,.mts,.mts
+local require .cts .jsx,.jsx,.cts
+local built require .cts .jsx,.jsx,.cts
+local require .cts .tsx,.tsx,.cts
+local built require .cts .tsx,.tsx,.cts
+local require .cts .json,.cts,.cts
+local built require .cts .json,.cts,.cts
+local require .jsx .tsx,.tsx,.jsx
+local built require .jsx .tsx,.tsx,.jsx
+local require .jsx .json,.jsx,.jsx
+local built require .jsx .json,.jsx,.jsx
+local require .tsx .json,.tsx,.tsx
+local built require .tsx .json,.tsx,.tsx
+local import .js .mjs,.mjs,.js
+local built import .js .mjs,.mjs,.js
+local import .js .cjs,.js,.js
+local built import .js .cjs,.js,.js
+local import .js .ts,.ts,.js
+local built import .js .ts,.ts,.js
+local import .js .mts,.mts,.js
+local built import .js .mts,.mts,.js
+local import .js .cts,.js,.js
+local built import .js .cts,.js,.js
+local import .js .jsx,.jsx,.js
+local built import .js .jsx,.jsx,.js
+local import .js .tsx,.tsx,.js
+local built import .js .tsx,.tsx,.js
+local import .js .json,.js,.js
+local built import .js .json,.js,.js
+local import .mjs .cjs,.mjs,.mjs
+local built import .mjs .cjs,.mjs,.mjs
+local import .mjs .ts,.ts,.mjs
+local built import .mjs .ts,.ts,.mjs
+local import .mjs .mts,.mts,.mjs
+local built import .mjs .mts,.mts,.mjs
+local import .mjs .cts,.mjs,.mjs
+local built import .mjs .cts,.mjs,.mjs
+local import .mjs .jsx,.jsx,.mjs
+local built import .mjs .jsx,.jsx,.mjs
+local import .mjs .tsx,.tsx,.mjs
+local built import .mjs .tsx,.tsx,.mjs
+local import .mjs .json,.mjs,.mjs
+local built import .mjs .json,.mjs,.mjs
+local import .cjs .ts,.ts,.cjs
+local built import .cjs .ts,.ts,undefined
+local import .cjs .mts,.mts,.cjs
+local built import .cjs .mts,.mts,undefined
+local import .cjs .cts,.cts,.cjs
+local built import .cjs .cts,.cts,undefined
+local import .cjs .jsx,.jsx,.cjs
+local built import .cjs .jsx,.jsx,undefined
+local import .cjs .tsx,.tsx,.cjs
+local built import .cjs .tsx,.tsx,undefined
+local import .cjs .json,.cjs,.cjs
+local built import .cjs .json,.cjs,undefined
+local import .ts .mts,.mts,.ts
+local built import .ts .mts,.mts,.ts
+local import .ts .cts,.ts,.ts
+local built import .ts .cts,.ts,.ts
+local import .ts .jsx,.jsx,.ts
+local built import .ts .jsx,.jsx,.ts
+local import .ts .tsx,.tsx,.ts
+local built import .ts .tsx,.tsx,.ts
+local import .ts .json,.ts,.ts
+local built import .ts .json,.ts,.ts
+local import .mts .cts,.mts,.mts
+local built import .mts .cts,.mts,.mts
+local import .mts .jsx,.jsx,.mts
+local built import .mts .jsx,.jsx,.mts
+local import .mts .tsx,.tsx,.mts
+local built import .mts .tsx,.tsx,.mts
+local import .mts .json,.mts,.mts
+local built import .mts .json,.mts,.mts
+local import .cts .jsx,.jsx,.cts
+local built import .cts .jsx,.jsx,undefined
+local import .cts .tsx,.tsx,.cts
+local built import .cts .tsx,.tsx,undefined
+local import .cts .json,.cts,.cts
+local built import .cts .json,.cts,undefined
+local import .jsx .tsx,.tsx,.jsx
+local built import .jsx .tsx,.tsx,.jsx
+local import .jsx .json,.jsx,.jsx
+local built import .jsx .json,.jsx,.jsx
+local import .tsx .json,.tsx,.tsx
+local built import .tsx .json,.tsx,.tsx
+dependency require .js .mjs,.js,.js
+dependency built require .js .mjs,.js,.js
+dependency require .js .cjs,.cjs,.js
+dependency built require .js .cjs,.cjs,.js
+dependency require .js .ts,.js,.js
+dependency built require .js .ts,.js,.js
+dependency require .js .mts,.js,.js
+dependency built require .js .mts,.js,.js
+dependency require .js .cts,.js,.js
+dependency built require .js .cts,.js,.js
+dependency require .js .jsx,.jsx,.js
+dependency built require .js .jsx,.jsx,.js
+dependency require .js .tsx,.js,.js
+dependency built require .js .tsx,.js,.js
+dependency require .js .json,.js,.js
+dependency built require .js .json,.js,.js
+dependency require .mjs .cjs,.cjs,.mjs
+dependency built require .mjs .cjs,.cjs,.mjs
+dependency require .mjs .ts,.mjs,.mjs
+dependency built require .mjs .ts,.mjs,.mjs
+dependency require .mjs .mts,.mjs,.mjs
+dependency built require .mjs .mts,.mjs,.mjs
+dependency require .mjs .cts,.mjs,.mjs
+dependency built require .mjs .cts,.mjs,.mjs
+dependency require .mjs .jsx,.jsx,.mjs
+dependency built require .mjs .jsx,.jsx,.mjs
+dependency require .mjs .tsx,.mjs,.mjs
+dependency built require .mjs .tsx,.mjs,.mjs
+dependency require .mjs .json,.mjs,.mjs
+dependency built require .mjs .json,.mjs,.mjs
+dependency require .cjs .ts,.cjs,.cjs
+dependency built require .cjs .ts,.cjs,.cjs
+dependency require .cjs .mts,.cjs,.cjs
+dependency built require .cjs .mts,.cjs,.cjs
+dependency require .cjs .cts,.cjs,.cjs
+dependency built require .cjs .cts,.cjs,.cjs
+dependency require .cjs .jsx,.jsx,.cjs
+dependency built require .cjs .jsx,.jsx,.cjs
+dependency require .cjs .tsx,.cjs,.cjs
+dependency built require .cjs .tsx,.cjs,.cjs
+dependency require .cjs .json,.cjs,.cjs
+dependency built require .cjs .json,.cjs,.cjs
+dependency require .ts .mts,.mts,.ts
+dependency built require .ts .mts,.mts,.ts
+dependency require .ts .cts,.ts,.ts
+dependency built require .ts .cts,.ts,.ts
+dependency require .ts .jsx,.jsx,.ts
+dependency built require .ts .jsx,.jsx,.ts
+dependency require .ts .tsx,.tsx,.ts
+dependency built require .ts .tsx,.tsx,.ts
+dependency require .ts .json,.ts,.ts
+dependency built require .ts .json,.ts,.ts
+dependency require .mts .cts,.mts,.mts
+dependency built require .mts .cts,.mts,.mts
+dependency require .mts .jsx,.jsx,.mts
+dependency built require .mts .jsx,.jsx,.mts
+dependency require .mts .tsx,.mts,.mts
+dependency built require .mts .tsx,.mts,.mts
+dependency require .mts .json,.mts,.mts
+dependency built require .mts .json,.mts,.mts
+dependency require .cts .jsx,.jsx,.cts
+dependency built require .cts .jsx,.jsx,.cts
+dependency require .cts .tsx,.tsx,.cts
+dependency built require .cts .tsx,.tsx,.cts
+dependency require .cts .json,.cts,.cts
+dependency built require .cts .json,.cts,.cts
+dependency require .jsx .tsx,.jsx,.jsx
+dependency built require .jsx .tsx,.jsx,.jsx
+dependency require .jsx .json,.jsx,.jsx
+dependency built require .jsx .json,.jsx,.jsx
+dependency require .tsx .json,.tsx,.tsx
+dependency built require .tsx .json,.tsx,.tsx
+dependency import .js .mjs,.mjs,.js
+dependency built import .js .mjs,.mjs,.js
+dependency import .js .cjs,.js,.js
+dependency built import .js .cjs,.js,.js
+dependency import .js .ts,.js,.js
+dependency built import .js .ts,.js,.js
+dependency import .js .mts,.mts,.js
+dependency built import .js .mts,.mts,.js
+dependency import .js .cts,.js,.js
+dependency built import .js .cts,.js,.js
+dependency import .js .jsx,.jsx,.js
+dependency built import .js .jsx,.jsx,.js
+dependency import .js .tsx,.js,.js
+dependency built import .js .tsx,.js,.js
+dependency import .js .json,.js,.js
+dependency built import .js .json,.js,.js
+dependency import .mjs .cjs,.mjs,.mjs
+dependency built import .mjs .cjs,.mjs,.mjs
+dependency import .mjs .ts,.mjs,.mjs
+dependency built import .mjs .ts,.mjs,.mjs
+dependency import .mjs .mts,.mjs,.mjs
+dependency built import .mjs .mts,.mjs,.mjs
+dependency import .mjs .cts,.mjs,.mjs
+dependency built import .mjs .cts,.mjs,.mjs
+dependency import .mjs .jsx,.mjs,.mjs
+dependency built import .mjs .jsx,.mjs,.mjs
+dependency import .mjs .tsx,.mjs,.mjs
+dependency built import .mjs .tsx,.mjs,.mjs
+dependency import .mjs .json,.mjs,.mjs
+dependency built import .mjs .json,.mjs,.mjs
+dependency import .cjs .ts,.cjs,.cjs
+dependency built import .cjs .ts,.cjs,undefined
+dependency import .cjs .mts,.mts,.cjs
+dependency built import .cjs .mts,.mts,undefined
+dependency import .cjs .cts,.cjs,.cjs
+dependency built import .cjs .cts,.cjs,undefined
+dependency import .cjs .jsx,.jsx,.cjs
+dependency built import .cjs .jsx,.jsx,undefined
+dependency import .cjs .tsx,.cjs,.cjs
+dependency built import .cjs .tsx,.cjs,undefined
+dependency import .cjs .json,.cjs,.cjs
+dependency built import .cjs .json,.cjs,undefined
+dependency import .ts .mts,.mts,.ts
+dependency built import .ts .mts,.mts,.ts
+dependency import .ts .cts,.ts,.ts
+dependency built import .ts .cts,.ts,.ts
+dependency import .ts .jsx,.jsx,.ts
+dependency built import .ts .jsx,.jsx,.ts
+dependency import .ts .tsx,.tsx,.ts
+dependency built import .ts .tsx,.tsx,.ts
+dependency import .ts .json,.ts,.ts
+dependency built import .ts .json,.ts,.ts
+dependency import .mts .cts,.mts,.mts
+dependency built import .mts .cts,.mts,.mts
+dependency import .mts .jsx,.jsx,.mts
+dependency built import .mts .jsx,.jsx,.mts
+dependency import .mts .tsx,.mts,.mts
+dependency built import .mts .tsx,.mts,.mts
+dependency import .mts .json,.mts,.mts
+dependency built import .mts .json,.mts,.mts
+dependency import .cts .jsx,.jsx,.cts
+dependency built import .cts .jsx,.jsx,undefined
+dependency import .cts .tsx,.tsx,.cts
+dependency built import .cts .tsx,.tsx,undefined
+dependency import .cts .json,.cts,.cts
+dependency built import .cts .json,.cts,undefined
+dependency import .jsx .tsx,.jsx,.jsx
+dependency built import .jsx .tsx,.jsx,.jsx
+dependency import .jsx .json,.jsx,.jsx
+dependency built import .jsx .json,.jsx,.jsx
+dependency import .tsx .json,.tsx,.tsx
+dependency built import .tsx .json,.tsx,.tsx
+exact CJS default,42,42
+bundled CJS default,42,undefined
+same bundle on Bun,42,undefined
+"new sibling, same process",first first,first second
+"new sibling, fresh process",second,second
+deadline,timeout (exit 1),pass (exit 0)
+fake timers,pass (exit 0),missing jest (exit 1)

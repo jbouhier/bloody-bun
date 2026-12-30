@@ -29,11 +29,13 @@ Check the installed version with `bbun --version`. The installer downloads the [
 
 Install Python 3 and a native linker and clone the [repository](https://github.com/notacatco/bloody-bun). From the repository root, run `mise install` with [mise](development.md#project-commands) activated, or install the [Blood compiler](https://github.com/anomalyco/blood/releases) version listed in [mise.toml](../mise.toml) manually. Run the commands below from the repository root.
 
+The first native build needs a C toolchain and network access for the pinned AWS-LC and Argon2 archive. Blood verifies the target archive against its package manifest. Run `bbun doctor --json` after building to inspect the result.
+
 ### Windows x64
 
 ```powershell
 blood pkg fetch
-python tools/prepare-sqlite.py
+python tools/prepare-build.py
 New-Item -ItemType Directory -Force build/bin | Out-Null
 blood build -o build/bin/bbun.exe
 $env:Path = "$PWD\build\bin;$env:Path"
@@ -45,7 +47,7 @@ bbun -p '6 * 7'
 
 ```sh
 blood pkg fetch
-python3 tools/prepare-sqlite.py
+python3 tools/prepare-build.py
 mkdir -p build/bin
 blood build -o build/bin/bbun
 export PATH="$PWD/build/bin:$PATH"

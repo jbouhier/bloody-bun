@@ -1,8 +1,10 @@
 namespace bbun
 
-bundle FetchRuntime = {std.sys.Net,std.sys.Clock,std.sys.Random,std.sys.Poll,std.sys.TlsRoots}
+bundle FetchRuntime = {std.sys.Stdio,tls.Tls,std.sys.Net,std.sys.Clock,std.sys.Random,std.sys.Poll,std.sys.TlsRoots}
 
 struct FetchOpen {
+    queued:u64=0
+    dns_ns:u64=0
     request:http.ClientRequest
     ca:Option<Vec<u8>>
     addresses:Vec<str>
@@ -18,6 +20,8 @@ struct FetchCursor {
 // Body storage outlives a socket ticket when one branch of clone() is
 // slower than another. Truncate bytes consumed by every branch.
 struct FetchSlot {
+    trace_id:u64=0
+    last_event:u64=0
     ticket:http.ReactorTicket
     opening:u64=std.u64.MAX
     retry:Option<FetchOpen>=.None
@@ -35,7 +39,12 @@ linear struct FetchHandles {
     values:Vec<http.BodyHandle>=Vec.new_linear<http.BodyHandle>()
 }
 
+// The socket owner alone writes the ring. Events never retain a request,
+// URL, address, header or payload. Durations are per phase in nanoseconds.
+struct FetchEvent {id:u64,phase:str,ns:u64}
 linear struct FetchDriver {
+    trace:std.VecDeque<FetchEvent>=std.VecDeque.new<FetchEvent>()
+    serial:u64=0
     core:http.ClientReactorCore
     roots:Vec<std.sync.Shared<tls.TrustStore>>=Vec.new_linear<std.sync.Shared<tls.TrustStore>>()
     by_ticket:Map<u64,u64>=Map.new()
@@ -46,6 +55,19 @@ linear struct FetchDriver {
     free:Vec<u64>=[]
     next:u64=1
     replies:Vec<DbCompletion>=[]
+}
+
+priv fn FetchDriver.record(mut d:FetchDriver,id:u64,phase:str,ns:u64) {
+    if d.trace.len()>=4096 {let _=d.trace.pop_front()}
+    d.trace.push_back(FetchEvent {id,phase:phase.clone(),ns})
+}
+
+fn FetchDriver.phase(mut d:FetchDriver,i:u64,phase:str) needs {std.sys.Clock} {
+    let id=d.slots[i].trace_id
+    if id==0 {return}
+    let now=std.sys.Clock.now()
+    d.record(id,phase,now-d.slots[i].last_event)
+    d.slots[i].last_event=now
 }
 
 // Failed dials may release their slot before the next command is submitted.
@@ -64,6 +86,12 @@ fn FetchDriver.failed(mut d:FetchDriver,id:u64,message:str) {
 }
 
 fn FetchDriver.start(mut d:FetchDriver,id:u64,move job:FetchOpen,fresh:bool) needs {FetchRuntime} {
+    let start=if job.queued==0 {0u64} else {std.sys.Clock.now()}
+    if start!=0 {
+        d.serial+=1
+        d.record(d.serial,"queue",start-job.queued-job.dns_ns)
+        d.record(d.serial,"dns",job.dns_ns)
+    }
     let cfg=d.core.config()
     if fresh {cfg=cfg.with_max_idle_per_host(0)}
     let roots:Option<std.sync.Shared<tls.TrustStore>>=if job.ca is .Some(pem) {
@@ -80,14 +108,18 @@ fn FetchDriver.start(mut d:FetchDriver,id:u64,move job:FetchOpen,fresh:bool) nee
         .Some(d.roots[0].share())
     } else {.None}
     let prep=cfg.prepare_request_shared(job.request.clone(),move roots,job.addresses) ?? {d.failed(id,"Fetch failed");return}
-    let ticket=d.core.submit_open(move prep,std.sys.Clock.now())
-    if ticket.gen==0 {d.failed(id,"Fetch failed");return}
+    let ticket=d.core.submit_open(move prep,std.sys.Clock.now()) ?? {d.failed(id,"Fetch failed");return}
     let i=d.free.pop() ?? {
         d.slots.push(FetchSlot {ticket})
         d.handles.push_linear(FetchHandles {})
         d.slots.len()-1
     }
     d.slots[i]=FetchSlot {ticket,opening:id,head:job.request.method is .Head}
+    if start!=0 {
+        d.slots[i].trace_id=d.serial
+        d.slots[i].last_event=start
+        d.phase(i,"submit")
+    }
     if !fresh {d.slots[i].retry=.Some(move job)}
     d.by_ticket.insert(fetch_ticket(ticket.slot,ticket.gen),i)
 }
@@ -97,11 +129,13 @@ fn FetchDriver.close_socket(mut d:FetchDriver,i:u64,abort:bool) needs {FetchRunt
     let _=d.by_ticket.remove(fetch_ticket(ticket.slot,ticket.gen))
     if !d.handles[i].values.is_empty() {
         let handle=d.handles[i].values.pop_linear() ?? {return}
-        let _=d.core.submit_close(move handle,abort,std.sys.Clock.now())
+        let mode:http.ClientReactorCore.CloseMode=if abort {.Abort} else {.Graceful}
+        if (try d.core.submit_close(move handle,mode,std.sys.Clock.now())) is .Err(_) {d.phase(i,"close_failed")}
     }
 }
 
 fn FetchDriver.retire(mut d:FetchDriver,i:u64) needs {FetchRuntime} {
+    d.phase(i,"release")
     d.close_socket(i,true)
     let ticket=d.slots[i].ticket
     d.slots[i]=FetchSlot {ticket}
@@ -109,6 +143,7 @@ fn FetchDriver.retire(mut d:FetchDriver,i:u64) needs {FetchRuntime} {
 }
 
 fn FetchDriver.fail_slot(mut d:FetchDriver,i:u64,message:str) needs {FetchRuntime} {
+    d.phase(i,"failed")
     d.failed(d.slots[i].opening,message)
     for j in 0..d.slots[i].readers.len() {
         let token=d.slots[i].readers[j].token
@@ -125,12 +160,14 @@ fn FetchDriver.fail_slot(mut d:FetchDriver,i:u64,message:str) needs {FetchRuntim
 fn FetchDriver.issue(mut d:FetchDriver,i:u64) needs {FetchRuntime} {
     if d.slots[i].reading || d.slots[i].done {return}
     d.slots[i].reading=true
-    if d.core.submit_read(d.handles[i].values[0],16384,std.sys.Clock.now()) is .Err(_) {
+    if (try d.core.submit_read(d.handles[i].values[0],16384,std.sys.Clock.now())) is .Err(_) {
         d.fail_slot(i,"HTTP body read failed")
     }
 }
 
 fn FetchDriver.opened(mut d:FetchDriver,i:u64,move response:http.OpenedResponse) needs {FetchRuntime} {
+    // The HTTP core delivers its first event at headers, after connect/TLS.
+    d.phase(i,"connect_headers")
     let (status,fields,body)=http.OpenedResponse.into_parts(move response)
     d.handles[i].values.push_linear(move body)
     d.slots[i].retry=.None
@@ -158,6 +195,7 @@ fn FetchDriver.chunk(mut d:FetchDriver,i:u64,move chunk:http.ClientBodyChunk) ne
     if d.slots[i].data.len()+chunk.data.len()>fetch_limit() {d.fail_slot(i,"Response too large");return}
     d.slots[i].data.push_bytes(chunk.data.view_of())
     if chunk.done {
+        d.phase(i,"body")
         d.close_socket(i,false)
         d.slots[i].done=true
     }
@@ -183,7 +221,7 @@ fn FetchDriver.event(mut d:FetchDriver,move event:http.ReactorEvent) needs {Fetc
                 d.opened(i,move response)
             } else {
                 let (_,_,body)=http.OpenedResponse.into_parts(move response)
-                let _=d.core.submit_close(move body,true,std.sys.Clock.now())
+                let _=d.core.submit_close(move body,.Abort,std.sys.Clock.now()) ?? {return}
             }
         }
         .OpenFailed {slot,gen,retryable_stale,..}=>{
@@ -206,10 +244,20 @@ fn FetchDriver.event(mut d:FetchDriver,move event:http.ReactorEvent) needs {Fetc
 }
 
 fn FetchDriver.release(move d:FetchDriver) needs {FetchRuntime} {
-    let FetchDriver {core,handles,roots,..}=move d
+    let FetchDriver {core,handles,roots,trace,..}=move d
+    if !trace.is_empty() {
+        let out=""
+        while trace.pop_front() is .Some(event) {
+            out.push("bbun-fetch ${event.id} ${event.phase} ${event.ns}\n")
+        }
+        std.sys.Stdio.eprintln(out.trim_end())
+    }
     for set in move handles {
         let FetchHandles {values}=move set
-        for body in move values {let _=core.submit_close(move body,true,std.sys.Clock.now())}
+        for body in move values {
+            // Shutdown below also reclaims handles whose close was rejected.
+            let _=core.submit_close(move body,.Abort,std.sys.Clock.now()) ?? {continue}
+        }
     }
     for root in move roots {std.sync.Shared.release(move root)}
     http.ClientReactorCore.shutdown(move core)

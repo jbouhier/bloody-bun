@@ -12,7 +12,7 @@ linear struct MyConn {
     deadline:u64
 }
 
-fn MyConn.close(move conn:MyConn) needs {std.sys.Net} {
+fn MyConn.close(move conn:MyConn) needs {std.sys.Net,tls.Tls} {
     let MyConn {fd,secure,..}=move conn
     Vec.drain_with(move fd) {move socket=>std.sys.Net.close_quiet(move socket)}
     Vec.drain_with(move secure) {move stream=>stream.close()}

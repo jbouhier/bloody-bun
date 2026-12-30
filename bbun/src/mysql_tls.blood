@@ -55,7 +55,7 @@ fn MyConn.upgrade(mut conn:MyConn,host:str,cfg:MyTls) needs {SocketIo,std.sys.Ra
     defer entropy.zeroize()
     let _=std.slice.copy_bytes(mut seed,entropy.view_of())
     let socket=conn.fd.pop_linear() ?? {fail my_error("Missing MySQL socket")}
-    let start=tls.io.Handshake.client_manual(tls.ClientConfig {server_name,roots},move socket,seed,std.sys.Clock.wall())
+    let start=tls.io.Handshake.client_manual(tls.ClientConfig {server_name,roots},move socket,seed,std.sys.Clock.wall()) ?? {fail my_error("Cannot initiate MySQL TLS")}
     loop (hs:tls.io.Handshake=start) {
         let step=hs.advance() ?? {fail my_error("MySQL TLS handshake or certificate verification failed")}
         match step {

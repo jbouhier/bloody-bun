@@ -23,7 +23,7 @@ tasks:
     cmds:
       - &heading printf '\n[%s]\n' '{{.TASK}}' >&2
       - blood pkg fetch
-      - python3 tools/prepare-sqlite.py
+      - python3 tools/prepare-build.py
       - task: site:install
 
   build:
@@ -33,7 +33,7 @@ tasks:
       - bash tools/build.sh >&2
 
   fmt:
-    desc: Run blood fmt (manifest only on Blood 0.0.22)
+    desc: Run blood fmt (manifest only on Blood 0.0.28)
     cmds:
       - bash tools/fmt.sh
 
@@ -46,7 +46,7 @@ tasks:
     desc: Type-check and lint the engine
     cmds:
       - *heading
-      - python3 tools/prepare-sqlite.py
+      - python3 tools/prepare-build.py
       - blood check
       - bash tools/task-log.sh lint blood lint
 
@@ -54,7 +54,7 @@ tasks:
     desc: Run engine tests, rebuild bbun and run integration tests
     cmds:
       - *heading
-      - python3 tools/prepare-sqlite.py
+      - python3 tools/prepare-build.py
       - blood test
       - task: build
       - task: integration

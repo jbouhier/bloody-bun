@@ -4,11 +4,11 @@ The default source build runs each entry in a fresh interpreter without JavaScri
 
 ## Build from source
 
-The engine targets Windows x64, Linux x64, and macOS ARM64. Follow the [platform setup guide](../docs/getting-started.md#install-bbun) for PowerShell and shell commands. On Linux and macOS, run the following from the repository root with Blood 0.0.22, Python 3 and a native linker.
+The engine targets Windows x64, Linux x64, and macOS ARM64. Follow the [platform setup guide](../docs/getting-started.md#install-bbun) for PowerShell and shell commands. On Linux and macOS, run the following from the repository root with Blood 0.0.28, Python 3 and a native linker.
 
 ```sh
 blood pkg fetch
-python3 tools/prepare-sqlite.py
+python3 tools/prepare-build.py
 blood test bbun
 mkdir -p build/bin
 blood build -o build/bin/bbun
@@ -27,7 +27,7 @@ Run `blood test` from the `tests` directory to exercise the built executable on 
 | `bbun run example.ts hello` | Read a UTF-8 script with `Bun.argv[2]` set to `hello` |
 | `bbun example.js` | Run a file directly |
 
-The CLI also supports `build`, `test`, `install`, `add`, `update` and `remove`. See the [CLI reference](../docs/cli.md) and [package commands](../docs/packages.md).
+The CLI also supports `build`, `test`, `install`, `ci`, `add`, `update`, `remove` and `doctor --json`. See the [CLI reference](../docs/cli.md) and [package commands](../docs/packages.md).
 
 ## Coverage
 
@@ -46,7 +46,7 @@ See [ECMAScript coverage](../docs/runtime.md#ecmascript) and [known gaps](../doc
 
 ## Test262
 
-The [1.0.0 baseline at 24d829b](https://github.com/notacatco/bloody-bun/actions/runs/52640805083) passed all 103,970 scenarios in 54,111 files on macOS ARM64, Linux x64 and Windows x64 with Blood 0.0.22. See the [coverage breakdown and limits](../docs/runtime.md#ecmascript). The commands below reproduce the run with no cached results.
+The Blood 0.0.28 candidate passed all 103,970 scenarios in 54,111 files locally on macOS ARM64. The [earlier baseline at 24d829b](https://github.com/notacatco/bloody-bun/actions/runs/52640805083) passed the same suite on macOS ARM64, Linux x64 and Windows x64 with Blood 0.0.22. See the [coverage breakdown and limits](../docs/runtime.md#ecmascript). The commands below reproduce the local run with no cached results.
 
 Use a trusted checkout of the [TC39 suite](https://github.com/tc39/test262). The runner executes tests with the same file and network access as other scripts. Run from the repository root after building the executable.
 
@@ -54,7 +54,7 @@ Use a trusted checkout of the [TC39 suite](https://github.com/tc39/test262). The
 git clone https://github.com/tc39/test262.git .blood/test262
 git -C .blood/test262 checkout 3bdf15a6e251c469fea90cc613486b84272785a7
 (cd tests && blood build -o ../build/bin/test262)
-JOBS=3 TIMEOUT=120000 ./build/bin/test262
+JOBS=3 TIMEOUT=600000 ./build/bin/test262
 REPORT=build/reports/iterators.jsonl ./build/bin/test262 built-ins/Iterator/ language/expressions/yield/
 ./build/bin/test262 --report build/reports/test262-results.jsonl > build/reports/test262-summary.md
 ```

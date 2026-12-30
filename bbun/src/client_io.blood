@@ -61,7 +61,7 @@ fn DbIo.release(move io:DbIo) {
     std.sync.Channel.release(move replies)
 }
 
-fn db_worker(queue:std.sync.Channel<DbRequest>,output:std.sync.Sink<DbCompletion>,wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) needs {std.sys.Fs,std.sys.Net,std.sys.Dns,std.sys.Poll,std.sys.Clock,std.sys.TlsRoots,std.sys.Random} {
+fn db_worker(queue:std.sync.Channel<DbRequest>,output:std.sync.Sink<DbCompletion>,wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) needs {std.sys.Fs,std.sys.Net,std.sys.Dns,std.sys.Poll,std.sys.Clock,crypto.Crypto,tls.Tls,std.sys.TlsRoots,std.sys.Random} {
     let slots=Vec.new_linear<ClientSlot>()
     defer {Vec.drain_with(move slots) {move slot=>ClientSlot.dispose(move slot)}}
     loop {
@@ -140,7 +140,7 @@ fn ClientSlot.connected(slot:ClientSlot) -> bool {
     (!slot.postgres.is_empty() && !slot.postgres[0].is_closed())
 }
 
-fn ClientSlot.execute_request(mut slot:ClientSlot,req:DbRequest) -> DbResult needs {std.sys.Fs,std.sys.Net,std.sys.Dns,std.sys.Poll,std.sys.Clock,std.sys.TlsRoots,std.sys.Random} fails {Fault} {
+fn ClientSlot.execute_request(mut slot:ClientSlot,req:DbRequest) -> DbResult needs {std.sys.Fs,std.sys.Net,std.sys.Dns,std.sys.Poll,std.sys.Clock,crypto.Crypto,tls.Tls,std.sys.TlsRoots,std.sys.Random} fails {Fault} {
     if req.password is .Some(work) {return work.run()?}
     if req.method=="close" {slot.shutdown();return .Done}
     // Replace a broken transport on the next request. Never replay a write.

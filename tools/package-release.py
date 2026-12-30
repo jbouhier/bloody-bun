@@ -1,5 +1,6 @@
 """Package a native bbun build, then run the extracted executable."""
 import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -33,6 +34,17 @@ files = {
     # The Unix executable occupies the archive's top-level bbun path.
     "docs/portable-engine.md": Path("bbun/README.md"),
 }
+# Copy the notices from the exact native archive verified by Blood.
+pkg = Path(json.loads(subprocess.check_output(
+    ["blood", "--json", "pkg", "info", "crypto.awslc"]
+))["cache_path"])
+native_target = target.replace("x86_64", "x64")
+manifest = (pkg / "package.blood").read_text(encoding="utf-8")
+digest = re.search(r'target: "' + re.escape(native_target) + r'"\s+url: "[^"]+"\s+sha256: "([a-f0-9]{64})"', manifest)[1]
+licenses = pkg.parent / "native" / digest / "licenses"
+for name in ("LICENSE.argon2", "LICENSE.aws-lc", "NOTICE.aws-lc"):
+    files[name] = licenses / name
+
 for directory in ("docs", "bench/fixtures", "skills/bbun"):
     for path in sorted(Path(directory).rglob("*")):
         if path.is_file():
@@ -46,6 +58,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 copy = Path(tmp) / path.name
                 copy.write_bytes(data.replace(b"../bbun/README.md", b"portable-engine.md"))
                 files[name] = copy
+    metadata = Path(tmp) / "build.json"
+    doctor = json.loads(subprocess.check_output([files[exe], "doctor", "--json"]))
+    metadata.write_text(json.dumps(dict(doctor, native_sha256=digest), indent=2) + "\n", encoding="utf-8")
+    files["build.json"] = metadata
     if windows:
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as out:
             for name, path in files.items():
@@ -61,6 +77,8 @@ with tempfile.TemporaryDirectory() as tmp:
         return subprocess.check_output([binary, *args], cwd=tmp, text=True).strip()
 
     version = run("--version")
+    if json.loads(run("doctor", "--json")) != doctor:
+        sys.exit("Extracted executable has different build metadata")
     if not version or f'version: "{version}"' not in Path("package.blood").read_text():
         sys.exit(f"Unexpected bbun version {version!r}")
     if os.getenv("GITHUB_REF_TYPE") == "tag":

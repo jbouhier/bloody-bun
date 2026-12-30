@@ -9,6 +9,9 @@ Build the [Blood engine](../bbun/README.md) from source. Run `bbun --help` for t
 | `-p`, `--print` | Print the completion value using JavaScript string conversion |
 | `bbun build entry` | Bundle one entry to stdout, `--outfile path` or `--outdir dir`. |
 | `bbun test [paths...]` | Discover and run JS, TS, JSX and TSX suites. Each file uses a fresh JavaScript context. |
+| `bbun doctor --json` | Print the build revision, version, target, compiler and provider names. |
+
+The doctor command reads embedded metadata. Its output excludes environment variables, paths, hostnames and project configuration. A source build can report `unknown` outside a Git checkout or a revision ending in `-dirty` for local changes.
 
 ## Project configuration
 
@@ -43,6 +46,10 @@ Run `bbun build bench/fixtures/esm.mjs --outdir dist` and then `bbun dist/esm.js
 
 The [Blood graph builder](../bbun/src/bundle.blood) parses dependencies without executing them. It emits JavaScript module factories and a cache shared across imports. Literal requests can resolve different package targets for import and require. File reads and other assets remain external.
 
+The builder preserves async functions, top-level await and static import dependencies. An ordinary CommonJS default import receives `module.exports`, even when the exported object contains a field named `default`. Transpilers can mark a separate default export with `__esModule`. Explicit exports take precedence over wildcard exports.
+
+The native runtime and builder share extension selection. Import and require have separate priorities, which also depend on whether the file lives inside `node_modules`. Each VM retains the first successful path for a request from a given module. A fresh process, including a watch restart, resolves it again.
+
 Review the output before sharing. Literal requests inside dead branches can include files. Computed module requests, tree shaking, minification, plugins, splitting and source maps remain open. The graph limit is 10,000 modules.
 
 ## Tests
@@ -57,4 +64,35 @@ Failed positive `toBe`, `toEqual` and `toMatchObject` assertions print a unified
 
 Await promise assertions such as `await expect(load()).resolves.toMatchObject({ready: true})` and `await expect(load()).rejects.toThrow(/missing/)`. Return the assertion promise from a test or await it to propagate failures. New matchers include `toContainEqual`, `toHaveProperty` with array or dotted paths, `toMatchObject` for nested plain objects, `toBeNaN`, `toBeCloseTo` and inclusive numeric comparisons.
 
-Import `test`, `it`, `describe`, `expect`, `beforeAll`, `beforeEach`, `afterEach` and `afterAll` from `bun:test`. Async hooks and tests can await timers and fetch. Selection supports `test.only` per file, `test.skip`, `test.todo` and `describe.skip`. Matchers include `.not`, `toBe`, `toEqual` for arrays and plain objects, `toContain`, `toMatch`, `toThrow`, `toBeUndefined` and selected numeric comparisons. Snapshots, mocks, test timeouts and concurrent tests remain open.
+Import `test`, `it`, `describe`, `expect`, `beforeAll`, `beforeEach`, `afterEach` and `afterAll` from `bun:test`. Async hooks and tests can await timers and fetch. Selection supports `test.only` per file, `test.skip`, `test.todo` and `describe.skip`. Matchers include `.not`, `toBe`, `toEqual` for arrays and plain objects, `toContain`, `toMatch`, `toThrow`, `toBeUndefined` and selected numeric comparisons. Snapshots, general-purpose mocks and concurrent tests remain open.
+
+### Deadlines and resource checks
+
+Tests and hooks default to 5,000 ms each. Set the default with `bbun test --timeout 2000`. A test can override it using a third argument such as `250` or `{timeout: 250}`. The runner checks elapsed time during interpreted loops and caps timer and I/O waits. A failed case runs its teardown before the next case.
+
+Use `bbun test --file-timeout 30000` to isolate each file in a child process. This wall-clock limit includes setup and all cases. The parent can terminate a stuck file even during native work. It then moves to the next file.
+
+`bbun test --check-resources` fails a case if a new timer remains open after teardown or if queued jobs, active I/O or unread fetch bodies increase. It excludes idle pooled connections and takes the baseline after `beforeAll`. It tracks individual timer handles. For other resources, replacing an existing resource with one of the same kind can escape detection.
+
+### Deterministic timers
+
+```ts
+import { expect, jest, test } from "bun:test"
+
+test("debounce", () => {
+  jest.useFakeTimers({ now: 100 })
+  try {
+    let calls = 0
+    setTimeout(() => calls++, 10)
+    jest.advanceTimersByTime(9)
+    expect(calls).toBe(0)
+    jest.advanceTimersByTime(1)
+    expect(calls).toBe(1)
+    expect(Date.now()).toBe(110)
+  } finally {
+    jest.useRealTimers()
+  }
+})
+```
+
+The same timer methods are available through `vi`. The runner supports `now`, numeric `setSystemTime`, `getTimerCount`, `clearAllTimers` and `runAllTimers` with a 100,000-callback limit per advance. Virtual time controls JS timeouts, intervals and Date. Network operations, Bun.sleep, microtasks and runner deadlines retain their usual scheduling.

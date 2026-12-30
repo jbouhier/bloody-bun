@@ -32,9 +32,12 @@ fn stage(path: str, data: str, sync: std.os.SyncMode) needs { std.sys.Fs } fails
     std.sys.Fs.close(move fd)?
 }
 
-fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Map<str,Pin>, sync: std.os.SyncMode) -> u8
+fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Map<str,Pin>, sync: std.os.SyncMode, preflight:bool) -> u8
     needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.json.Bad, std.sys.IoError } {
     let cmd = args[0].clone()
+    let installing=cmd=="install" || cmd=="ci"
+    let frozen=cmd=="ci" || args.contains("--frozen-lockfile")
+    let offline=args.contains("--offline")
     let prod = dependencies(project,"dependencies")?
     let dev = dependencies(project,"devDependencies")?
     let fresh: Vec<str> = []
@@ -42,11 +45,12 @@ fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Ma
     let development = args.contains("-D") || args.contains("--dev")
     for i in 1..args.len() {
         let arg = args[i].clone()
+        if installing && (arg=="--frozen-lockfile" || arg=="--offline") {continue}
         if arg == "-D" || arg == "--dev" { continue }
         if arg.is_empty() { return 2 }
         let at = arg.find_from("@",1) ?? arg.len()
         let name = arg[0..at].clone()
-        if !valid_package(name) || cmd == "install" || fresh.contains(name) {
+        if !valid_package(name) || installing || fresh.contains(name) {
             std.sys.Stdio.eprintln("Invalid argument: $arg")
             return 2
         }
@@ -85,7 +89,7 @@ fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Ma
     // The last removal retires the installed tree and lock together. There
     // is no replacement directory, marker or empty lockfile to write.
     let prune = cmd == "remove" && roots.is_empty()
-    if !prune { std.sys.Fs.make_dir_all(".bbun-stage/node_modules")? }
+    let order:Vec<str>=[]
     while cursor < pending.len() {
         let job = pending[cursor].clone()
         cursor += 1
@@ -103,6 +107,9 @@ fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Ma
         let saved = old.get_cloned(path)
         let candidate = if !refresh && saved is .Some(pin) && pin.spec == job.spec {
             saved.clone()
+        } else if frozen || offline {
+            std.sys.Stdio.eprintln("Missing or stale bbun.lock entry for $path@${job.spec}")
+            return 1
         } else { registry_pin(registry,name,job.spec) }
         let .Some(pkg) = candidate else {
             std.sys.Stdio.eprintln("Cannot resolve $name@${job.spec}")
@@ -110,10 +117,15 @@ fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Ma
         }
         let key = "$name@${pkg.version}"
         if job.chain.contains(key) { continue }
-        if !materialize(pkg,path,registry) {
-            std.sys.Stdio.eprintln("Download, integrity or extraction failed for $key")
-            return 1
+        if frozen {
+            let tag=valid_part(job.spec) && job.spec.byte(0)>=97 && job.spec!="x"
+            if (try semver.Version.parse(pkg.version)) is .Err(_) ||
+                !tag && !satisfies(pkg.version,job.spec) || archive_digest(pkg,registry).len()!=64 {
+                std.sys.Stdio.eprintln("Invalid bbun.lock entry for $path")
+                return 1
+            }
         }
+        order.push(path.clone())
         let chain = job.chain.clone()
         chain.push(key.clone())
         for (child_name,range) in pkg.deps.entries() {
@@ -127,6 +139,23 @@ fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Ma
             stored.spec = range.clone()
         }
         pins.insert(path.clone(),move stored)
+    }
+    // Complete graph validation before opening the first archive. Repeat it
+    // under the install lock in case the project changed during preflight.
+    let changed = prune || pins != old || !std.sys.Fs.exists("bbun.lock")?
+    if frozen && changed {
+        std.sys.Stdio.eprintln("Frozen install requires an up-to-date bbun.lock")
+        return 1
+    }
+    if preflight {return 0}
+    if !prune { std.sys.Fs.make_dir_all(".bbun-stage/node_modules")? }
+    for path in order {
+        let pkg=pins.get_cloned(path) ?? {return 1}
+        if !materialize(pkg,path,registry,offline) {
+            if offline {std.sys.Stdio.eprintln("Offline cache miss or invalid archive for $path")}
+            else {std.sys.Stdio.eprintln("Download, integrity or extraction failed for $path@${pkg.version}")}
+            return 1
+        }
     }
     let edit = cmd == "add" || cmd == "remove"
     if edit {
@@ -144,7 +173,6 @@ fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Ma
         let content = std.json.format_pretty(std.json.encode(doc))?
         stage(".bbun-stage/package.json","$content\n",sync)?
     }
-    let changed = prune || pins != old || !std.sys.Fs.exists("bbun.lock")?
     if changed && !prune {
         let lock = std.json.format_pretty(std.json.encode(pins))?
         stage(".bbun-stage/bbun.lock","$lock\n",sync)?
@@ -170,6 +198,7 @@ fn manage(args: Vec<str>,configured:str) -> u8 needs { http.Client, std.sys.Fs, 
         std.sys.Stdio.eprintln("Use an HTTPS registry or a local test server")
         return 2
     }
+    if (args[0]=="ci" || args.contains("--frozen-lockfile")) && install_staged(args,registry,true)?!=0 {return 1}
     if !begin_install() {
         std.sys.Stdio.eprintln("Project busy or .bbun-stage already exists")
         return 1
@@ -181,7 +210,7 @@ fn manage(args: Vec<str>,configured:str) -> u8 needs { http.Client, std.sys.Fs, 
     result
 }
 
-fn install_staged(args:Vec<str>,registry:str) -> u8 needs {http.Client,std.sys.Fs,std.sys.Env,std.sys.Stdio}
+fn install_staged(args:Vec<str>,registry:str,preflight:bool=false) -> u8 needs {http.Client,std.sys.Fs,std.sys.Env,std.sys.Stdio}
     fails {std.sys.IoError,std.Malformed,std.json.Bad} {
     let text = if args[0] == "add" && !std.sys.Fs.exists("package.json")? { "{}" } else { std.sys.Fs.read_text("package.json")? }
     let project = std.json.decode<Map<str,std.json.Value>>(text)?
@@ -190,7 +219,7 @@ fn install_staged(args:Vec<str>,registry:str) -> u8 needs {http.Client,std.sys.F
         old = std.json.decode<Map<str,Pin>>(std.sys.Fs.read_text("bbun.lock")?)?
     }
     let sync: std.os.SyncMode = if (std.sys.Env.var("BBUN_SYNC") ?? "") == "stable" { .Stable } else { .Ordered }
-    pack(project,args,registry,old,sync)?
+    pack(project,args,registry,old,sync,preflight)?
 }
 
 // Exclusive creation also serializes installers on Windows.

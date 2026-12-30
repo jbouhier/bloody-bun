@@ -61,7 +61,7 @@ fn Vm.store_series(mut vm:Vm,move rows:RecordSeries,count:u64) -> u64 {
 }
 
 test "nested JSON rows keep escaped children and recycle noncontiguous slots" {
-    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+    provide {std.sys.Host,std.tasks.PoolTasks,std.os.Libc,crypto.Unaudited,tls.Unaudited,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
         let vm=runtime([])?
         defer Vm.close_sql(move vm)
         // Leading whitespace selects the generic record parser. Include
@@ -95,7 +95,7 @@ test "nested JSON rows keep escaped children and recycle noncontiguous slots" {
 }
 
 test "partly loaded series retain lazy storage and release it after escape" {
-    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+    provide {std.sys.Host,std.tasks.PoolTasks,std.os.Libc,crypto.Unaudited,tls.Unaudited,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
         let vm=runtime([])?
         defer Vm.close_sql(move vm)
         for _ in 0..3 {
@@ -120,7 +120,7 @@ test "partly loaded series retain lazy storage and release it after escape" {
 }
 
 test "packed row values trace their series without an array" {
-    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+    provide {std.sys.Host,std.tasks.PoolTasks,std.os.Libc,crypto.Unaudited,tls.Unaudited,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
         let vm=runtime([])?
         defer Vm.close_sql(move vm)
         let a=vm.alloc_index(Object {kind:"array"})

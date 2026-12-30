@@ -219,3 +219,76 @@ test "build: shared paths, extension aliases and cycles evaluate a single module
         assert p2.stdout == "true true true true\n"
     }
 }
+
+
+test "build: CommonJS application defaults, transpiled exports and cycles match Bun source" {
+    provide {std.sys.Host} {
+        let tmp=std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir=tmp.path()
+        save("$dir/plain.cjs","module.exports={default:3,x:2}")?
+        save("$dir/mapped.cjs","exports.__esModule=true;exports.default=5;exports.x=7")?
+        save("$dir/fn.cjs","exports.a=0;module.exports=function value(){return 11}")?
+        save("$dir/a.cjs","exports.x=13;exports.y=require('./b.cjs').y")?
+        save("$dir/b.cjs","exports.y=require('./a.cjs').x+4")?
+        save("$dir/explicit.mjs","export default 19")?
+        save("$dir/main.mjs",r#"
+            import plain,* as ns from "./plain.cjs";
+            import mapped,* as other from "./mapped.cjs";
+            import fn from "./fn.cjs";
+            import a from "./a.cjs";
+            import explicit from "./explicit.mjs";
+            console.log(plain===ns.default,plain.default,ns.x,mapped,other.default,other.x,fn(),a.y,explicit);
+        "#)?
+        let built=launch(bbun()?,["build","main.mjs","--outfile","out.js"],5000,dir)?
+        assert code(built)?==0
+        for engine in [bbun()?,"bun"] {
+            for file in ["main.mjs","out.js"] {
+                let result=launch(engine,[file.clone()],5000,dir)?
+                assert code(result)?==0
+                assert lines(result.stdout)=="true 3 2 5 5 7 11 17 19\n"
+            }
+        }
+    }
+}
+
+test "build: labels, multi-binding loops, live stars, shadowed namespaces, CommonJS defaults and async dependencies" {
+    provide {std.sys.Host} {
+        let tmp=std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir=tmp.path()
+        save("$dir/answer.cjs","module.exports=42")?
+        save("$dir/dep.mjs",r#"
+            export const x=await (async()=>await Promise.resolve(1))();
+            export const clash=4;
+            export const explicit=8;
+        "#)?
+        save("$dir/other.mjs","export const clash=9; export const explicit=2")?
+        save("$dir/barrel.mjs",r#"
+            export * from "./dep.mjs"; export * from "./other.mjs";
+            export {explicit} from "./other.mjs"; export * as dep from "./dep.mjs";
+        "#)?
+        save("$dir/main.mjs",r#"
+            import answer from "./answer.cjs";
+            import * as items from "./barrel.mjs";
+            function local(x) {const explicit=1;return x+explicit}
+            import {x,explicit} from "./dep.mjs";
+            function sum(items) {
+              let total=0;
+              outer: for(let i=0,n=items.length;i<n;i++) {
+                skip: { if(i===1) break skip; total+=items[i]; }
+                for(let k=0;k<1;k++) continue outer;
+              }
+              return total;
+            }
+            console.log(answer,items.dep.x,items.explicit,"clash" in items,sum([2,8,3]),local(x),explicit);
+        "#)?
+        let built=launch(bbun()?,["build","main.mjs","--outfile","out.js"],5000,dir)?
+        assert code(built)?==0
+        for engine in [bbun()?,"bun"] {
+            let result=launch(engine,["out.js"],5000,dir)?
+            assert code(result)?==0
+            assert lines(result.stdout)=="42 1 2 false 5 2 8\n"
+        }
+    }
+}

@@ -1,0 +1,58 @@
+--- a/bbun/src/values.blood
++++ b/bbun/src/values.blood
+@@ -94,2 +94,10 @@
+ struct Vm {
++    resolve_ns:u64=0
++    resolve_calls:u64=0
++    source_bytes:u64=0
++    parse_calls:u64=0
++    parse_bytes:u64=0
++    lex_ns:u64=0
++    parse_ns:u64=0
++    register_ns:u64=0
+     // Zero denotes the empty async context. Otherwise this is a heap index + 1.
+--- a/bbun/src/modules.blood
++++ b/bbun/src/modules.blood
+@@ -311,6 +311,14 @@
+         if vm.modules.get_cloned(path) is .Some(record) {return vm.cached_exports(record,importing)?}
++        let before=std.sys.Clock.now()
+         let file=resolve_local(path) ?? {fail Fault {message:"Cannot resolve $request from ${vm.paths[vm.program]}"}}
++        vm.resolve_ns+=std.sys.Clock.now()-before
++        vm.resolve_calls+=1
++        vm.source_bytes+=file.source.len()
+         return vm.load_file(file,importing)?
+     }
++    let before=std.sys.Clock.now()
+     let file = resolve_source(request,vm.paths[vm.program],importing)?
++    vm.resolve_ns+=std.sys.Clock.now()-before
++    vm.resolve_calls+=1
++    vm.source_bytes+=file.source.len()
+     vm.load_file(file,importing)?
+@@ -349,3 +357,8 @@
+     // A syntax error must leave both the caller and the module cache intact.
++    vm.parse_calls+=1
++    vm.parse_bytes+=file.source.len()
++    let begin_lex=std.sys.Clock.now()
+     let parser=new_parser(file.source) catch {e=>{fail Fault {resolution:importing,kind:"SyntaxError",message:e.message.clone()}}}
++    let begin_parse=std.sys.Clock.now()
++    vm.lex_ns+=begin_parse-begin_lex
+     parser.typescript=file.path.ends_with(".ts") || file.path.ends_with(".tsx") || file.path.ends_with(".mts") || file.path.ends_with(".cts")
+@@ -359,2 +372,3 @@
+     let root=parser.block("") catch {e=>{fail Fault {resolution:importing,kind:"SyntaxError",message:e.message.clone()}}}
++    vm.parse_ns+=std.sys.Clock.now()-begin_parse
+     let parent = vm.program
+@@ -365,3 +379,5 @@
+     vm.paths.push(file.path.clone())
++    let begin_register=std.sys.Clock.now()
+     vm.register_tree(parser)
++    vm.register_ns+=std.sys.Clock.now()-begin_register
+     let _ = vm.eval(parser.nodes,root) catch {
+--- a/bbun/src/main.blood
++++ b/bbun/src/main.blood
+@@ -181,3 +181,6 @@
+     let record = vm.module_frame(path)?
++    let start=std.sys.Clock.now()
+     let (result,_,_)=vm.run_with_io(parser.nodes,root,record,.None,config)?
++    let total=std.sys.Clock.now()-start
++    std.sys.Stdio.eprintln("$total,${vm.resolve_calls},${vm.source_bytes},${vm.parse_calls},${vm.parse_bytes},${vm.resolve_ns},${vm.lex_ns},${vm.parse_ns},${vm.register_ns}")
+     if !vm.flow.is_empty() { fail Fault { message: "Illegal control flow outside function or loop" } }

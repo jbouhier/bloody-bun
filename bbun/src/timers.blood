@@ -5,6 +5,7 @@ fn Vm.schedule(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtime
     let b = arg_at(args,1)
     if name=="clearTimeout" || name=="clearInterval" {
         let id=if a is .Ref(j) && vm.heap[j].kind=="timer" {vm.heap[j].code} else {index_arg(a,std.u64.MAX)}
+        if id>=4294967296 {vm.suite.fake.cancel(id);return .Undefined}
         if vm.timers.handles.get_cloned(id) is .Some(slot) && vm.timers.entries[slot].exposed {
             vm.timers.clear_slot(slot)
         }
@@ -15,12 +16,14 @@ fn Vm.schedule(mut vm: Vm, name: str, args: Vec<Value>) -> Value needs { Runtime
         return .Undefined
     }
     if name=="setTimeout" || name=="setInterval" {
-        let delay = index_arg(b,0)*1000000
-        let due = std.sys.Clock.now()+delay
+        let delay=std.num.min(index_arg(b,0),2147483647u64)*1000000
+        let now=if vm.suite.fake_now==0 {std.sys.Clock.now()} else {vm.suite.fake_now}
+        let due=now+delay
         let repeat = if name=="setInterval" { std.num.max(1000000,delay) } else { 0u64 }
         let rest: Vec<Value> = []
         for i in 2..args.len() { rest.push(args[i].clone()) }
-        let id=vm.timers.add(Timer {context:vm.async_context,exposed:true,callback:a.clone(),args:move rest,due,repeat})
+        let timer=Timer {context:vm.async_context,exposed:true,callback:a.clone(),args:move rest,due,repeat}
+        let id=if vm.suite.fake_now!=0 {vm.suite.fake.add(move timer)} else {vm.timers.add(move timer)}
         return vm.alloc(Object {kind:"timer",code:id})
     }
     if name=="sleep" {
@@ -84,12 +87,13 @@ fn Vm.pump(mut vm: Vm, tree: Vec<Node>, deadline: u64, pending: u64) needs { Run
 fn Vm.pump_jobs(mut vm:Vm,tree:Vec<Node>,deadline:u64,pending:u64,outer:bool,result:Value=.Undefined) needs {Runtime} fails {Fault} {
     let budget=vm.script_budget(outer)
     loop {
+        vm.check_timeout()?
         if vm.script_due(budget) {vm.collect_script(mut budget,result)}
         // A live interval must not keep the top-level loop away from accept.
         // The server drains ready jobs before polling sockets.
         if outer && (vm.web.listener>=0 || vm.web.clients>0) {break}
         if pending!=std.u64.MAX && vm.heap[pending].kind!="pending" {break}
-        let due=std.num.min(vm.timers.next_due(),deadline)
+        let due=std.num.min(std.num.min(vm.timers.next_due(),deadline),vm.suite.deadline)
         let live=deadline!=std.u64.MAX || vm.io.active>0 || vm.timers.referenced>0 || !vm.timers.jobs.is_empty()
         if (vm.web.clients>0 || vm.web.tls_fetches>0 && vm.web.listener>=0) && !vm.web.polling && deadline==std.u64.MAX && due>std.sys.Clock.now() {
             vm.run_reactor(tree,.Undefined,.Some(pending))?
@@ -110,6 +114,7 @@ fn Vm.pump_jobs(mut vm:Vm,tree:Vec<Node>,deadline:u64,pending:u64,outer:bool,res
             let now = std.sys.Clock.now()
             if due > now { std.sys.Clock.sleep(std.time.millis(((due-now+999999)/1000000).to_i64())) }
         }
+        if due==vm.suite.deadline {vm.check_timeout()?;continue}
         if due==deadline { break }
         vm.fire_timer(tree)?
     }
@@ -117,6 +122,10 @@ fn Vm.pump_jobs(mut vm:Vm,tree:Vec<Node>,deadline:u64,pending:u64,outer:bool,res
 
 priv fn Vm.fire_timer(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
     let timer=vm.timers.take() ?? {return}
+    vm.dispatch_timer(tree,timer)?
+}
+
+priv fn Vm.dispatch_timer(mut vm:Vm,tree:Vec<Node>,timer:Timer) needs {Runtime} fails {Fault} {
     let previous=vm.async_context
     vm.async_context=timer.context
     defer {vm.async_context=previous}
@@ -128,6 +137,7 @@ priv fn Vm.fire_timer(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
 // that keeps enqueuing microtasks cannot starve readable sockets.
 fn Vm.server_jobs(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
     for _ in 0..128 {
+        vm.check_timeout()?
         let completed=false
         if vm.io.active>0 && vm.io.replies.try_recv() is .Ok(reply) {
             vm.complete_io(tree,reply)
@@ -144,7 +154,7 @@ fn Vm.server_jobs(mut vm:Vm,tree:Vec<Node>) needs {Runtime} fails {Fault} {
 // Recheck the queue before parking, then rely on the registered waker for
 // later sends. Only fall back to short waits if registration failed.
 fn Vm.server_wait(vm:Vm) -> Option<u64> needs {std.sys.Clock} {
-    let due=vm.timers.next_due()
+    let due=std.num.min(vm.timers.next_due(),vm.suite.deadline)
     if vm.io.active>0 && vm.io.replies.len()>0 {return .Some(0)}
     let fallback=vm.io.active>0 && !vm.io.watching
     if due==std.u64.MAX && !fallback {return .None}
@@ -185,7 +195,7 @@ fn Vm.promise_pair(mut vm:Vm,id:u64) -> Vec<Value> {
 }
 
 test "server jobs yield to polling and leave future timers armed" {
-    provide {std.sys.Host,std.tasks.PoolTasks,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
+    provide {std.sys.Host,std.tasks.PoolTasks,std.os.Libc,crypto.Unaudited,tls.Unaudited,http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {})} {
         let vm=runtime([])?
         defer Vm.close_sql(move vm)
         assert vm.server_wait() is .None
@@ -202,4 +212,42 @@ test "server jobs yield to polling and leave future timers armed" {
         vm.timers.cancel(id)
         assert vm.server_wait() is .None
     }
+}
+
+// Virtual timers never enter the poller. Real I/O, sleeps and runner deadlines
+// stay on the host clock. Re-arm intervals before JS so callbacks can cancel.
+fn Vm.timer_api(mut vm:Vm,tree:Vec<Node>,name:str,arg:Value) -> Value needs {Runtime} fails {Fault} {
+    if name=="jest.now" {return .Num(vm.date_ms())}
+    if name=="jest.useFakeTimers" || name=="jest.useRealTimers" {
+        vm.suite.fake.cancel_exposed(0)
+        vm.suite.fake_now=if name=="jest.useFakeTimers" {1u64} else {0u64}
+        vm.suite.wall=date_now()
+        if arg is .Ref(_) && vm.option(arg,"now") is .Num(n) {vm.suite.wall=n}
+        return .Undefined
+    }
+    if vm.suite.fake_now==0 {fail Fault {message:"Enable fake timers first"}}
+    if name=="jest.clearAllTimers" {vm.suite.fake.cancel_exposed(0);return .Undefined}
+    if name=="jest.getTimerCount" {return .Num(vm.suite.fake.heap.len().to_f64())}
+    if name=="jest.setSystemTime" {vm.suite.wall=number(arg);return .Undefined}
+    let all=name=="jest.runAllTimers"
+    let delta=if all {0u64} else {index_arg(arg,std.u64.MAX)}
+    if delta>(std.u64.MAX-vm.suite.fake_now)/1000000 {fail Fault {message:"Invalid timer advance"}}
+    let end=vm.suite.fake_now+delta*1000000
+    let count=0u64
+    while vm.suite.fake_now!=0 && !vm.suite.fake.heap.is_empty() {
+        let next=vm.suite.fake.next_due()
+        if !all && next>end {break}
+        if count>=100000 {fail Fault {message:"Fake timer limit exceeded"}}
+        vm.check_timeout()?
+        count+=1
+        vm.suite.wall+=(next-vm.suite.fake_now).to_f64()/1000000.0
+        vm.suite.fake_now=next
+        let timer=vm.suite.fake.take(next) ?? {break}
+        vm.dispatch_timer(tree,timer)?
+    }
+    if vm.suite.fake_now!=0 && end>vm.suite.fake_now {
+        vm.suite.wall+=(end-vm.suite.fake_now).to_f64()/1000000.0
+        vm.suite.fake_now=end
+    }
+    .Undefined
 }

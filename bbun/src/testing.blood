@@ -32,6 +32,10 @@ fn run_tests(args: Vec<str>,config:Bunfig) -> u8 needs { Runtime, WatchHost }
     let watching = false
     let pattern = ""
     let allow_empty = false
+    let timeout=5000u64
+    let check_resources=false
+    let file_timeout=0u64
+    let isolated=false
     let paths_only = false
     let roots: Vec<str> = []
     let i = 1u64
@@ -40,6 +44,20 @@ fn run_tests(args: Vec<str>,config:Bunfig) -> u8 needs { Runtime, WatchHost }
         i += 1
         if paths_only { roots.push(move arg); continue }
         if arg=="--" { paths_only=true; continue }
+        if arg=="--check-resources" {check_resources=true;continue}
+        if arg=="--isolated-file" {isolated=true;continue}
+        if arg=="--file-timeout" || arg.starts_with("--file-timeout=") {
+            let raw=if arg=="--file-timeout" {let value=args.get_cloned(i) ?? "";i+=1;value} else {arg[15..arg.len()].clone()}
+            file_timeout=std.num.parse_u64(raw) ?? 0
+            if file_timeout==0 || file_timeout>2147483647 {std.sys.Stdio.eprintln("Invalid file timeout");return 2}
+            continue
+        }
+        if arg=="--timeout" || arg.starts_with("--timeout=") {
+            let raw=if arg=="--timeout" {let value=args.get_cloned(i) ?? "";i+=1;value} else {arg[10..arg.len()].clone()}
+            timeout=std.num.parse_u64(raw) ?? std.u64.MAX
+            if timeout>2147483647 {std.sys.Stdio.eprintln("Invalid test timeout");return 2}
+            continue
+        }
         if arg=="--watch" { watching=true; continue }
         if arg=="--pass-with-no-tests" { allow_empty=true; continue }
         if arg=="-t" || arg=="--test-name-pattern" {
@@ -65,16 +83,45 @@ fn run_tests(args: Vec<str>,config:Bunfig) -> u8 needs { Runtime, WatchHost }
     if roots.is_empty() { roots.push(config.test_root.clone()) }
     if watching {
         let child=config.command("test")
+        child.push("--timeout=$timeout")
+        if file_timeout>0 {child.push("--file-timeout=$file_timeout")}
+        if check_resources {child.push("--check-resources")}
         if allow_empty {child.push("--pass-with-no-tests")}
         if !pattern.is_empty() {child.push("-t");child.push(pattern.clone())}
         child.push("--")
         for root in roots {child.push(root.clone())}
         return watch_files(roots,child)?
     }
-    test_files(roots,pattern,allow_empty,config)?
+    test_files(roots,pattern,allow_empty,config,RunnerOptions {timeout,check_resources,file_timeout,isolated})?
 }
 
-fn test_files(roots:Vec<str>,pattern:str,allow_empty:bool,config:Bunfig) -> u8 needs { Runtime }
+@derive(Copy)
+struct RunnerOptions {timeout:u64,check_resources:bool,file_timeout:u64,isolated:bool}
+
+// Opt in to process isolation for native calls or module initialization that
+// cannot reach an interpreter deadline check. Exit 3 means no selected cases.
+priv fn isolated_file(file:str,pattern:str,config:Bunfig,opts:RunnerOptions) -> u8 needs {Runtime} fails {std.sys.IoError} {
+    let cmd=std.sys.command(std.sys.Process.self_path()?)
+    cmd.args=config.command("test")
+    cmd.args.push("--isolated-file")
+    cmd.args.push("--timeout=${opts.timeout}")
+    if opts.check_resources {cmd.args.push("--check-resources")}
+    if !pattern.is_empty() {cmd.args.push("-t");cmd.args.push(pattern.clone())}
+    cmd.args.push("--")
+    cmd.args.push(file.clone())
+    cmd.stdout=.Inherit
+    cmd.stderr=.Inherit
+    cmd.timeout_ns=opts.file_timeout*1000000
+    let start=std.sys.Clock.now()
+    let result=try std.sys.Process.run_status(cmd)
+    if result is .Ok(out) && out.status is .Code(code) && code<=3 {return code}
+    if std.sys.Clock.now()-start>=cmd.timeout_ns {
+        std.sys.Stdio.eprintln("fail $file: file timed out after ${opts.file_timeout}ms")
+    } else {std.sys.Stdio.eprintln("fail $file: test process terminated")}
+    1
+}
+
+fn test_files(roots:Vec<str>,pattern:str,allow_empty:bool,config:Bunfig,opts:RunnerOptions) -> u8 needs { Runtime }
     fails { std.sys.IoError, std.Malformed, Fault } {
     let files: Vec<str> = []
     for root in roots {
@@ -91,27 +138,51 @@ fn test_files(roots:Vec<str>,pattern:str,allow_empty:bool,config:Bunfig) -> u8 n
     files.sort()
     let matched = false
     let status = 0u8
+    let syntax:Map<str,ParsedDependency>=Map.new()
     let previous = ""
     for file in files {
         if previous==file { continue }
         previous=file.clone()
+        if opts.file_timeout!=0 {
+            let code=isolated_file(file,pattern,config,opts)?
+            if code!=3 {matched=true;if code!=0 {status=1}}
+            continue
+        }
         let source = std.sys.Fs.read_text(file)?
         let parser = new_parser(source)?
         let root = parser.block("")?
         let vm = runtime(["bbun",file.clone()])?
         defer Vm.close_sql(move vm)
+        vm.suite.syntax=std.mem.replace(mut syntax,Map.new())
+        vm.suite.keep_syntax=file!=files[files.len()-1]
+        vm.suite.timeout=opts.timeout
+        vm.suite.check_resources=opts.check_resources
         vm.paths.push(file.clone())
         vm.register_tree(parser)
         let _ = vm.module_frame(file)?
         let (_,count,failed)=vm.run_with_io(parser.nodes,root,.Undefined,.Some(pattern.clone()),config)?
+        // Transfer the completed VM's vectors only after all workers stop.
+        // Bound the retained set by both node count and source bytes.
+        let remaining=131072u64
+        let bytes=4194304u64
+        for index in vm.suite.compiled {
+            let i=index.program
+            if vm.trees[i].len()>remaining || vm.sources[i].len()>bytes {continue}
+            remaining-=vm.trees[i].len()
+            bytes-=vm.sources[i].len()
+            let nodes=std.mem.replace(mut vm.trees[i],[])
+            let source=std.mem.replace(mut vm.sources[i],"")
+            syntax.insert(vm.paths[i].clone(),ParsedDependency {source:move source,nodes:move nodes,
+                root:index.root,module:index.module,importing:index.importing})
+        }
         if count>0 { matched=true }
         if failed { status=1 }
     }
-    if !matched && !allow_empty { return 1 }
+    if !matched && !allow_empty {if opts.isolated {return 3};return 1}
     status
 }
 
-struct Case { name:str, body:Value, args:Vec<Value>, groups:Vec<u64>, only:bool }
+struct Case { timeout:u64, name:str, body:Value, args:Vec<Value>, groups:Vec<u64>, only:bool }
 struct Group {
     name:str = ""
     before:Vec<Value> = []
@@ -121,6 +192,16 @@ struct Group {
     started:bool = false
 }
 struct Suite {
+    syntax:Map<str,ParsedDependency>=Map.new()
+    compiled:Vec<ParsedIndex>=[]
+    keep_syntax:bool=false
+    timeout:u64=5000
+    deadline:u64=std.u64.MAX
+    limit:u64=0
+    check_resources:bool=false
+    fake_now:u64=0
+    wall:f64=0.0
+    fake:TimerQueue=TimerQueue {next_handle:4294967296}
     cases:Vec<Case> = []
     groups:Vec<Group> = [Group {}]
     stack:Vec<u64> = [0]
@@ -136,7 +217,7 @@ fn matches(pattern:str, text:str) -> bool fails { Fault } {
 }
 
 fn is_test_api(name:str) -> bool {
-    name=="expect" || name.starts_with("test") || name=="it" || name.starts_with("it.") || name.starts_with("describe") ||
+    name.starts_with("jest.") || name=="expect" || name.starts_with("test") || name=="it" || name.starts_with("it.") || name.starts_with("describe") ||
     name.starts_with("before") || name.starts_with("after")
 }
 
@@ -157,6 +238,7 @@ fn Vm.expectation(mut vm: Vm, value:Value, flags:u64) -> Value fails { Fault } {
 
 fn Vm.register(mut vm: Vm, tree:Vec<Node>, name:str, args:Vec<Value>) -> Value needs { Runtime } fails { Fault } {
     let a = arg_at(args,0)
+    if name.starts_with("jest.") {return vm.timer_api(tree,name,a)?}
     if name=="expect" { return vm.expectation(a,0)? }
     if name.ends_with(".skip") { return .Undefined }
     if name.ends_with(".skipIf") { return .Native(if truth(a) { "test.skip" } else { "test" }) }
@@ -172,13 +254,13 @@ fn Vm.register(mut vm: Vm, tree:Vec<Node>, name:str, args:Vec<Value>) -> Value n
         "afterEach" => vm.suite.groups[group].after.push(a.clone())
         _ => {
             let title = vm.text(a)?
-            vm.add_case(tree,name,title,arg_at(args,1),[])?
+            vm.add_case(tree,name,title,arg_at(args,1),[],arg_at(args,2))?
         }
     }
     .Undefined
 }
 
-fn Vm.add_case(mut vm:Vm,tree:Vec<Node>,api:str,title:str,body:Value,params:Vec<Value>) needs { Runtime } fails { Fault } {
+fn Vm.add_case(mut vm:Vm,tree:Vec<Node>,api:str,title:str,body:Value,params:Vec<Value>,options:Value) needs { Runtime } fails { Fault } {
     if api=="describe" {
         let id = vm.suite.groups.len()
         vm.suite.groups.push(Group {name:title.clone()})
@@ -193,7 +275,10 @@ fn Vm.add_case(mut vm:Vm,tree:Vec<Node>,api:str,title:str,body:Value,params:Vec<
     let only = api.ends_with(".only")
     if only { vm.suite.only=true }
     let groups = vm.suite.stack.clone()
-    vm.suite.cases.push(Case { name:std.text.join(names," > "),body:body.clone(),args:params.clone(),groups:move groups,only })
+    let value=if options is .Ref(_) {vm.option(options,"timeout")} else {options.clone()}
+    let timeout=if value is .Undefined {vm.suite.timeout} else {index_arg(value,std.u64.MAX)}
+    if timeout>2147483647 {fail Fault {message:"Invalid test timeout"}}
+    vm.suite.cases.push(Case { timeout,name:std.text.join(names," > "),body:body.clone(),args:params.clone(),groups:move groups,only })
 }
 
 fn Vm.table(mut vm:Vm,tree:Vec<Node>,api:str,rows:Vec<Value>,args:Vec<Value>) -> Value needs { Runtime } fails { Fault } {
@@ -215,9 +300,24 @@ fn Vm.table(mut vm:Vm,tree:Vec<Node>,api:str,rows:Vec<Value>,args:Vec<Value>) ->
                 title="${title[0..at]}${vm.text(arg)?}${title[at+2..title.len()]}"
             }
         }
-        vm.add_case(tree,api,title,arg_at(args,1),params)?
+        vm.add_case(tree,api,title,arg_at(args,1),params,arg_at(args,2))?
     }
     .Undefined
+}
+
+// Keep the watchdog on the monotonic host clock, including during fake time.
+fn Vm.check_timeout(vm:Vm) needs {std.sys.Clock} fails {Fault} {
+    if vm.suite.deadline!=std.u64.MAX && std.sys.Clock.now()>=vm.suite.deadline {
+        fail Fault {kind:"TimeoutError",message:"Test timed out after ${vm.suite.limit}ms"}
+    }
+}
+
+priv fn Vm.timed_callback(mut vm:Vm,tree:Vec<Node>,callback:Value,args:Vec<Value>,ms:u64) needs {Runtime} fails {Fault} {
+    vm.suite.limit=ms
+    vm.suite.deadline=std.sys.Clock.now()+ms*1000000
+    defer {vm.suite.deadline=std.u64.MAX}
+    let _=vm.run_test_callback(tree,callback,args)?
+    vm.check_timeout()?
 }
 
 fn Vm.run_test_callback(mut vm:Vm,tree:Vec<Node>,callback:Value,args:Vec<Value>) -> Value needs {Runtime} fails {Fault} {
@@ -226,7 +326,7 @@ fn Vm.run_test_callback(mut vm:Vm,tree:Vec<Node>,callback:Value,args:Vec<Value>)
 }
 
 fn Vm.hooks(mut vm:Vm,tree:Vec<Node>,callbacks:Vec<Value>) needs { Runtime } fails { Fault } {
-    for cb in callbacks { let _ = vm.run_test_callback(tree,cb,[])? }
+    for cb in callbacks { vm.timed_callback(tree,cb,[],vm.suite.timeout)? }
 }
 
 fn Vm.run_suite(mut vm:Vm,tree:Vec<Node>,pattern:str) -> (u64,bool) needs { Runtime } fails { Fault } {
@@ -236,21 +336,31 @@ fn Vm.run_suite(mut vm:Vm,tree:Vec<Node>,pattern:str) -> (u64,bool) needs { Runt
     for item in cases {
         if vm.suite.only && !item.only || !matches(pattern,item.name.replace(" > "," "))? { continue }
         count += 1
+        // A fixture created in beforeAll belongs to the suite, even if its
+        // first selected case fails. Snapshot after all suite setup hooks.
         for j in item.groups {
-            let group = vm.suite.groups[j].clone()
-            if !group.started { vm.suite.groups[j].started=true; vm.hooks(tree,group.setup)? }
-            vm.hooks(tree,group.before)?
+            if !vm.suite.groups[j].started {
+                vm.suite.groups[j].started=true
+                let setup=vm.suite.groups[j].setup.clone()
+                vm.hooks(tree,setup)?
+            }
+        }
+        let before=if vm.suite.check_resources {vm.test_resources()} else {TestResources {}}
+        let first_timer=vm.timers.next_handle
+        let first_fake=vm.suite.fake.next_handle
+        for j in item.groups {
+            let hooks=vm.suite.groups[j].before.clone()
+            vm.hooks(tree,hooks)?
         }
         let scope = vm.scope
         let ok = true
-        let _ = vm.run_test_callback(tree,item.body,item.args) catch {
+        vm.timed_callback(tree,item.body,item.args,item.timeout) catch {
             Fault {message,..} => {
                 vm.scope=scope
                 vm.flow=""
                 std.sys.Stdio.eprintln("fail ${item.name}: $message")
                 failed=true
                 ok=false
-                Value.Undefined
             }
         }
         let j = item.groups.len()
@@ -258,6 +368,19 @@ fn Vm.run_suite(mut vm:Vm,tree:Vec<Node>,pattern:str) -> (u64,bool) needs { Runt
             j-=1
             let hooks = vm.suite.groups[item.groups[j]].after.clone()
             vm.hooks(tree,hooks)?
+        }
+        if vm.suite.check_resources {
+            let after=vm.test_resources()
+            let timers=vm.timers.exposed_since(first_timer)+vm.suite.fake.exposed_since(first_fake)
+            if timers>0 || after.jobs>before.jobs || after.active>before.active || after.bodies>before.bodies {
+                std.sys.Stdio.eprintln("fail ${item.name}: resources still open (new timers $timers, jobs ${after.jobs}, I/O ${after.active}, fetch bodies ${after.bodies})")
+                ok=false
+                failed=true
+            }
+        }
+        if !ok {
+            vm.timers.cancel_exposed(first_timer)
+            vm.suite.fake.cancel_exposed(first_fake)
         }
         if ok { print_line("pass ${item.name}") }
     }
@@ -366,4 +489,31 @@ priv fn Vm.assertion_text(vm:Vm,value:Value) -> str {
         return vm.render(value,true,0) ?? "[unserializable]"
     }
     vm.text(value) ?? "[unavailable]"
+}
+
+
+@derive(Copy)
+struct TestResources {active:u64=0,jobs:u64=0,bodies:u64=0}
+
+priv fn TimerQueue.exposed_since(q:TimerQueue,first:u64) -> u64 {
+    let n=0u64
+    for slot in q.heap {
+        if q.entries[slot].exposed && q.entries[slot].handle>=first {n+=1}
+    }
+    n
+}
+
+priv fn Vm.test_resources(vm:Vm) -> TestResources {
+    let counters=TestResources {active:vm.io.active,jobs:vm.timers.jobs.len()}
+    for obj in vm.heap {
+        if obj.kind=="stream" && !obj.details.is_empty() && obj.details[0].body_slot!=0 {counters.bodies+=1}
+    }
+    counters
+}
+
+fn TimerQueue.cancel_exposed(mut q:TimerQueue,first:u64) {
+    let slots=q.heap.clone()
+    for slot in slots {
+        if q.entries[slot].exposed && q.entries[slot].handle>=first {q.clear_slot(slot)}
+    }
 }

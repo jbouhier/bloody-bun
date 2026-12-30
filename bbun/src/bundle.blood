@@ -1,48 +1,131 @@
 namespace bbun
 
 // Emit ordinary JS factories. Every host executes the same module graph.
+struct BundleLink {
+    binding:str
+    target:u64
+    external:str=""
+}
+
+struct BundleModule {
+    links:Vec<BundleLink>=[]
+    stars:Vec<str>=[]
+    asynchronous:bool=false
+    esm:bool=false
+    body:str=""
+}
+
 struct Graph {
     paths:Vec<str>
     sources:Vec<str>
+    indices:Map<str,u64>=Map.new()
+    modules:Vec<BundleModule>=[]
     cursor:u64=0
-    data_imports:bool=false
     imports:Map<str,str> = Map.new()
 }
 
-fn Graph.edge(mut g:Graph,name:str,esm:bool) -> str needs {std.sys.Process,http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
-    if name=="bun" || name=="bun:sqlite" || name.starts_with("node:") || name=="path" || name=="fs" || name=="fs/promises" || node_module(name) {
-        return "require(${std.json.encode(name)})"
+fn bundle_external(name:str) -> bool {
+    if name.starts_with("node:") || node_module(name) {return true}
+    match name {
+        "bun" | "bun:test" | "bun:sqlite" | "path" | "path/posix" | "fs" | "fs/promises" |
+        "crypto" | "buffer" | "process" | "timers" | "timers/promises"=>true
+        _=>false
     }
-    let found=resolve_source(name,g.paths[g.cursor],esm)?
-    let loader=if esm && !data_format(found.path).is_empty() {"__data"} else {"__load"}
-    if loader=="__data" {g.data_imports=true}
-    for i in 0..g.paths.len() { if g.paths[i]==found.path { return "$loader($i)" } }
-    let i=g.paths.len()
-    if i>=10000 { fail Fault {message:"Too many bundled modules"} }
-    g.paths.push(found.path.clone())
-    g.sources.push(found.source.clone())
-    "$loader($i)"
 }
 
-fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Process,http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
+fn Graph.edge(mut g:Graph,name:str,esm:bool) -> u64 needs {std.sys.Fs} fails {Fault} {
+    let found=resolve_source(name,g.paths[g.cursor],esm)?
+    if g.indices.get_cloned(found.path) is .Some(i) {return i}
+    let i=g.paths.len()
+    if i>=10000 { fail Fault {message:"Too many bundled modules"} }
+    g.indices.insert(found.path.clone(),i)
+    g.paths.push(found.path.clone())
+    g.sources.push(found.source.clone())
+    i
+}
+
+// Only references to the imported binding need live access through the
+// module namespace. Parameters and block declarations can reuse that name.
+priv fn Graph.mask_locals(mut g:Graph,t:Vec<Node>,id:u64) -> Map<str,str> {
+    let names:Vec<str>=[]
+    let hidden:Map<str,str>=Map.new()
+    if g.imports.is_empty() {return hidden}
+    if t[id].op=="fn" {
+        for i in 0..t[id].kids.len()-1 {annex_names(t,t[id].kids[i],mut names)}
+        if t[id].text!="=>" {names.push(t[id].text.clone())}
+    } else {
+        for k in t[id].kids {
+            let op=t[k].op.clone()
+            if op=="declaration" {names.push(t[k].text.clone())}
+            if op=="let" || op=="const" || op=="var" {annex_names(t,t[k].kids[1],mut names)}
+            if op=="seq" {
+                for decl in t[k].kids {
+                    if t[decl].op=="let" || t[decl].op=="const" || t[decl].op=="var" {
+                        annex_names(t,t[decl].kids[1],mut names)
+                    }
+                }
+            }
+        }
+    }
+    for name in names {
+        if g.imports.remove(name) is .Some(expr) {hidden.insert(name.clone(),expr.clone())}
+    }
+    hidden
+}
+
+priv fn Graph.unmask(mut g:Graph,hidden:Map<str,str>) {
+    for (name,expr) in hidden.entries() {g.imports.insert(name.clone(),expr.clone())}
+}
+
+fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64,binding_only:bool=false,with_labels:bool=true) -> str needs {std.sys.Process,http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
     if depth>256 { fail Fault {message:"Bundle expression too deep"} }
     let op=t[id].op.clone()
     let s=t[id].text.clone()
     let kids=t[id].kids.clone()
     let next=depth+1
+    if with_labels && !t[id].labels.is_empty() {
+        let labels=std.text.join(t[id].labels,":")
+        return "$labels:${g.emit(t,id,depth,binding_only,false)?}"
+    }
+    if op=="block" || op=="fn" && s=="=>" {
+        let hidden=g.mask_locals(t,id)
+        defer {g.unmask(hidden)}
+        let xs:Vec<str>=[]
+        if depth==0 {
+            for k in kids {
+                if t[k].op=="import" || t[k].op=="reexport" {xs.push(g.emit(t,k,next)?)}
+            }
+        }
+        for k in kids {
+            if depth==0 && (t[k].op=="import" || t[k].op=="reexport") {continue}
+            xs.push(g.emit(t,k,next)?)
+        }
+        if op=="block" {return "{${std.text.join(xs,";\n")};}"}
+        let last=xs.len()-1
+        let params=std.text.join(xs.slice(0,last),",")
+        let prefix=if t[id].asynchronous {"async "} else {""}
+        if t[kids[last]].op=="return" {return "($prefix($params)=>{${xs[last]};})"}
+        return "($prefix($params)=>${xs[last]})"
+    }
     if op=="import" || op=="reexport" {
-        let edge=g.edge(s,true)?
         let binding="__dep$id"
-        let out="const $binding=$edge;"
+        let external=bundle_external(s)
+        let target=if external {std.u64.MAX} else {g.edge(s,true)?}
+        g.modules[g.cursor].links.push(BundleLink {binding:binding.clone(),target,external:if external {s.clone()} else {""}})
+        let out=""
         for k in kids {
             let key=t[k].op.clone()
             let alias=t[k].text.clone()
-            let expr=if key=="*" || key=="default" && s!="bun:sqlite" && edge.starts_with("require(") { "__dep$id" }
-                else { "$binding.$key" }
-            if op=="import" { g.imports.insert(move alias,move expr) }
-            else if key=="*" {
-                out.push("for(const k of Object.keys($binding)){if(k!=='default')Object.defineProperty(exports,k,{enumerable:true,get:()=>$binding[k]});}")
-            } else { out.push("Object.defineProperty(exports,'$alias',{enumerable:true,get:()=>$expr});") }
+            let star=key=="*" && !t[k].grouped
+            let expr=if star || key=="default" && s!="bun:sqlite" && external {binding.clone()}
+                else { "$binding[${std.json.encode(key)}]" }
+            // Namespace imports are stable objects. Local declarations may
+            // shadow their names inside any nested function or block.
+            if op=="import" && star {out.push("const $alias=$binding;")}
+            else if op=="import" { g.imports.insert(move alias,move expr) }
+            else if star && alias=="*" {
+                g.modules[g.cursor].stars.push(binding.clone())
+            } else { out.push("Object.defineProperty(exports,${std.json.encode(alias)},{enumerable:true,get:()=>$expr});") }
         }
         return out
     }
@@ -51,7 +134,7 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Pr
         for k in kids {
             let local=t[k].op.clone()
             let expr=g.imports.get_cloned(local) ?? local.clone()
-            code.push("Object.defineProperty(exports,'${t[k].text}',{enumerable:true,get:()=>$expr});")
+            code.push("Object.defineProperty(exports,${std.json.encode(t[k].text)},{enumerable:true,get:()=>$expr});")
         }
         return code
     }
@@ -71,10 +154,15 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Pr
     }
     if op=="call" && t[kids[0]].op=="id" && (t[kids[0]].text=="require" || t[kids[0]].text=="import") {
         if kids.len()!=2 || t[kids[1]].op!="str" {fail Fault {message:"Expected a literal module name"}}
-        return g.edge(t[kids[1]].text,t[kids[0]].text=="import")?
+        let dynamic=t[kids[0]].text=="import"
+        let name=t[kids[1]].text.clone()
+        if bundle_external(name) {return "${t[kids[0]].text}(${std.json.encode(name)})"}
+        let target=g.edge(name,dynamic)?
+        if dynamic {return "__import($target)"}
+        return "__load($target)"
     }
     if op=="importMeta" {
-        return "({main:${g.cursor==0}})"
+        return "({main:${g.cursor==0},require})"
     }
     if op=="class" {
         let out="class $s"
@@ -186,6 +274,23 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Pr
         let literal=g.emit(t,kids[1],next)?
         return "$callee$literal"
     }
+    // A sequence of declarations in a for initializer is one declaration
+    // list. Ordinary statement sequences still use semicolon separators.
+    if op=="for" && t[kids[0]].op=="seq" {
+        let declarations=t[kids[0]].kids.clone()
+        let kind=t[declarations[0]].op.clone()
+        if kind!="let" && kind!="const" && kind!="var" {fail Fault {message:"Unsupported loop declaration"}}
+        let bindings:Vec<str>=[]
+        for d in declarations {
+            if t[d].op!=kind {fail Fault {message:"Inconsistent loop declaration"}}
+            bindings.push(g.emit(t,d,next+1,true)?)
+        }
+        let init=std.text.join(bindings,",")
+        let condition=g.emit(t,kids[1],next)?
+        let update=g.emit(t,kids[2],next)?
+        let body=g.emit(t,kids[3],next)?
+        return "for($kind $init;$condition;$update){$body;}"
+    }
     let xs:Vec<str>=[]
     for k in kids { xs.push(g.emit(t,k,next)?) }
     let a=xs.get_cloned(0) ?? ""
@@ -209,7 +314,6 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Pr
         }
         "chain" => "($a)"
         "optionalCall" => "$a?.(${std.text.join(xs.slice(1,xs.len()),",")})"
-        "block" => "{${std.text.join(xs,";\n")};}"
         "seq" => std.text.join(xs,";")
         "call" => "$a(${std.text.join(xs.slice(1,xs.len()),",")})"
         "comma" => "(${std.text.join(xs,",")})"
@@ -217,15 +321,10 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Pr
         "with" => "with($a){$b;}"
         "default" => "$a=$b"
         "constructor" => "new ${g.imports.get_cloned(s) ?? s.clone()}"
-        "fn" => {
-            let last=xs.len()-1
-            let params=std.text.join(xs.slice(0,last),",")
-            if t[kids[last]].op=="return" { "(($params)=>{${xs[last]};})" }
-            else { "(($params)=>${xs[last]})" }
-        }
         "let" | "const" | "var" => {
             let name=if t[kids[1]].op=="pattern" {b.clone()} else {s.clone()}
-            if t[kids[0]].op=="empty" { "$op $name" } else { "$op $name=$a" }
+            let head=if binding_only {name.clone()} else {"$op $name"}
+            if t[kids[0]].op=="empty" { head.clone() } else { "$head=$a" }
         }
         "yield" => "(yield$s $a)"
         "return" | "throw" => "$op $a"
@@ -236,7 +335,7 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Pr
         "update" => "($a$s)"
         "delete" | "prefix" | "unary" => "($s $a)"
         "..." => "...$a"
-        "await" => a.clone()
+        "await" => "(await $a)"
         "if" => if kids.len()==2 { "if($a){$b;}" } else { "if($a){$b;}else{${xs[2]};}" }
         "conditional" => "($a?$b:${xs[2]})"
         "while" => "while($a){$b;}"
@@ -245,7 +344,8 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Pr
             let prefix=if t[id].asynchronous {"for await"} else {"for"}
             "$prefix($s ${xs[2]} $op $a){$b;}"
         }
-        "break" | "continue" => op.clone()
+        "label" => a.clone()
+        "break" | "continue" => if s.is_empty() {op.clone()} else {"$op $s"}
         "do" => "do{$b;}while($a)"
         "try" => {
             let out="try$a"
@@ -259,13 +359,102 @@ fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Pr
     }
 }
 
-fn bundle_graph(path:str,output:str) -> str needs {std.sys.Process,http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,std.Malformed,Fault} {
-    let graph=Graph {paths:[path.clone()],sources:[std.sys.Fs.read_text(path)?]}
+// Propagate asynchronous evaluation only across static imports. A dynamic
+// import starts its own evaluation and a CommonJS cycle sees partial exports.
+fn Graph.link(mut g:Graph) -> str {
+    let parents:Vec<Vec<u64>>=[]
+    let ready:Vec<u64>=[]
+    for i in 0..g.modules.len() {
+        parents.push([])
+        if g.modules[i].asynchronous {ready.push(i)}
+    }
+    for i in 0..g.modules.len() {
+        for edge in g.modules[i].links {
+            if edge.external.is_empty() {parents[edge.target].push(i)}
+        }
+    }
+    loop {
+        let i=ready.pop() ?? {break}
+        for parent in parents[i] {
+            if !g.modules[parent].asynchronous {
+                g.modules[parent].asynchronous=true
+                ready.push(parent)
+            }
+        }
+    }
     let factories:Vec<str>=[]
+    let esm:Vec<str>=[]
+    let asynchronous:Vec<str>=[]
+    for m in g.modules {
+        esm.push("${m.esm}")
+        asynchronous.push("${m.asynchronous}")
+        let prefix=if m.asynchronous {"async "} else {""}
+        let out="${prefix}(module,exports)=>{"
+        for edge in m.links {
+            let id=edge.target
+            let expr=if !edge.external.is_empty() {"require(${std.json.encode(edge.external)})"}
+                else if g.modules[id].asynchronous {"await __load($id)"}
+                else if g.modules[id].esm {"__load($id)"}
+                else {"__namespace($id,__load($id))"}
+            out.push("const ${edge.binding}=$expr;")
+        }
+        out.push(m.body[1..m.body.len()-1])
+        if !m.stars.is_empty() {out.push("__stars(exports,[${std.text.join(m.stars,",")}]);")}
+        out.push("}")
+        factories.push(move out)
+    }
+    let wait=if g.modules[0].asynchronous {"await "} else {""}
+    """
+    ${wait}(()=>{
+      const __factories=[${std.text.join(factories,",\n")}];
+      const __esm=[${std.text.join(esm,",")}],__async=[${std.text.join(asynchronous,",")}];
+      const __cache=[];
+      function __load(id){
+        if(__cache[id])return __cache[id].ready||__cache[id].exports;
+        const record={exports:{}};
+        __cache[id]=record;
+        try {
+          const result=__factories[id](record,record.exports);
+          if(__async[id])return record.ready=result.then(()=>record.exports);
+          return record.exports;
+        } catch(e) { delete __cache[id]; throw e; }
+      }
+      function __namespace(id,value){
+        if(__esm[id])return value;
+        const record=__cache[id];
+        if(!record.namespace){
+          const source=value!==null&&(typeof value==="object"||typeof value==="function")&&!Array.isArray(value)?value:{};
+          const ns=Object.assign(Object.create(null),source);
+          if(source.__esModule)delete ns.__esModule;
+          ns.default=source.__esModule&&Object.prototype.hasOwnProperty.call(source,"default")?source.default:value;
+          record.namespace=ns;
+        }
+        return record.namespace;
+      }
+      async function __import(id){return __namespace(id,await __load(id))}
+      function __stars(target,sources){
+        const names=Object.create(null);
+        for(const source of sources)for(const k of Object.keys(source)){
+          if(k==="default"||Object.prototype.hasOwnProperty.call(target,k))continue;
+          const getter=Object.getOwnPropertyDescriptor(source,k).get||(()=>source[k]);
+          if(!(k in names))names[k]=getter;
+          else if(names[k]!==getter)names[k]=null;
+        }
+        for(const k of Object.keys(names))if(names[k])Object.defineProperty(target,k,{enumerable:true,get:names[k]});
+      }
+      return __load(0);
+    })();
+    """
+}
+
+fn bundle_graph(path:str,output:str) -> str needs {std.sys.Process,http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs,std.sys.Stdio,tls.Tls} fails {std.sys.IoError,std.Malformed,Fault} {
+    let graph=Graph {paths:[path.clone()],sources:[std.sys.Fs.read_text(path)?]}
+    graph.indices.insert(path.clone(),0)
     while graph.cursor<graph.paths.len() {
         let i=graph.cursor
         let source=graph.sources[i].clone()
         graph.imports=Map.new()
+        graph.modules.push(BundleModule {})
         let format=data_format(graph.paths[i])
         let body=if !format.is_empty() {
             if format=="yaml" {bundle_yaml(source,graph.paths[i])?} else {
@@ -278,34 +467,17 @@ fn bundle_graph(path:str,output:str) -> str needs {std.sys.Process,http.Client,s
         } else {
             let p=new_parser(source)?
             let root=p.block("")?
+            graph.modules[i].asynchronous=top_level_await(p.nodes,root)
+            for k in p.nodes[root].kids {
+                let op=p.nodes[k].op.clone()
+                if op=="export" || op=="localExports" || op=="reexport" || op=="import" {graph.modules[i].esm=true}
+            }
             graph.emit(p.nodes,root,0)?
         }
-        factories.push("(module,exports)=>$body")
+        graph.modules[i].body=move body
         graph.cursor+=1
     }
-    let helper=if graph.data_imports {"""
-      function __data(id){
-        const value=__load(id);
-        const record=__cache[id];
-        if(!record.namespace)record.namespace=Object.assign(Object.create(null),typeof value==="object"&&!Array.isArray(value)?value:{},{default:value});
-        return record.namespace;
-      }
-    """} else {""}
-    let result="""
-    (()=>{
-      const __factories=[${std.text.join(factories,",\n")}];
-      const __cache=[];
-      function __load(id){
-        if(__cache[id])return __cache[id].exports;
-        const record={exports:{}};
-        __cache[id]=record;
-        __factories[id](record,record.exports);
-        return record.exports;
-      }
-      $helper
-      return __load(0);
-    })();
-    """
+    let result=graph.link()
     let paths=graph.paths.clone()
     // Check the destination after creating its parent. Newly created paths
     // containing ".." can alias an input even if the initial stat failed.
@@ -326,7 +498,7 @@ fn bundle_graph(path:str,output:str) -> str needs {std.sys.Process,http.Client,s
     result
 }
 
-fn build_bundle(args: Vec<str>) -> u8 needs {std.sys.Process,http.Client, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Stdio }
+fn build_bundle(args: Vec<str>) -> u8 needs {std.sys.Process,http.Client, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Stdio,tls.Tls}
     fails { std.sys.IoError, std.Malformed, Fault } {
     let input = ""
     let output = ""
@@ -365,6 +537,8 @@ fn build_bundle(args: Vec<str>) -> u8 needs {std.sys.Process,http.Client, std.sy
 }
 
 fn Graph.function_tail(mut g: Graph, t: Vec<Node>, id: u64, depth: u64) -> str needs {std.sys.Process,http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
+    let hidden=g.mask_locals(t,id)
+    defer {g.unmask(hidden)}
     let last=t[id].kids.len()-1
     let params:Vec<str>=[]
     for i in 0..last {params.push(g.emit(t,t[id].kids[i],depth)?)}
@@ -384,7 +558,7 @@ priv fn data_literal(v:Value) -> str {
     }
 }
 
-priv fn bundle_yaml(source:str,path:str) -> str needs {std.sys.Process,http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
+priv fn bundle_yaml(source:str,path:str) -> str needs {std.sys.Process,http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs,tls.Tls} fails {Fault} {
     let vm=Vm {started:0}
     defer Vm.close_sql(move vm)
     let root=vm.parse_yaml(source,path)?

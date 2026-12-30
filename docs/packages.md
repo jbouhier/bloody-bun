@@ -5,10 +5,14 @@ Run commands in the folder containing package.json. The project uses the public 
 | Command | Behavior |
 | --- | --- |
 | `bbun install` | Restore dependencies and devDependencies. Reuse locked versions whose requested ranges match. |
+| `bbun ci` or `bbun install --frozen-lockfile` | Validate the entire reachable graph before staging or downloading. Fetch missing archives if needed. Keep bbun.lock unchanged. |
+| `bbun install --offline` | Use locked metadata and verified cached archives only. A missing pin, missing archive or corrupt cache entry fails the install. |
 | `bbun add foo bar@1.2.3` | Resolve foo using the latest tag, save a caret range and pin bar. Creates a manifest when missing. |
 | `bbun add -D @scope/tool` | Add a development dependency. |
 | `bbun update [name ...]` | Refresh all versions or named direct dependencies within the declared ranges. Exact versions stay pinned. |
 | `bbun remove foo bar` | Edit the manifest and prune unreachable packages. |
+
+Use `bbun ci --offline` for a frozen, cache-only restore. Both commands read bbun.lock. A frozen install requires a lock even for an empty project. It rejects missing, stale or extra pins and registry or digest mismatches. An online `bbun ci` can populate a clean cache.
 
 Commit package.json and bbun.lock. The lock records requested ranges, resolved versions, dependencies, URLs and SHA-512 integrity. Changing the registry requires resolving fresh pins. Set `registry` under `[install]` in [bunfig.toml](cli.md#project-configuration) to an HTTPS registry URL. Set `BBUN_REGISTRY` to an HTTPS origin without a trailing slash to override it. The [registry client](../bbun/src/npm.blood) verifies SHA-512 before [extracting each archive](../bbun/src/archive.blood) in Blood.
 

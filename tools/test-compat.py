@@ -37,7 +37,49 @@ def run(engine, args, folder):
         raise ValueError("timeout") from None
     if p.returncode or not p.stdout.strip():
         raise ValueError(f"exit {p.returncode} {p.stderr.strip()[-240:]}")
-    return p.stdout.strip()
+    return p.stdout
+
+
+def check_bundles(trees, rows, failed):
+    # Use Bun source output as the oracle, even for the bbun install.
+    with tempfile.TemporaryDirectory(dir=BUILD) as scratch:
+        passed = 0
+        for name, args in APPS.items():
+            try:
+                expected = run("bun", args, next(iter(trees.values())))
+            except ValueError:
+                failed.add(name)
+                continue
+            matches = True
+            for label, folder in trees.items():
+                for bundler, engine in (("bun", "bun"), ("bbun", BBUN)):
+                    dest = Path(scratch) / f"{bundler}.js"
+                    dest.unlink(missing_ok=True)
+                    command = [engine, "build", args[0], "--outfile", dest]
+                    if bundler == "bun":
+                        command.append("--target=bun")
+                    row = [name, label, bundler]
+                    try:
+                        subprocess.run(command, cwd=folder, check=True, capture_output=True, timeout=45)
+                    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                        print(name, label, bundler, (error.stderr or b"")[-400:], flush=True)
+                        row.extend(["fail", "fail"])
+                    else:
+                        for runtime in ("bun", BBUN):
+                            try:
+                                result = run(runtime, [dest, *args[1:]], folder)
+                                if result != expected:
+                                    raise ValueError(f"{result[:80]} expected {expected[:80]}")
+                                row.append("pass")
+                            except ValueError as error:
+                                print(name, label, bundler, runtime, error, flush=True)
+                                row.append("fail")
+                    rows.append(" | ".join(row))
+                    if "fail" in row:
+                        failed.add(name)
+                        matches = False
+            passed += matches
+        return passed
 
 
 def check(trees, matrix):
@@ -80,6 +122,12 @@ def check(trees, matrix):
             rows.append(" | ".join(row))
             passed += "fail" not in row
         print(f"{passed}/{len(cases)} {group} passed", flush=True)
+    rows.extend(["", "Case | Install | Bundler | Bun | bbun", "--- | --- | --- | --- | ---"])
+    BUILD.mkdir(exist_ok=True)
+    count = check_bundles(trees, rows, failed)
+    summary = f"{count}/{len(APPS)} bundles matched source on both engines with both bundlers"
+    print(summary, flush=True)
+    rows.extend(["", summary])
     matrix.parent.mkdir(parents=True, exist_ok=True)
     matrix.write_text("\n".join(rows) + "\n", encoding="utf-8")
     if failed:
@@ -91,7 +139,7 @@ def install(target, engine):
     for name in ["package.json", engine + ".lock", *(args[0] for args in APPS.values())]:
         shutil.copyfile(HERE / name, target / name)
     cmd = (["bun", "install", "--frozen-lockfile", "--ignore-scripts"]
-           if engine == "bun" else [BBUN, "install"])
+           if engine == "bun" else [BBUN, "ci"])
     env = dict(os.environ, HOME=str(BUILD), LOCALAPPDATA=str(BUILD),
                BUN_INSTALL_CACHE_DIR=str(BUILD / "cache"))
     subprocess.run(cmd, cwd=target, timeout=240, check=True, env=env)

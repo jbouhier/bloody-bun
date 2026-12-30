@@ -71,7 +71,18 @@ test "packages: locked installs, update, scoped dev deps, conflict nesting and r
         let id=std.sys.Fs.stat(lock)?.file_id()
         publish(mut files,url,"parent",["1.0.0","1.1.0"],deps)?
         assert install(listener,dir,files,["install"])?==0
+        assert install(listener,dir,files,["ci","--offline"])?==0
+        assert install(listener,dir,files,["install","--frozen-lockfile"])?==0
         assert std.sys.Fs.stat(lock)?.file_id()==id
+        let original=std.sys.Fs.read_text(lock)?
+        let stale=original.replace("parent/node_modules/leaf","parent/node_modules/missing")
+        assert stale!=original
+        save(lock,stale)?
+        assert install(listener,dir,files,["ci"],false)?==0
+        assert std.sys.Fs.read_text(lock)?==stale
+        assert !std.sys.Fs.exists("$dir/.bbun-stage")?
+        assert field("$dir/node_modules/parent/node_modules/leaf/package.json","version")?=="1.0.0"
+        save(lock,original)?
         assert field(lock,"parent","version")?=="1.0.0"
         let _=install(listener,dir,files,["update","parent"])?
         assert field(lock,"parent","version")?=="1.1.0"
@@ -123,6 +134,11 @@ test "packages: a corrupt cache entry is fetched again from the registry and ver
         let base=match std.os.target() {.Windows=>"bbun",.MacOs=>"Library/Caches/bbun",_=>".cache/bbun"}
         let cache="$dir/$base/$key"
         let original=std.sys.Fs.read(cache)?
+        save(cache,"corrupt")?
+        assert install(listener,dir,files,["install","--offline"],false)?==0
+        assert std.sys.Fs.read_text(cache)?=="corrupt"
+        assert install(listener,dir,files,["ci"])?==1
+        assert std.sys.Fs.read(cache)?==original
         save(cache,"corrupt")?
         assert install(listener,dir,files,["install"])?==1
         assert std.sys.Fs.read(cache)?==original

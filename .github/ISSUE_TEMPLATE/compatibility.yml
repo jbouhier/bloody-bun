@@ -10,7 +10,7 @@ body:
     id: bbun
     attributes:
       label: Bloody Bun version or commit
-      description: Run bbun --version on the latest release or give the main commit built with the pinned Blood compiler.
+      description: Paste the output of bbun doctor --json. For older versions, run bbun --version.
     validations:
       required: true
   - type: input

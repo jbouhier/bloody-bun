@@ -1,0 +1,35 @@
+--- a/bbun/src/bundle.blood
++++ b/bbun/src/bundle.blood
+@@ -25,4 +25,4 @@
+ }
+-
++
+-fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64) -> str needs {std.sys.Process,http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
++fn Graph.emit(mut g:Graph,t:Vec<Node>,id:u64,depth:u64,binding_only:bool=false) -> str needs {std.sys.Process,http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs} fails {Fault} {
+     if depth>256 { fail Fault {message:"Bundle expression too deep"} }
+@@ -187,2 +187,19 @@
+         return "$callee$literal"
++    }
++    // A sequence of declarations in a for initializer is one declaration
++    // list. Ordinary statement sequences still use semicolon separators.
++    if op=="for" && t[kids[0]].op=="seq" {
++        let declarations=t[kids[0]].kids.clone()
++        let kind=t[declarations[0]].op.clone()
++        if kind!="let" && kind!="const" && kind!="var" {fail Fault {message:"Unsupported loop declaration"}}
++        let bindings:Vec<str>=[]
++        for d in declarations {
++            if t[d].op!=kind {fail Fault {message:"Inconsistent loop declaration"}}
++            bindings.push(g.emit(t,d,next+1,true)?)
++        }
++        let init=std.text.join(bindings,",")
++        let condition=g.emit(t,kids[1],next)?
++        let update=g.emit(t,kids[2],next)?
++        let body=g.emit(t,kids[3],next)?
++        return "for($kind $init;$condition;$update){$body;}"
+     }
+@@ -227,3 +244,4 @@
+             let name=if t[kids[1]].op=="pattern" {b.clone()} else {s.clone()}
+-            if t[kids[0]].op=="empty" { "$op $name" } else { "$op $name=$a" }
++            let head=if binding_only {name.clone()} else {"$op $name"}
++            if t[kids[0]].op=="empty" { head.clone() } else { "$head=$a" }
+         }

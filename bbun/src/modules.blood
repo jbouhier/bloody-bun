@@ -73,7 +73,7 @@ fn package_file(request: str, directory: str, importing: bool, probe:bool=false)
             let manifest = std.sys.Fs.read_text("$base/package.json") ?? "{}"
             let path = entry(manifest,key,importing)
             if path.is_empty() || path.starts_with("/") || path.split("/").contains("..") { return .None }
-            return read_module(std.path.normalize(std.path.join(base,path)),probe)
+            return read_module(std.path.normalize(std.path.join(base,path)),probe,importing)
         }
         if probe || dir.is_empty() || dir == "." || dir == "/" { break }
         let parent = std.path.parent(dir) ?? "."
@@ -99,17 +99,28 @@ fn local_request(request: str) -> bool {
     request.starts_with("./") || request.starts_with("../") || request.starts_with("/")
 }
 
-fn resolve_local(base: str,probe:bool=false) -> Option<ModuleSource> needs { std.sys.Fs } {
-    let found = read_module(base,probe)
+fn resolve_local(base: str,probe:bool=false,importing:bool=false) -> Option<ModuleSource> needs { std.sys.Fs } {
+    let found = read_module(base,probe,importing)
     if found is .Some(_) { return move found }
     if base.ends_with(".js") {
-        return read_module("${base[0..base.len()-3]}.ts",probe)
+        return read_module("${base[0..base.len()-3]}.ts",probe,importing)
     }
     .None
 }
 
-fn read_module(base: str,probe:bool=false) -> Option<ModuleSource> needs { std.sys.Fs } {
-    for suffix in ["", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx", ".json", ".toml", ".yaml", ".yml", "/index.ts", "/index.js", "/index.tsx", "/index.jsx", "/index.json", "/index.toml", "/index.yaml", "/index.yml"] {
+fn read_module(base: str,probe:bool=false,importing:bool=false) -> Option<ModuleSource> needs { std.sys.Fs } {
+    // Bun 1.5 selects a different extension order inside dependencies.
+    // Use the same candidates for stat-only probes, runtime loads and builds.
+    let dependency=base.contains("/node_modules/") || base.starts_with("node_modules/")
+    let extensions=if dependency {
+        if importing {[".mjs",".jsx",".mts",".js",".cjs",".tsx",".ts",".cts"]}
+        else {[".jsx",".cjs",".js",".mjs",".mts",".tsx",".ts",".cts"]}
+    } else if importing {[".tsx",".jsx",".mts",".ts",".mjs",".js",".cts",".cjs"]}
+    else {[".tsx",".ts",".jsx",".cts",".cjs",".js",".mjs",".mts"]}
+    let suffixes:Vec<str>=[""]
+    for ext in extensions {suffixes.push(ext.clone())}
+    for ext in [".json",".toml",".yaml",".yml","/index.ts","/index.js","/index.tsx","/index.jsx","/index.json","/index.toml","/index.yaml","/index.yml"] {suffixes.push(ext.clone())}
+    for suffix in suffixes {
         let path = "$base$suffix"
         if probe {
             let info=std.sys.Fs.stat(path) ?? {continue}
@@ -278,7 +289,7 @@ priv fn local_path(request:str,parent:str) -> str {
 
 fn resolve_source(request: str, parent: str, importing: bool) -> ModuleSource needs { std.sys.Fs } fails { Fault } {
     let found = if local_request(request) {
-        resolve_local(local_path(request,parent))
+        resolve_local(local_path(request,parent),false,importing)
     } else { package_file(request,std.path.parent(parent) ?? ".",importing) }
     let .Some(file) = move found else { fail Fault { message:"Cannot resolve $request from $parent" } }
     move file
@@ -296,31 +307,78 @@ fn Vm.load(mut vm: Vm, request: str, importing: bool) -> Value needs { Runtime }
         vm.core.insert(key.clone(),value.clone())
         return value
     }
-    // An exact local hit already has a canonical path. Reuse its record
-    // before checking the filesystem. Extension and package lookup stay
-    // with the resolver so newly created higher-priority files can win.
-    if local_request(request) {
-        // Program paths are append-only. Memoize just the normalization,
-        // then consult the active realm's live module map on every load.
-        if vm.last_program!=vm.program || vm.last_request!=request {
-            vm.last_program=vm.program
-            vm.last_request=request.clone()
-            vm.last_path=local_path(request,vm.paths[vm.program])
-        }
-        let path=vm.last_path.clone()
+    // Cache only successful resolutions. Exports stay live, and a failed
+    // evaluation never prevents the next call from trying the resolver.
+    let key="${vm.realm}:${vm.program}:$importing:$request"
+    if vm.resolved.get_cloned(key) is .Some(path) {
         if vm.modules.get_cloned(path) is .Some(record) {return vm.cached_exports(record,importing)?}
-        let file=resolve_local(path) ?? {fail Fault {message:"Cannot resolve $request from ${vm.paths[vm.program]}"}}
-        return vm.load_file(file,importing)?
     }
-    let file = resolve_source(request,vm.paths[vm.program],importing)?
-    vm.load_file(file,importing)?
+    let file=resolve_source(request,vm.paths[vm.program],importing)?
+    let value=vm.load_file(file,importing)?
+    vm.resolved.insert(move key,file.path.clone())
+    value
 }
 
-priv fn Vm.cached_exports(mut vm:Vm,record:Value,importing:bool) -> Value fails {Fault} {
+priv fn Vm.cached_exports(mut vm:Vm,record:Value,importing:bool) -> Value needs {Runtime} fails {Fault} {
     if importing && record is .Ref(data) && vm.heap[data].kind=="data-module" {return vm.get(record,"namespace")?}
     if record is .Ref(r) && vm.heap[r].code==2 {fail Fault {message:"Module evaluation failed",thrown:.Some(vm.details(r).home.clone())}}
     if importing && record is .Ref(root) && vm.heap[root].code==1 {vm.link_cycle(root)?}
-    vm.get(record,"exports")?
+    let value=vm.get(record,"exports")?
+    if importing && record is .Ref(r) && vm.heap[r].kind=="cjs-module" {
+        // require() continues to read the live record. Imports share one
+        // namespace, including when require() evaluated the file first.
+        if vm.details(r).home is .Ref(ns) {return .Ref(ns)}
+        let ns=vm.commonjs_namespace(value)?
+        vm.heap[r].details[0].home=ns.clone()
+        return ns
+    }
+    value
+}
+
+priv fn Vm.commonjs_namespace(mut vm:Vm,value:Value) -> Value needs {Runtime} fails {Fault} {
+    let ns=vm.alloc(Object {kind:"object"})
+    let primary=value.clone()
+    if value is .Ref(i) {
+        // Transpilers set __esModule to opt into a separate default binding.
+        // An ordinary object's "default" is just another application field.
+        let marked=truth(vm.field_value(i,"__esModule") ?? .Undefined)
+        if marked && vm.own(value,"default") {primary=vm.read_property([],value,"default")?}
+        for key in vm.field_keys(i) {
+            if key=="default" || marked && key=="__esModule" || key.starts_with("\0") {continue}
+            if vm.details(i).attrs.get_cloned(key) is .Some(attr) && !attr.enumerable {continue}
+            let item=vm.read_property([],value,key)?
+            vm.put(ns,key,item)?
+        }
+    }
+    vm.put(ns,"default",primary)?
+    vm.finish_namespace(ns)?
+    ns
+}
+
+// Retain syntax from the preceding test file, never scopes or JS values.
+// Exact source equality protects edited files even with coarse mtimes.
+struct ParsedDependency {source:str,nodes:Vec<Node>,root:u64,module:bool,importing:bool}
+@derive(Copy)
+struct ParsedIndex {program:u64,root:u64,module:bool,importing:bool}
+
+priv fn Vm.parse_dependency(mut vm:Vm,file:ModuleSource,importing:bool) -> ParsedDependency fails {Fault} {
+    if !vm.suite.syntax.is_empty() {
+        if vm.suite.syntax.remove(file.path) is .Some(cached) {
+            if cached.importing==importing && cached.source==file.source {return move cached}
+        }
+    }
+    // A syntax error must leave both the caller and the module cache intact.
+    let parser=new_parser(file.source) catch {e=>{fail Fault {resolution:importing,kind:"SyntaxError",message:e.message.clone()}}}
+    parser.typescript=file.path.ends_with(".ts") || file.path.ends_with(".tsx") || file.path.ends_with(".mts") || file.path.ends_with(".cts")
+    let module=importing && !file.path.ends_with(".cjs") && !file.path.ends_with(".cts")
+    if module && !file.path.ends_with(".mjs") {
+        for j in 0..parser.tokens.len()-1 {
+            if parser.tokens[j].word=="exports" && (parser.tokens[j+1].word=="." || j>0 && parser.tokens[j-1].word==".") {module=false;break}
+        }
+    }
+    if module {parser.module=true;parser.strict=true}
+    let root=parser.block("") catch {e=>{fail Fault {resolution:importing,kind:"SyntaxError",message:e.message.clone()}}}
+    ParsedDependency {source:"",nodes:move parser.nodes,root,module,importing}
 }
 
 fn Vm.load_file(mut vm:Vm,file:ModuleSource,importing:bool) -> Value needs {Runtime} fails {Fault} {
@@ -346,25 +404,21 @@ fn Vm.load_file(mut vm:Vm,file:ModuleSource,importing:bool) -> Value needs {Runt
         vm.modules.insert(file.path.clone(),move record)
         return value
     }
-    // A syntax error must leave both the caller and the module cache intact.
-    let parser=new_parser(file.source) catch {e=>{fail Fault {resolution:importing,kind:"SyntaxError",message:e.message.clone()}}}
-    parser.typescript=file.path.ends_with(".ts") || file.path.ends_with(".tsx") || file.path.ends_with(".mts") || file.path.ends_with(".cts")
-    let module=importing && !file.path.ends_with(".cjs")
-    if module && !file.path.ends_with(".mjs") {
-        for j in 0..parser.tokens.len()-1 {
-            if parser.tokens[j].word=="exports" && (parser.tokens[j+1].word=="." || j>0 && parser.tokens[j-1].word==".") {module=false;break}
-        }
-    }
-    if module {parser.module=true;parser.strict=true}
-    let root=parser.block("") catch {e=>{fail Fault {resolution:importing,kind:"SyntaxError",message:e.message.clone()}}}
+    let parsed=vm.parse_dependency(file,importing)?
+    let module=parsed.module
+    let root=parsed.root
     let parent = vm.program
     let scope = vm.scope
     let record = vm.module_frame(file.path)?
     if record is .Ref(r) {vm.heap[r].details[0].program=parent}
     vm.program = vm.paths.len()
     vm.paths.push(file.path.clone())
-    vm.register_tree(parser)
-    let _ = vm.eval(parser.nodes,root) catch {
+    vm.sources.push(file.source.clone())
+    vm.trees.push(parsed.nodes.clone())
+    if vm.suite.keep_syntax {
+        vm.suite.compiled.push(ParsedIndex {program:vm.program,root,module,importing})
+    }
+    let _ = vm.eval(parsed.nodes,root) catch {
         e => {
             vm.program = parent
             vm.scope = scope
@@ -375,11 +429,20 @@ fn Vm.load_file(mut vm:Vm,file:ModuleSource,importing:bool) -> Value needs {Runt
             fail e
         }
     }
-    if record is .Ref(index) {vm.heap[index].code=0}
+    if record is .Ref(index) {
+        vm.heap[index].code=0
+        if !module {
+            let esm=for kid in parsed.nodes[root].kids {
+                let op=parsed.nodes[kid].op.clone()
+                if op=="export" || op=="reexport" || op=="localExports" {break true}
+            } else {false}
+            if !esm {vm.heap[index].kind="cjs-module"}
+        }
+    }
     if module {vm.seal_namespace()?}
     vm.program = parent
     vm.scope = scope
-    vm.get(record,"exports")?
+    vm.cached_exports(record,importing)?
 }
 
 // Publish the binding before dependencies run. Cyclic imports keep this

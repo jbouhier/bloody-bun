@@ -91,7 +91,7 @@ fn cache_dir() -> str needs { std.sys.Env } {
     "$home/.cache/bbun"
 }
 
-fn install_archive(url: str, path: str, digest: Vec<u8>) -> bool
+fn install_archive(url: str, path: str, digest: Vec<u8>, offline:bool) -> bool
     needs { http.Client, std.sys.Fs, std.sys.Env } {
     let dir = cache_dir()
     let key = std.text.to_hex(digest)
@@ -100,6 +100,7 @@ fn install_archive(url: str, path: str, digest: Vec<u8>) -> bool
         let cached = std.sys.Fs.read_regular_bounded_nofollow(file,64*1024*1024) ?? std.bytes.Bytes.new()
         if std.crypto.sha512(cached.view_of()) == digest { return unpack(cached.view_of(),path) }
     }
+    if offline {return false}
     let response = registry_get(url,"*/*") ?? { return false }
     if std.crypto.sha512(response.body) != digest { return false }
     if !dir.is_empty() {
@@ -109,11 +110,15 @@ fn install_archive(url: str, path: str, digest: Vec<u8>) -> bool
     unpack(response.body,path)
 }
 
-fn materialize(p: Pin, path: str, registry: str) -> bool needs { http.Client, std.sys.Fs, std.sys.Env } {
-    if !p.url.starts_with("$registry/") || p.url.contains("\0") || !p.integrity.starts_with("sha512-") { return false }
-    let digest = std.enc.base64_decode_vec(p.integrity[7..p.integrity.len()],.Standard) ?? []
-    if digest.len() != 64 { return false }
-    if !install_archive(p.url,path,digest) { return false }
+fn archive_digest(p:Pin,registry:str) -> Vec<u8> {
+    if !p.url.starts_with("$registry/") || p.url.contains("\0") || !p.integrity.starts_with("sha512-") {return []}
+    std.enc.base64_decode_vec(p.integrity[7..p.integrity.len()],.Standard) ?? []
+}
+
+fn materialize(p: Pin, path: str, registry: str, offline:bool) -> bool needs { http.Client, std.sys.Fs, std.sys.Env } {
+    let digest=archive_digest(p,registry)
+    if digest.len()!=64 {return false}
+    if !install_archive(p.url,path,digest,offline) { return false }
     let text = std.sys.Fs.read_text(".bbun-stage/node_modules/$path/package.json") ?? ""
     let manifest = std.json.Cursor.new(text)
     (manifest.str_or("version","") ?? "") == p.version

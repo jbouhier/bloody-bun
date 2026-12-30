@@ -22,7 +22,11 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     uses: ./.github/workflows/engine.yml
     with:
-      benchmarks: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.benchmarks && github.ref == 'refs/heads/main') }}
+      benchmarks: >-
+        ${{ github.event_name == 'schedule' ||
+            (github.ref == 'refs/heads/main' &&
+             ((github.event_name == 'workflow_dispatch' && inputs.benchmarks) ||
+              (github.event_name == 'push' && contains(github.event.head_commit.message, '[benchmarks]')))) }}
 
   verify:
     needs: prebuilds

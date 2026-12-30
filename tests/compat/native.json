@@ -1,0 +1,91 @@
+{
+  "ffi": {
+    "crypto.awslc": "blake3:522945444fa4dda4330c6cc7ae03d30b7dbd21d214aa90d0427304e9a1f42231",
+    "diff": "blake3:615409beae03968662ab6605b38d0682b446933a7bf88fbef67a185589aad404",
+    "tls.awslc": "blake3:98b8932e6a95c2ff68dc594a4225324963a6cd4fb8377d0703b2c62691bff8a5",
+    "walk": "blake3:41075f68f1def9439e35bf22432bd85d72929512f40332120df19d60df666bd8",
+    "watch": "blake3:d4164f6cd40fa28b8d9c0c7f6f76720e949fd12489ef45759238a93efb1d8722"
+  },
+  "grants": [
+    [
+      "workspace.blood",
+      "Grant { source: .Blood, via: [\"http\", \"schedule\"], caps: [.Clock] }"
+    ],
+    [
+      "workspace.blood",
+      "Grant { source: .Blood, via: [\"watch\", \"walk\"], caps: [.Env, .Fs], allow_ffi: true }"
+    ],
+    [
+      "package.blood",
+      "Ffi { symbols: [] }"
+    ],
+    [
+      "package.blood",
+      "Dep { name: \"crypto.awslc\", source: .Blood, allow_ffi: true }"
+    ],
+    [
+      "package.blood",
+      "Dep { name: \"diff\", source: .Blood, allow_ffi: true, allow_callbacks: [ \"blood_diff_abi_version\", \"blood_diff_lines\", \"blood_diff_patch\", \"blood_diff_unified\", \"blood_differ_free\", \"blood_differ_lines\", \"blood_differ_new\", \"blood_differ_unified\", \"blood_edit_find\", \"blood_edit_replace\" ] }"
+    ],
+    [
+      "package.blood",
+      "Dep { name: \"tls.awslc\", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }"
+    ],
+    [
+      "package.blood",
+      "Dep { name: \"watch\", source: .Blood, caps: [.Clock, .Env, .Fs], allow_ffi: true }"
+    ]
+  ],
+  "symbols": {
+    "bcrypt.blood": [
+      "std.crypto.ct_eq",
+      "std.crypto.sha512"
+    ],
+    "https.blood": [
+      "std.crypto.Wipe.wipe_in_place",
+      "tls.Tls.open_server"
+    ],
+    "main.blood": [
+      "crypto.awslc.Live",
+      "crypto.awslc.Sys",
+      "tls.awslc.Live",
+      "tls.awslc.Sys"
+    ],
+    "mysql.blood": [
+      "std.crypto.sha256",
+      "tls.io.Stream"
+    ],
+    "mysql_tls.blood": [
+      "tls.io.Handshake",
+      "tls.io.Handshake.client_manual"
+    ],
+    "npm.blood": [
+      "std.crypto.sha512"
+    ],
+    "password.blood": [
+      "crypto.argon2.Params",
+      "crypto.argon2.Variant.Argon2d",
+      "crypto.argon2.Variant.Argon2i",
+      "crypto.argon2.Variant.Argon2id",
+      "crypto.argon2.hash",
+      "std.crypto.ct_eq"
+    ],
+    "reactor_tls.blood": [
+      "std.crypto.Wipe.wipe_in_place",
+      "tls.io.Handshake",
+      "tls.io.Handshake.server_manual",
+      "tls.io.Stream",
+      "tls.io.Wire"
+    ],
+    "socket_io.blood": [
+      "tls.io.Stream"
+    ],
+    "sqlite.blood": [
+      "std.crypto.Wipe.wipe_in_place",
+      "tls.Tls.close_server"
+    ],
+    "web.blood": [
+      "tls.Tls.close_server"
+    ]
+  }
+}

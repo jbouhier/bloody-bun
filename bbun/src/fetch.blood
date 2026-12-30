@@ -3,6 +3,8 @@ namespace bbun
 // One socket owner multiplexes the shared HTTP pool. Commands and replies
 // carry only transport data, never references into the interpreter heap.
 struct FetchRequest {
+    queued:u64=0
+    dns_ns:u64=0
     request:http.ClientRequest
     ca:Option<Vec<u8>>=.None
 }

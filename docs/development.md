@@ -29,7 +29,7 @@ Run `blood pkg fetch` first. Use the Bun version in [mise.toml](../mise.toml) to
 | --- | --- |
 | `task setup` | Fetch Blood packages and install site dependencies. |
 | `task build` | Compile `build/bin/bbun` (`bbun.exe` on Windows). |
-| `task fmt` | Run `blood fmt`. Blood 0.0.22 uses a fallback that formats only the root `package.blood`. |
+| `task fmt` | Run `blood fmt`. Blood 0.0.28 uses a fallback that formats only the root `package.blood`. |
 | `task fmt:check` | Check formatting without writing files, as in CI. |
 | `task check` | Type-check and lint the engine. |
 | `task test` | Run engine tests, rebuild bbun and run integration tests. |
@@ -39,9 +39,19 @@ Run `blood pkg fetch` first. Use the Bun version in [mise.toml](../mise.toml) to
 
 Run `python3 tools/test-web.py` against a local build for HTTP, HTTPS, streaming and WebSocket checks. The HTTPS test generates a temporary certificate with OpenSSL.
 
+`python3 tools/prepare-build.py` prepares the pinned SQLite sources and generates ignored build identifiers from the manifest, compiler and Git revision. Re-run it before a direct Blood build after a checkout change.
+
+Run `python3 tools/native-inventory.py` to check native dependencies, grants and backend calls against [the source inventory](../tests/compat/native.json). Review the diff before updating it with `--update`. This is a source scan. Independent security review remains necessary.
+
+`python3 tests/fuzz/modules.py build/bin/bbun --check` compares generated extension and export-condition graphs with Bun. After `python3 tools/test-compat.py --install`, run `python3 tools/test-contract.py` to compare exit codes, output, thrown error kinds and lockfile reads with the checked-in 0.9.1 baseline and Bun 1.5.0. Pass `--previous /path/to/bbun-0.9.1` to verify the baseline. The JSON report goes to `build/reports/contract.json`.
+
 Run `python3 tools/test-ws-pressure.py` to check WebSocket backpressure and peer reuse.
 
+Run `python3 tools/test-web.py --stress-512` to verify 16 waves on each of four independent pools. The server holds all 512 connections open and replies in reverse order. The client verifies the wave and request ID of each response. A separate 100-batch run checks the existing 100 ms p95 limit with a 50 ms upstream delay.
+
 Run `python3 tools/test-web.py --profile-outbound` to time batches of 64, 128, 192, 256 and 512 concurrent fetches to a separate loopback process that waits 50 ms per request. The measurement includes reading every response body. CI reports the first batch separately and requires p95 below 100 ms across 30 pooled batches at each width on every platform. A socket-level check verifies that a second wave reuses the same 512 connections. Run `python3 tools/test-web.py --profile-cold` for 20 fresh client and server pairs at 256 requests. Add `512` for a separate 512-request profile. Allow local ports to recover between repeated cold runs. A separate test holds 64 response bodies open until another origin replies.
+
+Set `BBUN_TRACE_FETCH=1` to retain the last 4,096 events in the fetch worker. On shutdown it writes request IDs, phases and nanosecond durations to stderr. The HTTP reactor exposes connection establishment and response headers as a single phase. The 512-request profile and soak check save a failure trace to `build/reports/fetch-trace.txt` when the worker exits normally. Set `BBUN_TRACE_FETCH=0` for an uninstrumented profile.
 
 Run `python3 tools/test-fetch-soak.py` to mix 90 fast requests with 10 timeouts per batch over 100,000 requests. The test checks recovery on the slow origin and samples client memory and file descriptors or Windows handles three times. Pass `--requests 1000000` for a million requests. Use `--hours 24` for a paced run of about 100 requests per second, with resource samples, incomplete uploads and TLS probes every 15 minutes. Keep the host awake and OpenSSL available.
 
@@ -147,7 +157,7 @@ For manual setup, install a native linker and the versions in [mise.toml](../mis
 
 ```sh
 blood pkg fetch
-python3 tools/prepare-sqlite.py
+python3 tools/prepare-build.py
 blood check
 blood lint
 blood test
@@ -204,6 +214,8 @@ task site:build
 
 Pull requests and pushes to main run [CI and releases](https://github.com/notacatco/bloody-bun/actions/workflows/ci.yml) on Linux x64 and Windows x64. Each runner tests its extracted CLI with `--version`, an expression, and a TypeScript file. Linux also checks the saved benchmark reports. The site pairs these two builds with the latest verified macOS ARM64 archive and all three measurement datasets from one successful main run. The Mac download can therefore be older than the Linux and Windows downloads.
 
+Include `[benchmarks]` in the head commit message on a push to main to rebuild all three native binaries and publish fresh measurements together.
+
 At 03:23 UTC each night, CI rebuilds all three platforms and runs all twelve benchmark suites on each. Mac archives and benchmark datasets are retained for 30 days. If a nightly fails, regular builds keep using the last complete set. If none remains, run **CI and releases** manually on `main` with **benchmarks** enabled to refresh the artifacts. The archive job logs the source run and commit and checks all three SHA-256 hashes before uploading `desktop-release`.
 
 To download a test build, replace `RUN_ID` with the workflow run ID from the URL.
@@ -212,7 +224,9 @@ To download a test build, replace `RUN_ID` with the workflow run ID from the URL
 gh run download RUN_ID --name desktop-release --dir build/download
 ```
 
-To publish, align the version in `package.blood` and the CLI, then push a matching tag such as `v0.7.0`. The release workflow rebuilds the tagged commit and publishes the three archives and `SHA256SUMS.txt` after the platform tests and Pages build pass.
+Set the release version in `package.blood`. The build generates the CLI version from that manifest. Check `bbun doctor --json` on the extracted binary against `build.json` in the same archive.
+
+For a release rehearsal, run [Blood engine](../.github/workflows/engine.yml) with benchmarks enabled and [Native Test262](../.github/workflows/test262.yml) on the same commit. Test262 has a separate trigger. Pushing a matching stable tag starts the release workflow, which publishes the three archives and `SHA256SUMS.txt` after the platform tests and Pages build pass.
 
 | Target | Archive |
 | --- | --- |

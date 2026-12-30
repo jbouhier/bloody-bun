@@ -1,0 +1,661 @@
+case,pair,first,base_ns,candidate_ns
+Startup,1,base,4007334,3767250
+Startup,2,candidate,3600583,3601917
+Startup,3,base,3579334,3797166
+Startup,4,candidate,3497750,3602000
+Startup,5,base,3392667,3626833
+Startup,6,candidate,3749375,3518166
+Startup,7,base,3471209,3682250
+Startup,8,candidate,3842666,4162875
+Startup,9,base,4096875,4253708
+Startup,10,candidate,3535083,3640292
+Startup,11,base,3444584,3665833
+Startup,12,candidate,3640667,3624042
+Startup,13,base,3458542,3604792
+Startup,14,candidate,3922958,3403375
+Startup,15,base,3604125,3703916
+Startup,16,candidate,3675333,3430833
+Startup,17,base,3536125,3532125
+Startup,18,candidate,3743750,3445125
+Startup,19,base,4051083,3719708
+Startup,20,candidate,3997875,4442291
+Startup,21,base,3396375,3708542
+Startup,22,candidate,4063500,3670500
+Startup,23,base,3721875,3618125
+Startup,24,candidate,3556916,3694625
+Startup,25,base,3521833,3590208
+Startup,26,candidate,3517667,3452666
+Startup,27,base,3239417,3457917
+Startup,28,candidate,3651750,3878500
+Startup,29,base,3382208,3640375
+Startup,30,candidate,3478250,3629333
+Hono API,1,candidate,126117875,96111542
+Hono API,2,base,127948959,96459334
+Hono API,3,candidate,126845750,96427667
+Hono API,4,base,124369958,98563625
+Hono API,5,candidate,126913209,97816375
+Hono API,6,base,127842458,98448500
+Hono API,7,candidate,127492833,96885916
+Hono API,8,base,127670542,97103709
+Hono API,9,candidate,127216458,95679167
+Hono API,10,base,127444333,95762458
+Hono API,11,candidate,134628292,101976333
+Hono API,12,base,126805083,96043792
+Hono API,13,candidate,127157916,95112750
+Hono API,14,base,141619750,96118125
+Hono API,15,candidate,126797000,97187291
+Hono API,16,base,128601708,97767125
+Hono API,17,candidate,126389250,98494000
+Hono API,18,base,124565125,98274875
+Hono API,19,candidate,125526792,96832333
+Hono API,20,base,124271792,96320083
+Hono API,21,candidate,126588708,97102208
+Hono API,22,base,127364750,97195666
+Hono API,23,candidate,127777250,97986584
+Hono API,24,base,125597959,95990291
+Hono API,25,candidate,124541167,97167834
+Hono API,26,base,124063875,97790833
+Hono API,27,candidate,127051042,96162333
+Hono API,28,base,126436792,97511500
+Hono API,29,candidate,125902375,94926583
+Hono API,30,base,124900750,97721083
+SQLite,1,base,3854708,3879000
+SQLite,2,candidate,4249458,4010167
+SQLite,3,base,4028209,4024000
+SQLite,4,candidate,4315333,3833250
+SQLite,5,base,4251375,4251125
+SQLite,6,candidate,4931917,3937042
+SQLite,7,base,4180542,4929416
+SQLite,8,candidate,4049250,4654541
+SQLite,9,base,4059750,4181541
+SQLite,10,candidate,3977875,3977791
+SQLite,11,base,3842792,3911084
+SQLite,12,candidate,4320750,3783458
+SQLite,13,base,3794375,4005084
+SQLite,14,candidate,4194958,3901458
+SQLite,15,base,4178792,4084000
+SQLite,16,candidate,4243625,3956000
+SQLite,17,base,3767209,3987958
+SQLite,18,candidate,3743709,3706791
+SQLite,19,base,3870500,4044458
+SQLite,20,candidate,3967417,4148917
+SQLite,21,base,3813667,4106834
+SQLite,22,candidate,4604417,4148417
+SQLite,23,base,3896834,4264292
+SQLite,24,candidate,4033875,4020167
+SQLite,25,base,4686459,4229292
+SQLite,26,candidate,4222291,3931750
+SQLite,27,base,4534959,4236458
+SQLite,28,candidate,4068542,3765375
+SQLite,29,base,3887792,4002166
+SQLite,30,candidate,3972084,3744083
+CLI,1,candidate,5303375,4987292
+CLI,2,base,5283625,5244458
+CLI,3,candidate,5127542,4851458
+CLI,4,base,5196125,4973542
+CLI,5,candidate,5571083,5037542
+CLI,6,base,5031958,5391958
+CLI,7,candidate,5229250,4948584
+CLI,8,base,5156167,5266417
+CLI,9,candidate,5192542,4777583
+CLI,10,base,5252375,5112833
+CLI,11,candidate,5426750,4761833
+CLI,12,base,5358625,5009917
+CLI,13,candidate,5240417,4764333
+CLI,14,base,5134792,5043833
+CLI,15,candidate,5163959,4755458
+CLI,16,base,5417625,5221000
+CLI,17,candidate,5356375,4675333
+CLI,18,base,5229750,5113833
+CLI,19,candidate,5159542,4617209
+CLI,20,base,5087084,4951334
+CLI,21,candidate,5094292,4746791
+CLI,22,base,5223583,4990917
+CLI,23,candidate,5255875,4809958
+CLI,24,base,5069375,4973167
+CLI,25,candidate,5389834,4886833
+CLI,26,base,5601084,5048167
+CLI,27,candidate,5346917,4940750
+CLI,28,base,5438583,5077959
+CLI,29,candidate,5401291,4832792
+CLI,30,base,5410958,5052584
+stream,1,base,3570042,3610875
+stream,2,candidate,3968500,3613833
+stream,3,base,3502333,3671042
+stream,4,candidate,3786708,3696958
+stream,5,base,3646334,3958000
+stream,6,candidate,3738583,3673750
+stream,7,base,3580375,3854667
+stream,8,candidate,3755959,3665250
+stream,9,base,3557583,3707583
+stream,10,candidate,3693500,3465875
+stream,11,base,3789834,3765750
+stream,12,candidate,3853334,3653459
+stream,13,base,4001416,3970000
+stream,14,candidate,3821416,3599125
+stream,15,base,3875666,3793625
+stream,16,candidate,3760500,3865667
+stream,17,base,3555542,3714750
+stream,18,candidate,3723875,3785084
+stream,19,base,3677792,3905958
+stream,20,candidate,3678875,3557250
+stream,21,base,3507666,3826042
+stream,22,candidate,3727209,3656167
+stream,23,base,3523000,3809625
+stream,24,candidate,3841250,3724333
+stream,25,base,3479542,3596500
+stream,26,candidate,3740167,3843208
+stream,27,base,3565291,3570125
+stream,28,candidate,3555667,3544166
+stream,29,base,3571792,3811167
+stream,30,candidate,3686584,3651667
+TypeScript,1,candidate,80751125,64569333
+TypeScript,2,base,79728208,64496375
+TypeScript,3,candidate,80165083,62571500
+TypeScript,4,base,81030041,63162833
+TypeScript,5,candidate,78467792,64447250
+TypeScript,6,base,80358083,63234750
+TypeScript,7,candidate,79767917,63740417
+TypeScript,8,base,79852875,65298333
+TypeScript,9,candidate,81378292,63436875
+TypeScript,10,base,79693333,64515000
+TypeScript,11,candidate,81389667,63619000
+TypeScript,12,base,79149167,64261291
+TypeScript,13,candidate,81525292,63765958
+TypeScript,14,base,79657292,63062375
+TypeScript,15,candidate,78267500,64690625
+TypeScript,16,base,79736708,63204458
+TypeScript,17,candidate,79115042,64092709
+TypeScript,18,base,78351375,64841750
+TypeScript,19,candidate,79469584,62981125
+TypeScript,20,base,80183209,63573625
+TypeScript,21,candidate,79198834,63500542
+TypeScript,22,base,78434292,63192917
+TypeScript,23,candidate,77979250,65185375
+TypeScript,24,base,79708209,65135167
+TypeScript,25,candidate,79823917,63708125
+TypeScript,26,base,78674666,64331791
+TypeScript,27,candidate,80591542,63361500
+TypeScript,28,base,79776708,62992875
+TypeScript,29,candidate,79009875,64298625
+TypeScript,30,base,79417542,62964792
+CSV inventory,1,candidate,10543834,8640167
+CSV inventory,2,base,25536500,19289667
+CSV inventory,3,candidate,17874500,19879458
+CSV inventory,4,base,13225042,10191667
+CSV inventory,5,candidate,10612042,8561209
+CSV inventory,6,base,10226042,8728375
+CSV inventory,7,candidate,10590125,8239917
+CSV inventory,8,base,9892416,8469000
+CSV inventory,9,candidate,10123042,8488792
+CSV inventory,10,base,9819459,8636542
+CSV inventory,11,candidate,10455542,8502667
+CSV inventory,12,base,10858459,8516500
+CSV inventory,13,candidate,9912666,8541541
+CSV inventory,14,base,10163167,8611500
+CSV inventory,15,candidate,10270208,8274875
+CSV inventory,16,base,10313500,8390833
+CSV inventory,17,candidate,10155833,8121916
+CSV inventory,18,base,9802583,8403958
+CSV inventory,19,candidate,10053458,8077417
+CSV inventory,20,base,9831334,8779708
+CSV inventory,21,candidate,10467041,8101041
+CSV inventory,22,base,9667709,8372833
+CSV inventory,23,candidate,10431917,8594875
+CSV inventory,24,base,11007583,8509958
+CSV inventory,25,candidate,10483792,8641958
+CSV inventory,26,base,9918958,8272375
+CSV inventory,27,candidate,10030792,8675375
+CSV inventory,28,base,10261083,8764041
+CSV inventory,29,candidate,10084875,8661375
+CSV inventory,30,base,10142084,8439333
+Config merge,1,base,10863458,10150958
+Config merge,2,candidate,11416417,10383334
+Config merge,3,base,11579167,10075042
+Config merge,4,candidate,11158416,9302583
+Config merge,5,base,11397834,9844417
+Config merge,6,candidate,11332166,9316375
+Config merge,7,base,10685166,10147458
+Config merge,8,candidate,11272375,9528334
+Config merge,9,base,10749375,9956167
+Config merge,10,candidate,10893500,9548750
+Config merge,11,base,11099625,9660709
+Config merge,12,candidate,11785500,9436834
+Config merge,13,base,11926541,10238625
+Config merge,14,candidate,11459916,10175959
+Config merge,15,base,11390916,9699000
+Config merge,16,candidate,11450541,9952625
+Config merge,17,base,11195625,9798250
+Config merge,18,candidate,10796500,9803250
+Config merge,19,base,11176833,9507334
+Config merge,20,candidate,11229542,9475375
+Config merge,21,base,11827458,10446917
+Config merge,22,candidate,11215583,10011333
+Config merge,23,base,10934125,9892583
+Config merge,24,candidate,12233750,10303958
+Config merge,25,base,11233833,10255208
+Config merge,26,candidate,11549667,9634000
+Config merge,27,base,11312875,9725167
+Config merge,28,candidate,11178917,9142791
+Config merge,29,base,10668000,9747541
+Config merge,30,candidate,11340333,9622542
+Checkout,1,candidate,16591250,14139708
+Checkout,2,base,16746792,13936500
+Checkout,3,candidate,15852417,13331875
+Checkout,4,base,16136000,13836042
+Checkout,5,candidate,16556959,12911542
+Checkout,6,base,16635792,13105833
+Checkout,7,candidate,16603334,13080833
+Checkout,8,base,16654417,13591541
+Checkout,9,candidate,16839375,13351958
+Checkout,10,base,17014292,14234958
+Checkout,11,candidate,16900459,13279209
+Checkout,12,base,16040125,13389458
+Checkout,13,candidate,16014125,13168083
+Checkout,14,base,16651916,13362834
+Checkout,15,candidate,16663750,13032708
+Checkout,16,base,16242458,13612875
+Checkout,17,candidate,16522542,13233000
+Checkout,18,base,16269000,13267000
+Checkout,19,candidate,17060666,13545125
+Checkout,20,base,16321292,13502083
+Checkout,21,candidate,16075667,13005000
+Checkout,22,base,16288792,13391250
+Checkout,23,candidate,16534625,13572250
+Checkout,24,base,16745875,13423000
+Checkout,25,candidate,16013208,13440916
+Checkout,26,base,16810166,13683375
+Checkout,27,candidate,16755500,13397166
+Checkout,28,base,16011084,13289542
+Checkout,29,candidate,17240208,13494083
+Checkout,30,base,16513875,13897666
+Renewal reminders,1,base,11072250,10089333
+Renewal reminders,2,candidate,11753042,10025417
+Renewal reminders,3,base,12081958,10157250
+Renewal reminders,4,candidate,11495875,10623708
+Renewal reminders,5,base,11343250,10385125
+Renewal reminders,6,candidate,11378000,9734041
+Renewal reminders,7,base,11146584,10663833
+Renewal reminders,8,candidate,11325833,10329125
+Renewal reminders,9,base,10966000,10131500
+Renewal reminders,10,candidate,11234333,9866084
+Renewal reminders,11,base,11097875,10004625
+Renewal reminders,12,candidate,11122000,10144542
+Renewal reminders,13,base,11237542,9949583
+Renewal reminders,14,candidate,11006708,9877916
+Renewal reminders,15,base,11583625,10023666
+Renewal reminders,16,candidate,11048458,9905833
+Renewal reminders,17,base,11138292,10204000
+Renewal reminders,18,candidate,10944042,9536750
+Renewal reminders,19,base,10793208,9876917
+Renewal reminders,20,candidate,10946666,9901167
+Renewal reminders,21,base,11006667,10223083
+Renewal reminders,22,candidate,11143250,10094333
+Renewal reminders,23,base,10933333,10125834
+Renewal reminders,24,candidate,11253375,9901459
+Renewal reminders,25,base,10775542,10108334
+Renewal reminders,26,candidate,11392500,9965250
+Renewal reminders,27,base,10905334,10118375
+Renewal reminders,28,candidate,11213958,9812417
+Renewal reminders,29,base,10905875,9811500
+Renewal reminders,30,candidate,11251375,9826333
+Contact cleanup,1,candidate,55736542,45928333
+Contact cleanup,2,base,54714375,46396708
+Contact cleanup,3,candidate,55763083,46804166
+Contact cleanup,4,base,55608792,45913916
+Contact cleanup,5,candidate,55117542,46745541
+Contact cleanup,6,base,55309125,45865000
+Contact cleanup,7,candidate,55383792,45615042
+Contact cleanup,8,base,54507292,47680292
+Contact cleanup,9,candidate,56277625,46483625
+Contact cleanup,10,base,55709209,46255458
+Contact cleanup,11,candidate,56463625,47914250
+Contact cleanup,12,base,55417709,46488791
+Contact cleanup,13,candidate,54644333,46437333
+Contact cleanup,14,base,55547208,46514125
+Contact cleanup,15,candidate,55884875,45518416
+Contact cleanup,16,base,54999083,46640125
+Contact cleanup,17,candidate,55341000,46519875
+Contact cleanup,18,base,55332959,47595000
+Contact cleanup,19,candidate,56366792,47826750
+Contact cleanup,20,base,55691459,45887459
+Contact cleanup,21,candidate,55661916,46042625
+Contact cleanup,22,base,55033250,46698709
+Contact cleanup,23,candidate,56035583,45872167
+Contact cleanup,24,base,56156208,46694292
+Contact cleanup,25,candidate,55701292,47022708
+Contact cleanup,26,base,55764375,46146042
+Contact cleanup,27,candidate,56536291,47213541
+Contact cleanup,28,base,55877208,47174916
+Contact cleanup,29,candidate,55697000,47111417
+Contact cleanup,30,base,55210375,45881083
+Legacy redirects,1,base,6036083,5847125
+Legacy redirects,2,candidate,6383459,5475000
+Legacy redirects,3,base,6073084,5589708
+Legacy redirects,4,candidate,6495500,5563834
+Legacy redirects,5,base,5956083,5630042
+Legacy redirects,6,candidate,6423250,5739500
+Legacy redirects,7,base,6060834,5866792
+Legacy redirects,8,candidate,6067125,5635833
+Legacy redirects,9,base,5929500,5767708
+Legacy redirects,10,candidate,6109083,5620375
+Legacy redirects,11,base,5940042,5985208
+Legacy redirects,12,candidate,6282417,5594833
+Legacy redirects,13,base,6259375,5968208
+Legacy redirects,14,candidate,6707875,5639375
+Legacy redirects,15,base,6271542,5826542
+Legacy redirects,16,candidate,6461292,5718125
+Legacy redirects,17,base,6070500,5718834
+Legacy redirects,18,candidate,6187458,6064959
+Legacy redirects,19,base,6105916,5994875
+Legacy redirects,20,candidate,6205500,5625250
+Legacy redirects,21,base,6147791,5816125
+Legacy redirects,22,candidate,6392459,5481041
+Legacy redirects,23,base,6537292,5615792
+Legacy redirects,24,candidate,6628792,5853750
+Legacy redirects,25,base,6019750,5836541
+Legacy redirects,26,candidate,6405875,5845792
+Legacy redirects,27,base,6160500,5679459
+Legacy redirects,28,candidate,6261958,5537167
+Legacy redirects,29,base,5932125,5984625
+Legacy redirects,30,candidate,6156208,5512750
+HTML report,1,candidate,4277167,4288292
+HTML report,2,base,4024209,4390625
+HTML report,3,candidate,4106667,4278917
+HTML report,4,base,4059750,4042208
+HTML report,5,candidate,4459792,4003042
+HTML report,6,base,4226208,4231792
+HTML report,7,candidate,4445334,4020041
+HTML report,8,base,4271583,4283000
+HTML report,9,candidate,4301709,4040417
+HTML report,10,base,4044708,4274917
+HTML report,11,candidate,4131084,4048083
+HTML report,12,base,3897875,4071458
+HTML report,13,candidate,4228083,4301917
+HTML report,14,base,4036209,4231792
+HTML report,15,candidate,4300167,4200750
+HTML report,16,base,4003333,4146000
+HTML report,17,candidate,4325167,3918125
+HTML report,18,base,4135834,4182583
+HTML report,19,candidate,4366250,4008083
+HTML report,20,base,4386083,4330541
+HTML report,21,candidate,4255125,4016292
+HTML report,22,base,4397792,4168792
+HTML report,23,candidate,4145666,4056875
+HTML report,24,base,3931500,4191542
+HTML report,25,candidate,4175042,4248125
+HTML report,26,base,3994792,4236916
+HTML report,27,candidate,4211083,4245417
+HTML report,28,base,4054708,4056334
+HTML report,29,candidate,4314375,3967750
+HTML report,30,base,4258542,4203834
+Event deduplication,1,base,3905958,3968750
+Event deduplication,2,candidate,4074125,4020792
+Event deduplication,3,base,5049500,4653250
+Event deduplication,4,candidate,4210291,4795459
+Event deduplication,5,base,4054167,4157666
+Event deduplication,6,candidate,4448250,3966708
+Event deduplication,7,base,4121291,4054875
+Event deduplication,8,candidate,4459000,4112625
+Event deduplication,9,base,4243583,4695250
+Event deduplication,10,candidate,4342209,4298166
+Event deduplication,11,base,5024833,4850750
+Event deduplication,12,candidate,4325209,4003709
+Event deduplication,13,base,4133666,4649583
+Event deduplication,14,candidate,4105584,4049833
+Event deduplication,15,base,4201792,4299333
+Event deduplication,16,candidate,4072583,3967333
+Event deduplication,17,base,4124917,4370667
+Event deduplication,18,candidate,4810209,5116167
+Event deduplication,19,base,4040209,4247250
+Event deduplication,20,candidate,4605250,4319417
+Event deduplication,21,base,4166042,4154500
+Event deduplication,22,candidate,4173042,4132042
+Event deduplication,23,base,4289083,4117584
+Event deduplication,24,candidate,4097375,3904417
+Event deduplication,25,base,4300750,4235292
+Event deduplication,26,candidate,4247500,3911292
+Event deduplication,27,base,4041916,4179875
+Event deduplication,28,candidate,4164291,3951084
+Event deduplication,29,base,4055083,4157041
+Event deduplication,30,candidate,4892084,4242667
+Session cookie,1,candidate,5446500,5048792
+Session cookie,2,base,5497625,5269750
+Session cookie,3,candidate,5407000,4850375
+Session cookie,4,base,5467458,5393625
+Session cookie,5,candidate,5823375,5045667
+Session cookie,6,base,5579000,5135167
+Session cookie,7,candidate,5521500,5109667
+Session cookie,8,base,5296375,5133459
+Session cookie,9,candidate,5470458,4937959
+Session cookie,10,base,5563292,5067750
+Session cookie,11,candidate,5549000,4959625
+Session cookie,12,base,5459208,5151417
+Session cookie,13,candidate,5691542,4923125
+Session cookie,14,base,5433375,5145959
+Session cookie,15,candidate,5996458,5036333
+Session cookie,16,base,5292125,5246750
+Session cookie,17,candidate,5488541,5122333
+Session cookie,18,base,5282792,5040667
+Session cookie,19,candidate,5655958,5098542
+Session cookie,20,base,5208958,5679375
+Session cookie,21,candidate,5783542,6063875
+Session cookie,22,base,5375458,5427125
+Session cookie,23,candidate,5471667,5572709
+Session cookie,24,base,5436834,5512000
+Session cookie,25,candidate,5536583,5183458
+Session cookie,26,base,5707333,5232709
+Session cookie,27,candidate,5384083,5068375
+Session cookie,28,base,5369584,5405667
+Session cookie,29,candidate,5437791,4886000
+Session cookie,30,base,5398875,5140250
+Load hono,1,base,9011125,7481708
+Load hono,2,candidate,9093209,7082375
+Load hono,3,base,8953334,7560916
+Load hono,4,candidate,9226542,7942125
+Load hono,5,base,9783625,7732125
+Load hono,6,candidate,9441833,7650750
+Load hono,7,base,9141833,7574792
+Load hono,8,candidate,10041417,7669250
+Load hono,9,base,9365458,8248000
+Load hono,10,candidate,9234000,7724708
+Load hono,11,base,8793917,7282042
+Load hono,12,candidate,9272916,7538500
+Load hono,13,base,9148375,7772709
+Load hono,14,candidate,9180834,7379458
+Load hono,15,base,9077833,7909583
+Load hono,16,candidate,9368958,7493625
+Load hono,17,base,9168500,7390500
+Load hono,18,candidate,9188417,7557625
+Load hono,19,base,9233708,7701208
+Load hono,20,candidate,9890709,7730750
+Load hono,21,base,9160959,8024500
+Load hono,22,candidate,9179042,7414541
+Load hono,23,base,9611250,7798125
+Load hono,24,candidate,9389000,8450083
+Load hono,25,base,9407500,7865750
+Load hono,26,candidate,9370166,7772416
+Load hono,27,base,9080125,7774083
+Load hono,28,candidate,9005542,7317667
+Load hono,29,base,8958000,7781583
+Load hono,30,candidate,8990541,7492292
+Load zod,1,candidate,88417958,61507791
+Load zod,2,base,84012375,60781125
+Load zod,3,candidate,84401542,61115000
+Load zod,4,base,84926709,60682500
+Load zod,5,candidate,84815792,60799792
+Load zod,6,base,85484750,61832583
+Load zod,7,candidate,84334125,61246750
+Load zod,8,base,85847125,61283875
+Load zod,9,candidate,84762125,59691208
+Load zod,10,base,85614166,60495750
+Load zod,11,candidate,83945500,62048166
+Load zod,12,base,85079916,60702500
+Load zod,13,candidate,85953708,60567125
+Load zod,14,base,84288625,60737875
+Load zod,15,candidate,97272000,63937833
+Load zod,16,base,137660417,72895583
+Load zod,17,candidate,87137000,61916958
+Load zod,18,base,85699542,60824500
+Load zod,19,candidate,85262333,61122583
+Load zod,20,base,85621000,61593333
+Load zod,21,candidate,85067208,61691208
+Load zod,22,base,85442375,60850583
+Load zod,23,candidate,85977292,61291166
+Load zod,24,base,84360209,61269916
+Load zod,25,candidate,85289708,61231083
+Load zod,26,base,85619292,62561417
+Load zod,27,candidate,87279791,61169250
+Load zod,28,base,100137292,63812292
+Load zod,29,candidate,87033834,62484250
+Load zod,30,base,86984833,62364166
+Load semver,1,base,22647125,19779458
+Load semver,2,candidate,22389209,18904458
+Load semver,3,base,22069458,19296709
+Load semver,4,candidate,23313291,19362209
+Load semver,5,base,21995417,18929000
+Load semver,6,candidate,21895292,18808583
+Load semver,7,base,41498834,20484334
+Load semver,8,candidate,22517416,18707708
+Load semver,9,base,22637542,19524167
+Load semver,10,candidate,27884125,19588959
+Load semver,11,base,24583166,19847667
+Load semver,12,candidate,24315708,19742625
+Load semver,13,base,23615666,20630500
+Load semver,14,candidate,23123000,19904583
+Load semver,15,base,23326709,20610125
+Load semver,16,candidate,24235709,21950083
+Load semver,17,base,26096125,45291416
+Load semver,18,candidate,31267625,23518750
+Load semver,19,base,29116042,21263208
+Load semver,20,candidate,23707250,21250708
+Load semver,21,base,24404292,20074000
+Load semver,22,candidate,23826500,20044250
+Load semver,23,base,23743750,20317041
+Load semver,24,candidate,23153708,19681667
+Load semver,25,base,22799833,19913209
+Load semver,26,candidate,23036625,20518333
+Load semver,27,base,22914416,19924625
+Load semver,28,candidate,25428000,20534042
+Load semver,29,base,25612709,21764958
+Load semver,30,candidate,22903542,19927083
+Load validator,1,candidate,54845959,45733500
+Load validator,2,base,55493625,45592250
+Load validator,3,candidate,62247458,47681250
+Load validator,4,base,55249917,45152292
+Load validator,5,candidate,55086041,45780625
+Load validator,6,base,55630042,45737209
+Load validator,7,candidate,54429541,46800334
+Load validator,8,base,55232167,45997250
+Load validator,9,candidate,54933708,45838291
+Load validator,10,base,54220333,45810583
+Load validator,11,candidate,56111750,44937666
+Load validator,12,base,54175833,45869375
+Load validator,13,candidate,54676500,45261959
+Load validator,14,base,54596625,45617042
+Load validator,15,candidate,57238458,47939459
+Load validator,16,base,54817583,46918292
+Load validator,17,candidate,54366583,46219000
+Load validator,18,base,54483583,45899292
+Load validator,19,candidate,54801667,46076375
+Load validator,20,base,54824500,45814458
+Load validator,21,candidate,54573375,45633417
+Load validator,22,base,54833292,45314125
+Load validator,23,candidate,54974417,44658250
+Load validator,24,base,53741334,45407917
+Load validator,25,candidate,54571459,45034583
+Load validator,26,base,54281667,45757541
+Load validator,27,candidate,53664791,44293500
+Load validator,28,base,53240583,43826416
+Load validator,29,candidate,53337584,45222625
+Load validator,30,base,52449333,44638667
+Repeat exact,1,base,4364084,4398042
+Repeat exact,2,candidate,4393125,4260708
+Repeat exact,3,base,4226916,4208000
+Repeat exact,4,candidate,4194125,4146209
+Repeat exact,5,base,4128291,4185166
+Repeat exact,6,candidate,4262583,4170000
+Repeat exact,7,base,4221708,4224084
+Repeat exact,8,candidate,4345208,4224541
+Repeat exact,9,base,4376875,4397167
+Repeat exact,10,candidate,4255125,4141417
+Repeat exact,11,base,4312291,4264125
+Repeat exact,12,candidate,4373250,4114459
+Repeat exact,13,base,4377334,4361042
+Repeat exact,14,candidate,4294833,4134084
+Repeat exact,15,base,4175500,4323041
+Repeat exact,16,candidate,4262458,4208333
+Repeat exact,17,base,4261166,4382666
+Repeat exact,18,candidate,4226208,4125042
+Repeat exact,19,base,4289209,4255833
+Repeat exact,20,candidate,4337375,4063750
+Repeat exact,21,base,4098333,4269500
+Repeat exact,22,candidate,4325833,4163959
+Repeat exact,23,base,4404791,4235250
+Repeat exact,24,candidate,4301625,4208208
+Repeat exact,25,base,4247000,4312500
+Repeat exact,26,candidate,4288958,4233792
+Repeat exact,27,base,4113500,4375042
+Repeat exact,28,candidate,4243625,4268833
+Repeat exact,29,base,4153750,4328958
+Repeat exact,30,candidate,4344458,4263167
+Repeat extensionless,1,candidate,17152708,4204542
+Repeat extensionless,2,base,16963708,4443541
+Repeat extensionless,3,candidate,17342917,4357750
+Repeat extensionless,4,base,17071417,4506291
+Repeat extensionless,5,candidate,17260583,4226958
+Repeat extensionless,6,base,17390958,4709750
+Repeat extensionless,7,candidate,17051500,4400167
+Repeat extensionless,8,base,17127667,5149917
+Repeat extensionless,9,candidate,18086209,4264541
+Repeat extensionless,10,base,17695667,4651500
+Repeat extensionless,11,candidate,17445333,4206458
+Repeat extensionless,12,base,17053375,4477584
+Repeat extensionless,13,candidate,17112833,4415042
+Repeat extensionless,14,base,17108458,4636500
+Repeat extensionless,15,candidate,17053959,4352959
+Repeat extensionless,16,base,17067459,4422500
+Repeat extensionless,17,candidate,17277375,4195291
+Repeat extensionless,18,base,17406958,4455750
+Repeat extensionless,19,candidate,17056792,4266250
+Repeat extensionless,20,base,17906250,4502083
+Repeat extensionless,21,candidate,16891542,4246250
+Repeat extensionless,22,base,17724792,4468792
+Repeat extensionless,23,candidate,17295041,4247208
+Repeat extensionless,24,base,17092167,4410042
+Repeat extensionless,25,candidate,17109584,4238833
+Repeat extensionless,26,base,16983166,4379000
+Repeat extensionless,27,candidate,17192166,4171125
+Repeat extensionless,28,base,17167709,4267500
+Repeat extensionless,29,candidate,17180292,4175375
+Repeat extensionless,30,base,17280542,4588709
+Repeat package,1,base,28705833,4307708
+Repeat package,2,candidate,28523791,4191834
+Repeat package,3,base,28596042,4385875
+Repeat package,4,candidate,28529584,4142250
+Repeat package,5,base,28779083,4372125
+Repeat package,6,candidate,28864458,4240709
+Repeat package,7,base,28564750,4458084
+Repeat package,8,candidate,28649292,4207417
+Repeat package,9,base,28944834,4324500
+Repeat package,10,candidate,28741083,4135042
+Repeat package,11,base,29376166,4504458
+Repeat package,12,candidate,28883875,4196250
+Repeat package,13,base,28751875,4283042
+Repeat package,14,candidate,28815584,4222042
+Repeat package,15,base,28555834,4313291
+Repeat package,16,candidate,28782667,4078625
+Repeat package,17,base,28680625,4399083
+Repeat package,18,candidate,29110541,4209417
+Repeat package,19,base,28809542,4488292
+Repeat package,20,candidate,29026750,4144708
+Repeat package,21,base,28957917,4377417
+Repeat package,22,candidate,28581959,4145750
+Repeat package,23,base,28442709,4352417
+Repeat package,24,candidate,28962000,4155583
+Repeat package,25,base,28629291,4424125
+Repeat package,26,candidate,28770958,4225208
+Repeat package,27,base,29649917,4341458
+Repeat package,28,candidate,28510125,4186584
+Repeat package,29,base,28587833,4440291
+Repeat package,30,candidate,29054208,3981709

@@ -5,6 +5,7 @@ import http.client
 import json
 import math
 import os
+from pathlib import Path
 import shutil
 import socket
 import ssl
@@ -207,32 +208,49 @@ def check_idle_capacity():
             assert fresh.getresponse().read() == b"ok"
 
 
-def check_fetch_batch():
+def check_fetch_batch(waves=2):
     # Hold the entire burst open, then send replies in reverse order.
-    # A second wave must use exactly the same 512 connections.
+    # Every subsequent wave must use exactly the same 512 connections.
     with socket.create_server(("127.0.0.1", 0), backlog=512) as listener:
         listener.settimeout(8)
         source = """
-            for(let wave=0;wave<2;wave++){
+            for(let wave=0;wave<@WAVES;wave++){
                 const jobs=[];
-                for(let i=0;i<512;i++) jobs.push(fetch("@URL"+i).then(r=>r.text()));
-                console.log((await Promise.all(jobs)).join(","));
+                for(let i=0;i<512;i++) jobs.push(fetch("@URL"+wave+"/"+i).then(r=>r.text()));
+                const data=await Promise.all(jobs);
+                for(let i=0;i<512;i++) if(data[i]!==wave+"/"+i) throw Error("wrong fetch response");
+                console.log(wave);
             }
             console.log(await (await fetch("@URLend",{keepalive:false})).text());
-        """.replace("@URL", f"http://127.0.0.1:{listener.getsockname()[1]}/")
+        """.replace("@URL", f"http://127.0.0.1:{listener.getsockname()[1]}/").replace("@WAVES", str(waves))
         with contextlib.ExitStack() as stack:
-            proc = stack.enter_context(subprocess.Popen([BBUN, "-e", source], stdout=subprocess.PIPE, text=True))
+            trace = stack.enter_context(tempfile.TemporaryFile(mode="w+", encoding="utf-8"))
+            proc = stack.enter_context(subprocess.Popen(
+                [BBUN, "-e", source], stdout=subprocess.PIPE, stderr=trace, text=True,
+                env=dict(os.environ, BBUN_TRACE_FETCH="1")))
             stack.callback(proc.kill)
+            # Drain the accept queue before allocating buffered readers. Some
+            # hosts cap the effective listen backlog below the requested 512.
+            sockets = []
+            try:
+                for _ in range(512):
+                    sockets.append(stack.enter_context(listener.accept()[0]))
+            except TimeoutError as error:
+                trace.seek(0)
+                diagnostics = trace.read()
+                save_fetch_trace(diagnostics)
+                detail = [s for s in diagnostics.splitlines() if not s.startswith("bbun-fetch ")]
+                raise TimeoutError(f"Accepted {len(sockets)}/512 connections, client status {proc.poll()}, "
+                                   f"diagnostics {detail[-3:]}") from error
             peers = []
-            for _ in range(512):
-                peer = stack.enter_context(listener.accept()[0])
+            for peer in sockets:
                 peer.settimeout(5)
                 peers.append((peer, stack.enter_context(peer.makefile("rb"))))
-            for _ in range(2):
+            for wave in range(waves):
                 replies = []
                 for peer, reader in peers:
                     line = reader.readline()
-                    assert line.startswith(b"GET /"), line
+                    assert line.startswith(f"GET /{wave}/".encode()), line
                     assert http.client.parse_headers(reader).get("Connection", "").lower() != "close"
                     replies.append((peer, line.split()[1][1:]))
                 for peer, body in reversed(replies):
@@ -244,8 +262,10 @@ def check_fetch_batch():
             assert http.client.parse_headers(reader)["Connection"].lower() == "close"
             peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
             output, _ = proc.communicate(timeout=5)
-            line = ",".join(map(str, range(512)))
-            assert proc.returncode == 0 and output.splitlines() == [line, line, "ok"], output
+            if proc.returncode or output.splitlines() != [*map(str, range(waves)), "ok"]:
+                trace.seek(0)
+                save_fetch_trace(trace.read())
+                raise AssertionError(f"Client status {proc.returncode}, completed waves {output!r}")
 
 
 def check_truncated_clones():
@@ -700,6 +720,16 @@ def profile_cold(width):
           f"p95 {samples[18]:.1f} ms, max {samples[-1]:.1f} ms")
 
 
+def save_fetch_trace(log):
+    events = [line for line in log.splitlines() if line.startswith("bbun-fetch ")]
+    if not events:
+        return
+    report = Path("build/reports/fetch-trace.txt")
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text("\n".join(events[-4096:]) + "\n", encoding="utf-8")
+    print(f"Saved {min(4096, len(events))} fetch events to {report}", file=sys.stderr)
+
+
 def profile_batch(width, cold=False):
     # Separate processes force real HTTP transport. Include dispatch, sockets,
     # body consumption and all completions, excluding client process startup.
@@ -727,7 +757,24 @@ def profile_batch(width, cold=False):
             }
             await (await fetch(base+"stop")).text();
         """.replace("@WIDTH", str(width)).replace("@PORT", str(port)).replace("@BATCHES", str(batches))
-        output = subprocess.check_output([BBUN, "-e", source], timeout=15 + batches, text=True)
+        # Capture the 512-wide run. The worker only emits IDs, phases and
+        # durations on exit. Keep routine success logs free of request traces.
+        env = os.environ.copy()
+        if width == 512 and not cold:
+            env.setdefault("BBUN_TRACE_FETCH", "1")
+        result = subprocess.run([BBUN, "-e", source], env=env, timeout=15 + batches,
+                                text=True, capture_output=True)
+        if result.returncode:
+            save_fetch_trace(result.stderr)
+            print("\n".join(x for x in result.stderr.splitlines() if not x.startswith("bbun-fetch ")),
+                  file=sys.stderr)
+            result.check_returncode()
+        if env.get("BBUN_TRACE_FETCH") == "1" and not cold:
+            events = [line.split() for line in result.stderr.splitlines() if line.startswith("bbun-fetch ")]
+            assert 0 < len(events) <= 4096
+            assert all(len(e) == 4 and e[1].isdigit() and e[3].isdigit() for e in events)
+            assert {"queue", "dns", "submit", "connect_headers", "body", "release"} <= {e[2] for e in events}
+        output = result.stdout
         first, *samples = map(float, output.splitlines())
         assert len(samples) == batches and all(50 <= n for n in [first, *samples]), output
         if cold:
@@ -737,6 +784,7 @@ def profile_batch(width, cold=False):
         print(f"{width} outbound requests, first {first:.1f} ms, {batches} pooled batches, "
               f"median {median:.1f} ms, p95 {p95:.1f} ms, p99 {sorted(samples)[math.ceil(batches * .99) - 1]:.1f} ms")
         if p95 >= 100:
+            save_fetch_trace(result.stderr)
             raise AssertionError(f"{width} outbound requests exceeded the 100 ms p95 target")
 
 
@@ -894,6 +942,13 @@ if __name__ == "__main__":
             resource.setrlimit(resource.RLIMIT_NOFILE,
                                (1088 if hard == resource.RLIM_INFINITY else min(1088, hard), hard))
 
+    if sys.argv[1:] == ["--stress-512"]:
+        for round_number in range(1, 5):
+            check_fetch_batch(waves=16)
+            print(f"Pool {round_number}/4 passed 16 waves on the same 512 sockets", flush=True)
+        os.environ["BBUN_WAIT_BATCHES"] = "100"
+        profile_batch(512)
+        sys.exit(0)
     if sys.argv[1:] in (["--profile-cold"], ["--profile-cold", "512"]):
         profile_cold(512 if len(sys.argv) > 2 else 256)
         sys.exit(0)

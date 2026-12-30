@@ -12,6 +12,12 @@ Patch releases fix defects. Minor releases add compatible features. Removing a d
 
 The latest 1.x release receives fixes while 1.x is current. Experimental APIs can change within 1.x. TLS and cryptographic integrations remain experimental and unaudited. Internal regression tests cover specific behavior. Independent security review remains open.
 
+## Native providers
+
+The 1.0 candidate uses [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28). The executable supplies [tls.awslc](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/tls/awslc) for TLS 1.3 clients and servers and [crypto.awslc](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/crypto/awslc) for cryptographic service requests, including PostgreSQL SCRAM. The crypto provider uses the reference Argon2 library for password hashing. Existing PHC records keep their encoded parameters. New Argon2id hashes use 65,536 KiB, two passes and one lane by default.
+
+The native bindings run with the privileges of the hosting process. They remain experimental and unaudited. Local bcrypt, direct MySQL authentication hashes and npm archive SHA-512 continue to use their existing implementations. `bbun doctor --json` identifies the providers in a build. Release archives include `build.json` with the target-specific archive digest.
+
 ## Runtime changes in [0.9.0](https://github.com/notacatco/bloody-bun/releases/tag/v0.9.0)
 
 - Pass an `AbortSignal` to `fetch` or `Request`. A clone inherits cancellation. Use `signal: null` to detach a new request. A pre-aborted request rejects before dispatch. Cancellation during DNS lookup rejects the request while a blocking resolver can finish in the background.
@@ -47,7 +53,7 @@ console.log((await response.bytes()).length);
 
 ## ECMAScript
 
-The Blood interpreter passed **103,970 of 103,970 scenarios (100%)** from [Test262 revision 3bdf15a6](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7) on [macOS ARM64, Linux x64 and Windows x64](https://github.com/notacatco/bloody-bun/actions/runs/52640805083) at commit 24d829b before the 1.0.0 version change. The run covered every test file in that checkout, including Intl and staging. Each applicable mode counts separately. All 54,111 files ran with zero skips, failures, crashes or timeouts.
+The Blood 0.0.28 candidate passed **103,970 of 103,970 scenarios (100%)** from [Test262 revision 3bdf15a6](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7) on macOS ARM64. Each applicable mode counts separately. All 54,111 files ran with zero skips, failures, crashes or timeouts.
 
 | Suite directory | Scenarios passed |
 | --- | ---: |
@@ -58,7 +64,7 @@ The Blood interpreter passed **103,970 of 103,970 scenarios (100%)** from [Test2
 | Annex B | 1,353 |
 | Harness | 236 |
 
-The [full run](../bbun/README.md#test262) used Blood 0.0.22 and three workers per platform. The result applies to this suite revision. Test262 cannot cover every program or host behavior. See [runtime boundaries](#boundaries).
+The earlier [three-platform run](https://github.com/notacatco/bloody-bun/actions/runs/52640805083) at `24d829b` passed the same revision on macOS ARM64, Linux x64 and Windows x64 using Blood 0.0.22. Both runs used [three workers](../bbun/README.md#test262). The results apply to this suite revision. See [runtime boundaries](#boundaries).
 
 ### Comparisons with Bun
 
@@ -78,7 +84,7 @@ After building, run `(cd tests && blood test -k ecmascript: && blood test -k con
 
 | Feature | Supported behavior |
 | --- | --- |
-| `import` and `export` | Local default, named, namespace and side-effect imports, re-exports, dynamic import, entry-level await and import.meta.main/path/dir/file/dirname/filename/url |
+| `import` and `export` | Local default, named, namespace and side-effect imports, re-exports, dynamic import, entry-level await and import.meta.main/path/dir/file/dirname/filename/url/require |
 | JSX and TSX | Classic React.createElement and React.Fragment lowering, component members, spread props, text, nested expressions and comments. Bring a React binding in every JSX module. |
 | TypeScript | .ts, .mts and .cts files with erasable syntax, including interfaces, generic arguments, annotations, type-only imports, as and satisfies |
 | `require` | Local relative or absolute paths with JS, TS, JSON, TOML and YAML extension lookup. Per-context module and resolution caches. |
@@ -92,7 +98,7 @@ After building, run `(cd tests && blood test -k ecmascript: && blood test -k con
 | Timers | `Bun.sleep`, `queueMicrotask`, timeouts and intervals with cancellation, callback arguments and ref/unref |
 | `Bun.argv`, `process.argv` | Synthetic binary name, input path or [eval], then user arguments |
 | `console.log`, `console.error` | Space-separated string conversion |
-| `process.exitCode` | Integer exit codes from 0 to 255 |
+| `process.exitCode`, `process.exit(code)` | Set the final status or exit immediately. Use an integer from 0 to 255. |
 
 ## PostgreSQL, MySQL and Redis
 
@@ -166,7 +172,7 @@ Use `await cache.transaction([["SET", "visits", "0"], ["INCR", "visits"]])` for 
 
 Use `await cache.subscribe("events", (message, channel) => console.log(channel, message))` and `await cache.unsubscribe("events")`. Subscriptions use RESP3 and check for messages every 25 ms while idle. Close or unsubscribe to let the interpreter exit.
 
-The pinned Blood [pg](https://github.com/anomalyco/blood/tree/v0.0.22/pkg/pg) and [redis](https://github.com/anomalyco/blood/tree/v0.0.22/pkg/redis) packages flag TLS and cryptography as early pre-alpha and unaudited. This includes PostgreSQL SCRAM authentication. Use development services only.
+The pinned Blood [pg](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/pg) and [redis](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/redis) packages flag TLS and cryptography as early pre-alpha and unaudited. This includes PostgreSQL SCRAM authentication. Use development services only.
 
 Set `BBUN_TEST_POSTGRES_URL` and `BBUN_TEST_REDIS_URL` to disposable test services and run `blood test -k clients:` inside `tests/` for live integration tests.
 
@@ -176,7 +182,7 @@ Set `BBUN_TEST_POSTGRES_URL` and `BBUN_TEST_REDIS_URL` to disposable test servic
 
 ## SQLite
 
-`bun:sqlite` uses Blood’s [bsqlite](https://github.com/anomalyco/blood/tree/v0.0.22/pkg/bsqlite) engine. Import `Database` as a default or named export, or use `const { Database } = require("bun:sqlite")`. Bundles leave this module external, so run them with `bbun` or Bun.
+`bun:sqlite` uses Blood’s [bsqlite](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/bsqlite) engine. Import `Database` as a default or named export, or use `const { Database } = require("bun:sqlite")`. Bundles leave this module external, so run them with `bbun` or Bun.
 
 ```js
 import { Database } from "bun:sqlite";

@@ -1,0 +1,96 @@
+namespace integration
+
+test "runner: expired real time survives fake time, runs teardown and starts the next test" {
+    provide {std.sys.Host} {
+        let tmp=std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir=tmp.path()
+        save("$dir/sample.test.ts",r#"
+            import {test,expect,jest,afterEach} from 'bun:test';
+            afterEach(()=>{jest.useRealTimers(); console.log("after")});
+            test("slow",async()=>{jest.useFakeTimers(); await Bun.sleep(1000)},5);
+            test("busy",()=>{while(true){}});
+            test("advance",()=>{
+                jest.useFakeTimers({now:100});
+                let calls=0;
+                const id=setInterval(()=>{if(++calls===2) clearInterval(id)},10);
+                jest.advanceTimersByTime(9);
+                expect(calls).toBe(0);
+                jest.advanceTimersByTime(11);
+                expect(calls).toBe(2);
+                expect(Date.now()).toBe(120);
+                expect(jest.getTimerCount()).toBe(0);
+            },{timeout:500});
+        "#)?
+        let result=launch(bbun()?,["test","--timeout","20","sample.test.ts"],3000,dir)?
+        assert code(result)?==1
+        assert result.stderr.contains("slow: Test timed out after 5ms")
+        assert result.stderr.contains("busy: Test timed out after 20ms")
+        assert lines(result.stdout)=="after\nafter\nafter\npass advance\n"
+    }
+}
+
+test "runner: opt-in resource check sees an interval after teardown" {
+    provide {std.sys.Host} {
+        let tmp=std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir=tmp.path()
+        save("$dir/leak.test.ts","import {test} from 'bun:test';test('leak',()=>{setInterval(()=>{},1000)})")?
+        let result=launch(bbun()?,["test","--check-resources"],3000,dir)?
+        assert code(result)?==1
+        assert result.stderr.contains("leak: resources still open")
+    }
+}
+
+test "runner: resource checks keep suite fixtures and detect a replacement timer" {
+    provide {std.sys.Host} {
+        let tmp=std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir=tmp.path()
+        save("$dir/setup.test.ts",r#"
+            import {beforeAll,test,afterAll} from "bun:test";
+            let id;
+            beforeAll(()=>{id=setInterval(()=>{},1000)});
+            test("shared",()=>{});
+            test("replaced",()=>{clearInterval(id);id=setInterval(()=>{},1000)});
+            afterAll(()=>clearInterval(id));
+        "#)?
+        let result=launch(bbun()?,["test","--check-resources"],3000,dir)?
+        assert code(result)?==1
+        assert lines(result.stdout)=="pass shared\n"
+        assert result.stderr.contains("replaced: resources still open (new timers 1")
+    }
+}
+
+test "runner: a file watchdog can stop unresponsive setup and continue with the next file" {
+    provide {std.sys.Host} {
+        let tmp=std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir=tmp.path()
+        save("$dir/a.test.ts","while(true){}")?
+        save("$dir/b.test.ts","import {test} from 'bun:test';test('next',()=>{})")?
+        let result=launch(bbun()?,["test","--file-timeout=500"],5000,dir)?
+        assert code(result)?==1
+        assert result.stderr.contains("file timed out after 500ms")
+        assert result.stdout.contains("pass next")
+    }
+}
+
+test "runner: consecutive files share syntax with isolated state and observe same-size edits" {
+    provide {std.sys.Host} {
+        let tmp=std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir=tmp.path()
+        save("$dir/dep.cjs","module.exports={n:1}")?
+        save("$dir/a.test.ts",r#"import {test} from "bun:test";const dep=require("./dep.cjs");test("first",()=>{dep.n++})"#)?
+        save("$dir/b.test.ts",r#"
+            import {test,expect} from "bun:test";
+            const dep=require("./dep.cjs");
+            test("second",()=>{expect(dep.n).toBe(1);require("fs").writeFileSync("dep.cjs","module.exports={n:3}")})
+        "#)?
+        save("$dir/c.test.ts",r#"import {test,expect} from "bun:test";test("third",()=>expect(require("./dep.cjs").n).toBe(3))"#)?
+        let result=launch(bbun()?,["test"],5000,dir)?
+        assert code(result)?==0
+        assert lines(result.stdout)=="pass first\npass second\npass third\n"
+    }
+}
