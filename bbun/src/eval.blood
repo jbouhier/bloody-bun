@@ -548,6 +548,14 @@ priv fn Vm.invoke_body(mut vm:Vm,tree:Vec<Node>,i:u64,callee:Value,move args:Vec
 
 priv fn Vm.call(mut vm: Vm, tree: Vec<Node>, kids: Vec<u64>, optional: bool, tail:bool) -> Value
     needs { Runtime } fails { Fault } {
+    let read=CallRead {}
+    vm.dispatch_call(tree,kids,optional,tail,mut read)?
+}
+
+struct CallRead {length:bool=false,folded:bool=false}
+
+priv fn Vm.dispatch_call(mut vm:Vm,tree:Vec<Node>,kids:Vec<u64>,optional:bool,tail:bool,mut read:CallRead) -> Value
+    needs {Runtime} fails {Fault} {
     let target = kids[0]
     let grouped=tree[target].op=="chain" && (tree[tree[target].kids[0]].op=="optional" || tree[tree[target].kids[0]].op=="get")
     if grouped {target=tree[target].kids[0]}
@@ -621,6 +629,8 @@ priv fn Vm.call(mut vm: Vm, tree: Vec<Node>, kids: Vec<u64>, optional: bool, tai
         (kids.len()==2 || tree[kids[2]].op!="...") && callee is .Ref(i) &&
         vm.heap[i].kind=="fn" && vm.heap[i].realm==vm.realm &&
         !vm.details(i).is_class && vm.details(i).program==vm.program {
+        if kids.len()==3 && tree[kids[1]].op=="id" && vm.frames[vm.scope].operands.is_empty() &&
+            vm.direct_reduction(tree,i,kids[1],kids[2]) is .Some(value) {return move value}
         let a=vm.eval(tree,kids[1])?
         let b=if kids.len()==3 {vm.eval(tree,kids[2])?} else {Value.Undefined}
         if vm.direct_return(tree,i,kids.len()-1,a,b) is .Some(result) {return move result}
@@ -645,6 +655,12 @@ priv fn Vm.call(mut vm: Vm, tree: Vec<Node>, kids: Vec<u64>, optional: bool, tai
     }
     if !optional && tree[target].op=="id" && tree[target].text=="eval" && callee==Value.Native("eval") {
         return vm.dynamic(args,"direct",tree[target].strict)?
+    }
+    if read.length && !construct && callee==.Native("String.prototype.match") && !args.is_empty() &&
+        vm.match_count(receiver,args[0])? is .Some(n) {
+        if n==0 {return .Null}
+        read.folded=true
+        return .Num(n.to_f64())
     }
     if construct && callee is .Native(name) && web_constructor(name) {return vm.invoke_target(tree,callee,args,.Undefined,callee)?}
     if construct && callee is .Native(name) && (name=="Date" || name=="RegExp" || name=="Promise" || name=="Request" || name=="Response" || name=="Headers") {
@@ -1080,7 +1096,17 @@ fn Vm.step(mut vm: Vm, tree: Vec<Node>, node: Node, id: u64) -> Value
                     }
                 }
             }
-            let obj = vm.eval(tree,node.kids[0])?
+            let base=node.kids[0]
+            let key_node=tree[node.kids[1]]
+            let read=CallRead {}
+            let obj=if op=="get" && key_node.op=="str" && key_node.text=="length" && !key_node.encoded_source &&
+                tree[base].op=="call" && vm.frames[vm.scope].operands.is_empty() && vm.depth<120 {
+                read.length=true
+                vm.depth+=1
+                defer {vm.depth-=1}
+                vm.dispatch_call(tree,tree[base].kids,false,tree[base].tail,mut read)?
+            } else {vm.eval(tree,base)?}
+            if read.folded {return move obj}
             if obj is .ShortCircuit || op=="optional" && obj is .Null | .Undefined { return .ShortCircuit }
             let super_read=tree[node.kids[0]].op=="id" && tree[node.kids[0]].text=="super"
             let property=tree[node.kids[1]]

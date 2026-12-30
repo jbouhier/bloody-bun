@@ -19,6 +19,9 @@ struct RecordSeries {
     parents:Vec<NumberChild>=[]
     inner:Vec<str>=[]
     child_slot:u64=0
+    // A batch of strings can share its immutable, already computed prefix.
+    prefix:str=""
+    suffixes:Vec<str>=[]
 }
 
 fn Vm.series_items(mut vm:Vm,a:u64,move rows:RecordSeries,count:u64) -> Vec<Value> {
@@ -30,6 +33,10 @@ fn Vm.series_items(mut vm:Vm,a:u64,move rows:RecordSeries,count:u64) -> Vec<Valu
 fn Vm.load_row(mut vm:Vm,a:u64,j:u64) {
     let group=vm.heap[a].series
     if group==0 || j>=vm.heap[a].items.len() || !(vm.heap[a].items[j] is .Uninitialized | .RowRef {..}) {return}
+    if !vm.series[group-1].prefix.is_empty() {
+        vm.heap[a].items[j]=vm.series[group-1].joined_text(j)
+        return
+    }
     if vm.series[group-1].loaded==0 {
         let keys=vm.series[group-1].keys.clone()
         let slot=vm.store_records(Records {keys:move keys,values:[]})
@@ -123,6 +130,14 @@ fn Vm.expand_fresh(mut vm:Vm,a:u64) -> u64 {
 // Consumers that use the dense storage directly need ordinary references.
 fn Vm.expand_series(mut vm:Vm,a:u64) {
     if vm.heap[a].series==0 {return}
+    let slot=vm.heap[a].series-1
+    if !vm.series[slot].prefix.is_empty() {
+        for j in 0..vm.heap[a].items.len() {vm.load_row(a,j)}
+        vm.series[slot].prefix=""
+        vm.series[slot].suffixes=[]
+        vm.heap[a].series=0
+        return
+    }
     if vm.series[vm.heap[a].series-1].loaded==0 && vm.series[vm.heap[a].series-1].objects.is_empty() {let _=vm.expand_fresh(a);return}
     let count=vm.heap[a].items.len()
     vm.heap.reserve(count)

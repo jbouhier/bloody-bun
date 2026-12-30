@@ -23,7 +23,7 @@ fn HeapTrace.script_roots(mut t:HeapTrace,vm:Vm,barrier:ScriptBarrier) {
     }
     for i in 0..barrier.series {
         if i<vm.reused_series.len() && vm.reused_series[i]>barrier.recycled {continue}
-        if !vm.series[i].keys.is_empty() {t.mark_series(i)}
+        if !vm.series[i].keys.is_empty() || !vm.series[i].prefix.is_empty() {t.mark_series(i)}
     }
 }
 

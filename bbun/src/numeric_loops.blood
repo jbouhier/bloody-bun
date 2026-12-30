@@ -86,7 +86,7 @@ priv fn Vm.loop_series(vm:Vm,tree:Vec<Node>,base:u64,mut p:NumericPlan) -> u64 f
     let frame=vm.loop_local(name)?
     let .Some(.Ref(a))=vm.frames[frame].vars.get_cloned(name) else {fail SlowLoop {}}
     let group=vm.heap[a].series
-    if group==0 || vm.series[group-1].loaded!=0 || vm.heap[a].realm!=vm.realm ||
+    if group==0 || !vm.series[group-1].prefix.is_empty() || vm.series[group-1].loaded!=0 || vm.heap[a].realm!=vm.realm ||
         p.array is .Some(prev) && prev!=a {fail SlowLoop {}}
     p.array=.Some(a)
     a

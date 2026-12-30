@@ -109,6 +109,11 @@ fn resolve_local(base: str,probe:bool=false,importing:bool=false) -> Option<Modu
 }
 
 fn read_module(base: str,probe:bool=false,importing:bool=false) -> Option<ModuleSource> needs { std.sys.Fs } {
+    let suffixes=module_suffixes(base,importing)
+    return read_candidate(base,suffixes,probe)
+}
+
+fn module_suffixes(base:str,importing:bool) -> Vec<str> {
     // Bun 1.5 selects a different extension order inside dependencies.
     // Use the same candidates for stat-only probes, runtime loads and builds.
     let dependency=base.contains("/node_modules/") || base.starts_with("node_modules/")
@@ -120,6 +125,10 @@ fn read_module(base: str,probe:bool=false,importing:bool=false) -> Option<Module
     let suffixes:Vec<str>=[""]
     for ext in extensions {suffixes.push(ext.clone())}
     for ext in [".json",".toml",".yaml",".yml","/index.ts","/index.js","/index.tsx","/index.jsx","/index.json","/index.toml","/index.yaml","/index.yml"] {suffixes.push(ext.clone())}
+    suffixes
+}
+
+priv fn read_candidate(base:str,suffixes:Vec<str>,probe:bool) -> Option<ModuleSource> needs {std.sys.Fs} {
     for suffix in suffixes {
         let path = "$base$suffix"
         if probe {

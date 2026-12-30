@@ -104,15 +104,15 @@ fn Vm.namespace_object(mut vm: Vm, name: str, methods: Vec<str>) -> Value fails 
     obj
 }
 
-fn runtime(argv: Vec<str>) -> Vm needs { Runtime } fails { Fault } {
+fn runtime(argv: Vec<str>,expressions:bool=false) -> Vm needs { Runtime } fails { Fault } {
     let vm = Vm { started: std.sys.Clock.now(),trace_fetch:(std.sys.Env.var("BBUN_TRACE_FETCH") ?? "")=="1" }
     errdefer Vm.close_sql(move vm)
     vm.frames.push(Frame {})
-    vm.install_global(argv)?
+    vm.install_global(argv,expressions)?
     move vm
 }
 
-fn Vm.install_global(mut vm:Vm,argv:Vec<str>) needs {Runtime} fails {Fault} {
+fn Vm.install_global(mut vm:Vm,argv:Vec<str>,expressions:bool=false) needs {Runtime} fails {Fault} {
     vm.global("true",.Bool(true))
     vm.global("false",.Bool(false))
     vm.global("null",.Null)
@@ -155,7 +155,7 @@ fn Vm.install_global(mut vm:Vm,argv:Vec<str>) needs {Runtime} fails {Fault} {
         vm.put(bun,format,api)?
     }
     let proc = vm.namespace_object("process",[])?
-    vm.install_host(bun,proc)?
+    if expressions {vm.intrinsics(true)?} else {vm.install_host(bun,proc)?}
     vm.core.insert("process",proc.clone())
     if global is .Ref(i) {
         vm.heap[i].prototype=vm.core.get_cloned("Object.prototype") ?? Value.Null
@@ -186,17 +186,65 @@ fn Vm.install_global(mut vm:Vm,argv:Vec<str>) needs {Runtime} fails {Fault} {
     vm.put(bun,"argv",args)?
 }
 
+// Closed expressions can use the normal evaluator without starting worker
+// pools or installing host objects. Only allow fixed member calls. Reject
+// computed access, aliases, user code and any way to reach another global.
+fn closed_expressions(tree:Vec<Node>,id:u64,depth:u64=0) -> bool {
+    if depth>=64 {return false}
+    let node=tree[id]
+    match node.op {
+        "num" | "str" | "quoted" | "regex" | "empty"=>return true
+        "id"=>return node.text=="true" || node.text=="false" || node.text=="null" ||
+            node.text=="undefined" || node.text=="Infinity" || node.text=="NaN"
+        "block" | "binary" | "unary" | "conditional" | "array"=>{}
+        "get"=>{
+            let key=tree[node.kids[1]]
+            return key.op=="str" && !key.encoded_source && key.text=="length" &&
+                closed_expressions(tree,node.kids[0],depth+1)
+        }
+        "call"=>{
+            let method=tree[node.kids[0]]
+            if method.op!="get" {return false}
+            let base=tree[method.kids[0]]
+            let key=tree[method.kids[1]]
+            if key.op!="str" || key.encoded_source {return false}
+            if base.op=="id" {
+                if !(base.text=="console" && (key.text=="log" || key.text=="error") ||
+                    base.text=="Bun" && (key.text=="escapeHTML" || key.text=="nanoseconds") ||
+                    base.text=="JSON" && (key.text=="parse" || key.text=="stringify") ||
+                    base.text=="Math" && !key.text.starts_with("_") && key.text!="constructor") {return false}
+            } else {
+                match key.text {
+                    "repeat" | "slice" | "substring" | "substr" | "includes" | "startsWith" | "endsWith" |
+                    "charAt" | "charCodeAt" | "at" | "indexOf" | "lastIndexOf" | "trim" | "split" |
+                    "match" | "search" | "test" | "exec" | "join" | "toUpperCase" | "toLowerCase"=>{}
+                    _=>return false
+                }
+                if !closed_expressions(tree,method.kids[0],depth+1) {return false}
+            }
+            for j in 1..node.kids.len() {if !closed_expressions(tree,node.kids[j],depth+1) {return false}}
+            return true
+        }
+        _=>return false
+    }
+    for k in node.kids {if !closed_expressions(tree,k,depth+1) {return false}}
+    true
+}
+
 fn evaluate(source:str,argv:Vec<str>,config:Bunfig=Bunfig {}) -> (str,u8) needs {Runtime} fails {Fault} {
     let parser = new_parser(source)?
     if (argv.get_cloned(1) ?? "").ends_with(".mjs") {parser.module=true;parser.strict=true}
     let root = parser.block("")?
-    let vm = runtime(argv)?
+    let expressions=config.preload.is_empty() && closed_expressions(parser.nodes,root)
+    let vm = runtime(argv,expressions)?
     defer Vm.close_sql(move vm)
     let path = source_path(argv.get_cloned(1) ?? "[eval]")
     vm.paths.push(path.clone())
     vm.register_tree(parser)
     let record = vm.module_frame(path)?
-    let (result,_,_)=vm.run_with_io(parser.nodes,root,record,.None,config)?
+    let (result,_,_)=if expressions {
+        vm.run_body(parser.nodes,root,record,.None,config)?
+    } else {vm.run_with_io(parser.nodes,root,record,.None,config)?}
     if !vm.flow.is_empty() { fail Fault { message: "Illegal control flow outside function or loop" } }
     let proc = vm.frames[0].vars.get_cloned("process") ?? Value.Undefined
     let code = number(vm.get(proc,"exitCode")?)

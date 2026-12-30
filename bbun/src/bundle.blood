@@ -19,6 +19,9 @@ struct Graph {
     paths:Vec<str>
     sources:Vec<str>
     indices:Map<str,u64>=Map.new()
+    resolutions:Map<str,u64>=Map.new()
+    directory:str=""
+    entries:Map<str,bool>=Map.new()
     modules:Vec<BundleModule>=[]
     cursor:u64=0
     imports:Map<str,str> = Map.new()
@@ -34,14 +37,56 @@ fn bundle_external(name:str) -> bool {
 }
 
 fn Graph.edge(mut g:Graph,name:str,esm:bool) -> u64 needs {std.sys.Fs} fails {Fault} {
-    let found=resolve_source(name,g.paths[g.cursor],esm)?
-    if g.indices.get_cloned(found.path) is .Some(i) {return i}
+    // Sibling files resolve the same specifier from the same directory.
+    // Cache only successful reads for the lifetime of this build. Keep the
+    // original spelling and import mode since both affect extension order.
+    let dir=std.path.parent(g.paths[g.cursor]) ?? "."
+    let key="$esm:${dir.len()}:$dir$name"
+    if g.resolutions.get_cloned(key) is .Some(i) {return i}
+    let found=if std.os.target() is .Windows && name.starts_with("./") && !dir.is_empty() &&
+        !name[2..name.len()].contains("/") && !name.contains("\\") && std.text.is_ascii(name) {
+        g.sibling(dir,name,esm) ?? resolve_source(name,g.paths[g.cursor],esm)?
+    } else {resolve_source(name,g.paths[g.cursor],esm)?}
+    if g.indices.get_cloned(found.path) is .Some(i) {
+        g.resolutions.insert(move key,i)
+        return i
+    }
     let i=g.paths.len()
+    g.resolutions.insert(move key,i)
     if i>=10000 { fail Fault {message:"Too many bundled modules"} }
     g.indices.insert(found.path.clone(),i)
-    g.paths.push(found.path.clone())
-    g.sources.push(found.source.clone())
+    let ModuleSource {path,source}=move found
+    g.paths.push(move path)
+    g.sources.push(move source)
     i
+}
+
+// Windows pays a filesystem round trip per missing extension. Index the
+// current sibling directory once, retaining the runtime's resolution order.
+// An unreadable directory, ambiguous casing or stale hit uses the resolver.
+fn Graph.sibling(mut g:Graph,dir:str,name:str,esm:bool) -> Option<ModuleSource> needs {std.sys.Fs} {
+    if g.directory!=dir {
+        g.directory=dir.clone()
+        g.entries=Map.new()
+        let entries=std.sys.Fs.list(dir) ?? {return .None}
+        for entry in entries {
+            if !std.text.is_ascii(entry.name) {g.entries=Map.new();return .None}
+            let key=std.text.ascii_lower_str(entry.name)
+            if g.entries.contains(key) {g.entries=Map.new();return .None}
+            g.entries.insert(move key,true)
+        }
+    }
+    if g.entries.is_empty() {return .None}
+    let file=name[2..name.len()].clone()
+    let key=std.text.ascii_lower_str(file)
+    let base=std.path.normalize(std.path.join(dir,file))
+    for suffix in module_suffixes(base,esm) {
+        if !g.entries.contains("$key$suffix") {continue}
+        let path="$base$suffix"
+        let source=std.sys.Fs.read_text(path) ?? {return .None}
+        return .Some(ModuleSource {path:move path,source:move source})
+    }
+    .None
 }
 
 // Only references to the imported binding need live access through the
@@ -452,7 +497,7 @@ fn bundle_graph(path:str,output:str) -> str needs {std.sys.Process,http.Client,s
     graph.indices.insert(path.clone(),0)
     while graph.cursor<graph.paths.len() {
         let i=graph.cursor
-        let source=graph.sources[i].clone()
+        let source=std.mem.take(mut graph.sources[i])
         graph.imports=Map.new()
         graph.modules.push(BundleModule {})
         let format=data_format(graph.paths[i])
@@ -478,7 +523,7 @@ fn bundle_graph(path:str,output:str) -> str needs {std.sys.Process,http.Client,s
         graph.cursor+=1
     }
     let result=graph.link()
-    let paths=graph.paths.clone()
+    let paths=graph.paths
     // Check the destination after creating its parent. Newly created paths
     // containing ".." can alias an input even if the initial stat failed.
     if !output.is_empty() {

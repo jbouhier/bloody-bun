@@ -28,7 +28,9 @@ fn range_runs(pattern:[u8]) -> Option<RangeRuns> {
     .Some(RangeRuns {low,high,separator,right_low,right_high})
 }
 
-fn RangeRuns.collect(r:RangeRuns,text:str,mut hits:Vec<Value>) -> Option<regex.Span> fails {Fault} {
+struct RangeHits {count:u64=0,only_length:bool=false,items:Vec<Value>=[]}
+
+fn RangeRuns.collect(r:RangeRuns,text:str,mut hits:RangeHits) -> Option<regex.Span> fails {Fault} {
     let bytes:[u8]=text
     let at=std.bytes.find_byte(bytes,0,bytes.len(),r.separator)
     let last:Option<regex.Span>=.None
@@ -56,10 +58,12 @@ fn RangeRuns.collect(r:RangeRuns,text:str,mut hits:Vec<Value>) -> Option<regex.S
             if lo==mid {continue}
             while hi<bytes.len() && bytes[hi]>=r.right_low && bytes[hi]<=r.right_high {hi+=1}
             if hi==mid+1 {continue}
-            // Estimate result density only after seeing enough real matches.
-            if hits.len()==256 {hits.reserve(std.num.min(131072,(bytes.len()/hi+1)*256))}
-            hits.push(.Text(text[lo..hi].clone()))
-            if hits.len()>1000000 {fail Fault {kind:"RangeError",message:"Too many matches"}}
+            if !hits.only_length {
+                if hits.count==256 {hits.items.reserve(std.num.min(131072,(bytes.len()/hi+1)*256))}
+                hits.items.push(.Text(text[lo..hi].clone()))
+            }
+            hits.count+=1
+            if hits.count>1000000 {fail Fault {kind:"RangeError",message:"Too many matches"}}
             offset=hi
             last=.Some(regex.Span {lo,hi})
         }

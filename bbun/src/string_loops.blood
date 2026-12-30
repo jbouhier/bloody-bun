@@ -63,10 +63,16 @@ fn Vm.plan_string(vm:Vm,tree:Vec<Node>,decl:Node,mut p:NumericPlan) -> bool {
     }
     if input.op!="id" || input.text==decl.text || input.text=="super" {return false}
     let frame=vm.loop_local(input.text) ?? {return false}
-    if !(vm.frames[frame].vars.get_view(input.text) is .Some(.Text(_))) {return false}
+    let .Some(value)=vm.frames[frame].vars.get_view(input.text) else {return false}
+    if value is .Text(_) {
+        p.input=input.text.clone()
+        p.input_frame=frame
+    } else if value is .Link {frame:owner,key} && frame==vm.scope &&
+        vm.frames[owner].vars.get_view(key) is .Some(.Text(_)) {
+        p.input=key.clone()
+        p.input_frame=owner
+    } else {return false}
     p.string_name=decl.text.clone()
-    p.input=input.text.clone()
-    p.input_frame=frame
     true
 }
 
@@ -276,6 +282,12 @@ fn Vm.indexed_string_loop(mut vm:Vm,tree:Vec<Node>,check:Node,body:Node,counter:
     let len=vm.heap[source].items.len()
     if dest==source || !vm.heap[dest].extensible || vm.heap[dest].items.len()<len ||
         !vm.plain_store_chain(dest,len) {fail SlowLoop {}}
+    if escape && len==vm.heap[dest].items.len() && html_batch(vm.heap[source].items) is .Some(rows) {
+        let last=rows.joined_text(len-1)
+        vm.store_text_batch(dest,move rows)
+        vm.frames[vm.scope].vars.insert(counter.clone(),.Num(len.to_f64()))
+        return move last
+    }
     for item in vm.heap[source].items {if !(item is .Text(_)) {fail SlowLoop {}}}
     if len==0 {return .Undefined}
     for i in 0..len {

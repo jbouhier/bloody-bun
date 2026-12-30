@@ -33,7 +33,7 @@ fn stage(path: str, data: str, sync: std.os.SyncMode) needs { std.sys.Fs } fails
 }
 
 fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Map<str,Pin>, sync: std.os.SyncMode, preflight:bool) -> u8
-    needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.json.Bad, std.sys.IoError } {
+    needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } fails { std.json.Bad, std.sys.IoError } {
     let cmd = args[0].clone()
     let installing=cmd=="install" || cmd=="ci"
     let frozen=cmd=="ci" || args.contains("--frozen-lockfile")
@@ -158,6 +158,7 @@ fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Ma
         }
     }
     let edit = cmd == "add" || cmd == "remove"
+    let manifest=""
     if edit {
         let doc = project.clone()
         if prod.is_empty() && cmd == "remove" {
@@ -171,14 +172,18 @@ fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Ma
             doc.insert("devDependencies",std.json.Value.parse(std.json.encode(dev))?)
         }
         let content = std.json.format_pretty(std.json.encode(doc))?
-        stage(".bbun-stage/package.json","$content\n",sync)?
+        manifest="$content\n"
+        if !(prune && std.os.target() is .Windows) {stage(".bbun-stage/package.json",manifest,sync)?}
     }
     if changed && !prune {
         let lock = std.json.format_pretty(std.json.encode(pins))?
         stage(".bbun-stage/bbun.lock","$lock\n",sync)?
     }
     if !prune { stage(".bbun-stage/node_modules/.bbun-managed","bbun\n",sync)? }
-    let published = publish(edit,changed,prune) ?? {
+    let outcome=if prune && std.os.target() is .Windows {
+        try retire_install(manifest,sync)
+    } else {try publish(edit,changed,prune)}
+    let .Ok(published)=outcome else {
         std.sys.Stdio.eprintln("Recovery files retained in .bbun-stage")
         return 125
     }
@@ -190,7 +195,7 @@ fn pack(project: Map<str,std.json.Value>, args: Vec<str>, registry: str, old: Ma
     0
 }
 
-fn manage(args: Vec<str>,configured:str) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio }
+fn manage(args: Vec<str>,configured:str) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks }
     fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let registry = std.sys.Env.var("BBUN_REGISTRY") ?? configured.clone()
     if !(registry.starts_with("https://") || registry.starts_with("http://127.0.0.1:")) ||
@@ -210,7 +215,7 @@ fn manage(args: Vec<str>,configured:str) -> u8 needs { http.Client, std.sys.Fs, 
     result
 }
 
-fn install_staged(args:Vec<str>,registry:str,preflight:bool=false) -> u8 needs {http.Client,std.sys.Fs,std.sys.Env,std.sys.Stdio}
+fn install_staged(args:Vec<str>,registry:str,preflight:bool=false) -> u8 needs {http.Client,std.sys.Fs,std.sys.Env,std.sys.Stdio,std.tasks.Tasks}
     fails {std.sys.IoError,std.Malformed,std.json.Bad} {
     let text = if args[0] == "add" && !std.sys.Fs.exists("package.json")? { "{}" } else { std.sys.Fs.read_text("package.json")? }
     let project = std.json.decode<Map<str,std.json.Value>>(text)?
@@ -310,12 +315,46 @@ priv fn publish(manifest: bool, lock_changed: bool, prune: bool) -> bool needs {
         swaps.push(exists)
     }
     if swaps.len() == paths.len() && (!swaps[0] || backup_modules()) { return true }
+    rollback_install(paths,swaps,prune)?
+    false
+}
+
+priv fn rollback_install(paths:Vec<str>,swaps:Vec<bool>,prune:bool) needs {std.sys.Fs} fails {Recovery} {
     let i = swaps.len()
     while i > 0 {
         i -= 1
         let path = paths[i].clone()
         if !move_entry(path,swaps[i],true,prune)? { fail Recovery {} }
     }
+}
+
+// On Windows both sync modes wait for FlushFileBuffers. Retire the old
+// entries while the private manifest flushes. Keep every move reversible
+// until the write, sync and close have all succeeded.
+fn retire_install(manifest:str,sync:std.os.SyncMode) -> bool needs {std.tasks.Tasks,std.sys.Fs,std.sys.Stdio} fails {Recovery} {
+    let paths:Vec<str>=["node_modules","bbun.lock","package.json"]
+    let swaps:Vec<bool>=[]
+    let ready=false
+    scope {
+        let writer=fork {try stage(".bbun-stage/package.json",manifest,sync)}
+        for i in 0..2 {
+            let exists=existing_entry(paths[i]) ?? {break}
+            if !(move_entry(paths[i],exists,false,true) ?? false) {break}
+            swaps.push(exists)
+        }
+        ready=std.tasks.Task.join_ok(move writer) is .Ok(_)
+    }
+    if ready && swaps.len()==2 && existing_entry("package.json")==.Some(true) {
+        // The last rename is the commit point for a managed tree. An
+        // unmanaged tree needs its backup before the rollback copy can go.
+        if !swaps[0] || (std.sys.Fs.exists("${displaced("node_modules")}/.bbun-managed") ?? false) {
+            if (try std.sys.Fs.rename(".bbun-stage/package.json","package.json")) is .Ok(_) {return true}
+        } else if move_entry("package.json",true,false,true)? {
+            swaps.push(true)
+            if backup_modules() {return true}
+        }
+    }
+    rollback_install(paths,swaps,true)?
     false
 }
 
