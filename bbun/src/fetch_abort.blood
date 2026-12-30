@@ -61,7 +61,7 @@ fn Vm.complete_fetch(mut vm:Vm,tree:Vec<Node>,id:u64,result:DbResult) needs {Run
         let work=HostWork.Fetch(.Start(request.clone(),addresses.clone()))
         if vm.io.host.queues[FETCH_START].send(HostRequest {lane:FETCH_START,promise:id,work:move work}) is .Ok(_) {
             vm.track_io(id)
-            notify_fetch(vm.io.host.fetch_wake)
+            notify_command(vm.io.host.fetch_wake)
             return
         }
     }

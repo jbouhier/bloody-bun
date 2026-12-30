@@ -47,6 +47,19 @@ fn HostPool.release(move pool:HostPool) {
     Vec.drain_with(move queues) {move s=>std.sync.Sink.release(move s)}
 }
 
+// Winsock wakes the poller by writing to a loopback socket. Only the
+// first producer needs to signal a sleeping worker. The worker retains
+// its own handle and rearms this copy before checking the queue.
+fn notify_command(wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) {
+    if !(std.os.target() is .Windows) {notify_fetch(wake);return}
+    std.sync.Shared.with_mutex(wake) {mut target=>
+        if std.mem.replace(mut target,.None) is .Some(waker) {
+            waker.wake()
+            std.sys.Waker.release(move waker)
+        }
+    }
+}
+
 fn notify_fetch(wake:std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>) {
     std.sync.Shared.with_mutex(wake) {mut target=>
         if target is .Some(waker) {waker.wake()}
@@ -80,7 +93,7 @@ fn host_worker(lane:u64,queues:Vec<std.sync.Channel<HostRequest>>,output:std.syn
             }
             let job=FetchJob.Start(req.clone(),move addresses)
             if queues[FETCH_START].send(HostRequest {lane:FETCH_START,promise:request.promise,work:.Fetch(move job)}) is .Ok(_) {
-                notify_fetch(fetch_wake)
+                notify_command(fetch_wake)
                 continue
             }
         }
@@ -98,7 +111,7 @@ fn start_host_lanes(start:std.sync.Channel<u64>,queues:Vec<std.sync.Channel<Host
         start_host_lanes(start,queues,output,wake,fetch_wake)
         if lane==FETCH_START {
             let _=queues[lane].send(HostRequest {lane,work:.Stop})
-            notify_fetch(fetch_wake)
+            notify_command(fetch_wake)
         }
         queues[lane].close()
         std.tasks.Task.join_ok(move worker)
@@ -177,7 +190,7 @@ fn Vm.submit_host_at(mut vm:Vm,move work:HostWork,lane:u64) -> Value fails {Faul
     if vm.io.host.queues[lane].send(HostRequest {lane,promise:id,work:move work}) is .Err(_) {
         fail Fault {message:"I/O worker stopped"}
     }
-    if lane==FETCH_START {notify_fetch(vm.io.host.fetch_wake)}
+    if lane==FETCH_START {notify_command(vm.io.host.fetch_wake)}
     vm.track_io(id)
     .Ref(id)
 }
@@ -185,7 +198,7 @@ fn Vm.submit_host_at(mut vm:Vm,move work:HostWork,lane:u64) -> Value fails {Faul
 fn Vm.post_host_at(mut vm:Vm,move work:HostWork,lane:u64) {
     if lane<vm.io.host.started.len() && vm.io.host.started[lane] {
         let _=vm.io.host.queues[lane].send(HostRequest {lane,work:move work})
-        if lane==FETCH_START {notify_fetch(vm.io.host.fetch_wake)}
+        if lane==FETCH_START {notify_command(vm.io.host.fetch_wake)}
     }
 }
 
