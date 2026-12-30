@@ -1,6 +1,6 @@
 # Security policy
 
-Bloody Bun and Blood are experimental. Blood's cryptography and TLS are unaudited. Use isolated development environments with test data and disposable credentials. Treat scripts and packages as executable code with access to your machine.
+Bloody Bun 1.x supports trusted scripts on the [documented platforms](docs/runtime.md#1x-support-policy). The Blood toolchain is experimental. Blood's cryptography and TLS are experimental and unaudited. Use isolated development environments with test data and disposable credentials. Treat scripts and packages as executable code with access to your machine.
 
 ## Report a vulnerability
 
