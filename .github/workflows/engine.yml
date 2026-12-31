@@ -96,7 +96,7 @@ jobs:
         run: python tools/test-compat.py --install
       - name: Check the release contract against 0.9.1 and Bun
         run: python tools/test-contract.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: compatibility-${{ matrix.target }}
@@ -106,7 +106,7 @@ jobs:
           retention-days: 7
       - name: Check fetch recovery and resources
         run: python tools/test-fetch-soak.py --requests ${{ (inputs.benchmarks || startsWith(github.ref, 'refs/tags/v')) && '1000000' || '100000' }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: fetch-trace-${{ matrix.target }}
@@ -121,7 +121,7 @@ jobs:
         run: python tools/package-release.py ${{ matrix.target }}
       - name: Verify installer and reject bad checksums
         run: python tools/test-installer.py ${{ matrix.target }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-${{ matrix.target }}
           path: build/release/
@@ -137,7 +137,7 @@ jobs:
       - name: Measure and validate all twelve suites
         if: inputs.benchmarks
         run: python tools/run-benchmarks.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.benchmarks
         with:
           name: measurements-${{ matrix.target }}
@@ -167,12 +167,12 @@ jobs:
           echo "run=$run" >> "$GITHUB_OUTPUT"
       - name: Reuse the verified Mac build for development downloads
         if: steps.source.outputs.run && github.event_name != 'workflow_dispatch'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.source.outputs.run }}
           name: native-macos-arm64
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: native-*
           merge-multiple: true
@@ -180,7 +180,7 @@ jobs:
         run: |
           cat bbun-linux-x86_64.tar.gz.sha256 bbun-macos-arm64.tar.gz.sha256 bbun-windows-x86_64.zip.sha256 > SHA256SUMS.txt
           sha256sum --strict -c SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-release
           path: |
