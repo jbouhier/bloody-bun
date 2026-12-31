@@ -291,6 +291,23 @@ tasks:
       - *heading
       - bun run media
 
+  fuzz:
+    desc: Compare generated JS with Bun against an existing bbun build
+    cmds:
+      - bun tests/fuzz/differential.mjs {{.CLI_ARGS}}
+
+  stress:
+    desc: Compare 4096 generated programs against Bun
+    cmds:
+      - bun tests/fuzz/differential.mjs --count 4096 {{.CLI_ARGS}}
+
+  stress:native:
+    desc: Run engine tests under sanitizers and both guard directions
+    cmds:
+      - python3 tools/prepare-sqlite.py
+      - for: ['--asan', '--ubsan', '--guard', '--guard=underflow']
+        cmd: blood test {{.ITEM}} {{.CLI_ARGS}}
+
   verify:
     desc: Run local CI checks after setup
     cmds:

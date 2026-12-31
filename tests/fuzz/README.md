@@ -1,4 +1,66 @@
-# 100 fixed JavaScript conformance cases
+# JavaScript conformance
+
+## Seeded differential tests
+
+Run from the repository root after setup.
+
+```sh
+task build
+task fuzz                          # seeds 0..99
+task fuzz -- --seed 1842           # one program
+task fuzz -- --seed 500 --count 25 # seeds 500..524
+task stress                        # seeds 0..4095
+task stress -- --seed 4096         # next 4096
+```
+
+Each unsigned 32-bit seed generates one bounded program. Seeds cycle through
+numeric loops, coercion, Unicode, regular expressions and promise ordering.
+Each program runs in fresh Bun and bbun processes with a five-second limit.
+Set `BBUN` to test a different executable matching the manifest version.
+
+The runner compares exit outcomes and stdout with CRLF normalized. Programs
+print caught exception names. On the first difference the runner prints the
+seed, greedily removes inputs while preserving a mismatch with the same exit
+outcome, prints the reduced source and both results, then exits nonzero.
+Timeouts skip reduction. Replay the original seed at the same commit. Confirm
+the expected behavior before adding the reduced case to the runtime tests.
+
+## Bounded Promise checks
+
+```sh
+bun tests/fuzz/promise-states.mjs           # all three models
+bun tests/fuzz/promise-states.mjs A         # replay stale rejection during adoption
+bun tests/fuzz/promise-states.mjs FRP-2021-10
+bun tests/fuzz/promise-states.mjs +xcr
+```
+
+The runner compares Bun and bbun separately against each model. It batches
+64 independent traces per process and splits failures to isolate a replay.
+A zero-delay timer reads the logs after the microtask queue drains.
+
+- **Lifecycle** covers all 11,111 sequences of zero through four actions.
+  `F/R` fulfill or reject, `T` subscribes, `M` queues a marker, `D/E` queue
+  fulfillment or rejection, `S` resolves to self and `G` throws from the
+  then getter. `A/B` adopt a thenable that tries the stale resolver pair
+  before fulfilling or rejecting through the fresh pair.
+- **Groups** covers 408 scenarios for each of `all`, `any`, `race` and
+  `allSettled`. The three fields encode source states, input indices and
+  late settlement order. Lowercase `f/r` settle before subscription,
+  uppercase `F/R` settle afterwards and `P` stays pending. The suite includes
+  empty, singleton, reordered and repeated inputs.
+- **Chains** covers 1,640 sequences starting fulfilled (`+`) or rejected
+  (`-`) with up to three handlers. `t/x` return or throw in then, `c/y`
+  return or throw in catch, `p/q` return a fulfilled or rejected promise
+  from either branch, and `f/g/r` fulfill, throw or reject in finally.
+
+## Native stress tests
+
+`task stress:native` runs the root Blood tests separately under ASan, UBSan,
+and guard pages for overflow and underflow. Filter with
+`task stress:native -- -k 'last removal'`. These optional local checks run
+independently of the JS differential suite and release workflows.
+
+## 100 fixed JavaScript conformance cases
 
 Run from the repository root with Bun 1.5.0 and Blood 0.0.28.
 
