@@ -4,39 +4,33 @@
   [Install](https://notacatco.github.io/bloody-bun/#install) · [Playground](https://notacatco.github.io/bloody-bun/play/) · [Docs](https://notacatco.github.io/bloody-bun/docs/) · [Benchmarks](https://notacatco.github.io/bloody-bun/results/)
 </div>
 
-Bloody Bun (`bbun`) is a [Bun](https://github.com/oven-sh/bun) port written in [Blood](https://blood-lang.org/). Run JavaScript and TypeScript, install npm packages, run tests, and bundle code on Windows x64, Linux x64 and macOS ARM64.
-
-[Version 1.1.0](RELEASE-1.1.0.md) adds streaming HTTP and HTTPS uploads, fixes deep ES module bundles and expands coverage to 207 npm operations and 30 applications. Existing 1.0.0 lockfiles work unchanged.
-
-The [1.x support policy](docs/runtime.md#1x-support-policy) covers the documented subset for trusted scripts. TLS and cryptographic integrations remain experimental and unaudited. See [security guidance](SECURITY.md).
+Bloody Bun (`bbun`) is a [Bun](https://github.com/oven-sh/bun) port written in [Blood](https://blood-lang.org/). It runs JavaScript and TypeScript, installs npm packages, runs tests and bundles code.
 
 <!-- startup -->
 **2.89 ms to start** with bbun 1.0.0 vs 7.26 ms with Bun 1.5.0. Median of [100 runs on Apple M3 Pro](https://notacatco.github.io/bloody-bun/results/methodology/).
 <!-- /startup -->
 
-[Compatibility](docs/runtime.md#ecmascript) · [Build from source](docs/getting-started.md#build-from-source) · [Development](docs/development.md#project-commands)
+## Get started
 
-## Site and docs
-
-Install [mise](https://mise.jdx.dev/) and run these commands from the repository root.
+[Install bbun](docs/getting-started.md#install-bbun) on Windows x64, Linux x64 or macOS 15+ on Apple Silicon.
 
 ```sh
-mise install
-mise exec -- task site:install
-mise exec -- task dev
+bbun -p '6 * 7'
+# 42
 ```
 
-With mise active, run `task` to list commands and `task site:check` to verify the site.
-See [site development](docs/development.md#site-and-media) for editing, tests and previews.
+In an existing project, run `bbun install`, then `bbun test`.
+
+Use trusted scripts only. TypeScript support is partial and skips type checking. TLS and cryptographic integrations are experimental and unaudited.
+
+[Compatibility](docs/runtime.md#ecmascript) · [Build from source](docs/getting-started.md#build-from-source) · [Development](docs/development.md#project-commands) · [Release notes](RELEASE-1.1.0.md)
 
 ## Contributing
 
-[Report a bug or Bun compatibility gap](https://github.com/notacatco/bloody-bun/issues/new/choose) with a minimal reproduction. Feature requests and external pull requests are closed while Bloody Bun and Blood evolve.
+[Report a bug or compatibility gap](https://github.com/notacatco/bloody-bun/issues/new/choose) with a minimal reproduction. [Report security issues privately](SECURITY.md). Feature requests and external pull requests are [closed](CONTRIBUTING.md).
 
-See [Contributing](CONTRIBUTING.md) for supported versions and [Security](SECURITY.md) to report vulnerabilities privately.
+<p align="center">
+  <img src="docs/assets/preview.gif" width="256" alt="The Bloody Bun mascot gets sliced in half and returns as a ghost.">
+</p>
 
-## License
-
-[MIT](LICENSE) for original code. See [third-party notices](NOTICE.md).
-
-Created and maintained by [JB Bouhier](https://github.com/jbouhier).
+[MIT](LICENSE) · [Third-party notices](NOTICE.md) · Maintained by [JB Bouhier](https://github.com/jbouhier)
