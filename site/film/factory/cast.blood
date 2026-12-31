@@ -28,40 +28,51 @@ fn bun(x:f64,y:f64,s:f64,a:f64,t:f64,role:str,mood:str)->str {
    r.push(glove());r.push("</g></g>")
   }
  }
- // Double dough artwork in the 636 x 470 coordinate system of public/bun.svg.
- r.push("<g transform='scale(${1.0-z} ${1.0+z}) translate(-318 -231)'>")
- let shape="M318 70 C220 -16 65 39 37 201 2 397 194 477 318 367 C442 477 634 397 599 201 571 39 416 -16 318 70Z"
- if ceo || role=="logo" {r.push(ink(shape,"white","white",36.0))}
- r.push(path(shape,"#e50019"))
- // Close the shadow against the silhouette so the rasterizer needs no clip path.
- r.push(path("M34 256C99 405 248 431 318 309C385 438 540 399 602 256C600 408 432 468 318 367C204 468 36 408 34 256Z","#790014"))
- r.push(path("M311 290q7 -16 14 0C328 333 336 350 368 400L318 367L268 400C300 350 308 333 311 290Z","#170a08"))
- r.push(ink(shape,"none","#170a08",18.0))
+ // The site's silhouette, face and dressings, in local bun.svg coordinates.
+ let tilt:f64=if role=="logo" {-5.0} else {-3.0}
+ r.push("<g transform='rotate($tilt) scale(${0.86*(1.0-z)} ${0.86*(1.0+z)})'>")
+ let shape="M0 -190 C-147 -325 -352 -209 -354 25 C-355 236 -150 313 0 180 C150 313 355 236 354 25 C352 -209 147 -325 0 -190Z"
+ r.push(path(shape,"url(#skin)"))
+ r.push(path("M0 -190C-100 -82 -61 111 0 180C150 313 355 236 354 25C352 -209 147 -325 0 -190Z","url(#skin)"))
+ r.push(path(shape,"url(#rouge)"))
+ if s>0.49 {r.push("<use href='#screen'/><use transform='scale(-1 1)' href='#screen'/>")}
+ r.push(ink(shape,"none","#ff3044",7.0))
  for j in 0..2 {
-  r.push(group(470.0,284.0,1.0,if j==0 {131.0} else {41.0}))
-  r.push("<rect x='-63.5' y='-19.5' width='127' height='39' rx='7' stroke='#170a08' stroke-width='7' fill='#fff1dc'/>
-  <path stroke='#170a08' stroke-linecap='round' stroke-width='4' d='M-51-6h.1m0 12h.1M-40 0h.1M-30-6h.1m0 12h.1M51-6h.1m0 12h.1M40 0h.1M30-6h.1m0 12h.1'/></g>")
+  let side=if j==0 {-1.0} else {1.0}
+  r.push(group(155.0*side-67.0,-142.0,1.0,-30.0))
+  if s<0.36 {r.push(oval(0.0,0.0,47.0,29.0,"#ffd6bc60"))}
+  else {r.push("<use href='#glint'/>")}
+  r.push("</g>")
+  r.push(group(181.0,88.0,1.0,40.0+90.0*j.to_f64()))
+  r.push("<rect x='-73' y='-21' width='146' height='42' rx='8' stroke='#101010' stroke-width='6' fill='#fff1d8'/>")
+  for k in 0..4 {
+   let dx:f64=if k<2 {-55.0} else {40.0}
+   let cx=dx+15.0*(k%2).to_f64()
+   r.push(oval(cx,-7.0,2.8,2.8,"#101010"))
+   r.push(oval(cx,7.0,2.8,2.8,"#101010"))
+  }
+  r.push("</g>")
  }
  let blink=smooth(1.0-std.f64.abs(cyc(t*0.39)-0.05)*20.0)
  for j in 0..2 {
-  let px=if j==0 {224.0} else {412.0}
-  let side=if j==0 {1.0} else {-1.0}
-  r.push(rect(px-24.0-side*28.0,176.0,48.0,16.0,"#ff8289"))
+  let side=if j==0 {-1.0} else {1.0}
+  let px=109.0*side
+  r.push(rect(144.0*side-25.0,-25.0,50.0,13.0,"#ff958b"))
   if panic {
-   r.push(oval(px,145.0,31.0,34.0,"#fff4df"))
-   r.push(rect(px-8.0+4.0*sin(t*29.0),123.0,16.0,21.0,"#170a08"))
+   r.push(oval(px,-63.0,34.0,39.0,"#fff4df"))
+   r.push(rect(px-8.0+4.0*sin(t*29.0),-78.0,16.0,24.0,"#101010"))
   } else {
    let close=if mood=="wink" && j==1 {1.0} else {blink}
-   let h=36.0-30.0*close
-   r.push(rect(px-14.0,145.0-h*0.5,28.0,h,"#170a08"))
-   if close<0.65 {r.push(oval(px+4.0*side,145.0-h*0.19,5.0,5.0,"#fff4df"))}
+   let h=42.0-35.0*close
+   r.push(rect(px-15.0,-63.0-h*0.5,31.0,h,"#101010"))
+   if close<0.65 {r.push(oval(px+5.0,-63.0-h*0.26,5.0,5.0,"#fff4dc"))}
   }
  }
- if panic {r.push(oval(318.0,177.0,21.0,27.0,"#170a08"));r.push(oval(318.0,191.0,13.0,7.0,"#ff8289"))}
- else {r.push(ink("M285 162Q318 192 351 162","none","#170a08",10.0))}
+ if panic {r.push(oval(0.0,-30.0,21.0,27.0,"#101010"));r.push(oval(0.0,-16.0,13.0,7.0,"#ff958b"))}
+ else {r.push(ink("M-34 -50Q0 -14 34 -50","none","#101010",10.0))}
  r.push("</g>")
  if ceo {
-  r.push("<path d='M-98 -31L-39 58L0 12L39 58L98 -31L0 -11Z' fill='#fff2cd' stroke='#27111a' stroke-width='8'/>
+  r.push("<path d='M-98 -10L-39 58L0 12L39 58L98 -10L0 2Z' fill='#fff2cd' stroke='#27111a' stroke-width='8'/>
   <path d='M-24 1H24L13 32L39 145L0 184L-39 145L-13 32Z' fill='#221e2c' stroke='#140b14' stroke-width='7'/><path d='M-27 99L19 61M-34 143L28 92' stroke='#eca02d' stroke-width='12'/>
   <path d='M-133 -160L-101 -209L-63 -171L-8 -243L39 -179L89 -217L95 -154Z' fill='url(#gold)' stroke='#21101a' stroke-width='10'/>")
  } else if role!="logo" {

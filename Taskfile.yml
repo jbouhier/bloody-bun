@@ -240,7 +240,7 @@ tasks:
         vars: { SUITE: sound }
 
   film:
-    desc: Render the trailer and preview GIF
+    desc: Render the trailer, two shorter edits and poster
     dir: site
     cmds:
       - *heading

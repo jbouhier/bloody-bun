@@ -2,10 +2,10 @@ import { readFileSync } from 'node:fs'
 
 import { zipSync } from 'fflate'
 
-import { film, logos, social } from '../media'
+import { film, logos, mascot, social } from '../media'
 
 export function GET() {
-  const files = [...film, ...logos, ...social].map(([name]) => {
+  const files = [...film, ...mascot, ...logos, ...social].map(([name]) => {
     const folder = name === 'preview.gif' ? '../docs/assets/' : 'public/'
     return [name, readFileSync(folder + name)]
   })

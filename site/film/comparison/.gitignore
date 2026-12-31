@@ -1,0 +1,11 @@
+/node_modules/
+/bs/
+/Shot/
+/mist/
+/cycles/
+/data/
+/exports/
+/set.json
+/sound.wav
+/*.blend*
+/pop.wav

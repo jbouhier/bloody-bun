@@ -1,0 +1,78 @@
+namespace shot
+
+// Cine oui, The Factory v1. Six shots at 0, 2, 5, 6.5, 8 and 12 seconds.
+fn subtitle(msg:str)->str {
+ "${rect(54.0,958.0,612.0,94.0,"#101010")}${type(msg,360.0,1006.0,31.0)}"
+}
+fn portrait(t:f64)->str {
+ let r=rect(0.0,0.0,720.0,1280.0,"#101010")
+ if t>=12.0 {
+  for i in 0..87 {
+   let x=noise(i+99)*720.0
+   let y=noise(i+213)*1280.0
+   if y<720.0 || y>1000.0 {r.push(oval(x,y,2.1,2.1,if i%3==0 {"#ff374b"} else {"#f6f1e7"}))}
+  }
+  r.push(group(360.0,465.0+sin(t*3.0)*12.0,0.8*pop((t-12.0)*2.0)+0.001,0.0))
+  r.push("<ellipse transform='rotate(-21)' rx='418' ry='110' fill='none' stroke='#635755' stroke-width='2'/>")
+  r.push(bun(0.0,0.0,1.0,0.0,t,"logo",""))
+  r.push("<path transform='rotate(-21)' d='M-418 0A418 110 0 0 0 418 0' stroke='#eadaca' stroke-width='2' fill='none'/>")
+  r.push(group(0.0,0.0,1.0,-21.0))
+  r.push(oval(418.0*cos(t-11.9),110.0*sin(t-11.9),10.0,10.0,"#f6f1e7"))
+  r.push("</g></g>")
+  r.push(text("BLOODY BUN",360.0,801.0,108.0,"#f6f1e7",false))
+  r.push(type("Bun, rewritten in Blood.",360.0,934.0,22.0))
+  return r
+ }
+ r.push(group(360.0,640.0,2.0,0.0))
+ r.push("<g transform='translate(-640 -360)'>")
+ r.push(plant(t)); r.push("</g></g>")
+ r.push(rect(0.0,0.0,720.0,1280.0,"#0d0813a0"))
+ r.push(belt(915.0,t*0.2))
+ if t<2.0 {
+  r.push(bun(360.0,660.0+sin(t*8.0)*7.0,0.75+t*0.13,-4.0+sin(t*5.0)*3.0,t,"frank",""))
+  r.push(title("THE FACTORY",360.0,277.0,91.0))
+ } else if t<5.0 || t>=6.5 && t<8.0 {
+  let down=smooth((t-6.59)/0.21)
+  if down<1.0 {
+   r.push(bun(501.0,770.0+130.0*down,0.54*(1.0-down),-7.0,t,"frank",if t>5.0 {"panic"} else {""}))
+   for i in 0..33 {
+    let u=smooth((t-2.0-i.to_f64()*0.056)*3.2)
+    let x=80.0+(i%5).to_f64()*49.0
+    let y=859.0-(i/5).to_f64()*73.0
+    r.push(paper(x-460.0*(1.0-u),y+(910.0-y)*down,0.58*(1.0-down),if i==32 {24.0} else {-4.0},false))
+   }
+  }
+  r.push(press(360.0,370.0+541.0*down))
+  if t>6.79 {
+   let v=t-6.79
+   r.push(gore(360.0,904.0,v,1.27))
+   r.push(group(490.0+83.0*v,892.0-1360.0*v+1310.0*v*v,0.7,410.0*v))
+   r.push(helmet());r.push("</g>")
+  }
+  if t<5.0 {r.push(subtitle("33 TypeScript files"))}
+ } else if t<6.5 {
+  r.push(bun(360.0,710.0,1.08+smooth(t-5.0)*0.64,6.0*sin(t*5.0),t,"frank",if t>5.48 {"panic"} else {""}))
+  r.push(press(360.0,216.0+86.0*smooth(t-5.0)))
+  r.push(subtitle("Stand clear, Frank."))
+ } else {
+  let v=t-8.0
+  r.push(oval(360.0,901.0,297.0,29.0,"#ee132a"))
+  r.push(group(360.0,702.0-75.0*pop(v*1.5),0.85+v*0.052,-6.0+2.0*sin(v*4.0)))
+  r.push(ink("M-183 -224H83L183 -124V224H-183Z","#ffbd42","#101010",12.0))
+  r.push(path("M83 -224V-124H183Z","#b95126"))
+  for i in 0..2 {
+   let h=if v>2.51 && v<2.64 {6.0} else {35.0}
+   let x=if i==0 {-83.0} else {83.0}
+   r.push(rect(x-13.0,-92.0-h*0.5,26.0,h,"#101010"))
+   if h>10.0 {r.push(oval(x+4.0,-101.0,4.5,4.5,"#fff1d8"))}
+   r.push(group(96.0,135.0,0.82,39.0+90.0*i.to_f64()))
+   r.push("<rect x='-73' y='-21' width='146' height='42' rx='8' stroke='#101010' stroke-width='7' fill='#fff1d8'/></g>")
+  }
+  r.push(ink("M-25 -79Q0 -53 25 -79","none","#101010",8.0))
+  r.push(text("JS",-40.0,72.0,173.0,"#101010",false));r.push("</g>")
+  r.push(press(360.0,910.0-915.0*pop(v*1.7)))
+  r.push(subtitle("One JavaScript bundle"))
+  if v>1.0 {r.push(title("FRANK.JS",360.0,264.0,113.0))}
+ }
+ r
+}

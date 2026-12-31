@@ -1,0 +1,9 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"
+for j in {0..12};do
+ while test ! -s s$j/render.log;do sleep 5;done
+ if ! test -s s$j/picture.mov;then bash grade "$j";fi
+ echo graded "$j"
+done
+bash export

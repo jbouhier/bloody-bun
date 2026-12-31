@@ -1,0 +1,35 @@
+{
+  "file": "build/video-lab/product-study.mp4",
+  "bytes": 36434659,
+  "sha256": "c4237ab4b263e301b636dbdb58a3700736d44db42639777548bc1d8643642f25",
+  "video_payload_sha256": "9a8fa17a90c31807fd9ff4196cd1e32f85bae481a5014ca6f6677b434d7a5217",
+  "video": {
+    "codec_name": "h264",
+    "width": 1920,
+    "height": 1080,
+    "pix_fmt": "yuv420p",
+    "color_space": "bt709",
+    "color_transfer": "iec61966-2-1",
+    "color_primaries": "bt709",
+    "r_frame_rate": "24/1",
+    "duration": "22.000000",
+    "nb_frames": "528"
+  },
+  "audio": {
+    "codec_name": "aac",
+    "sample_rate": "48000",
+    "channels": 2,
+    "r_frame_rate": "0/0",
+    "duration": "22.000000",
+    "nb_frames": "1033"
+  },
+  "LUFS": -17.55,
+  "dBTP": -5.36,
+  "LRA": 19.0,
+  "audioHash": "SHA256=72059584f423aa49b2e1980c847718aa8865e294136fc0173ab5c23819067e5e",
+  "card": "4972532ef8b0d65dad37c6cf5fa4cc260d6745578ad91ddc24323ecc6bf9d777",
+  "readback": {
+    "1920": "55 TypeScript files. One JS bundle.",
+    "390": "33 TypeScript files. One JS bundle."
+  }
+}

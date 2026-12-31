@@ -1,0 +1,88 @@
+namespace mascot
+
+fn rgba(p:Vec<u32>)->Vec<u8> {
+    let bytes=std.bytes.Bytes.new()
+    for pixel in p {bytes.push_u32_le(pixel)}
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+fn loop_frames() needs {std.sys.Fs,std.sys.Stdio,std.sys.Env} fails {std.sys.IoError} {
+    let state=Vec.filled<f64>(909120,0.0)
+    for pose in 0..2 {
+        let raw=std.sys.Fs.read(if pose==0 {"open.raw"} else {"closed.raw"})?
+        let start:u64=if pose==0 {28000} else {610200}
+        for i in 0..636*470 {
+            let j=i*4
+            state[start+i]=(raw[j].to_u32() | raw[j+1].to_u32()<<8u32 | raw[j+2].to_u32()<<16u32 | raw[j+3].to_u32()<<24u32).to_f64()
+        }
+    }
+    let sky=Vec.filled<u32>(1280*720,0xff101010)
+    for i in 0..105 {
+        let x=14+(i*733+i*i*47+54)%1252
+        let y=14+(i*971+i*i*59+27)%692
+        for j in 0..25 {
+            for k in 0..25 {
+                let dx=(k.to_f64()-12.0).abs()
+                let dy=(j.to_f64()-12.0).abs()
+                if dx*dx+dy*dy<sq(1.0+(i%3).to_f64()) || (i%11==0 && (dx+0.5)*(dy+0.5)<7.0) {
+                    sky[(y+j-12)*1280+x+k-12]=if i%3==0 {0xff4b37ff} else {0xffe7f1f6}
+                }
+            }
+        }
+    }
+    let alpha=std.os.args().len()>0
+    if alpha {for i in 0..sky.len() {sky[i]=0}}
+    let p=Vec.filled<u32>(636*660,0)
+    let serial:u64=0
+    let hit=0.0
+    let count:u64=if alpha {150} else {100}
+    for n in 0..count {
+        let t=n.to_f64()/25.0
+        let frame=sky.clone()
+        let top=55+(8.0*std.f64.sin(t*3.14159265)).to_i64()
+        for i in 0..p.len() {p[i]=0}
+        let strike=n>=28 && n<=44 && n%4==0
+        if strike {serial+=1;hit=t}
+        let x=if serial%2==0 {426.0} else {203.0}
+        let y=110.0+serial.to_f64()*47.0
+        if strike {chop_at(mut state.slice_mut(0,909120),serial-1,x,y)}
+        let age=t-hit
+        let dead=serial==5
+        if !dead || age<0.48 || age>1.4 {
+            let cuts=if dead && age>1.4 {0} else {serial}
+            if cuts>0 {soft_step(mut state.slice_mut(0,909120),1,age,0.04,0.0,0.0)}
+            let fall=if dead && cuts>0 {unit((age-0.06)/0.42)} else {0.0}
+            let spawn=if dead && cuts==0 {unit((age-1.4)/0.4)} else {1.0}
+            if n==39 && !alpha {
+                let still=Vec.filled<u32>(900*720,0)
+                draw_fragments(mut still.slice_mut(0,900*720),state.view_of(),cuts,age,fall,spawn,false,900,125.0)
+                std.sys.Fs.write("sliced.raw",rgba(still))?
+            }
+            draw_fragments(mut frame.slice_mut(0,1280*720),state.view_of(),cuts,age,fall,spawn,(n%100>=15 && n%100<=17) || spawn<0.4,1280,top.to_f64()+90.0)
+            if cuts>0 {jets(mut p.slice_mut(0,636*660),state.view_of(),1500+6*(cuts-1),age,cuts)}
+        }
+        if dead {ghost(mut p.slice_mut(0,636*660),age)}
+        if n==65 && !alpha {std.sys.Fs.write("ghost.raw",rgba(p))?}
+        if n>=15 && n<=48 {
+            let phase=(n%4).to_f64()*1.57079633
+            let swing=if n<28 {unit((t-0.6)/0.52)} else {1.0}
+            let depth=if n<28 {-210.0+365.0*sq(swing)} else {y-95.0+95.0*std.f64.cos(phase)-sq(unit((t-1.76)/0.16))*600.0}
+            blade(mut p.slice_mut(0,636*660),235.0-87.0*std.f64.cos((t-1.12)*19.634954),depth,0.98,0.2,if n>=28 {1.0} else {0.0},true)
+        }
+        for j in 0..660 {
+            let row=top+j.to_i64()-100
+            if row<0 {continue}
+            for k in 0..636 {
+                let color=p[j*636+k]
+                if color>>24u32>127 {frame[row.to_u64()*1280+322+k]=color}
+            }
+        }
+        std.sys.Stdio.write_out(rgba(frame))?
+    }
+}
+
+pub fn main()->u8 {
+    provide {std.sys.Host} {
+        try {loop_frames()?; 0} catch {_ => {1}}
+    }
+}

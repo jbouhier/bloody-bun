@@ -1,0 +1,82 @@
+[
+  {
+    "width": 390,
+    "height": 219,
+    "line": "BLOODY BUN",
+    "exact": 37,
+    "n": 37,
+    "readings": {
+      "BLOODY BUN": 37
+    }
+  },
+  {
+    "width": 390,
+    "height": 219,
+    "line": "Bun, rewritten in Blood.",
+    "exact": 37,
+    "n": 37,
+    "readings": {
+      "Bun, rewritten in Blood.": 37
+    }
+  },
+  {
+    "width": 640,
+    "height": 360,
+    "line": "BLOODY BUN",
+    "exact": 37,
+    "n": 37,
+    "readings": {
+      "BLOODY BUN": 37
+    }
+  },
+  {
+    "width": 640,
+    "height": 360,
+    "line": "Bun, rewritten in Blood.",
+    "exact": 37,
+    "n": 37,
+    "readings": {
+      "Bun, rewritten in Blood.": 37
+    }
+  },
+  {
+    "width": 960,
+    "height": 540,
+    "line": "BLOODY BUN",
+    "exact": 37,
+    "n": 37,
+    "readings": {
+      "BLOODY BUN": 37
+    }
+  },
+  {
+    "width": 960,
+    "height": 540,
+    "line": "Bun, rewritten in Blood.",
+    "exact": 37,
+    "n": 37,
+    "readings": {
+      "Bun, rewritten in Blood.": 37
+    }
+  },
+  {
+    "width": 1920,
+    "height": 1080,
+    "line": "BLOODY BUN",
+    "exact": 37,
+    "n": 37,
+    "readings": {
+      "BLOODY BUN": 37
+    }
+  },
+  {
+    "width": 1920,
+    "height": 1080,
+    "line": "Bun, rewritten in Blood.",
+    "exact": 37,
+    "n": 37,
+    "readings": {
+      "Bun, rewritten in Blood.": 37
+    }
+  }
+]

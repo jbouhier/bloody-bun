@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Factory | Cut review</title>
+<style>
+@font-face{font-family:Anton;src:url(../../site/node_modules/@fontsource/anton/files/anton-latin-400-normal.woff2)}
+*{box-sizing:border-box}
+:root{color-scheme:dark;--ink:#f3f4ef;--muted:#b1bfca;--focus:#85dce4;--gold:#f5bc66;--line:#37434b}
+body{margin:0;background:#171d22;color:var(--ink);font:16px/1.48 system-ui,sans-serif}
+main{max-width:1260px;margin:auto;padding:30px clamp(16px,4vw,58px) 70px}
+header,.bar,.split,.nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.bar{justify-content:space-between}
+header{margin-bottom:22px}
+h1,h2,h3,p,figure{margin:0}h1,h2{font:400 clamp(32px,5vw,60px)/1.15 Anton,Impact,sans-serif}
+h2{font-size:32px;margin-bottom:12px}h3{font-size:18px}
+button,select{font:inherit;font-size:14px;font-weight:560;border:0;border-radius:5px;padding:10px 14px;min-height:40px;background:#2a3641;color:var(--ink);cursor:pointer}
+button:hover,select:hover{background:#394c5a}
+button[aria-pressed=true]{background:var(--ink);color:#162128}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+a{color:var(--focus);text-underline-offset:4px}
+.monitor{display:grid;grid-template-columns:minmax(0,2.3fr) minmax(280px,1fr);gap:26px;align-items:start}
+video,figure img{display:block;width:100%;background:#0a0d10}
+video{aspect-ratio:16/9}
+#notes{display:grid;gap:0;margin-top:12px}
+#notes button{border-radius:0;display:grid;grid-template-columns:54px auto;align-items:baseline;border-top:1px solid var(--line);text-align:left;background:transparent;padding:12px 0;line-height:1.35;gap:8px}
+#notes button:hover{background:#253440}
+#notes button.current b{color:var(--gold)}
+small,figcaption,#caption,.note{color:var(--muted);font-size:14px;font-weight:400}
+small{display:block;margin-top:5px}
+time,output,td{font:14px 'SFMono-Regular',Consolas,monospace;font-variant-numeric:tabular-nums;color:var(--focus)}
+output{white-space:nowrap}
+.bar{margin-top:12px}#caption{margin-top:12px;min-height:42px}
+section{margin-top:36px;padding-top:26px;border-top:1px solid var(--line)}
+section>p{max-width:74ch;color:var(--muted);margin:0 0 20px}
+.panels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+figcaption{margin-top:9px}strong,b{color:var(--ink)}
+.patch img{aspect-ratio:225/158;object-fit:cover}
+.patch .logo{display:grid;place-items:center;background:#111216;aspect-ratio:225/158;overflow:hidden}
+.patch .logo img{width:100%;object-fit:contain}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.grid figure img{aspect-ratio:auto}
+table{width:100%;border-collapse:collapse;text-align:right;font-size:14px}
+th{font-weight:500;color:var(--muted)}td,th{padding:8px 4px;border-bottom:1px solid var(--line)}
+td:first-child,th:first-child{text-align:left;color:var(--ink);font:inherit}
+.warn{color:var(--gold)}
+td:nth-child(2){color:var(--muted)}
+#err{color:var(--gold)}.note{margin-top:12px}
+@media(max-width:860px){.monitor,.grid{grid-template-columns:1fr}.monitor{gap:14px}#notes button{padding:10px 0}header{gap:20px}.bar{gap:14px}.panels{gap:10px}}
+@media(max-width:560px){.nav{gap:5px}button,select{padding:9px;font-size:13px}main{padding-top:20px}.panels{grid-template-columns:1fr}.patch{grid-template-columns:1fr 1fr}.patch figure:last-child{grid-column:1/-1;max-width:48%}#notes button{font-size:15px}h2{font-size:28px}figcaption{font-size:13px}}
+</style>
+<main>
+<header><h1>The Factory</h1><div class="nav" id="films">
+<button data-id="study" aria-pressed="true">22s story test</button>
+<button data-id="training" aria-pressed="false">40s narrated</button>
+<button data-id="wordless" aria-pressed="false">40s wordless</button>
+</div></header>
+<div class="monitor">
+<div>
+<video id="screen" controls playsinline preload="metadata" poster="frames/cover.jpg" aria-label="Selected cut"></video>
+<div id="err" role="status"></div>
+<div class="bar">
+<div class="nav"><button id="back" aria-label="Previous frame">−1 frame</button><button id="next" aria-label="Next frame">+1 frame</button><output id="clock"></output></div>
+<select id="mix" aria-label="Soundtrack"><option value="original">First mix</option><option value="current" selected>Current mix</option><option value="timing">Timing test</option></select>
+<select id="card" aria-label="End card"><option value="product">Product card</option><option value="share">Original card</option></select>
+</div><p id="caption"></p>
+</div>
+<aside><h3 id="title"></h3><div id="notes"></div></aside>
+</div>
+<section>
+<h2>The bandage is layered backwards</h2>
+<p>The bandage stays on the same cheek. Its upper strip slopes up in the film and down in the logo. I reversed the strip stacking order in a separate render. The shot tracks and all triangle indices stayed identical.</p>
+<div class="panels patch">
+<figure><img src="frames/base.png" alt="Current top strip slopes upward to the right"><figcaption>Original model · frame 201</figcaption></figure>
+<figure><img src="frames/fixed.png" alt="Corrected top strip slopes downward to the right"><figcaption>Corrected test · frame 201</figcaption></figure>
+<figure><div class="logo"><img src="../../site/public/bun.svg" alt="Double dough mascot logo"></div><figcaption>Reference · site SVG</figcaption></figure>
+</div></section>
+<section class="grid">
+<div><h2>Three hits missed a frame</h2><p>Peak timing in milliseconds, measured on the decoded effects track. A negative value means the hit came early. Amber marks errors greater than 41.7 ms.</p><br>
+<table><thead><tr><th>Cue</th><th>Frame</th><th>Current</th><th>Test</th></tr></thead><tbody id="errors"></tbody></table>
+<p class="note">Each peak is the strongest 5 ms within the event window. A click and a thump can have different jobs. Listen to the switch at 22.5s.</p>
+</div>
+<div>
+<h2>Where the feet land</h2>
+<figure><img src="frames/boots.jpg" alt="The two shoes over their shadows at the factory entrance"><figcaption>Frame 57 · 2.375s. The lower boot projects 6.21 px above the floor at 1080p. Six of ten visible floor samples exceed 2 px. Shadow softness affects how obvious this looks.</figcaption></figure>
+<br><h2>Can you read the last line?</h2>
+<figure><img src="frames/title.jpg" alt="Bloody Bun. Bun, rewritten in Blood."><figcaption>The title and subtitle matched on 37 of 37 frames at each of four widths. The 40s cut gives you 1.54s. The 22s test holds for 3.79s.</figcaption></figure>
+</div>
+</section>
+<section>
+<h2>Three renders of the same action</h2>
+<p>Frame 48 of the earlier four-second test. Materials, lights, blur and sampling differ. Compare the helmet edge, eye highlights and tools behind Frank.</p>
+<div class="panels">
+<figure><img src="frames/cycles.jpg" alt="Cycles motion-blurred close-up"><figcaption>Blender Cycles · CPU</figcaption></figure>
+<figure><img src="frames/bloodshot.jpg" alt="Bloodshot render with detailed gears"><figcaption>Bloodshot · Metal</figcaption></figure>
+<figure><img src="frames/three.jpg" alt="Three.js rendering with dark shadows"><figcaption>Three.js · WebGL</figcaption></figure>
+</div>
+<p class="note"><a href="../../build/lab/exports/review.html">Play the original comparison</a> · <a href="README.md">Research and methods</a> · <a href="timing.json">Timing data</a></p>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id),v=$('screen'),mix=$('mix')
+let film='study',cues=[],sequence=0
+const short=[[0,'The new hire','Frank arrives at the factory.'],[72,'The promise','The company gives him a share.'],[153,'The cost','Follow the yellow hard hat through the press.'],[276,'The payoff','Where does the red liquid go?'],[405,'The last click','The light flickers out.'],[437,'Brand recall','What does the product do?']]
+const long=[[57,'Walk cycle','Look under the boots as the doors open.'],[201,'Bandage','Compare the upper strip with the logo below.'],[219,'Press','The bundle appears. Listen for the impact.'],[354,'Second carton','The strongest sound lands 75 ms late.'],[540,'Stop switch','Compare the first click and the second thump.'],[762,'The cup','Can you connect the pour to Frank?'],[921,'Lamp and logo','The click leads the final dark key by 99 ms.']]
+const folder='../../build/',original=folder+'lab/full/pre-remix-iyzo1wai/',now=folder+'lab/full/exports/'
+function fmt(n){return String(Math.floor(n/24)).padStart(2,'0')+':'+String(n%24).padStart(2,'0')}
+function jump(frame){v.pause();v.currentTime=(Math.max(0,Math.min(frame,film==='study'?527:959))+.25)/24}
+function refresh(){
+ const f=Math.min(film==='study'?527:959,Math.floor(v.currentTime*24+.0001))
+ $('clock').value=fmt(f)+'  f'+f
+ const pos=cues.findLastIndex(([t])=>t<=f)
+ Array.from($('notes').children).forEach((el,i)=>el.classList.toggle('current',pos===i))
+}
+function loadFilm(id,keep=false){
+ const t=keep?v.currentTime:0, resume=keep&&!v.paused, seq=++sequence
+ v.pause();film=id;const cut=id==='study'
+ const variant=mix.value
+ mix.hidden=cut;$('card').hidden=!cut
+ document.querySelectorAll('[data-id]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.id===film)))
+ const url=cut?folder+'video-lab/'+$('card').value+'-study.mp4':variant==='timing'?folder+'video-lab/'+film+'-timing.mp4':(variant==='original'?original:now)+'Factory-'+film+'.mp4'
+ v.onloadedmetadata=()=>{if(seq===sequence){if(t)v.currentTime=t;if(resume)v.play().catch(()=>{});refresh()}}
+ $('err').textContent=''
+ v.onerror=()=>{$('err').textContent='Media unavailable. Open this page from the project with the local build folder present.'}
+ const loudness=cut?-17.55:({training:{original:-15.87,current:-17.56,timing:-17.53},wordless:{original:-17.12,current:-18.59,timing:-18.61}})[film][variant]
+ v.volume=10**((-18.61-loudness)/20)
+ v.src=url
+ v.replaceChildren()
+ if(cut){
+   const track=document.createElement('track')
+   track.kind='captions';track.srclang='en';track.label='English'
+   track.src='data:text/vtt;charset=utf-8,'+encodeURIComponent(document.getElementById('english').textContent.trim()+'\n')
+   v.append(track)
+ }
+ $('caption').textContent=cut?'Rough cut with the existing voice and effects. The promise comes first. Try it muted to test the visual joke.':'Switch mixes at the same playhead position. Playback levels are matched by integrated loudness. The pictures are identical within each cut.'
+ $('title').textContent=cut?'Story beats':'Inspection points'
+ cues=cut?short:long
+ $('notes').replaceChildren(...cues.map(([frame,heading,desc])=>{
+ const b=document.createElement('button')
+ b.innerHTML='<time>'+fmt(frame)+'</time><span><b>'+heading+'</b><small>'+desc+'</small></span>'
+ b.onclick=()=>jump(frame)
+ return b
+ }))
+ refresh()
+}
+document.querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>loadFilm(b.dataset.id))
+mix.onchange=()=>loadFilm(film,true)
+$('card').onchange=()=>loadFilm(film,true)
+$('back').onclick=()=>jump(Math.floor(v.currentTime*24+.0001)-1)
+$('next').onclick=()=>jump(Math.floor(v.currentTime*24+.0001)+1)
+v.ontimeupdate=v.onseeked=refresh
+for(const [label,f,a,b] of [['Press',219,20,-1],['Carton 1',331,-10,-1],['Carton 2',354,75,0],['Carton 3',377,0,-1],['Relay 1',471,-31,-3],['Relay 2',481,-35,-1],['Relay 3',491,-38,-2],['Reject',501,-6,0],['Stop switch',540,328,0],['Wax seal',706,31,-1],['Lamp out',921,-99,-2]]){
+ const row=$('errors').insertRow()
+ for(const x of [label,f,a,b]){const c=row.insertCell();c.textContent=x;if(c.cellIndex>1&&Math.abs(x)>1000/24)c.className='warn'}
+}
+</script>
+<script id="english" type="text/vtt">
+WEBVTT
+
+00:00:00.480 --> 00:00:02.450
+Welcome to Bloody Bun.
+
+00:00:02.915 --> 00:00:06.175
+Every employee gets a share of the company.
+
+00:00:06.925 --> 00:00:08.225
+Stand clear, Frank.
+
+00:00:08.750 --> 00:00:09.675
+[Press slams]
+
+00:00:11.550 --> 00:00:12.675
+[Liquid pours]
+
+00:00:12.800 --> 00:00:15.520
+And the company gets a share
+of every employee.
+
+00:00:15.620 --> 00:00:16.550
+[Slurp]
+
+00:00:17.170 --> 00:00:18.195
+[A drop falls. The lamp clicks off.]
+</script>
+<script>loadFilm('study')</script>
+</html>

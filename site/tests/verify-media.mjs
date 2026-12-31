@@ -12,7 +12,7 @@ try {
   await video.waitFor({ timeout: 4000 })
   assert.equal(await page.locator('article a[href$="#trailer"]').count(), 0)
   const links = page.locator('article a[download]')
-  assert.equal(await links.count(), 9)
+  assert.equal(await links.count(), 16)
   const gif = await page.getByRole('link', { name: /preview[.]gif/ }).evaluate((a) => a.href)
   const [archive] = await Promise.all([
     page.waitForEvent('download'),
@@ -24,7 +24,8 @@ try {
     await page.setViewportSize({ width, height: 800 })
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   }
-  assert.equal(await video.evaluate((v) => v.poster), gif)
+  assert.equal(await video.evaluate((v) => v.poster), base + 'poster.png')
+  assert.equal(await page.locator('#mascot img').evaluate((img) => img.src), gif)
   assert.equal(
     await page.evaluate(async (src) => {
       const img = new Image()

@@ -1,0 +1,22 @@
+{
+  "encoded": {
+    "count": 91,
+    "passed": 91,
+    "worstIoU": 0.9991257351772374
+  },
+  "mirrored": {
+    "count": 91,
+    "passed": 0,
+    "worstIoU": 0.26575080515297905
+  },
+  "squeezed": {
+    "count": 91,
+    "passed": 0,
+    "worstIoU": 0.14548137594138003
+  },
+  "missing": {
+    "count": 91,
+    "passed": 0,
+    "worstIoU": 0.0
+  }
+}

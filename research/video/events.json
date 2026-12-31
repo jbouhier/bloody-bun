@@ -1,0 +1,13 @@
+[
+  ["press", 1, 219, "Press reaches bottom and the bundle replaces Frank"],
+  ["carton", 1, 331, "First fully lowered carton, x >= 0.02"],
+  ["carton", 2, 354, "Second fully lowered carton"],
+  ["carton", 3, 377, "Third fully lowered carton"],
+  ["relay", 1, 471, "First green check appears"],
+  ["relay", 2, 481, "Second green check appears"],
+  ["relay", 3, 491, "Third green check appears"],
+  ["reject", 1, 501, "First visible red cross"],
+  ["stop switch", 1, 540, "Glove visibly contacts button"],
+  ["wax seal", 1, 706, "Seal enabled, stamp seated"],
+  ["lamp out", 1, 921, "Final dark lamp key after flicker"]
+]

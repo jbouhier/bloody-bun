@@ -104,6 +104,15 @@ fn grinder(t:f64)->str {
  }
  r.push("</g>")
  if u>0.57 {r.push(bloody(u-0.57))}
+ if u>1.74 {
+  let v=(u-1.74)/0.79
+  r.push(group(640.0+40.0*sin(v*6.28),502.0-345.0*v,1.26*pop(v*3.0),-8.0*sin(v*6.28)))
+  r.push(ink("M-83 10C-98 -57 -41 -79 0 -49C41 -79 98 -57 83 10L74 81Q53 54 37 81Q19 101 0 81Q-19 54 -37 81Q-55 99 -74 81Z","#fff1d8","#101010",7.0))
+  r.push(ink("M-49 -7l24 24M-49 17l24 -24M25 -7l24 24M25 17l24 -24","none","#101010",8.0))
+  r.push(oval(0.0,30.0,12.0,15.0,"#101010"))
+  for j in 0..2 {r.push(oval(if j==0 {-61.0} else {61.0},24.0,10.0,5.0,"#ff958b"))}
+  r.push("<ellipse cy='-89' rx='67' ry='14' fill='none' stroke='#101010' stroke-width='17'/><ellipse cy='-89' rx='67' ry='14' fill='none' stroke='#ffdc5c' stroke-width='9'/></g>")
+ }
  r
 }
 fn record(t:f64)->str {

@@ -1,0 +1,101 @@
+{
+  "version": "1.0.0",
+  "binary": "1cdf6958a822da038b3392f1496f477f0cb73049d5d53100a2f562e1b98d03f0",
+  "node": "v26.15.1",
+  "command": "bbun build main.ts --outfile bundle.js",
+  "expected": "528",
+  "chain": {
+    "inputs": 33,
+    "runs": [
+      {
+        "sha256": "0daf1d9957cea75a6e449cf26b8ea098bae788bbe42accdd0568927d674bc6a1",
+        "bytes": 6595,
+        "bbun": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "bundle.js: Maximum call depth exceeded"
+        },
+        "node": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        }
+      },
+      {
+        "sha256": "0daf1d9957cea75a6e449cf26b8ea098bae788bbe42accdd0568927d674bc6a1",
+        "bytes": 6595,
+        "bbun": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "bundle.js: Maximum call depth exceeded"
+        },
+        "node": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        }
+      },
+      {
+        "sha256": "0daf1d9957cea75a6e449cf26b8ea098bae788bbe42accdd0568927d674bc6a1",
+        "bytes": 6595,
+        "bbun": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "bundle.js: Maximum call depth exceeded"
+        },
+        "node": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        }
+      }
+    ]
+  },
+  "flat": {
+    "inputs": 33,
+    "runs": [
+      {
+        "sha256": "5efede5312f6ebd5b5ad9a9d4c2837b119274690ad057bddb918223395a1fc40",
+        "bytes": 6649,
+        "bbun": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        },
+        "node": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        }
+      },
+      {
+        "sha256": "5efede5312f6ebd5b5ad9a9d4c2837b119274690ad057bddb918223395a1fc40",
+        "bytes": 6649,
+        "bbun": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        },
+        "node": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        }
+      },
+      {
+        "sha256": "5efede5312f6ebd5b5ad9a9d4c2837b119274690ad057bddb918223395a1fc40",
+        "bytes": 6649,
+        "bbun": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        },
+        "node": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        }
+      }
+    ]
+  }
+}

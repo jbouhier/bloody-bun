@@ -1,0 +1,17 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"
+mkdir -p exports
+cp Factory-training.vtt exports/
+for version in training wordless;do
+ out=exports/Factory-$version
+ (for i in {0..12};do echo "file 's$i/picture.mov'";done;echo "file '$version-card.mov'") > "$version.list"
+ ffmpeg -v error -nostdin -y -f concat -safe 0 -i "$version.list" -i "$version.wav" -map 0:v -map 1:a -c:v copy -c:a pcm_s24le -movflags +faststart "$out-HQ.mov"
+ ffmpeg -v error -nostdin -y -i "$out-HQ.mov" -c:v libx264 -profile:v high -pix_fmt yuv420p -crf 14 -preset slow -c:a aac -b:a 320k -movflags +faststart "$out.mp4"
+ for file in "$out-HQ.mov" "$out.mp4";do
+ ffmpeg -v error -nostdin -xerror -i "$file" -f null -
+ ffprobe -v error -show_entries stream=codec_name,profile,width,height,r_frame_rate,duration,nb_frames,sample_rate,channels -of compact "$file"
+ test "$(ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames -of csv=p=0 "$file")" = 960
+ done
+done
+ffmpeg -v error -y -i exports/Factory-training.mp4 -vf 'select=eq(mod(n\,40)\,21),scale=288:162,tile=4x6' -frames:v 1 -q:v 2 print.jpg

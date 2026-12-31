@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "size": [3840, 2160],
+  "rate": "24/1",
+  "media": { "line": "0.mov", "safety": "390.mov", "board": "762.mov", "mix": "sound.wav" },
+  "clips": [
+    { "id": "production", "src": "line", "at": 0, "in": 0, "track": 0, "duration": 390, "audio": false },
+    { "id": "inspection", "src": "safety", "at": 390, "in": 0, "track": 0, "duration": 372, "audio": false },
+    { "id": "management", "src": "board", "at": 762, "in": 0, "track": 0, "duration": 198, "audio": false },
+    { "id": "foley", "src": "mix", "at": 0, "in": 0, "track": 1, "duration": 960, "video": false }
+  ]
+}

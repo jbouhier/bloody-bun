@@ -1,0 +1,6 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"
+ba=${BA:-./ba}
+$ba session.open --path "$PWD/Factory.blend" > "s$1/open.log"
+(echo "const index=$1";cat stage.js)|$ba script - --root "$PWD" --timeout_ms 240000 > "s$1/load.log"

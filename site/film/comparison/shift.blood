@@ -1,0 +1,91 @@
+namespace bloodshot.shift
+
+priv fn v(x:f32,y:f32,z:f32)->bloodshot.V3 {bloodshot.v3(x,y,z)}
+priv fn number(d:[u8],i:u64)->f32 {std.f32.from_bits(std.bytes.load_u32_le(d,i*4))}
+priv fn triple(d:[u8],i:u64)->bloodshot.V3 {v(number(d,i),number(d,i+1),number(d,i+2))}
+priv struct Part {
+    id:bloodshot.MeshId
+    group:u64
+    finish:bloodshot.Material3D
+}
+pub struct Shift {
+    priv parts:Vec<Part>
+    priv data:Vec<u8>
+    priv count:u64
+    priv offset:u64
+}
+priv fn transform(d:[u8],i:u64)->bloodshot.Transform3D {
+    bloodshot.Transform3D {x:triple(d,i),y:triple(d,i+3),z:triple(d,i+6),origin:triple(d,i+9)}
+}
+impl bloodshot.Painter for Shift {
+    fn draw(r:Shift,sample:bloodshot.Sample,mut stage:bloodshot.Stage,mut view:ui.View<bloodshot.PreviewMsg>){
+        view.stack("line",ui.Box {w:ui.Sizing.Fill,h:ui.Sizing.Fill}){mut _child =>
+            let frame=(bloodshot.secs(sample.t_ns)*24.0+0.01).to_u64()%96
+            let k=r.offset+frame*(10+12*r.count)
+            let cam=bloodshot.Camera3D.photograph(triple(r.data,k),triple(r.data,k+3),number(r.data,k+6),0.24,0.5413,2.6)
+            stage.scene3d.begin(cam,bloodshot.Trace3D {
+                spp:8u32,bounces:4u32,denoise_passes:3u32,coverage_filter:0.62,
+                environment:v(0.026,0.04,0.063),exposure:1.15
+            })
+            for a in r.parts {
+                stage.scene3d.instance(a.id,transform(r.data,k+10+a.group*12),a.finish)
+            }
+            let card=bloodshot.MeshId {index:0u32}
+            let up=v(0.0,1.0,0.0)
+            let goal=v(0.0,0.0,0.0)
+            stage.scene3d.area_light(card,v(-3.0,4.0,2.8),goal,up,2.75,2.75,v(174.0,116.0,74.0))
+            stage.scene3d.area_light(card,v(2.3,2.65,-2.05),goal,up,1.8,1.8,v(13.0,207.0,264.0))
+            stage.scene3d.area_light(card,v(-2.6,1.32,-2.12),goal,up,0.85,0.85,v(142.0,27.0,4.0))
+            stage.scene3d.area_light(card,v(0.92,0.35,3.85),goal,up,2.3,2.4,v(48.0,36.0,32.0))
+            stage.scene3d.point_light(card,bloodshot.PointLight3D {position:triple(r.data,k+7),intensity:v(3.0,1.55,0.32),softening2:0.13,radius:0.16})
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {log_contrast:1.07,bloom_threshold:1.6,bloom_intensity:0.055,bloom_radius_px:14.0,vignette:0.18})
+        }
+    }
+}
+
+priv fn film(d:Vec<u8>)->bloodshot.Scene<Shift> fails {bloodshot.Error}{
+    let geo=bloodshot.Geometry3D {}
+    let _=geo.add(bloodshot.Mesh3D.panel())
+    let parts:Vec<Part>=[]
+    let n=number(d,0).to_u64()
+    let count=number(d,1).to_u64()
+    let j=2u64
+    for _i in 0..n {
+        let group=number(d,j).to_u64()
+        let color=triple(d,j+1)
+        let rough=number(d,j+4)
+        let metal=number(d,j+5)
+        let emit=number(d,j+6)
+        let skin=number(d,j+7)
+        let grain=number(d,j+8)
+        let nv=number(d,j+9).to_u64()
+        let ni=number(d,j+10).to_u64()
+        let finish=bloodshot.Material3D {
+            albedo:color.mul(1.0-emit),roughness:rough,metallic:metal,emission:color.mul(emit*1.8),
+            clearcoat:skin*0.12,coat_roughness:0.24,
+            weather:bloodshot.Weathering {ao_strength:0.34,ao_radius:0.16,scale:9.0,mottle:grain*0.38,roughness_breakup:grain*0.2,micro_bump:grain*0.16+skin*0.05}
+        }
+        let mesh=bloodshot.Mesh3D {}
+        j+=11
+        for i in 0..nv {mesh.vertex(triple(d,j+i*3),triple(d,j+(nv+i)*3),0.0,0.0)}
+        j+=nv*6
+        for _t in 0..(ni/3) {
+            mesh.triangle(number(d,j).to_u64(),number(d,j+1).to_u64(),number(d,j+2).to_u64())
+            j+=3
+        }
+        parts.push(Part {id:geo.add(move mesh),group,finish})
+    }
+    let seq=bloodshot.Seq.new()
+    let _=seq.beat("Shift")
+    seq.seek(bloodshot.ms(4000))
+    bloodshot.Scene<Shift> {title:"Shift",duration_ns:bloodshot.ms(4000),geometry:move geo,
+      rig:Shift {parts:move parts,data:d.clone(),count,offset:j},
+      spec:bloodshot.CanvasSpec {fps:bloodshot.Fps(24u32),width_px:bloodshot.EvenPx(1280u32),height_px:bloodshot.EvenPx(720u32),deep:true,..bloodshot.CanvasSpec.hd1080p60()},
+      tl:seq.compile_timeline()?,audio:[]}
+}
+pub fn main()->u8 {
+ provide {bloodshot.FilmHost}{
+    let d=std.sys.Fs.read("motion.bin") ?? return 3u8
+    try {bloodshot.run_cli(film(d)?)} catch {e=>{std.sys.Stdio.eprintln(e.detail);1u8}}
+ }
+}

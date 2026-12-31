@@ -1,0 +1,11 @@
+#!/bin/bash
+set -eu
+for i in "$@";do
+ d="$PWD/s$i"
+ echo "Loading $i $(date)"
+ bash load "$i"
+ n=$(node -p "require('./s$i/shot.json').frames.length")
+ ./ba session.save --path "$d/Factory-$i.blend" >"$d/save.log"
+ ./ba render.sequence --out_dir "$d/frames" --frame_start 1 --frame_end "$n" --width 1920 --height 1080 --samples 12 --device GPU --chunk_size 24 >"$d/render.log" 2>&1
+ echo "Finished $i $(date)"
+done

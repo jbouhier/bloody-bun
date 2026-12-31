@@ -80,6 +80,11 @@ fn chop_at(mut s:[f64],n:u64,x:f64,y:f64) {
 }
 
 fn fragments(mut p:[u32],s:[f64],n:u64,age:f64,fall:f64,spawn:f64,blink:bool) {
+    draw_fragments(mut p,s,n,age,fall,spawn,blink,636,190.0)
+}
+
+// The film needs overscan for pieces that fly beyond the interactive canvas.
+fn draw_fragments(mut p:[u32],s:[f64],n:u64,age:f64,fall:f64,spawn:f64,blink:bool,stride:u64,top:f64) {
     // The closed pose follows the five stroke grids. Older hosts provide only the open pose.
     let surface:u64=if blink && s.len()>=610200+636*470 {610200} else {28000}
     let opening=unit(age*4.7)
@@ -137,7 +142,7 @@ fn fragments(mut p:[u32],s:[f64],n:u64,age:f64,fall:f64,spawn:f64,blink:bool) {
             if fall>0.0 {
                 px+=(px-x)*fall*1.7
                 py+=fall*(710.0*fall-114.0)+(py-y)*fall
-                if py>440.0 {continue}
+                if stride==636 && py>440.0 {continue}
             }
             if spawn<1.0 {
                 px=318.0+(px-318.0)*width
@@ -146,11 +151,12 @@ fn fragments(mut p:[u32],s:[f64],n:u64,age:f64,fall:f64,spawn:f64,blink:bool) {
             if edge<29.0 {color=cut_surface(14,edge*1.4,y+x*0.31,color)}
             // Adding the headroom can round a respawning pixel up to row 659.
             // Clip in framebuffer coordinates so the 2x2 stamp always fits.
-            let row=py+190.0
-            if px<0.0 || px>=635.0 || row<0.0 || row>=659.0 {continue}
-            let q=row.to_u64()*636+px.to_u64()
+            let row=py+top
+            px+=(stride.to_f64()-636.0)*0.5
+            if px<0.0 || px>=(stride-1).to_f64() || row<0.0 || row>=(p.len()/stride-1).to_f64() {continue}
+            let q=row.to_u64()*stride+px.to_u64()
             p[q]=color
-            if n>0 || spawn<1.0 {p[q+1]=color; p[q+636]=color; p[q+637]=color}
+            if n>0 || spawn<1.0 {p[q+1]=color; p[q+stride]=color; p[q+stride+1]=color}
         }
     }
 }

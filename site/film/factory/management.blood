@@ -68,16 +68,47 @@ fn office(t:f64)->str {
  r.push(oval(369.0,395.0,71.0,13.0,"#e50626"))
  r.push(text("FRANK",370.0,462.0,30.0,"#67132a",false))
  r.push(eye(341.0,389.0+sin(t*4.0)*3.0,0.63,52.0))
- r.push(ink("M398 394L468 305L640 301","none","#100911",20.0))
- r.push(ink("M398 394L468 305L640 301","none","#ffebcb",12.0))
+ r.push(ink("M398 394L468 335L640 331","none","#100911",20.0))
+ r.push(ink("M398 394L468 335L640 331","none","#ffebcb",12.0))
  let m=cyc(t*1.5)
- r.push(oval(474.0+159.0*m,305.0-m*4.0,10.0,6.0,"#e20a21"))
+ r.push(oval(474.0+159.0*m,335.0-m*4.0,10.0,6.0,"#e20a21"))
  r.push(bone(945.0,506.0,0.89,-4.0))
  r.push("</g>");r
 }
 // Render the same timed brand beat in five treatments.
 fn treatment()->u64 {1}
+fn orbit_card(t:f64)->str {
+ let u=t-51.65
+ let lift=sin(u*3.0)
+ let r=rect(0.0,0.0,1280.0,720.0,"#101010")
+ for i in 0..86 {
+  let x=noise(i+69)*1280.0
+  let y=noise(i+251)*720.0
+  if x<670.0 && y>150.0 && y<465.0 {continue}
+  if y>515.0 && x>210.0 && x<1070.0 {continue}
+  let color=if i%3==0 {"#ff374b"} else {"#f6f1e7"}
+  if i%11==0 {
+   r.push(group(x,y,0.74+0.18*sin(u*4.0+i.to_f64()),0.0))
+   r.push(path("M0 -12Q1 -1 12 0Q1 1 0 12Q-1 1 -12 0Q-1 -1 0 -12",color))
+   r.push("</g>")
+  } else {r.push(oval(x,y,1.6,1.6,color))}
+ }
+ r.push(group(936.0,304.0+lift*6.0,0.79*pop(u*2.3)+0.001,0.0))
+ r.push("<ellipse transform='rotate(-21)' rx='418' ry='110' fill='none' stroke='#635755' stroke-width='2'/>")
+ let a=3.75-u*0.82
+ let orb="${group(0.0,0.0,1.0,-21.0)}${oval(418.0*cos(a),110.0*sin(a),10.0,10.0,"#f6f1e7")}</g>"
+ if sin(a)<0.0 {r.push(orb)}
+ r.push(bun(0.0,0.0,1.0,2.0*lift,t,"logo",if u>2.75 && u<3.04 {"wink"} else {""}))
+ r.push("<path transform='rotate(-21)' d='M-418 0A418 110 0 0 0 418 0' stroke='#eadaca' stroke-width='2' fill='none'/>")
+ if sin(a)>=0.0 {r.push(orb)}
+ r.push("</g>")
+ r.push(text("BLOODY BUN",350.0-700.0*(1.0-smooth(u*3.2)),262.0,102.0,"#f6f1e7",false))
+ r.push(text("Bun, rewritten in Blood.",350.0-700.0*(1.0-smooth(u*2.5)),380.0,25.0,"#f6f1e7",true))
+ r.push(text("notacatco.github.io/bloody-bun",640.0,571.0,24.0,"#ff5263",true))
+ r
+}
 fn brand(t:f64)->str {
+ if treatment()==1 {return orbit_card(t)}
  let mode=treatment()
  let u=t-51.65
  let enter=pop(u*1.85)
@@ -163,7 +194,11 @@ fn endcard(t:f64)->str {
   r.push(oval(640.0,566.0,259.0,31.0,"#ac0022"))
   r.push(group(640.0,598.0,0.54,6.0));r.push(helmet());r.push("</g>")
   r.push(eye(792.0,546.0-37.0*sin(sat((t-57.72)*2.3)*3.14),0.72,6.0))
-  if t>58.27 {r.push(type("In memory of Frank",640.0,632.0,21.0))}
+  if t>58.27 {
+   let p=pop((t-58.27)*2.6)
+   r.push(bun(478.0,533.0-47.0*p,0.325*p,-7.0+sin(t*6.0)*3.0,t,"logo",if t>59.2 && t<59.48 {"wink"} else {""}))
+   r.push(type("Welcome back, Frank.",640.0,632.0,21.0))
+  }
   r.push("<g transform='scale(1 .40)'>"); r.push(bloody(t-56.48));r.push("</g>")
  r
 }

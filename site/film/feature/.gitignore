@@ -1,0 +1,8 @@
+/s[0-9]*/
+/exports/
+*.wav
+*.mov
+*.png
+*.log
+*.list
+*.blend*

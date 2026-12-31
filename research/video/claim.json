@@ -1,0 +1,132 @@
+{
+  "version": "1.0.0",
+  "binary": "c5f836964b72dcd580248352c28c9a4e428ec0d29fb0d9b5ce51eb02ca75c1b0",
+  "bun": "1.5.0",
+  "node": "v26.15.1",
+  "command": "bbun build main.ts --outfile bundle.js",
+  "expected": "528",
+  "chain": {
+    "inputs": 33,
+    "runs": [
+      {
+        "sha256": "0e33ff5c9c79429b3ffc3e429f8c6dbaf5cab0e99f412c720dad1d86489bb7da",
+        "bytes": 6938,
+        "bbun": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        },
+        "bun": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        },
+        "node": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        }
+      },
+      {
+        "sha256": "0e33ff5c9c79429b3ffc3e429f8c6dbaf5cab0e99f412c720dad1d86489bb7da",
+        "bytes": 6938,
+        "bbun": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        },
+        "bun": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        },
+        "node": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        }
+      },
+      {
+        "sha256": "0e33ff5c9c79429b3ffc3e429f8c6dbaf5cab0e99f412c720dad1d86489bb7da",
+        "bytes": 6938,
+        "bbun": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        },
+        "bun": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        },
+        "node": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        }
+      }
+    ]
+  },
+  "flat": {
+    "inputs": 33,
+    "runs": [
+      {
+        "sha256": "5efede5312f6ebd5b5ad9a9d4c2837b119274690ad057bddb918223395a1fc40",
+        "bytes": 6649,
+        "bbun": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        },
+        "bun": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        },
+        "node": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        }
+      },
+      {
+        "sha256": "5efede5312f6ebd5b5ad9a9d4c2837b119274690ad057bddb918223395a1fc40",
+        "bytes": 6649,
+        "bbun": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        },
+        "bun": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        },
+        "node": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        }
+      },
+      {
+        "sha256": "5efede5312f6ebd5b5ad9a9d4c2837b119274690ad057bddb918223395a1fc40",
+        "bytes": 6649,
+        "bbun": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        },
+        "bun": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        },
+        "node": {
+          "status": 0,
+          "stdout": "528",
+          "stderr": ""
+        }
+      }
+    ]
+  }
+}

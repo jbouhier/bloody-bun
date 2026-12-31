@@ -1,0 +1,554 @@
+{
+  "events": {
+    "replay": [
+      {
+        "label": "press",
+        "occurrence": 1,
+        "target": 219,
+        "start": 430320,
+        "mark": 8688,
+        "early": 7152,
+        "peakErrorSamples": 1008,
+        "earlyErrorSamples": -528,
+        "stemAACmaxMs": 20,
+        "wideAACmaxMs": 20
+      },
+      {
+        "label": "carton",
+        "occurrence": 1,
+        "target": 331,
+        "start": 655104,
+        "mark": 6480,
+        "early": 1200,
+        "peakErrorSamples": -416,
+        "earlyErrorSamples": -5696,
+        "stemAACmaxMs": -10,
+        "wideAACmaxMs": -10
+      },
+      {
+        "label": "carton",
+        "occurrence": 2,
+        "target": 354,
+        "start": 701568,
+        "mark": 10032,
+        "early": 576,
+        "peakErrorSamples": 3600,
+        "earlyErrorSamples": -5856,
+        "stemAACmaxMs": 75,
+        "wideAACmaxMs": 75
+      },
+      {
+        "label": "carton",
+        "occurrence": 3,
+        "target": 377,
+        "start": 748032,
+        "mark": 6000,
+        "early": 960,
+        "peakErrorSamples": 32,
+        "earlyErrorSamples": -5008,
+        "stemAACmaxMs": 0,
+        "wideAACmaxMs": 0
+      },
+      {
+        "label": "relay",
+        "occurrence": 1,
+        "target": 471,
+        "start": 938400,
+        "mark": 2256,
+        "early": 1296,
+        "peakErrorSamples": -1344,
+        "earlyErrorSamples": -2304,
+        "stemAACmaxMs": -31,
+        "wideAACmaxMs": -31
+      },
+      {
+        "label": "relay",
+        "occurrence": 2,
+        "target": 481,
+        "start": 958080,
+        "mark": 2304,
+        "early": 1440,
+        "peakErrorSamples": -1616,
+        "earlyErrorSamples": -2480,
+        "stemAACmaxMs": -35,
+        "wideAACmaxMs": -35
+      },
+      {
+        "label": "relay",
+        "occurrence": 3,
+        "target": 491,
+        "start": 977760,
+        "mark": 2496,
+        "early": 1536,
+        "peakErrorSamples": -1744,
+        "earlyErrorSamples": -2704,
+        "stemAACmaxMs": -38,
+        "wideAACmaxMs": 347
+      },
+      {
+        "label": "reject",
+        "occurrence": 1,
+        "target": 501,
+        "start": 997104,
+        "mark": 4608,
+        "early": 624,
+        "peakErrorSamples": -288,
+        "earlyErrorSamples": -4272,
+        "stemAACmaxMs": -6,
+        "wideAACmaxMs": -6
+      },
+      {
+        "label": "stop switch",
+        "occurrence": 1,
+        "target": 540,
+        "start": 1078752,
+        "mark": 16848,
+        "early": 960,
+        "peakErrorSamples": 15600,
+        "earlyErrorSamples": -288,
+        "stemAACmaxMs": 328,
+        "wideAACmaxMs": 328
+      },
+      {
+        "label": "wax seal",
+        "occurrence": 1,
+        "target": 706,
+        "start": 1407888,
+        "mark": 5616,
+        "early": 912,
+        "peakErrorSamples": 1504,
+        "earlyErrorSamples": -3200,
+        "stemAACmaxMs": 31,
+        "wideAACmaxMs": 31
+      },
+      {
+        "label": "lamp out",
+        "occurrence": 1,
+        "target": 921,
+        "start": 1834800,
+        "mark": 2544,
+        "early": 1536,
+        "peakErrorSamples": -4656,
+        "earlyErrorSamples": -5664,
+        "stemAACmaxMs": -99,
+        "wideAACmaxMs": -99
+      }
+    ],
+    "aligned": [
+      {
+        "label": "press",
+        "occurrence": 1,
+        "target": 219,
+        "start": 429312,
+        "mark": 8688,
+        "early": 7152,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -1536,
+        "stemAACmaxMs": -1,
+        "wideAACmaxMs": -1
+      },
+      {
+        "label": "carton",
+        "occurrence": 1,
+        "target": 331,
+        "start": 655520,
+        "mark": 6480,
+        "early": 1200,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -5280,
+        "stemAACmaxMs": -1,
+        "wideAACmaxMs": -1
+      },
+      {
+        "label": "carton",
+        "occurrence": 2,
+        "target": 354,
+        "start": 697968,
+        "mark": 10032,
+        "early": 576,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -9456,
+        "stemAACmaxMs": 0,
+        "wideAACmaxMs": 0
+      },
+      {
+        "label": "carton",
+        "occurrence": 3,
+        "target": 377,
+        "start": 748000,
+        "mark": 6000,
+        "early": 960,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -5040,
+        "stemAACmaxMs": -1,
+        "wideAACmaxMs": -1
+      },
+      {
+        "label": "relay",
+        "occurrence": 1,
+        "target": 471,
+        "start": 939744,
+        "mark": 2256,
+        "early": 1296,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -960,
+        "stemAACmaxMs": -3,
+        "wideAACmaxMs": -3
+      },
+      {
+        "label": "relay",
+        "occurrence": 2,
+        "target": 481,
+        "start": 959696,
+        "mark": 2304,
+        "early": 1440,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -864,
+        "stemAACmaxMs": -1,
+        "wideAACmaxMs": -1
+      },
+      {
+        "label": "relay",
+        "occurrence": 3,
+        "target": 491,
+        "start": 979504,
+        "mark": 2496,
+        "early": 1536,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -960,
+        "stemAACmaxMs": -2,
+        "wideAACmaxMs": 353
+      },
+      {
+        "label": "reject",
+        "occurrence": 1,
+        "target": 501,
+        "start": 997392,
+        "mark": 4608,
+        "early": 624,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -3984,
+        "stemAACmaxMs": 0,
+        "wideAACmaxMs": 0
+      },
+      {
+        "label": "stop switch",
+        "occurrence": 1,
+        "target": 540,
+        "start": 1063152,
+        "mark": 16848,
+        "early": 960,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -15888,
+        "stemAACmaxMs": 3,
+        "wideAACmaxMs": 3
+      },
+      {
+        "label": "wax seal",
+        "occurrence": 1,
+        "target": 706,
+        "start": 1406384,
+        "mark": 5616,
+        "early": 912,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -4704,
+        "stemAACmaxMs": -1,
+        "wideAACmaxMs": -1
+      },
+      {
+        "label": "lamp out",
+        "occurrence": 1,
+        "target": 921,
+        "start": 1839456,
+        "mark": 2544,
+        "early": 1536,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -1008,
+        "stemAACmaxMs": -2,
+        "wideAACmaxMs": -2
+      }
+    ],
+    "edited": [
+      {
+        "label": "press",
+        "occurrence": 1,
+        "target": 219,
+        "start": 429312,
+        "mark": 8688,
+        "early": 7344,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -1344,
+        "stemAACmaxMs": -1,
+        "wideAACmaxMs": -1
+      },
+      {
+        "label": "carton",
+        "occurrence": 1,
+        "target": 331,
+        "start": 655520,
+        "mark": 6480,
+        "early": 5184,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -1296,
+        "stemAACmaxMs": -1,
+        "wideAACmaxMs": -1
+      },
+      {
+        "label": "carton",
+        "occurrence": 2,
+        "target": 354,
+        "start": 697968,
+        "mark": 10032,
+        "early": 8640,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -1392,
+        "stemAACmaxMs": 0,
+        "wideAACmaxMs": 0
+      },
+      {
+        "label": "carton",
+        "occurrence": 3,
+        "target": 377,
+        "start": 748000,
+        "mark": 6000,
+        "early": 4896,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -1104,
+        "stemAACmaxMs": -1,
+        "wideAACmaxMs": -1
+      },
+      {
+        "label": "relay",
+        "occurrence": 1,
+        "target": 471,
+        "start": 939744,
+        "mark": 2256,
+        "early": 1344,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -912,
+        "stemAACmaxMs": -3,
+        "wideAACmaxMs": -3
+      },
+      {
+        "label": "relay",
+        "occurrence": 2,
+        "target": 481,
+        "start": 959696,
+        "mark": 2304,
+        "early": 1440,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -864,
+        "stemAACmaxMs": -1,
+        "wideAACmaxMs": -1
+      },
+      {
+        "label": "relay",
+        "occurrence": 3,
+        "target": 491,
+        "start": 979504,
+        "mark": 2496,
+        "early": 1536,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -960,
+        "stemAACmaxMs": -2,
+        "wideAACmaxMs": -2
+      },
+      {
+        "label": "reject",
+        "occurrence": 1,
+        "target": 501,
+        "start": 997392,
+        "mark": 4608,
+        "early": 3792,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -816,
+        "stemAACmaxMs": 0,
+        "wideAACmaxMs": 0
+      },
+      {
+        "label": "stop switch",
+        "occurrence": 1,
+        "target": 540,
+        "start": 1078512,
+        "mark": 1488,
+        "early": 336,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -1152,
+        "stemAACmaxMs": 0,
+        "wideAACmaxMs": 0
+      },
+      {
+        "label": "wax seal",
+        "occurrence": 1,
+        "target": 706,
+        "start": 1406384,
+        "mark": 5616,
+        "early": 4368,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -1248,
+        "stemAACmaxMs": -1,
+        "wideAACmaxMs": -1
+      },
+      {
+        "label": "lamp out",
+        "occurrence": 1,
+        "target": 921,
+        "start": 1839456,
+        "mark": 2544,
+        "early": 1536,
+        "peakErrorSamples": 0,
+        "earlyErrorSamples": -1008,
+        "stemAACmaxMs": -2,
+        "wideAACmaxMs": -2
+      }
+    ]
+  },
+  "voice": [
+    {
+      "window": [
+        0.46,
+        2.42
+      ],
+      "activeBins": 77,
+      "voiceOverBedDb": 12.95
+    },
+    {
+      "window": [
+        7.3,
+        8.55
+      ],
+      "activeBins": 49,
+      "voiceOverBedDb": 18.6
+    },
+    {
+      "window": [
+        28.28,
+        31.53
+      ],
+      "activeBins": 131,
+      "voiceOverBedDb": 13.33
+    },
+    {
+      "window": [
+        33.05,
+        35.74
+      ],
+      "activeBins": 109,
+      "voiceOverBedDb": 10.87
+    }
+  ],
+  "sourceFrames": [
+    [
+      0,
+      72
+    ],
+    [
+      681,
+      762
+    ],
+    [
+      162,
+      285
+    ],
+    [
+      762,
+      891
+    ],
+    [
+      891,
+      923
+    ],
+    [
+      923,
+      960
+    ]
+  ],
+  "holdExtra": 54,
+  "training": {
+    "file": "build/video-lab/training-timing.mp4",
+    "bytes": 77436793,
+    "sha256": "b96319d9f6c1dba70697a847e571791c6b5de4b3e106c41fd17137b3afefc8ac",
+    "video_payload_sha256": "ae19bd1972cf27a9a575eed2cd5e3147a8024bc865701fc52f5a081a4a04c40f",
+    "video": {
+      "codec_name": "h264",
+      "width": 1920,
+      "height": 1080,
+      "pix_fmt": "yuv420p",
+      "color_space": "bt709",
+      "color_transfer": "iec61966-2-1",
+      "color_primaries": "bt709",
+      "r_frame_rate": "24/1",
+      "duration": "40.000000",
+      "nb_frames": "960"
+    },
+    "audio": {
+      "codec_name": "aac",
+      "sample_rate": "48000",
+      "channels": 2,
+      "r_frame_rate": "0/0",
+      "duration": "40.000000",
+      "nb_frames": "1876"
+    },
+    "LUFS": -17.53,
+    "dBTP": -1.62,
+    "LRA": 9.9
+  },
+  "wordless": {
+    "file": "build/video-lab/wordless-timing.mp4",
+    "bytes": 77436144,
+    "sha256": "a41047e2634306d7672ab3eb03e44abb7ec5012855ff20418cd3c993e58e636a",
+    "video_payload_sha256": "2b26b501952ff5480223471e7919aa28ced4c70374c21f7854676d761ecfc2a2",
+    "video": {
+      "codec_name": "h264",
+      "width": 1920,
+      "height": 1080,
+      "pix_fmt": "yuv420p",
+      "color_space": "bt709",
+      "color_transfer": "iec61966-2-1",
+      "color_primaries": "bt709",
+      "r_frame_rate": "24/1",
+      "duration": "40.000000",
+      "nb_frames": "960"
+    },
+    "audio": {
+      "codec_name": "aac",
+      "sample_rate": "48000",
+      "channels": 2,
+      "r_frame_rate": "0/0",
+      "duration": "40.000000",
+      "nb_frames": "1876"
+    },
+    "LUFS": -18.61,
+    "dBTP": -1.98,
+    "LRA": 6.5
+  },
+  "study": {
+    "file": "build/video-lab/share-study.mp4",
+    "bytes": 32100609,
+    "sha256": "567a996d8490c5c15d1ae81083a554527b428a47f9e8f36a546c96be9539c951",
+    "video_payload_sha256": "1cfaf8e7f68c6a67247b6b7642857b9438ec42bf787ed66470ef1f2f6d592266",
+    "video": {
+      "codec_name": "h264",
+      "width": 1920,
+      "height": 1080,
+      "pix_fmt": "yuv420p",
+      "color_space": "bt709",
+      "color_transfer": "iec61966-2-1",
+      "color_primaries": "bt709",
+      "r_frame_rate": "24/1",
+      "duration": "22.000000",
+      "nb_frames": "528"
+    },
+    "audio": {
+      "codec_name": "aac",
+      "sample_rate": "48000",
+      "channels": 2,
+      "r_frame_rate": "0/0",
+      "duration": "22.000000",
+      "nb_frames": "1033"
+    },
+    "LUFS": -17.55,
+    "dBTP": -5.36,
+    "LRA": 19.0
+  }
+}

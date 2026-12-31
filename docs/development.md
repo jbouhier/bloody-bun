@@ -106,7 +106,7 @@ the Pages deployment without a running dev server.
 | `task site:bench-lines` | Rebuild [bench.wasm](../site/public/bench.wasm) after editing the [Blood shader and animation](../site/bench/src/lines.blood). Requires `wasm-ld` on PATH or `BLOOD_WASM_LD` set to its absolute path. |
 | `task site:playback` | Optional Chromium check for trailer playback and captions. |
 | `task site:audio` | Optional Chromium check for sound effects, mute controls and volume. |
-| `task film` | Render the trailer and preview GIF. |
+| `task film` | Render the trailer, two shorter edits and poster. |
 | `task film:shorts` | Render [both shorts](../site/film/shorts/README.md) or a selected frame range. |
 | `task film:transfusion` | Render and export the [three-second film](../site/film/transfusion/README.md). |
 | `task site:mascot` | Rebuild [the WebAssembly mascot](../site/mascot/README.md) with Blood and `wasm-ld`. |
@@ -193,11 +193,8 @@ With the site running, use `mise exec -- task site:playback` and `mise exec -- t
 
 ### Media generation
 
-Run `task media` to regenerate tracked assets or `task film` for [the trailer and GIF](../site/film/factory/README.md) alone. Rebuild with `task site:build`.
-The [media script](../site/media.blood) uses the [mascot mark](../site/public/bun.svg),
-PCM samples and benchmark results to generate the logo, banner, social cards,
-sound effect, trailer and media kit [preview GIF](media.md).
-Playwright uses Blood Browser to rasterize Blood's SVGs by default. FFmpeg with libx264 encodes the video and GIF.
+Run `task media` to regenerate tracked assets or `task film` for [the films and poster](../site/film/factory/README.md) alone. Rebuild with `task site:build`.
+Run `cd site && blood run media.blood` for the artwork and loops alone. Blood rasterizes the [mascot mark](../site/public/bun.svg), the font outlines and the orbital artwork. The loop uses the same Blood slicing and ghost routines as the homepage. FFmpeg needs libx264 for the films and libvpx for the transparent WebM. See [the rendering instructions](../site/film/factory/README.md) for offline builds.
 
 To rebuild the optional 3D mascot, run `task site:install` and `task media:model`. The [model source](assets/mascot/model/mascot.blood) and [exporter](assets/mascot/model/export.cjs) produce `05.glb` and a PNG preview in the model directory.
 

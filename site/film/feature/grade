@@ -1,0 +1,23 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"
+fx="[0:v]format=gbrp,split=2[beauty][hot];[hot]lutrgb=r='max(0,val-184)*0.47':g='max(0,val-184)*0.38':b='max(0,val-184)*0.35',gblur=sigma=19:steps=3[halation];[beauty][halation]blend=all_mode=screen[lit];[1:v]format=gbrp[air];[lit][air]blend=all_mode=screen:shortest=1,curves=all='0/0.009 0.17/0.142 0.48/0.486 0.82/0.85 1/1',vignette=angle=PI/5.7:eval=init,format=gbrp[out]"
+function prores(){
+ ffmpeg -v error -nostdin -y "$@" -colorspace bt709 -color_trc bt709 -color_primaries bt709 -c:v prores_ks -profile:v 3 -vendor apl0 -threads 5 -pix_fmt yuv422p10le "$dest"
+}
+for j in "$@";do
+ dest=s$j/picture.mov
+ n=$(node -p "require('./s$j/shot.json').frames.length")
+ test -f s$j/frames/frame_$(printf '%04d' "$n").png
+ fade=''
+ if test "$j" = 0;then fade='fade=t=in:s=0:n=9,';fi
+ if test "$j" = 12;then fade='fade=t=out:s=29:n=2,';fi
+ prores -filter_complex_threads 4 -framerate 24 -start_number 1 -i "s$j/frames/frame_%04d.png" -framerate 24 -start_number 1 -i "s$j/air/%04d.png" -filter_complex "$fx;[out]${fade}scale=out_color_matrix=bt709:out_range=tv,format=yuv422p10le[print]" -map '[print]'
+ test "$(ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames -of csv=p=0 "$dest")" = "$n"
+done
+for version in training wordless;do
+ dest="$version-card.mov"
+ if ! test -s "$dest";then
+ prores -loop 1 -framerate 24 -i "$version.png" -vf 'scale=out_color_matrix=bt709:out_range=tv,format=yuv422p10le' -frames:v 37
+ fi
+done

@@ -1,7 +1,16 @@
 export const film = [
   ['trailer.mp4', '1:00 · 1920 × 1080'],
   ['trailer.vtt', 'English captions'],
-  ['preview.gif', '512 × 288'],
+  ['poster.png', '1920 × 1080'],
+  ['factory-30.mp4', '0:30 · 1920 × 1080'],
+  ['factory-30.vtt', 'English captions'],
+  ['frank.mp4', '0:15 · 1080 × 1920 · Silent'],
+] as const
+export const mascot = [
+  ['preview.gif', '0:04 · 512 × 288'],
+  ['mascot.webm', '0:06 · Transparent'],
+  ['sliced.png', '900 × 720'],
+  ['ghost.png', '636 × 660'],
 ] as const
 export const logos = [
   ['bun.svg', 'Vector'],

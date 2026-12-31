@@ -6,7 +6,7 @@ import '../../styles/base.css'
 import MediaDownload from '../../components/MediaDownload.astro'
 import SiteFooter from '../../components/SiteFooter.astro'
 import SiteHeader from '../../components/SiteHeader.astro'
-import { film, logos, social } from '../../media'
+import { film, logos, mascot, social } from '../../media'
 const base = import.meta.env.BASE_URL
 ---
 
@@ -47,7 +47,7 @@ const base = import.meta.env.BASE_URL
               playsinline
               preload="none"
               aria-label="The Factory trailer"
-              poster={base + 'preview.gif'}
+              poster={base + 'poster.png'}
               src={base + 'trailer.mp4'}
               width="1920"
               height="1080"
@@ -62,6 +62,21 @@ const base = import.meta.env.BASE_URL
           </div>
           <div class="files">
             {film.map((asset) => <MediaDownload asset={asset} />)}
+          </div>
+        </section>
+        <section id="mascot" aria-label="Mascot">
+          <picture>
+            <source media="(prefers-reduced-motion: reduce)" srcset={base + 'logo.png'}>
+            <img
+              src={base + 'preview.gif'}
+              width="512"
+              height="288"
+              loading="lazy"
+              alt="Bun gets sliced, turns into a ghost and pops back up"
+            >
+          </picture>
+          <div class="files">
+            {mascot.map((asset) => <MediaDownload asset={asset} />)}
           </div>
         </section>
         <section id="logo-and-social-images" aria-label="Logos">
@@ -192,6 +207,11 @@ const base = import.meta.env.BASE_URL
       button:hover {
         color: #e5092a;
         background: #fff1df;
+      }
+      #mascot img {
+        aspect-ratio: 16 / 9;
+        object-fit: contain;
+        background: #101010;
       }
       .proofs {
         display: grid;

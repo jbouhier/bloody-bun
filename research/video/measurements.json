@@ -1,0 +1,547 @@
+{
+  "ffmpeg": "ffmpeg version 9.1 Copyright (c) 2000-2026 the FFmpeg developers",
+  "ocr": "tesseract 5.5.6",
+  "arch": "arm64",
+  "os": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "node": "v26.15.1",
+  "platform_python": "3.15.3",
+  "scenes": [
+    {
+      "id": 0,
+      "start": 0,
+      "frames": 72,
+      "groups": 12,
+      "poses": 864,
+      "negative": 0,
+      "nonfinite": 0,
+      "collapsed": 0,
+      "camera_jumps": [],
+      "samples": 12,
+      "device": "METAL",
+      "render_s": 405.09509
+    },
+    {
+      "id": 1,
+      "start": 72,
+      "frames": 90,
+      "groups": 164,
+      "poses": 14760,
+      "negative": 0,
+      "nonfinite": 0,
+      "collapsed": 0,
+      "camera_jumps": [],
+      "samples": 12,
+      "device": "METAL",
+      "render_s": 491.37675
+    },
+    {
+      "id": 2,
+      "start": 162,
+      "frames": 123,
+      "groups": 159,
+      "poses": 19557,
+      "negative": 0,
+      "nonfinite": 0,
+      "collapsed": 11869,
+      "camera_jumps": [
+        195,
+        213,
+        249
+      ],
+      "samples": 12,
+      "device": "METAL",
+      "render_s": 606.94497
+    },
+    {
+      "id": 3,
+      "start": 285,
+      "frames": 33,
+      "groups": 7,
+      "poses": 231,
+      "negative": 0,
+      "nonfinite": 0,
+      "collapsed": 0,
+      "camera_jumps": [],
+      "samples": 12,
+      "device": "METAL",
+      "render_s": 164.49246
+    },
+    {
+      "id": 4,
+      "start": 318,
+      "frames": 72,
+      "groups": 44,
+      "poses": 3168,
+      "negative": 0,
+      "nonfinite": 0,
+      "collapsed": 0,
+      "camera_jumps": [],
+      "samples": 12,
+      "device": "METAL",
+      "render_s": 337.29495000000003
+    },
+    {
+      "id": 5,
+      "start": 390,
+      "frames": 75,
+      "groups": 178,
+      "poses": 13350,
+      "negative": 0,
+      "nonfinite": 0,
+      "collapsed": 7840,
+      "camera_jumps": [],
+      "samples": 12,
+      "device": "METAL",
+      "render_s": 347.65524
+    },
+    {
+      "id": 6,
+      "start": 465,
+      "frames": 60,
+      "groups": 10,
+      "poses": 600,
+      "negative": 0,
+      "nonfinite": 0,
+      "collapsed": 84,
+      "camera_jumps": [],
+      "samples": 12,
+      "device": "METAL",
+      "render_s": 269.18240000000003
+    },
+    {
+      "id": 7,
+      "start": 525,
+      "frames": 39,
+      "groups": 8,
+      "poses": 312,
+      "negative": 0,
+      "nonfinite": 0,
+      "collapsed": 0,
+      "camera_jumps": [],
+      "samples": 12,
+      "device": "METAL",
+      "render_s": 197.57432999999997
+    },
+    {
+      "id": 8,
+      "start": 564,
+      "frames": 78,
+      "groups": 260,
+      "poses": 20280,
+      "negative": 0,
+      "nonfinite": 0,
+      "collapsed": 13526,
+      "camera_jumps": [],
+      "samples": 12,
+      "device": "METAL",
+      "render_s": 492.86222999999995
+    },
+    {
+      "id": 9,
+      "start": 642,
+      "frames": 39,
+      "groups": 13,
+      "poses": 507,
+      "negative": 0,
+      "nonfinite": 0,
+      "collapsed": 0,
+      "camera_jumps": [],
+      "samples": 12,
+      "device": "METAL",
+      "render_s": 178.37029
+    },
+    {
+      "id": 10,
+      "start": 681,
+      "frames": 81,
+      "groups": 10,
+      "poses": 810,
+      "negative": 0,
+      "nonfinite": 0,
+      "collapsed": 88,
+      "camera_jumps": [],
+      "samples": 12,
+      "device": "METAL",
+      "render_s": 374.51131
+    },
+    {
+      "id": 11,
+      "start": 762,
+      "frames": 129,
+      "groups": 8,
+      "poses": 1032,
+      "negative": 0,
+      "nonfinite": 0,
+      "collapsed": 216,
+      "camera_jumps": [
+        804
+      ],
+      "samples": 12,
+      "device": "METAL",
+      "render_s": 612.35637
+    },
+    {
+      "id": 12,
+      "start": 891,
+      "frames": 32,
+      "groups": 8,
+      "poses": 256,
+      "negative": 0,
+      "nonfinite": 0,
+      "collapsed": 22,
+      "camera_jumps": [],
+      "samples": 12,
+      "device": "METAL",
+      "render_s": 164.21391
+    }
+  ],
+  "cue_sources": {
+    "mechanisms": 38,
+    "splatter": 2,
+    "foley": 6,
+    "drips": 2
+  },
+  "mechanisms_17s": {
+    "seal unlock": 1,
+    "boot": 3,
+    "press catch": 1,
+    "needle stop": 1,
+    "latch": 3,
+    "relay": 3,
+    "release": 1,
+    "lamp out": 1
+  },
+  "mixes": {
+    "training": {
+      "original": {
+        "file": "build/lab/full/pre-remix-iyzo1wai/Factory-training.mp4",
+        "bytes": 77507707,
+        "sha256": "44b4438a815e75338104278fd609c6d59b1f6520139177a8343b55214e2de989",
+        "video_payload_sha256": "ae19bd1972cf27a9a575eed2cd5e3147a8024bc865701fc52f5a081a4a04c40f",
+        "video": {
+          "codec_name": "h264",
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv420p",
+          "color_space": "bt709",
+          "color_transfer": "iec61966-2-1",
+          "color_primaries": "bt709",
+          "r_frame_rate": "24/1",
+          "duration": "40.000000",
+          "nb_frames": "960"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "r_frame_rate": "0/0",
+          "duration": "40.000000",
+          "nb_frames": "1876"
+        },
+        "LUFS": -15.87,
+        "dBTP": -1.56,
+        "LRA": 9.6
+      },
+      "current": {
+        "file": "build/lab/full/exports/Factory-training.mp4",
+        "bytes": 77454839,
+        "sha256": "4ba9ab8b3f64e1129a10a935033f7f9eff208fa651cf01195819804c288c682a",
+        "video_payload_sha256": "ae19bd1972cf27a9a575eed2cd5e3147a8024bc865701fc52f5a081a4a04c40f",
+        "video": {
+          "codec_name": "h264",
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv420p",
+          "color_space": "bt709",
+          "color_transfer": "iec61966-2-1",
+          "color_primaries": "bt709",
+          "r_frame_rate": "24/1",
+          "duration": "40.000000",
+          "nb_frames": "960"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "r_frame_rate": "0/0",
+          "duration": "40.000000",
+          "nb_frames": "1876"
+        },
+        "LUFS": -17.56,
+        "dBTP": -1.63,
+        "LRA": 8.9
+      },
+      "same_payload": true,
+      "delivery": {
+        "master": [
+          {
+            "codec_name": "prores",
+            "width": 1920,
+            "height": 1080,
+            "pix_fmt": "yuv422p10le",
+            "color_space": "bt709",
+            "color_transfer": "iec61966-2-1",
+            "color_primaries": "bt709",
+            "r_frame_rate": "24/1",
+            "duration": "40.000000",
+            "nb_frames": "960"
+          },
+          {
+            "codec_name": "pcm_s24le",
+            "sample_rate": "48000",
+            "channels": 2,
+            "r_frame_rate": "0/0",
+            "duration": "40.000000",
+            "nb_frames": "1920000"
+          }
+        ],
+        "sha256": "232b7698b0496d7aba437fa24e73152d0b1d849a2525706271ee4d3f2edc2967",
+        "N": 960,
+        "mean": 99.445,
+        "p05": 97.328916,
+        "worst": 96.466306,
+        "worst_frame": 760
+      }
+    },
+    "wordless": {
+      "original": {
+        "file": "build/lab/full/pre-remix-iyzo1wai/Factory-wordless.mp4",
+        "bytes": 77509792,
+        "sha256": "eaaa0e3fa544fa1f11bd92e131a26c0db640741aca4bd61a610106230de7eff4",
+        "video_payload_sha256": "2b26b501952ff5480223471e7919aa28ced4c70374c21f7854676d761ecfc2a2",
+        "video": {
+          "codec_name": "h264",
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv420p",
+          "color_space": "bt709",
+          "color_transfer": "iec61966-2-1",
+          "color_primaries": "bt709",
+          "r_frame_rate": "24/1",
+          "duration": "40.000000",
+          "nb_frames": "960"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "r_frame_rate": "0/0",
+          "duration": "40.000000",
+          "nb_frames": "1876"
+        },
+        "LUFS": -17.12,
+        "dBTP": -1.58,
+        "LRA": 7.5
+      },
+      "current": {
+        "file": "build/lab/full/exports/Factory-wordless.mp4",
+        "bytes": 77453056,
+        "sha256": "c14dc4af7bea675b252ceb3a604a05c44c5f4c59ca32c71e4ba78b6b6b818804",
+        "video_payload_sha256": "2b26b501952ff5480223471e7919aa28ced4c70374c21f7854676d761ecfc2a2",
+        "video": {
+          "codec_name": "h264",
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv420p",
+          "color_space": "bt709",
+          "color_transfer": "iec61966-2-1",
+          "color_primaries": "bt709",
+          "r_frame_rate": "24/1",
+          "duration": "40.000000",
+          "nb_frames": "960"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "r_frame_rate": "0/0",
+          "duration": "40.000000",
+          "nb_frames": "1876"
+        },
+        "LUFS": -18.59,
+        "dBTP": -1.98,
+        "LRA": 6.5
+      },
+      "same_payload": true,
+      "delivery": {
+        "master": [
+          {
+            "codec_name": "prores",
+            "width": 1920,
+            "height": 1080,
+            "pix_fmt": "yuv422p10le",
+            "color_space": "bt709",
+            "color_transfer": "iec61966-2-1",
+            "color_primaries": "bt709",
+            "r_frame_rate": "24/1",
+            "duration": "40.000000",
+            "nb_frames": "960"
+          },
+          {
+            "codec_name": "pcm_s24le",
+            "sample_rate": "48000",
+            "channels": 2,
+            "r_frame_rate": "0/0",
+            "duration": "40.000000",
+            "nb_frames": "1920000"
+          }
+        ],
+        "sha256": "27378f7bcffb1df924061147ea00c01b41e381e0bc522f9964b86d76238365b2",
+        "N": 960,
+        "mean": 99.445,
+        "p05": 97.341302,
+        "worst": 96.466306,
+        "worst_frame": 760
+      }
+    }
+  },
+  "ocr_card": [
+    {
+      "expected": "BLOODY BUN",
+      "n": 37,
+      "exact": 37,
+      "crop": "1100:220:410:476",
+      "observed": {
+        "BLOODY BUN": 37
+      }
+    },
+    {
+      "expected": "Bun, rewritten in Blood.",
+      "n": 37,
+      "exact": 37,
+      "crop": "960:96:480:720",
+      "observed": {
+        "Bun, rewritten in Blood.": 37
+      }
+    }
+  ],
+  "render_test": {
+    "bloodshot_0": [
+      "691064f3d741b48d4b329c7c3d5e0cec0cc3d0cf3a8749467d5fc5d1c2e014b7",
+      "691064f3d741b48d4b329c7c3d5e0cec0cc3d0cf3a8749467d5fc5d1c2e014b7",
+      "691064f3d741b48d4b329c7c3d5e0cec0cc3d0cf3a8749467d5fc5d1c2e014b7"
+    ],
+    "bloodshot_48": [
+      "299412f6c1be7ea5df2af50a5ec2c3dc17341db2c3c92308c363410ca8cca7c5",
+      "299412f6c1be7ea5df2af50a5ec2c3dc17341db2c3c92308c363410ca8cca7c5",
+      "299412f6c1be7ea5df2af50a5ec2c3dc17341db2c3c92308c363410ca8cca7c5"
+    ],
+    "bloodshot_95": [
+      "d6560c7f5fe5283454cf8d9bd4f35f17b19e36866f8d2fff7584ba2f41068fd1",
+      "d6560c7f5fe5283454cf8d9bd4f35f17b19e36866f8d2fff7584ba2f41068fd1",
+      "d6560c7f5fe5283454cf8d9bd4f35f17b19e36866f8d2fff7584ba2f41068fd1"
+    ],
+    "repeat": {
+      "RMSE": 0.00631,
+      "max_abs": 1,
+      "channels_changed": 62,
+      "channels_gt2": 0
+    },
+    "changes": [
+      "52p",
+      "53p",
+      "54p"
+    ],
+    "renders": [
+      {
+        "frame": 199,
+        "samples": 12,
+        "ms": 1488.19,
+        "RMSE": 2.77415,
+        "max_abs": 138,
+        "channels_changed": 1116822,
+        "channels_gt2": 305690
+      },
+      {
+        "frame": 199,
+        "samples": 48,
+        "ms": 3226.39,
+        "RMSE": 1.92484,
+        "max_abs": 52,
+        "channels_changed": 955412,
+        "channels_gt2": 160746
+      },
+      {
+        "frame": 199,
+        "samples": 128,
+        "ms": 6149.03,
+        "RMSE": 0.0,
+        "max_abs": 0,
+        "channels_changed": 0,
+        "channels_gt2": 0
+      },
+      {
+        "frame": 200,
+        "samples": 12,
+        "ms": 1423.18,
+        "RMSE": 2.91998,
+        "max_abs": 136,
+        "channels_changed": 1120175,
+        "channels_gt2": 317173
+      },
+      {
+        "frame": 200,
+        "samples": 48,
+        "ms": 2901.26,
+        "RMSE": 2.02241,
+        "max_abs": 58,
+        "channels_changed": 968103,
+        "channels_gt2": 175977
+      },
+      {
+        "frame": 200,
+        "samples": 128,
+        "ms": 6165.96,
+        "RMSE": 0.0,
+        "max_abs": 0,
+        "channels_changed": 0,
+        "channels_gt2": 0
+      },
+      {
+        "frame": 201,
+        "samples": 12,
+        "ms": 2496.66,
+        "RMSE": 2.90905,
+        "max_abs": 95,
+        "channels_changed": 1120445,
+        "channels_gt2": 319533
+      },
+      {
+        "frame": 201,
+        "samples": 48,
+        "ms": 2922.49,
+        "RMSE": 2.02422,
+        "max_abs": 55,
+        "channels_changed": 968300,
+        "channels_gt2": 176608
+      },
+      {
+        "frame": 201,
+        "samples": 128,
+        "ms": 6111.11,
+        "RMSE": 0.0,
+        "max_abs": 0,
+        "channels_changed": 0,
+        "channels_gt2": 0
+      }
+    ]
+  },
+  "inputs": {
+    "site/public/bun.svg": "d40b5129a5750cfcc31adf1f49fff5b6817f2ab0e17dfe18ad50b5ac5bd712aa",
+    "site/film/feature/recut.mjs": "d85d54e66c6e083fbe9ab5c51065bde2beed913b561aea24df8515007d570a13",
+    "site/film/feature/stage.js": "1813472796ae5985bb1cba25abda24d01bb031a937bf43615188e616ca27b104",
+    "site/film/feature/capture.js": "fd3cdc2a55f156f3cc756b4ce73471c33094d7e731c414e8b32f082fde6250e2",
+    "site/film/foundry/Factory.mjs": "b9794251511caa8605856743fceb23fb7eb75c8b2a22c8761cc164d565f6b88b",
+    "site/film/foundry/studio.mjs": "8e9478ba6283ae031bc53ee0b241a795a035e1b4cf8daecd751f9df91e6737d0",
+    "build/lab/bs/motion.bin": "22dbb49390a9d7bc3403228ce17629a1e1e5196cd441722e057da29f0de36e19",
+    "build/lab/bs/target/shift": "9f46e9c4bcb1248508c85186ab4658f208c29987e528a61939e06cfe48865d9f",
+    "build/lab/forge/Factory.blend": "201a82847c349c9be367d14fb1ea2dc0b33c2f13a00eed04f1bd40c7dba39c23",
+    "build/lab/full/remix/cues.json": "7c04ee8d5005d5993698a3dc148508e4ad1a65410bd0578e918b9c0518063ed5",
+    "build/lab/full/score.wav": "980451181d1e5956440a4962ab4ace9232d5a1421b65496058c80daa8321ccde",
+    "build/lab/full/narration.wav": "98b62a04de92bfafe66fed97acff4896d39ff1307effa3d3d2c5747867f5dabc",
+    "build/lab/full/foley.wav": "3747a6212dfc8955de425ac73e045ccccaec1db773bd9770f97c67a05f6ed593",
+    "site/film/foundry/mechanisms.wav": "2e0308bdd4530904e9997de84d95df5e4f938110a7e13daf64751690f4708df5",
+    "site/film/foundry/splatter.wav": "c1e37746b0721f37831e7d9f0dd4f0127ecda0b09e7a1efe07494646c87ac4f8",
+    "site/film/foundry/drips.wav": "fad9731467de3f839311584f91591ad27368bf48a773884659b054cfbd875e8a"
+  }
+}
