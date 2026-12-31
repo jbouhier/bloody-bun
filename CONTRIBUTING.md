@@ -15,4 +15,4 @@ The most useful contribution is a small example we can run. We accept bug report
 - [Blood compiler issue](https://github.com/anomalyco/blood/issues/new/choose) if you can reproduce it in a standalone Blood program. If the failure only happens in bbun, file it here.
 - [Private security report](SECURITY.md) for suspected vulnerabilities.
 
-GitHub automatically closes pull requests from forks. If you have a fix, include a brief explanation in the issue.
+Only repository collaborators can open pull requests. If you have a fix, include a brief explanation in the issue.
