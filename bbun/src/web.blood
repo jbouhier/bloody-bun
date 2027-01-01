@@ -195,7 +195,7 @@ fn Vm.web_call(mut vm:Vm,name:str,args:Vec<Value>) -> Value needs {Runtime} fail
     vm.response(status,body,headers)?
 }
 
-fn Vm.stop_server(mut vm:Vm) needs {std.sys.Net,tls.Tls} {
+fn Vm.stop_server(mut vm:Vm) needs {std.os.Libc,std.sys.Net,tls.Tls} {
     loop {
         let server=vm.https.pop_linear() ?? {break}
         tls.Tls.close_server(move server)

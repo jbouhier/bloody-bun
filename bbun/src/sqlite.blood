@@ -21,7 +21,7 @@ linear struct SqlStatement {
     safe:bool=false
 }
 
-fn Vm.close_sql(move vm:Vm) needs {std.sys.Process,http.Client,std.sys.Fs,std.sys.Net,std.sys.Poll,tls.Tls} {
+fn Vm.close_sql(move vm:Vm) needs {std.sys.Process,http.Client,std.sys.Fs,std.os.Libc,std.sys.Net,std.sys.Poll,tls.Tls} {
     vm.close_peers()
     vm.stop_server()
     let Vm {databases,io,children,https,upload_tls,..}=move vm

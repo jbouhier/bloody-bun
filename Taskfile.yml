@@ -33,7 +33,7 @@ tasks:
       - bash tools/build.sh >&2
 
   fmt:
-    desc: Run blood fmt (manifest only on Blood 0.0.28)
+    desc: Run blood fmt (manifest only on Blood 0.0.29)
     cmds:
       - bash tools/fmt.sh
 

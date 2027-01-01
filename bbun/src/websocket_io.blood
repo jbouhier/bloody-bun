@@ -28,7 +28,7 @@ fn WsPeer.arm_ws(mut ws:WsPeer,mut poll:std.sys.Poller) needs {std.sys.Poll} fai
     ws.watch=interest
 }
 
-priv fn WsPeer.close_fd(mut ws:WsPeer,mut poll:std.sys.Poller) needs {std.sys.Net,std.sys.Poll} {
+priv fn WsPeer.close_fd(mut ws:WsPeer,mut poll:std.sys.Poller) needs {std.os.Libc,std.sys.Net,std.sys.Poll} {
     if ws.fd<0 {return}
     if ws.watch!=std.sys.Interest.empty() {
         std.sys.Poll.deregister(mut poll,ws.fd) ?? ()
@@ -38,14 +38,14 @@ priv fn WsPeer.close_fd(mut ws:WsPeer,mut poll:std.sys.Poller) needs {std.sys.Ne
     ws.fd= -1
 }
 
-priv fn finish_dial(raw:i32) -> bool needs {std.sys.Net} {
+priv fn finish_dial(raw:i32) -> bool needs {std.os.Libc,std.sys.Net} {
     let fd=std.os.from_raw(raw)
     defer {let _=std.os.into_raw(move fd)}
     std.sys.Net.connect_finish(fd) ?? {return false}
     true
 }
 
-priv fn WsPeer.send_ready(mut ws:WsPeer) needs {std.sys.Net,std.sys.Clock} {
+priv fn WsPeer.send_ready(mut ws:WsPeer) needs {std.os.Libc,std.sys.Net,std.sys.Clock} {
     let fd=std.os.from_raw(ws.fd)
     defer {ws.fd=std.os.into_raw(move fd)}
     let empty:[u8;0]=[]

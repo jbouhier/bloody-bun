@@ -62,7 +62,7 @@ independently of the JS differential suite and release workflows.
 
 ## 100 fixed JavaScript conformance cases
 
-Run from the repository root with Bun 1.5.0 and Blood 0.0.28.
+Run from the repository root with Bun 1.5.0 and Blood 0.0.29.
 
 ```sh
 bash tools/build.sh

@@ -2,7 +2,7 @@
 
 The [Blood harness](../bench/src/main.blood) compares Bun 1.5.0 with the
 bbun interpreter built from the [engine source](../bbun/src/main.blood).
-The nightly CI workflow runs all twelve suites on three native GitHub runners with Blood 0.0.28. Choose Windows x64, Linux x64, or macOS ARM64 on the [results page](https://notacatco.github.io/bloody-bun/results/). Each platform has its own CPU, timestamp, and raw samples. Compare bbun with Bun on the same runner. Hardware and operating systems vary across runners.
+The nightly CI workflow runs all twelve suites on three native GitHub runners with Blood 0.0.29. Choose Windows x64, Linux x64, or macOS ARM64 on the [results page](https://notacatco.github.io/bloody-bun/results/). Each platform has its own CPU, timestamp, and raw samples. Compare bbun with Bun on the same runner. Hardware and operating systems vary across runners.
 
 Regular Pages deployments reuse the latest complete set from a successful main run. CI validates all three datasets together before deployment. The README and historical profiles below use the saved Apple M3 Pro measurements.
 

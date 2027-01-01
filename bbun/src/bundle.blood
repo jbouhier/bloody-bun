@@ -531,7 +531,7 @@ fn Graph.link(mut g:Graph) -> str {
     """
 }
 
-fn bundle_graph(path:str,output:str) -> str needs {std.sys.Process,http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs,std.sys.Stdio,tls.Tls} fails {std.sys.IoError,std.Malformed,Fault} {
+fn bundle_graph(path:str,output:str) -> str needs {std.sys.Process,http.Client,std.os.Libc,std.sys.Net,std.sys.Poll,std.sys.Fs,std.sys.Stdio,tls.Tls} fails {std.sys.IoError,std.Malformed,Fault} {
     let graph=Graph {paths:[path.clone()],sources:[std.sys.Fs.read_text(path)?]}
     graph.indices.insert(path.clone(),0)
     while graph.cursor<graph.paths.len() {
@@ -582,7 +582,7 @@ fn bundle_graph(path:str,output:str) -> str needs {std.sys.Process,http.Client,s
     result
 }
 
-fn build_bundle(args: Vec<str>) -> u8 needs {std.sys.Process,http.Client, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Stdio,tls.Tls}
+fn build_bundle(args: Vec<str>) -> u8 needs {std.sys.Process,http.Client, std.os.Libc,std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Stdio,tls.Tls}
     fails { std.sys.IoError, std.Malformed, Fault } {
     let input = ""
     let output = ""
@@ -642,7 +642,7 @@ priv fn data_literal(v:Value) -> str {
     }
 }
 
-priv fn bundle_yaml(source:str,path:str) -> str needs {std.sys.Process,http.Client,std.sys.Net,std.sys.Poll,std.sys.Fs,tls.Tls} fails {Fault} {
+priv fn bundle_yaml(source:str,path:str) -> str needs {std.sys.Process,http.Client,std.os.Libc,std.sys.Net,std.sys.Poll,std.sys.Fs,tls.Tls} fails {Fault} {
     let vm=Vm {started:0}
     defer Vm.close_sql(move vm)
     let root=vm.parse_yaml(source,path)?

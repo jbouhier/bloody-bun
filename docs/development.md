@@ -29,7 +29,7 @@ Run `blood pkg fetch` first. Use the Bun version in [mise.toml](../mise.toml) to
 | --- | --- |
 | `task setup` | Fetch Blood packages and install site dependencies. |
 | `task build` | Compile `build/bin/bbun` (`bbun.exe` on Windows). |
-| `task fmt` | Run `blood fmt`. Blood 0.0.28 uses a fallback that formats only the root `package.blood`. |
+| `task fmt` | Run `blood fmt`. Blood 0.0.29 uses a fallback that formats only the root `package.blood`. |
 | `task fmt:check` | Check formatting without writing files, as in CI. |
 | `task check` | Type-check and lint the engine. |
 | `task test` | Run engine tests, rebuild bbun and run integration tests. |

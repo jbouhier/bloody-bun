@@ -2,5 +2,5 @@
 bun = "1.5.0"
 python = "3.15"
 task = "3.55.0"
-"github:anomalyco/blood" = "0.0.28"
+"github:anomalyco/blood" = "0.0.29"
 "github:context-dot-dev/blood-browser" = { version = "0.1.12", rename_exe = "blood-browser" }

@@ -14,7 +14,7 @@ The latest 1.x release receives fixes while 1.x is current. Experimental APIs ca
 
 ## Native providers
 
-Bloody Bun 1.1.0 uses [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28). The executable supplies [tls.awslc](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/tls/awslc) for TLS 1.3 clients and servers and [crypto.awslc](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/crypto/awslc) for cryptographic service requests, including PostgreSQL SCRAM. The crypto provider uses the reference Argon2 library for password hashing. Existing PHC records keep their encoded parameters. New Argon2id hashes use 65,536 KiB, two passes and one lane by default.
+Source builds use [Blood 0.0.29](https://github.com/anomalyco/blood/releases/tag/v0.0.29). The executable supplies [tls.awslc](https://github.com/anomalyco/blood/tree/v0.0.29/pkg/tls/awslc) for TLS 1.3 clients and servers and [crypto.awslc](https://github.com/anomalyco/blood/tree/v0.0.29/pkg/crypto/awslc) for cryptographic service requests, including PostgreSQL SCRAM. The crypto provider uses the reference Argon2 library for password hashing. Existing PHC records keep their encoded parameters. New Argon2id hashes use 65,536 KiB, two passes and one lane by default.
 
 The native bindings run with the privileges of the hosting process. They remain experimental and unaudited. Local bcrypt, direct MySQL authentication hashes and npm archive SHA-512 continue to use their existing implementations. `bbun doctor --json` identifies the providers in a build. Release archives include `build.json` with the target-specific archive digest.
 
@@ -190,7 +190,7 @@ Use `await cache.transaction([["SET", "visits", "0"], ["INCR", "visits"]])` for 
 
 Use `await cache.subscribe("events", (message, channel) => console.log(channel, message))` and `await cache.unsubscribe("events")`. Subscriptions use RESP3 and check for messages every 25 ms while idle. Close or unsubscribe to let the interpreter exit.
 
-The pinned Blood [pg](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/pg) and [redis](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/redis) packages flag TLS and cryptography as early pre-alpha and unaudited. This includes PostgreSQL SCRAM authentication. Use development services only.
+The pinned Blood [pg](https://github.com/anomalyco/blood/tree/v0.0.29/pkg/pg) and [redis](https://github.com/anomalyco/blood/tree/v0.0.29/pkg/redis) packages flag TLS and cryptography as early pre-alpha and unaudited. This includes PostgreSQL SCRAM authentication. Use development services only.
 
 Set `BBUN_TEST_POSTGRES_URL` and `BBUN_TEST_REDIS_URL` to disposable test services and run `blood test -k clients:` inside `tests/` for live integration tests.
 
@@ -200,7 +200,7 @@ Set `BBUN_TEST_POSTGRES_URL` and `BBUN_TEST_REDIS_URL` to disposable test servic
 
 ## SQLite
 
-`bun:sqlite` uses Blood’s [bsqlite](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/bsqlite) engine. Import `Database` as a default or named export, or use `const { Database } = require("bun:sqlite")`. Bundles leave this module external, so run them with `bbun` or Bun.
+`bun:sqlite` uses Blood’s [bsqlite](https://github.com/anomalyco/blood/tree/v0.0.29/pkg/bsqlite) engine. Import `Database` as a default or named export, or use `const { Database } = require("bun:sqlite")`. Bundles leave this module external, so run them with `bbun` or Bun.
 
 ```js
 import { Database } from "bun:sqlite";

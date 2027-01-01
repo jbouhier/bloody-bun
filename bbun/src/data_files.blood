@@ -52,7 +52,7 @@ struct YamlState {
 }
 
 fn Vm.parse_yaml(mut vm:Vm,source:str,label:str) -> Value fails {Fault} {
-    let doc=yaml.parse_all(source) catch {e=>{fail Fault {kind:"SyntaxError",message:"$label:${e.line}:${e.col}: ${e.msg}"}}}
+    let doc=yaml.Doc.parse(source,yaml.Options {documents:.Stream}) catch {e=>{fail Fault {kind:"SyntaxError",message:"$label:${e.line}:${e.col}: ${e.msg}"}}}
     let state=YamlState {}
     let docs:Vec<Value>=[]
     for i in 0..doc.doc_count() {

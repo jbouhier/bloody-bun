@@ -18,7 +18,7 @@ priv struct HttpLoop {
     generation:u64=HTTP_BASE
 }
 
-priv fn socket_mode(raw:i32,nonblocking:bool) -> bool needs {std.sys.Net} {
+priv fn socket_mode(raw:i32,nonblocking:bool) -> bool needs {std.os.Libc,std.sys.Net} {
     let fd=std.os.from_raw(raw)
     defer {let _=std.os.into_raw(move fd)}
     std.sys.Net.set_nonblocking(fd,nonblocking) ?? {return false}
@@ -55,7 +55,7 @@ priv fn Vm.release_http(mut vm:Vm,tree:Vec<Node>,mut poll:std.sys.Poller,mut slo
     slot=HttpSlot {}
 }
 
-priv fn http_accept(raw:i32) -> i32 needs {std.sys.Net} {
+priv fn http_accept(raw:i32) -> i32 needs {std.os.Libc,std.sys.Net} {
     let listener=std.os.from_raw(raw)
     defer {let _=std.os.into_raw(move listener)}
     let socket=std.sys.Net.accept_nonblocking(listener) catch {e=>{
@@ -119,7 +119,7 @@ priv fn Vm.take_http(mut vm:Vm,tree:Vec<Node>,mut r:HttpLoop,mut peers:Vec<SlotT
     }
 }
 
-priv fn HttpSlot.receive(mut slot:HttpSlot) -> bool needs {std.sys.Net} {
+priv fn HttpSlot.receive(mut slot:HttpSlot) -> bool needs {std.os.Libc,std.sys.Net} {
     let fd=std.os.from_raw(slot.fd)
     defer {slot.fd=std.os.into_raw(move fd)}
     let n=std.sys.Net.recv_upto(fd,mut slot.data,16384) catch {e=>{
@@ -130,7 +130,7 @@ priv fn HttpSlot.receive(mut slot:HttpSlot) -> bool needs {std.sys.Net} {
     true
 }
 
-priv fn HttpLoop.watch_listener(mut r:HttpLoop,web:Web,full:bool) needs {std.sys.Net,std.sys.Poll,std.sys.Clock} fails {Fault} {
+priv fn HttpLoop.watch_listener(mut r:HttpLoop,web:Web,full:bool) needs {std.os.Libc,std.sys.Net,std.sys.Poll,std.sys.Clock} fails {Fault} {
     let changed=r.epoch!=web.listener_epoch
     if changed {r.retry=0}
     let enabled=web.listener>=0 && !full && (r.retry==0 || std.sys.Clock.now()>=r.retry)

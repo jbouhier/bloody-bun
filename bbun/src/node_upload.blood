@@ -127,7 +127,7 @@ fn Vm.upload_event(mut vm:Vm,tree:Vec<Node>,id:u64,name:str,value:Value) -> bool
     truth(vm.invoke(tree,handler,[.Text(name.clone()),value.clone()])?)
 }
 
-priv fn NodeUpload.receive(mut u:NodeUpload,raw:i32) -> bool needs {std.sys.Net} fails {Fault} {
+priv fn NodeUpload.receive(mut u:NodeUpload,raw:i32) -> bool needs {std.os.Libc,std.sys.Net} fails {Fault} {
     let fd=std.os.from_raw(raw)
     defer {let _=std.os.into_raw(move fd)}
     let n=std.sys.Net.recv_upto(fd,mut u.input,16384) catch {e=>{

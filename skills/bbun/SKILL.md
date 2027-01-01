@@ -5,7 +5,7 @@ description: Install or update the bbun CLI from notacatco/bloody-bun, run JavaS
 
 # bbun
 
-The project is bloody-bun. The executable is `bbun`. Source builds support Windows x64, Linux x64 and macOS ARM64. Check the OS and CPU first. Follow `docs/getting-started.md` for platform-specific setup. From a checkout with Blood 0.0.28, Python 3 and a native linker, run `blood pkg fetch`. In PowerShell run `python tools/prepare-build.py`, then use `New-Item -ItemType Directory -Force build/bin` and `blood build -o build/bin/bbun.exe`. On Linux and macOS use `bash tools/build.sh`. Check the local binary with `./build/bin/bbun --version` or `.\build\bin\bbun.exe --version`.
+The project is bloody-bun. The executable is `bbun`. Source builds support Windows x64, Linux x64 and macOS ARM64. Check the OS and CPU first. Follow `docs/getting-started.md` for platform-specific setup. From a checkout with Blood 0.0.29, Python 3 and a native linker, run `blood pkg fetch`. In PowerShell run `python tools/prepare-build.py`, then use `New-Item -ItemType Directory -Force build/bin` and `blood build -o build/bin/bbun.exe`. On Linux and macOS use `bash tools/build.sh`. Check the local binary with `./build/bin/bbun --version` or `.\build\bin\bbun.exe --version`.
 
 ## Stable release installers
 
@@ -55,4 +55,4 @@ Run trusted code only. The runtime has filesystem access. TypeScript uses type e
 
 ## Change the runtime
 
-In the bloody-bun checkout, read [runtime coverage](https://notacatco.github.io/bloody-bun/docs/compatibility/) and the Blood skill from anomalyco/blood. Run `blood pkg fetch` and `python3 tools/prepare-build.py`. Use Blood 0.0.28. Run `blood test` during development, then `blood check`, `blood lint` and `bash tools/build.sh`. Run `(cd tests && blood test)` against the build. The package tests use an ephemeral loopback registry.
+In the bloody-bun checkout, read [runtime coverage](https://notacatco.github.io/bloody-bun/docs/compatibility/) and the Blood skill from anomalyco/blood. Run `blood pkg fetch` and `python3 tools/prepare-build.py`. Use Blood 0.0.29. Run `blood test` during development, then `blood check`, `blood lint` and `bash tools/build.sh`. Run `(cd tests && blood test)` against the build. The package tests use an ephemeral loopback registry.

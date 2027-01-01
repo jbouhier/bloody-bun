@@ -354,7 +354,7 @@ fn Vm.http_progress(mut vm:Vm,tree:Vec<Node>,mut slot:HttpSlot,mut transport:Slo
     } else {slot.phase="close"}
 }
 
-priv fn HttpSlot.flush_plain(mut slot:HttpSlot) -> bool needs {std.sys.Net} {
+priv fn HttpSlot.flush_plain(mut slot:HttpSlot) -> bool needs {std.os.Libc,std.sys.Net} {
     let fd=std.os.from_raw(slot.fd)
     defer {slot.fd=std.os.into_raw(move fd)}
     let empty:[u8;0]=[]
