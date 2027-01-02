@@ -4,7 +4,7 @@ The default source build runs each entry in a fresh interpreter without JavaScri
 
 ## Build from source
 
-The engine targets Windows x64, Linux x64, and macOS ARM64. Follow the [platform setup guide](../docs/getting-started.md#install-bbun) for PowerShell and shell commands. On Linux and macOS, run the following from the repository root with Blood 0.0.29, Python 3 and a native linker.
+The engine targets Windows x64, Linux x64, and macOS ARM64. Follow the [platform setup guide](../docs/getting-started.md#install-bbun) for PowerShell and shell commands. On Linux and macOS, run the following from the repository root with the [pinned Blood compiler](../mise.toml), Python 3 and a native linker.
 
 ```sh
 blood pkg fetch

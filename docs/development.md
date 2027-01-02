@@ -5,6 +5,7 @@
 Install [mise](https://mise.jdx.dev/) and a native linker for [engine builds](getting-started.md#build-from-source). From the repository root, run:
 
 ```sh
+mise trust
 mise install
 mise exec -- task setup
 mise exec -- task
@@ -12,7 +13,22 @@ mise exec -- task
 
 [mise.toml](../mise.toml) selects Blood, Bun, Python, Task and Blood Browser. [mise.lock](../mise.lock) records the exact versions, download URLs and checksums for macOS ARM64, Linux x64 and Windows x64. Both [engine CI](../.github/workflows/engine.yml) and [Pages CI](../.github/workflows/ci.yml) run locked installs of the tools they use.
 
-To upgrade a tool, edit its version in `mise.toml`, run `mise lock --platform linux-x64,macos-arm64,windows-x64`, then run `mise install` and `mise exec -- task verify`. Review and commit both mise files together.
+### Blood versions
+
+Use `mise exec -- blood --version` to check the project compiler. With mise activated, `blood` resolves to the same executable in this checkout. Outside the repo, [Blood’s standalone installer](https://github.com/anomalyco/blood#readme) supports `blood toolchain default X.Y.Z` on macOS and Linux. Its [project pin](https://github.com/anomalyco/blood/blob/v0.0.30/docs/guide/packages.md) lives in a Blood manifest. This repo keeps its sole compiler pin in `mise.toml` so CI and local builds use the same release across all three platforms.
+
+To upgrade Blood, edit `github:anomalyco/blood` in `mise.toml`, then run:
+
+```sh
+mise exec -- task blood:update
+mise exec -- task test
+```
+
+Review and commit `mise.toml`, `mise.lock`, `package.lock` and `tools/bsqlite/package.lock` together. The two package locks track Blood’s release tag. The update task leaves your standalone default unchanged.
+
+### Other tools
+
+To upgrade another tool, edit its version in `mise.toml`, run `mise lock --platform linux-x64,macos-arm64,windows-x64`, then run `mise install` and `mise exec -- task verify`. Review and commit both mise files together.
 
 With mise activated in your shell, run `task` directly to list commands. Bun runs Astro, site tests and JavaScript media scripts. For site work alone, follow [Site and media](#site-and-media). The [manual setup](#build-and-test) also works without mise. Browser and media tasks have [additional requirements](#media-and-browser-checks).
 
@@ -27,15 +43,15 @@ Run `blood pkg fetch` first. Use the Bun version in [mise.toml](../mise.toml) to
 
 | Command | Purpose |
 | --- | --- |
-| `task setup` | Fetch Blood packages and install site dependencies. |
+| `task setup` | Fetch Blood packages and install tooling and site dependencies. |
 | `task build` | Compile `build/bin/bbun` (`bbun.exe` on Windows). |
-| `task fmt` | Run `blood fmt`. Blood 0.0.29 uses a fallback that formats only the root `package.blood`. |
+| `task fmt` | Run `blood fmt`. The fallback formats only the root `package.blood` when native formatting is unavailable. |
 | `task fmt:check` | Check formatting without writing files, as in CI. |
 | `task check` | Type-check and lint the engine. |
 | `task test` | Run engine tests, rebuild bbun and run integration tests. |
 | `task integration` | Test the existing build. Filter with `task integration -- -k cli:`. |
 | `task test262` | Run [Test262](../bbun/README.md#test262) against the existing build. Select cases with `task test262 -- built-ins/Iterator/`. |
-| `task verify` | Run local CI checks, including benchmark validation and GitHub Pages. |
+| `task verify` | Type-check the TypeScript tools and run local CI checks, including benchmark validation and GitHub Pages. |
 
 Run `python3 tools/test-web.py` against a local build for HTTP, HTTPS, streaming and WebSocket checks. The HTTPS test generates a temporary certificate with OpenSSL.
 

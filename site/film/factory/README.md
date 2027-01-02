@@ -6,7 +6,7 @@ One minute, 3,600 frames at 1920 × 1080, stereo at 48 kHz. The cast uses the ha
 
 ## Render
 
-From the repository root, run `task film` with Blood 0.0.29, Git, Bash, FFmpeg with libx264, and ffprobe installed. For an offline build, set `BLOOD_SRC` to a local checkout of [Blood aa125881](https://github.com/anomalyco/blood/tree/aa125881d7d57b630ba001fdc11c8612951fd9cb). The build copies the five required packages into a temporary workspace. Blood renders the master at 3840 × 2160. FFmpeg downsamples to 1080p, encodes four reels and checks all 3,600 frames. The same build creates the poster and both shorter edits.
+From the repository root, run `task film` with the [pinned Blood compiler](../../../mise.toml), Git, Bash, FFmpeg with libx264, and ffprobe installed. For an offline build, set `BLOOD_SRC` to a local checkout of [Blood aa125881](https://github.com/anomalyco/blood/tree/aa125881d7d57b630ba001fdc11c8612951fd9cb). The build copies the five required packages into a temporary workspace. Blood renders the master at 3840 × 2160. FFmpeg downsamples to 1080p, encodes four reels and checks all 3,600 frames. The same build creates the poster and both shorter edits.
 
 Use `FACTORY_CARD=1 FACTORY_CRF=16 task film` for the homepage design. The other card numbers are 2 (Paper), 3 (Frank), 4 (Red Stripe) and 5 (Orbit). The card runs from 51.65 to 56.48 seconds. The default CRF of 17 keeps the web export smaller.
 

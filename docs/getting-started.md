@@ -35,7 +35,7 @@ Upgrading from 0.9.1? Keep your existing `bbun.lock`. Review the [export resolut
 
 ## Build from source
 
-Install Python 3 and a native linker and clone the [repository](https://github.com/notacatco/bloody-bun). From the repository root, run `mise install` with [mise](development.md#project-commands) activated, or install the [Blood compiler](https://github.com/anomalyco/blood/releases) version listed in [mise.toml](../mise.toml) manually. Run the commands below from the repository root.
+On Apple Silicon, install Xcode Command Line Tools with Apple Clang 17+ or use upstream Clang 18+. Install Python 3 and a native linker and clone the [repository](https://github.com/notacatco/bloody-bun). From the repository root, run `mise install` with [mise](development.md#project-commands) activated, or install the [Blood compiler](https://github.com/anomalyco/blood/releases) version listed in [mise.toml](../mise.toml) manually. Run the commands below from the repository root.
 
 The first native build needs a C toolchain and network access for the pinned AWS-LC and Argon2 archive. Blood verifies the target archive against its package manifest. Run `bbun doctor --json` after building to inspect the result.
 

@@ -17,7 +17,7 @@ for(const key of ["calendar","collation","currency","numberingSystem","timeZone"
 // Bun preserves some deprecated subtags. Use CLDR replacements for ECMA-402
 // canonicalization and Bun's likely subtags to disambiguate territories.
 const metadata=execFileSync(process.env.DERB || "/opt/homebrew/opt/icu4c/bin/derb",["-c","-s","-","metadata"],{encoding:"utf8"});
-function aliasData(section:string){
+function aliasData(section:string): [string, string][] {
   const body=metadata.split("        "+section+"{")[1].split("\n        }")[0];
   return [...body.matchAll(/^            (\w+)\{[^}]*\}\s+replacement \{ "([^"]+)"/gm)].map(m=>[m[1],m[2]]);
 }

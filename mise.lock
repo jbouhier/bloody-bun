@@ -36,26 +36,26 @@ checksum = "sha256:b6f2774ac46a886adfc51882b1246fb2bc7ea54eda23de045877c09c65990
 url = "https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-windows-x64-baseline.zip"
 
 [[tools."github:anomalyco/blood"]]
-version = "0.0.29"
+version = "0.0.30"
 backend = "github:anomalyco/blood"
-specifiers = ["0.0.29"]
+specifiers = ["0.0.30"]
 
 [tools."github:anomalyco/blood"."platforms.linux-x64"]
-checksum = "sha256:9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083"
-url = "https://github.com/anomalyco/blood/releases/download/v0.0.29/blood-0.0.29-linux-x86_64.tar.gz"
-url_api = "https://api.github.com/repos/anomalyco/blood/releases/assets/980140031"
+checksum = "sha256:634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab"
+url = "https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/anomalyco/blood/releases/assets/981444486"
 provenance = "github-attestations"
 
 [tools."github:anomalyco/blood"."platforms.macos-arm64"]
-checksum = "sha256:f9d08c66232ecf20ac9b57653e9556fd1f21e956e72cae2ba7cf829e303e7e86"
-url = "https://github.com/anomalyco/blood/releases/download/v0.0.29/blood-0.0.29-macos-arm64.tar.gz"
-url_api = "https://api.github.com/repos/anomalyco/blood/releases/assets/980140032"
+checksum = "sha256:302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed"
+url = "https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-macos-arm64.tar.gz"
+url_api = "https://api.github.com/repos/anomalyco/blood/releases/assets/981444487"
 provenance = "github-attestations"
 
 [tools."github:anomalyco/blood"."platforms.windows-x64"]
-checksum = "sha256:d171ec135ccffc0ef69a218c25bcb349578775ad614adc26799cbc832d1388bb"
-url = "https://github.com/anomalyco/blood/releases/download/v0.0.29/blood-0.0.29-windows-x86_64.zip"
-url_api = "https://api.github.com/repos/anomalyco/blood/releases/assets/980140036"
+checksum = "sha256:cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec"
+url = "https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-windows-x86_64.zip"
+url_api = "https://api.github.com/repos/anomalyco/blood/releases/assets/981444488"
 provenance = "github-attestations"
 
 [[tools."github:context-dot-dev/blood-browser"]]

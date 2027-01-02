@@ -28,7 +28,7 @@ rows.push('        _=>""',"    }","}","");
 rows.push("fn cyclic_years(lang:str) -> str {","    match lang {");
 for (const lang of ["zh","ja","ko","en"]){
   const fmt=new Intl.DateTimeFormat(lang,{calendar:"chinese",year:"numeric",timeZone:"UTC"});
-  const values=Array.from({length:60},(_,i)=>fmt.formatToParts(Date.UTC(1984+i,6,1)).find(p=>p.type==="yearName")?.value??"");
+  const values=Array.from({length:60},(_,i)=>fmt.formatToParts(Date.UTC(1984+i,6,1)).find((p: {type: string}) => p.type === "yearName")?.value??"");
   rows.push('        "' +lang+'" =>'+JSON.stringify(values.join("|")));
 }
 rows.push('        _=>cyclic_years("en")',"    }","}","");
